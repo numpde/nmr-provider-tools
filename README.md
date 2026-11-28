@@ -4,6 +4,12 @@ The code here helps NMR providers talk to the API, deliver results and deploy. E
 
 Get `provider_core` and its lock file from [GitHub Releases](https://github.com/numpde/nmr-provider-tools/releases). The [package docs](packages/provider-core/README.md) explain how to use it.
 
+The unpublished diagnostics candidates require Python 3.14 and the exact
+`nmr-diagnostics` dependency in their issued locks. Their qualification record
+is in [the diagnostic call-site note](notes/120_diagnostic_call_sites.html).
+Published delivery declarations below still select their existing releases;
+candidate qualification does not update a running deployment.
+
 Shared delivery stores results and retries sending them to the API. Start with the [example config](config/delivery.toml.example) and save the host's copy under `config/deployments/<name>/settings.toml`. Named deployment settings are local and ignored by Git. Providers use their own repository's deployment settings to identify the shared socket grants; they do not read this file. Keep the settings directory searchable by its group and the file readable by that group (for example, modes `0710` and `0640`). When replacing the file, preserve its group and group-read permission so live reload continues to work.
 
 Prepare the checked-in delivery release in the shared wheelhouse, then start the

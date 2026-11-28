@@ -38,11 +38,12 @@ refused: the standard formatter does not perform classified Template projection
 and may print the raw interpolation values. Use the shared diagnostic sink;
 construction-time sensitivity alone does not modify standard logging. Simple
 same-scope Template assignments/aliases and typed Template parameters are tracked.
-Existing SDK/provider findings are migration work, not exempted by lack of adoption.
-The current generic scan reports five findings in ChefNMR2's four failure-path
-modules and 46 across this SDK's production inventory. Those scans fail until
-the owners resolve the findings; the migrated nmr-input errors/JCAMP modules
-pass all 23 diagnostic-lane tests. No baseline suppression is installed.
+Lack of adoption does not exempt SDK or provider source. The current SDK-wide
+generic scan reports 33 findings, including 25 in SDK runtime modules; it remains
+non-green pending owner review or migration. A finding does not itself prove
+disclosure: a deliberate output boundary can legitimately encode an already
+admitted document. The final common diagnostic package passes all 28 tests in
+this lane. No baseline suppression is installed.
 
 Run an existing detector against explicitly selected Python files:
 
