@@ -7,17 +7,50 @@ import os
 from unittest.mock import MagicMock, patch
 
 from provider_core import bound_http_proxy
-from provider_core.diagnostic_text import CredentialRedactingFormatter
+from provider_core.diagnostic_text import CredentialRedactingFormatter, OperatorNote
 from tests.fakes.proxy_logs import capture_proxy_logs
 
 
 class ProxyLoggingTests(unittest.TestCase):
+    def test_foreign_exception_properties_are_not_executed(self):
+        class ForeignFailure(Exception):
+            @property
+            def args(self):
+                raise AssertionError("Foreign property executed")
+
+        failure = ForeignFailure("PRIVATE-NATIVE-PROSE")
+        record = logging.LogRecord("provider_core.proxy", logging.ERROR, __file__, 1, "Forwarding failed", (), (type(failure), failure, None))
+        rendered = CredentialRedactingFormatter("%(message)s").format(record)
+        self.assertIn("ForeignFailure", rendered)
+        self.assertNotIn("PRIVATE-NATIVE-PROSE", rendered)
+
+    def test_formatter_withholds_native_prose_and_bounds_approved_output(self):
+        failure = RuntimeError("PRIVATE-NATIVE-PROSE")
+        failure.__notes__ = None
+        record = logging.LogRecord("provider_core.proxy", logging.ERROR, __file__, 1, "Proxy forwarding failed", (), (RuntimeError, failure, None))
+        formatter = CredentialRedactingFormatter("%(message)s")
+        record.exc_text = "PRIVATE-CACHED-TRACEBACK"
+        rendered = formatter.format(record)
+        self.assertIn("Proxy forwarding failed", rendered)
+        self.assertIn("RuntimeError", rendered)
+        self.assertNotIn("PRIVATE-NATIVE-PROSE", rendered)
+        self.assertNotIn("PRIVATE-CACHED-TRACEBACK", rendered)
+        self.assertEqual("PRIVATE-CACHED-TRACEBACK", record.exc_text)
+        self.assertIs(failure, record.exc_info[1])
+        failure.__notes__ = [OperatorNote("x" * 20000 + " token=PRIVATE-CREDENTIAL")]
+        record.exc_text = None
+        rendered = formatter.format(record)
+        self.assertIn("diagnostic details omitted", rendered)
+        self.assertNotIn("PRIVATE-CREDENTIAL", rendered)
+        self.assertLessEqual(len(rendered), 16416)
+
     def _formatted_failure(self):
         cause = OSError(32, "Broken pipe; Bearer credential-in-cause")
         failure = RuntimeError("Forwarding stopped; api_key=credential-in-message")
         failure.__cause__ = cause
 
-        failure.add_note("upstream-to-client: write 24 bytes; token=credential-in-note")
+        failure.add_note(OperatorNote("upstream-to-client: write 24 bytes; token=credential-in-note"))
+        failure.add_note("PRIVATE_UNREVIEWED_NOTE")
 
         record = logging.LogRecord(
             "provider_core.proxy",
@@ -44,6 +77,7 @@ class ProxyLoggingTests(unittest.TestCase):
         self.assertIn("credential-in-message", str(failure))
         self.assertIn("credential-in-note", failure.__notes__[0])
         self.assertEqual(record.args, ("credential-in-argument",))
+        self.assertNotIn("PRIVATE_UNREVIEWED_NOTE", formatted)
 
     @unittest.skipIf(os.environ.get("PRIVACY_TESTS", "1") == "0", "Privacy tests disabled")
     def test_formatter_scrubs_credentials_from_output(self):
@@ -108,5 +142,7 @@ class ProxyLoggingTests(unittest.TestCase):
             except RuntimeError:
                 bound_http_proxy.ProxyServer.handle_error(None, None, None)
 
-        self.assertIn("worker could not start", output.getvalue())
+        self.assertIn("Proxy worker", output.getvalue())
+        self.assertIn("RuntimeError", output.getvalue())
+        self.assertNotIn("worker could not start", output.getvalue())
         self.assertIn("test_worker_failure", output.getvalue())

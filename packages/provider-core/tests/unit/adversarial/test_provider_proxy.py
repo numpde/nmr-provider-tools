@@ -288,9 +288,9 @@ class ServiceProxyRefusalTests(unittest.TestCase):
                 capture_proxy_logs(output),
                 patch.object(provider_proxy.sys, "argv", argv),
                 patch.object(
-                    bound_http_proxy,
-                    "require_interface",
-                    side_effect=ValueError("Cannot start proxy: the selected network interface does not exist."),
+                    bound_http_proxy.socket,
+                    "if_nametoindex",
+                    side_effect=OSError(19, "PRIVATE-INTERFACE"),
                 ),
                 patch.object(provider_proxy.socket, "socket") as channel,
                 self.assertRaises(SystemExit) as caught,
@@ -299,6 +299,7 @@ class ServiceProxyRefusalTests(unittest.TestCase):
 
             self.assertEqual(caught.exception.code, 1)
             self.assertIn("Cannot start proxy: the selected network interface does not exist.", output.getvalue())
+            self.assertNotIn("PRIVATE-INTERFACE", output.getvalue())
             channel.assert_not_called()
             self.assertFalse(proxy_socket_path.exists())
             self.assertFalse(readiness_path.exists())
@@ -341,7 +342,7 @@ class ServiceProxyRefusalTests(unittest.TestCase):
                     "Cannot resolve proxy destination on the selected interface: the configured DNS queries failed.",
                     [TimeoutError("DNS query deadline elapsed"), PermissionError(1, "Device binding denied")],
                 ),
-                "PermissionError: [Errno 1] Device binding denied",
+                "PermissionError: [Errno 1] Operation not permitted",
             ),
         ):
             errors = io.StringIO()
@@ -366,8 +367,9 @@ class ServiceProxyRefusalTests(unittest.TestCase):
             self.assertIn(expected, errors.getvalue())
 
             if failure.failures:
-                self.assertIn("DNS query deadline elapsed", errors.getvalue())
-                self.assertIn("Device binding denied", errors.getvalue())
+                self.assertIn("Proxy DNS query", errors.getvalue())
+                self.assertIn("TimeoutError", errors.getvalue())
+                self.assertIn("Operation not permitted", errors.getvalue())
 
     def _dns_query_refusal(self):
         primary = TimeoutError("PRIVATE_RESOLVER")

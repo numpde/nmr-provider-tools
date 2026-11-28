@@ -35,7 +35,7 @@ from http import HTTPStatus
 
 from provider_core import bound_http_proxy
 from provider_core.adapters import http_proxy
-from provider_core.diagnostic_text import CredentialRedactingFormatter
+from provider_core.diagnostic_text import CredentialRedactingFormatter, OperatorNote
 from provider_core.tools import require_absolute_path, require_nonnegative_number
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream.dns import read_dns_labels
@@ -86,7 +86,7 @@ def authority_parts(authority):
         read_dns_labels(host)
         port = read_port(port_text)
     except (UnicodeError, ValueError) as cause:
-        raise ServiceRefused("Cannot admit service proxy authority: its DNS name or port is malformed.") from cause
+        raise ServiceRefused(OperatorNote("Cannot admit service proxy authority: its DNS name or port is malformed.")) from cause
 
     if not (port_text == (expected_port_text := str(port))):
         raise ServiceRefused(f"{reprlib.repr(port_text)=} should match {expected_port_text=}")
@@ -124,7 +124,7 @@ class ServicePolicy:
             try:
                 address = str(ipaddress.IPv4Address(address_text))
             except ipaddress.AddressValueError:
-                raise ServiceRefused("Cannot configure local service proxy: each peer requires a literal IPv4 address.") from None
+                raise ServiceRefused(OperatorNote("Cannot configure local service proxy: each peer requires a literal IPv4 address.")) from None
 
             if not (separator):
                 raise ServiceRefused(f"{reprlib.repr(address_assignment)=} should include an address separator")
@@ -162,10 +162,10 @@ class ServicePolicy:
             if authority_parts(target) != (host, port):
                 raise ValueError
         except (UnicodeError, ValueError) as cause:
-            raise ServiceRefused("Cannot admit service proxy request: the CONNECT authority is malformed.") from cause
+            raise ServiceRefused(OperatorNote("Cannot admit service proxy request: the CONNECT authority is malformed.")) from cause
 
         if not ((host, port) in self.authorities):
-            raise ServiceRefused(f"{(host, port)=} should be in {reprlib.repr(self.authorities)=}")
+            raise ServiceRefused(OperatorNote("Cannot forward service proxy request: its destination is outside the configured authority grant."))
 
         return destination
 
@@ -218,7 +218,7 @@ class LiveProxyConfiguration:
         try:
             proxy_configuration = tomllib.loads(raw.decode("utf-8"))
         except RecursionError:
-            raise ServiceRefused("Proxy configuration is too deeply nested.") from None
+            raise ServiceRefused(OperatorNote("Proxy configuration is too deeply nested.")) from None
 
         proxy_fields = proxy_configuration.get("api_proxy")
 
@@ -243,7 +243,7 @@ class LiveProxyConfiguration:
         try:
             require_nonnegative_number(max_admission_delay_seconds)
         except (TypeError, ValueError, OverflowError) as cause:
-            raise ServiceRefused("Cannot configure max_admission_delay_seconds") from cause
+            raise ServiceRefused(OperatorNote("Cannot configure max_admission_delay_seconds")) from cause
 
         if not (max_admission_delay_seconds <= bound_http_proxy.HEADER_SECONDS):
             raise ServiceRefused(f"{max_admission_delay_seconds=} should be at most {bound_http_proxy.HEADER_SECONDS=}")
@@ -483,7 +483,7 @@ def socket_grant(path, ready, *, socket_group_id=None):
         path = require_absolute_path(path)
         ready = require_absolute_path(ready)
     except (TypeError, ValueError) as cause:
-        raise ServiceRefused("Cannot admit service proxy paths") from cause
+        raise ServiceRefused(OperatorNote("Cannot admit service proxy paths")) from cause
 
     if path == ready:
         raise ServiceRefused(f"{path=} should differ from {ready=}")
@@ -549,7 +549,7 @@ def socket_grant(path, ready, *, socket_group_id=None):
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
-                raise ServiceRefused("Cannot start service proxy: another proxy owns this private route directory.") from error
+                raise ServiceRefused(OperatorNote("Cannot start service proxy: another proxy owns this private route directory.")) from error
 
             retired = []
 
@@ -592,7 +592,7 @@ def socket_grant(path, ready, *, socket_group_id=None):
                 f"Cannot start service proxy: private filesystem grant admission failed with {cause_type = } and {error.errno = }."
             ) from error
         except UnicodeError as error:
-            raise ServiceRefused("Cannot start service proxy: its Unix path must be valid UTF-8.") from error
+            raise ServiceRefused(OperatorNote("Cannot start service proxy: its Unix path must be valid UTF-8.")) from error
 
         yield pathlib.Path("/proc/self/fd") / str(descriptor)
     finally:

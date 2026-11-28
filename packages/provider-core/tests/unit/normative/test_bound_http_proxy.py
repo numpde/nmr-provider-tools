@@ -146,6 +146,16 @@ class BoundProxyTests(unittest.TestCase):
         query.assert_called_once_with("api.example", "192.0.2.53", "wlan0", deadline=30)
         discover.assert_not_called()
 
+    def test_configured_dns_hostname_is_rejected_before_transport(self):
+        with (
+            patch.object(bound_http_proxy, "_query_ipv4") as query,
+            patch.object(bound_http_proxy.socket, "socket") as channel,
+            self.assertRaises(bound_http_proxy.ProxyResolutionFailed),
+        ):
+            bound_http_proxy.resolve_ipv4_bound("api.example", "lo", deadline=30, dns_servers=("PRIVATE-RESOLVER",))
+        query.assert_not_called()
+        channel.assert_not_called()
+
     def test_capacity_can_change_without_displacing_active_connections(self):
         slots = bound_http_proxy.ConnectionAdmission(2)
 
@@ -208,8 +218,10 @@ class BoundProxyTests(unittest.TestCase):
                 ):
                     if isinstance(reply_failure, OSError):
                         bound_http_proxy.ProxyHandler(client_socket, ("127.0.0.1", 1), SimpleNamespace(outbound_interface="lo", dns_servers=None))
-                        self.assertIn(str(original), errors.getvalue())
-                        self.assertIn("failure reply could not be written", errors.getvalue())
+                        self.assertIn("ValueError", errors.getvalue())
+                        self.assertIn("OSError", errors.getvalue())
+                        self.assertNotIn(str(original), errors.getvalue())
+                        self.assertNotIn("failure reply could not be written", errors.getvalue())
                     else:
                         with self.assertRaises(RuntimeError) as rejected:
                             bound_http_proxy.ProxyHandler(client_socket, ("127.0.0.1", 1), SimpleNamespace(outbound_interface="lo", dns_servers=None))
@@ -418,7 +430,8 @@ class BoundProxyTests(unittest.TestCase):
 
                 self.assertIn("forwarding", errors.getvalue())
                 self.assertIn("OSError", errors.getvalue())
-                self.assertIn(private, errors.getvalue())
+                self.assertNotIn(private, errors.getvalue())
+                self.assertIn("unreviewed message withheld", errors.getvalue())
 
     def test_forwarding_owns_write_budget_after_header_deadline_nearly_expires(self):
         """A valid late header retains the full bounded first-write budget."""
