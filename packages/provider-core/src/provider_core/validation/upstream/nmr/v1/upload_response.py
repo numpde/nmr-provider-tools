@@ -12,11 +12,12 @@ from provider_core.container_guard import require_container
 require_container()
 
 import re
-import reprlib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from provider_core.response_json import ResponseRejected, read_document
+from nmr_diagnostics import Sensitive, Sensitivity
+
+from provider_core.response_json import ResponseRejected, read_document, response_type_error
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream.nmr.v1.job_refs import require_job_ref
 from provider_core.validation.upstream.nmr.v1.timestamps import read_timestamp
@@ -60,69 +61,79 @@ class ReadGrant:
 
 
 def require_upload_ref(upload_ref):
-    require_type(upload_ref, str, error_factory=ResponseRejected)
+    require_type(upload_ref, str, error_factory=response_type_error)
 
     expected_pattern = r"upload:sha256:[0-9a-f]{64}"
 
     if not re.fullmatch(expected_pattern, upload_ref):
-        raise ResponseRejected(f"{reprlib.repr(upload_ref)=} should match {expected_pattern=}")
+        expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{upload_ref=} should match {expected_pattern=}")
 
 
 def _fields(upload_fields, expected_fields):
-    require_type(upload_fields, dict, error_factory=ResponseRejected)
+    require_type(upload_fields, dict, error_factory=response_type_error)
 
     if not ((received_fields := set(upload_fields)) == expected_fields):
-        raise ResponseRejected(f"{received_fields=} should match {expected_fields=}")
+        observed_field_names = tuple(sorted(received_fields))
+        unexpected_field_count = Sensitive(len(received_fields - expected_fields), Sensitivity.OPERATOR)
+        required_field_names = Sensitive(tuple(sorted(expected_fields)), Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{unexpected_field_count=}; {observed_field_names=} should match {required_field_names=}")
 
 
 def _byte_facts(upload_fields, *, pending_allowed):
     require_upload_ref(upload_fields["upload_ref"])
     upload_byte_length = upload_fields["byte_length"]
 
-    require_type(upload_byte_length, int, error_factory=ResponseRejected)
+    require_type(upload_byte_length, int, error_factory=response_type_error)
 
     (min_upload_bytes, max_upload_bytes) = (1, 9223372036854775807)
 
     if not (min_upload_bytes <= upload_byte_length <= max_upload_bytes):
-        raise ResponseRejected(f"Expected {min_upload_bytes=} ≤ {upload_byte_length=} ≤ {max_upload_bytes=}")
+        min_upload_bytes = Sensitive(min_upload_bytes, Sensitivity.OPERATOR)
+        max_upload_bytes = Sensitive(max_upload_bytes, Sensitivity.OPERATOR)
+        raise ResponseRejected(t"Expected {min_upload_bytes=} ≤ {upload_byte_length=} ≤ {max_upload_bytes=}")
 
     content_hash = upload_fields["content_hash"]
 
     if pending_allowed and (content_hash is None):
         return
 
-    require_type(content_hash, str, error_factory=ResponseRejected)
+    require_type(content_hash, str, error_factory=response_type_error)
 
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", content_hash):
-        raise ResponseRejected(f"{reprlib.repr(content_hash)=} should be 'sha256:' followed by 64 lowercase hexadecimal digits")
+        raise ResponseRejected(t"{content_hash=} should be 'sha256:' followed by 64 lowercase hexadecimal digits")
 
 
 def _require_download_access(download_url, capability):
-    require_type(download_url, str, error_factory=ResponseRejected)
+    require_type(download_url, str, error_factory=response_type_error)
 
     if not download_url.startswith(expected_prefix := "https://"):
-        raise ResponseRejected(f"{reprlib.repr(download_url)=} should start with {expected_prefix=}")
+        expected_prefix = Sensitive(expected_prefix, Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{download_url=} should start with {expected_prefix=}")
 
     if not (len(download_url) <= (maximum_url_characters := 359)):
-        raise ResponseRejected(f"{len(download_url)=} exceeds {maximum_url_characters=}")
+        maximum_url_characters = Sensitive(maximum_url_characters, Sensitivity.OPERATOR)
+        raise ResponseRejected(t"{len(download_url)=} exceeds {maximum_url_characters=}")
 
-    require_type(capability, str, error_factory=ResponseRejected)
+    require_type(capability, str, error_factory=response_type_error)
 
     min_capability_characters = 1
     max_capability_characters = 2048
 
     if not (min_capability_characters <= len(capability) <= max_capability_characters):
-        raise ResponseRejected(f"Expected {min_capability_characters=} ≤ {len(capability)=} ≤ {max_capability_characters=}")
+        min_capability_characters = Sensitive(min_capability_characters, Sensitivity.OPERATOR)
+        max_capability_characters = Sensitive(max_capability_characters, Sensitivity.OPERATOR)
+        raise ResponseRejected(t"Expected {min_capability_characters=} ≤ {len(capability)=} ≤ {max_capability_characters=}")
 
 
 def require_read_grant(grant, *, job_ref):
     """Admit a caller-supplied grant's facts without claiming API issuance."""
     require_job_ref(job_ref)
 
-    require_type(grant, ReadGrant, error_factory=ResponseRejected)
+    require_type(grant, ReadGrant, error_factory=response_type_error)
 
     if not (grant.job_ref == job_ref):
-        raise ResponseRejected(f"{reprlib.repr(grant.job_ref)=} should match {job_ref=}")
+        raise ResponseRejected(t"{grant.job_ref=} should match {job_ref=}")
 
     _byte_facts(
         {
@@ -135,16 +146,16 @@ def require_read_grant(grant, *, job_ref):
 
     _require_download_access(grant.download_url, grant.capability)
 
-    require_type((actual_expires_at := grant.expires_at), datetime, error_factory=ResponseRejected)
+    require_type((actual_expires_at := grant.expires_at), datetime, error_factory=response_type_error)
 
     if not (grant.expires_at.tzinfo is not None):
-        raise ResponseRejected(f"{grant.expires_at=} should include a timezone")
+        raise ResponseRejected(t"{grant.expires_at=} should include a timezone")
 
     utc_offset = grant.expires_at.utcoffset()
     expected_utc_offset = timedelta(0)
 
     if not (utc_offset == expected_utc_offset):
-        raise ResponseRejected(f"{utc_offset=} should match {expected_utc_offset=}")
+        raise ResponseRejected(t"{utc_offset=} should match {expected_utc_offset=}")
 
 
 def read_membership(raw, *, job_ref):
@@ -157,18 +168,19 @@ def read_membership(raw, *, job_ref):
 
     if not ((membership_response["schema_id"] == expected_schema_id) and (membership_response["job_ref"] == job_ref)):
         raise ResponseRejected(
-            f"{reprlib.repr(membership_response['schema_id'])=} should match {expected_schema_id=}; "
-            f"{reprlib.repr(membership_response['job_ref'])=} should match {job_ref=}"
+            t"{membership_response['schema_id']=} should match {expected_schema_id=}; "
+            t"{membership_response['job_ref']=} should match {job_ref=}"
         )
 
     members = membership_response["uploads"]
 
-    require_type(members, list, error_factory=ResponseRejected)
+    require_type(members, list, error_factory=response_type_error)
 
     max_upload_member_count = 64
 
     if not (len(members) <= max_upload_member_count):
-        raise ResponseRejected(f"{len(members)=} exceeds {max_upload_member_count=}")
+        max_upload_member_count = Sensitive(max_upload_member_count, Sensitivity.OPERATOR)
+        raise ResponseRejected(t"{len(members)=} exceeds {max_upload_member_count=}")
 
     upload_members = []
     max_description_characters = 4096
@@ -178,18 +190,19 @@ def read_membership(raw, *, job_ref):
         _byte_facts(member, pending_allowed=True)
         description = member["description"]
 
-        require_type(description, str, error_factory=ResponseRejected)
+        require_type(description, str, error_factory=response_type_error)
 
         if not (len(description) <= max_description_characters):
-            raise ResponseRejected(f"{len(description)=} exceeds {max_description_characters=}")
+            max_description_characters = Sensitive(max_description_characters, Sensitivity.OPERATOR)
+            raise ResponseRejected(t"{len(description)=} exceeds {max_description_characters=}")
 
         # API descriptions forbid NUL and surrogate code points (U+D800–U+DFFF)
         for description_character in description:
             if not ((description_character != "\x00") and (not (0xD800 <= ord(description_character) <= 0xDFFF))):
-                raise ResponseRejected(f"{description_character=} should be a non-NUL Unicode scalar")
+                raise ResponseRejected(t"{description_character=} should be a non-NUL Unicode scalar")
 
         if not ((not (upload_members)) or (member["upload_ref"] > upload_members[-1].upload_ref)):
-            raise ResponseRejected(f"{member['upload_ref']=} should be greater than {upload_members[-1].upload_ref=}")
+            raise ResponseRejected(t"{member['upload_ref']=} should be greater than {upload_members[-1].upload_ref=}")
 
         upload_members.append(UploadMember(member["upload_ref"], description, member["byte_length"], member["content_hash"]))
 
@@ -209,14 +222,15 @@ def read_grant(raw, *, job_ref, upload_ref):
 
     if not ((grant_response["schema_id"] == expected_schema_id) and (grant_response["upload_ref"] == upload_ref)):
         raise ResponseRejected(
-            f"{reprlib.repr(grant_response['schema_id'])=} should match {expected_schema_id=}; "
-            f"{reprlib.repr(grant_response['upload_ref'])=} should match {upload_ref=}"
+            t"{grant_response['schema_id']=} should match {expected_schema_id=}; "
+            t"{grant_response['upload_ref']=} should match {upload_ref=}"
         )
 
     expected_method = "GET"
 
     if not (grant_response["method"] == expected_method):
-        raise ResponseRejected(f"{reprlib.repr(grant_response['method'])=} should match {expected_method=}")
+        expected_method = Sensitive(expected_method, Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{grant_response['method']=} should match {expected_method=}")
 
     _byte_facts(grant_response, pending_allowed=False)
     download_url = grant_response["download_url"]

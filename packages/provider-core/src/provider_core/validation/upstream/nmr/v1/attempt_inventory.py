@@ -19,7 +19,9 @@ from datetime import datetime
 from provider_core.validation.upstream.nmr.v1.attempt_request import require_analysis_kind, require_provider_attempt_key
 from provider_core.validation.upstream.nmr.v1.attempt_response import ATTEMPT_RESPONSE_BYTES, require_attempt_ref
 from provider_core.validation.upstream.nmr.v1.paging import MAX_PAGE_ITEMS, require_cursor
-from provider_core.response_json import ResponseRejected, read_document
+from nmr_diagnostics import Sensitive, Sensitivity
+
+from provider_core.response_json import ResponseRejected, read_document, response_type_error
 from provider_core.validation.upstream.nmr.v1.timestamps import read_timestamp
 from provider_core.validation.upstream.nmr.v1.job_refs import require_job_ref
 from provider_core.type_requirements import require_type
@@ -52,42 +54,50 @@ def read_attempt_inventory(raw, *, limit):
     """Admit all rows before exposing a page; preserve the server's ordering."""
     inventory_response = read_document(raw, ATTEMPT_RESPONSE_BYTES)
 
-    require_type(inventory_response, dict, error_factory=ResponseRejected)
+    require_type(inventory_response, dict, error_factory=response_type_error)
 
     response_fields = set(inventory_response)
     expected_fields = {"schema_id", "attempts", "next_cursor"}
 
     if not (response_fields == expected_fields):
-        raise ResponseRejected(f"{response_fields=} should match {expected_fields=}")
+        observed_field_names = tuple(sorted(response_fields))
+        unexpected_field_count = Sensitive(len(response_fields - expected_fields), Sensitivity.OPERATOR)
+        required_field_names = Sensitive(tuple(sorted(expected_fields)), Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{unexpected_field_count=}; {observed_field_names=} should match {required_field_names=}")
 
     expected_schema_id = "nmr.provider.execution_attempts.list.response.v1"
 
     if not ((response_schema_id := inventory_response["schema_id"]) == expected_schema_id):
-        raise ResponseRejected(f"{response_schema_id=} should match {expected_schema_id=}")
+        expected_schema_id = Sensitive(expected_schema_id, Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{response_schema_id=} should match {expected_schema_id=}")
 
     attempts = inventory_response["attempts"]
 
-    require_type(attempts, list, error_factory=ResponseRejected)
+    require_type(attempts, list, error_factory=response_type_error)
 
     attempt_count = len(attempts)
 
     if not (attempt_count <= MAX_PAGE_ITEMS):
-        raise ResponseRejected(f"{attempt_count=} should be at most {MAX_PAGE_ITEMS=}")
+        attempt_count = Sensitive(attempt_count, Sensitivity.OPERATOR)
+        maximum_page_items = Sensitive(MAX_PAGE_ITEMS, Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{attempt_count=} should be at most {maximum_page_items=}")
 
     if not (attempt_count <= limit):
-        raise ResponseRejected(f"{attempt_count=} should be at most {limit=}")
+        attempt_count = Sensitive(attempt_count, Sensitivity.OPERATOR)
+        limit = Sensitive(limit, Sensitivity.OPERATOR)
+        raise ResponseRejected(t"{attempt_count=} should be at most {limit=}")
 
     try:
         require_cursor(inventory_response["next_cursor"])
     except (TypeError, ValueError) as cause:
-        raise ResponseRejected(str(cause)) from cause
+        raise ResponseRejected("Cannot admit the Attempt inventory cursor.") from cause
 
     # repo-check: allow-tuple-generator -- The admitted AttemptPage retains an immutable ordered collection.
     return AttemptInventoryPage(tuple(_read_attempt(attempt) for attempt in attempts), inventory_response["next_cursor"])
 
 
 def _read_attempt(attempt):
-    require_type(attempt, dict, error_factory=ResponseRejected)
+    require_type(attempt, dict, error_factory=response_type_error)
 
     attempt_fields = set(attempt)
 
@@ -101,7 +111,10 @@ def _read_attempt(attempt):
     }
 
     if not (attempt_fields == expected_fields):
-        raise ResponseRejected(f"{attempt_fields=} should match {expected_fields=}")
+        observed_field_names = tuple(sorted(attempt_fields))
+        unexpected_field_count = Sensitive(len(attempt_fields - expected_fields), Sensitivity.OPERATOR)
+        required_field_names = Sensitive(tuple(sorted(expected_fields)), Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{unexpected_field_count=}; {observed_field_names=} should match {required_field_names=}")
 
     try:
         require_analysis_kind(attempt["analysis_kind_ref"])
@@ -109,10 +122,10 @@ def _read_attempt(attempt):
         require_job_ref(attempt["job_ref"])
         require_provider_attempt_key(attempt["provider_attempt_key"])
     except (TypeError, ValueError) as cause:
-        raise ResponseRejected(str(cause)) from cause
+        raise ResponseRejected("Cannot admit the inventory Attempt identity.") from cause
 
     if not ((inventory_attempt_state := attempt["state"]) == "in_progress"):
-        raise ResponseRejected(f"{inventory_attempt_state=} should be 'in_progress'")
+        raise ResponseRejected(t"{inventory_attempt_state=} should be 'in_progress'")
 
     return InventoryAttempt(
         attempt["analysis_kind_ref"],

@@ -10,7 +10,8 @@ from provider_core.container_guard import require_container
 require_container()
 
 import base64
-import reprlib
+
+from nmr_diagnostics import Sensitive, Sensitivity
 
 from provider_core.response_json import ResponseRejected
 from provider_core.http_response import HttpResponse, HttpResponseHead
@@ -30,7 +31,7 @@ def require_store_headers(response: HttpResponse | HttpResponseHead, grant: Read
     """Admit a complete whole-file head before receiving or charging body bytes."""
 
     if not (response.status == (expected_status := 200)):
-        raise ResponseRejected(f"{response.status=} should match {expected_status=}")
+        raise ResponseRejected(t"{response.status=} should match {expected_status=}")
 
     digest = base64.b64encode(bytes.fromhex(grant.content_hash.removeprefix("sha256:")))
 
@@ -43,7 +44,8 @@ def require_store_headers(response: HttpResponse | HttpResponseHead, grant: Read
         header_values = [header_value for (response_header_name, header_value) in response.headers if response_header_name.lower() == header_name]
 
         if not (header_values == [expected_header_value]):
-            raise ResponseRejected(f"{header_name=}; {reprlib.repr(header_values)=} should match {[expected_header_value]=}")
+            header_name = Sensitive(header_name.decode("ascii"), Sensitivity.PUBLIC)
+            raise ResponseRejected(t"{header_name=}; {header_values=} should match {[expected_header_value]=}")
 
     prohibited_header_name = next(
         (
@@ -54,4 +56,5 @@ def require_store_headers(response: HttpResponse | HttpResponseHead, grant: Read
     )
 
     if not (prohibited_header_name is None):
-        raise ResponseRejected(f"{prohibited_header_name=} should be absent")
+        prohibited_header_name = Sensitive("content-encoding", Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{prohibited_header_name=} should be absent")

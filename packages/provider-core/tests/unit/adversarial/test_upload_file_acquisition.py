@@ -9,6 +9,7 @@ import pathlib
 from unittest.mock import patch
 
 from provider_core.uploads import UploadFailed, UploadInputRejected
+from provider_core.diagnostics import failure_evidence
 from tests.fakes.acquisition import file_sources, observe_source_files, private_source_directory
 from tests.fakes.uploads import UPLOAD_REF
 
@@ -425,7 +426,7 @@ class UploadFileAcquisitionTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(entered.wait(), 1)
                     original = owner.last_failure
 
-                    self.assertIn("content-type", str(original))
+                    self.assertIn("content-type", repr(failure_evidence(original, secrets=())))
                     task.cancel("cleanup removal interrupted")
 
                     with self.assertRaises(asyncio.CancelledError) as caught:

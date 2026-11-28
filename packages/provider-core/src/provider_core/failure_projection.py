@@ -13,6 +13,7 @@ from provider_core.container_guard import require_container
 
 require_container()
 
+import builtins
 import time
 
 from provider_core.adapters.chat_completions.diagnostics import endpoint_error_fields
@@ -185,6 +186,14 @@ def owned_details(error, *, include_message=True):
     header admission. Redaction and display truncation remain with the consumer.
     """
     kind = type(error)
+
+    if kind is UnicodeDecodeError:
+        return {"encoding": error.encoding, "start": error.start, "end": error.end, "reason": error.reason}
+
+    if isinstance(error, OSError) and kind in vars(builtins).values():
+        # Native errno is useful independently of source-bearing strerror/path
+        # arguments. Unknown subclasses cannot supply properties to this owner.
+        return {"errno": error.errno} if type(error.errno) is int else {}
 
     if kind is ExecutionStopGraceExpired:
         return {

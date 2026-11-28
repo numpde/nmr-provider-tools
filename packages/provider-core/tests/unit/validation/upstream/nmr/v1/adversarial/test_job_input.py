@@ -111,4 +111,4 @@ class UntrustedJobInputTests(unittest.TestCase):
                 rejection = self.rejected(response(**{field_name: oversized_identifier}))
 
                 self.assertLess(len(str(rejection)), 1024)
-                self.assertIn("...", str(rejection))
+                self.assertIn("withheld", str(rejection))

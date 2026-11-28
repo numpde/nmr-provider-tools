@@ -9,7 +9,8 @@ from provider_core.container_guard import require_container
 
 require_container()
 
-import reprlib
+
+from nmr_diagnostics import Sensitive, Sensitivity
 
 from provider_core.response_json import ResponseRejected, read_document
 from provider_core.validation.upstream.nmr.v1.request_ids import read_request_id
@@ -158,7 +159,8 @@ def require_headers(response, expected_topology):
         header_values = [header_value for (response_header_name, header_value) in response.headers if response_header_name.lower() == header_name]
 
         if not (header_values == [expected_header_value]):
-            raise ResponseRejected(f"{header_name=}; {reprlib.repr(header_values)=} should match {[expected_header_value]=}")
+            header_name = Sensitive(header_name.decode("ascii"), Sensitivity.PUBLIC)
+            raise ResponseRejected(t"{header_name=}; {header_values=} should match {[expected_header_value]=}")
 
     prohibited_header_name = next(
         (
@@ -170,21 +172,23 @@ def require_headers(response, expected_topology):
     )
 
     if not (prohibited_header_name is None):
-        raise ResponseRejected(f"{prohibited_header_name=} should be absent")
+        prohibited_header_name = Sensitive("content-encoding", Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{prohibited_header_name=} should be absent")
 
     topology_marker_values = [header_value for (header_name, header_value) in response.headers if header_name.lower() == b"nmr-api-topology"]
     expected_topology_marker = expected_topology.encode("ascii")
 
     if not (topology_marker_values == [expected_topology_marker]):
-        raise ResponseRejected(f"{reprlib.repr(topology_marker_values)=} should match {[expected_topology_marker]=}")
+        raise ResponseRejected(t"{topology_marker_values=} should match {[expected_topology_marker]=}")
 
     request_id_header_values = [header_value for (header_name, header_value) in response.headers if header_name.lower() == b"x-request-id"]
 
     if not (len(request_id_header_values) <= (max_request_id_header_count := 1)):
-        raise ResponseRejected(f"{reprlib.repr(request_id_header_values)=} should contain at most {max_request_id_header_count=}")
+        max_request_id_header_count = Sensitive(max_request_id_header_count, Sensitivity.OPERATOR)
+        raise ResponseRejected(t"{request_id_header_values=} should contain at most {max_request_id_header_count=}")
 
     if not (
         is_api_success(response.status) or
         (read_request_id(response.headers) is not None)
     ):
-        raise ResponseRejected(f"{reprlib.repr(request_id_header_values)=} should contain a valid request ID for {response.status=}")
+        raise ResponseRejected(t"{request_id_header_values=} should contain a valid request ID for {response.status=}")

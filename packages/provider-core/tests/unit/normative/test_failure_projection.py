@@ -4,6 +4,10 @@ import asyncio
 import json
 import unittest
 import os
+import linecache
+from unittest.mock import patch
+
+from nmr_diagnostics import DiagnosticSnapshot, Sensitive, Sensitivity, sensitivity
 
 from provider_core.api_errors import ApiFailure
 from provider_core.attempt_record import ProtectedEvidence, acknowledge_start
@@ -19,6 +23,9 @@ from provider_core.conversation import ConversationRetirementFailed, ToolRejecte
 from provider_core.execution import ExecutionFailed
 from provider_core.failure_projection import owned_details, owned_relationships
 from provider_core.diagnostics import failure_evidence
+from provider_core.diagnostic_reporting import admit_diagnostic
+from provider_core.response_json import ResponseRejected, read_document
+from provider_core.validation.upstream.nmr.v1.attempt_response import read_attempt
 from provider_core.hosting import OperationRef
 from provider_core.payload import PayloadRejected
 from provider_core.scientific_call import ExecutionStopGraceExpired
@@ -27,10 +34,89 @@ from provider_core.starting import StartFailed
 from provider_core.transport import ExchangeFailed, HttpResponse, HttpResponseHead
 from provider_core.uploads import UploadFailed, UploadFileReadFailed, UploadInputRejected, UploadRecoveryExhausted
 from tests.fakes.attempt_store import admission, record
-from tests.fakes.attempts import ATTEMPT_REF
+from tests.fakes.attempts import ATTEMPT_REF, observation
 
 
 class CoreFailureProjectionTests(unittest.TestCase):
+    def test_native_os_failure_keeps_errno_without_source_arguments_on_the_wire(self):
+        captured, evidence = admit_diagnostic(OSError(5, "PRIVATE_ERROR", "/PRIVATE_PATH"))
+        projected = failure_evidence(captured, secrets=())
+        self.assertIn("errno", projected["diagnostic"])
+        self.assertIn("5", projected["diagnostic"])
+        self.assertNotIn(b"PRIVATE", evidence.content)
+
+    def test_response_contract_is_useful_without_unreviewed_schema_or_state(self):
+        for body, expected in (
+            (observation(schema_id="PRIVATE_SCHEMA"), "nmr.provider.execution_attempt_read_response.v1"),
+            (observation(state="PRIVATE_STATE"), "in_progress"),
+            (observation(PRIVATE_KEY=1), "unexpected_field_count=1"),
+        ):
+            with self.subTest(expected=expected):
+                try:
+                    read_attempt(body, execution_attempt_ref=ATTEMPT_REF, job_ref="job:example")
+                except ResponseRejected as error:
+                    projected = failure_evidence(error, secrets=())
+                else:
+                    self.fail("Malformed response was admitted")
+                self.assertIn(expected, projected["diagnostic"])
+                self.assertNotIn("PRIVATE_", json.dumps(projected))
+
+    def test_missing_source_cannot_promote_a_response_value_to_operator_text(self):
+        with patch.object(linecache, "getlines", return_value=[]):
+            try:
+                read_document("PRIVATE_RESPONSE", 128)
+            except ResponseRejected as error:
+                projected = failure_evidence(error, secrets=())
+            else:
+                self.fail("Text response bytes were admitted")
+        self.assertIn("source unavailable", projected["diagnostic"])
+        self.assertIn("str", projected["diagnostic"])
+        self.assertIn("bytes", projected["diagnostic"])
+        self.assertNotIn("PRIVATE_RESPONSE", json.dumps(projected))
+
+    def test_owner_supplied_snapshot_uses_the_same_projection_and_secret_policy(self):
+        with sensitivity(Sensitivity.OPERATOR):
+            permitted_count = 57
+            configured_secret = "opaque-configured-secret"
+            source_detail = Sensitive("private-input", Sensitivity.INPUT)
+            captured = DiagnosticSnapshot.from_message(t"{permitted_count=}; {configured_secret=}; {source_detail=}")
+        failure = RuntimeError("PRIVATE_NATIVE")
+        projected = failure_evidence(
+            failure,
+            secrets=(configured_secret,),
+            describe_owner=lambda error, text, window: {"worker": captured},
+        )
+        self.assertEqual(captured.occurrence, projected["worker"]["diagnostic_ref"])
+        self.assertIn("permitted_count=57", projected["worker"]["diagnostic"])
+        for private in (configured_secret, "private-input", "PRIVATE_NATIVE"):
+            self.assertNotIn(private, json.dumps(projected))
+
+    def test_wire_refusal_retains_counts_without_unreviewed_fields(self):
+        try:
+            read_document(b'{"PRIVATE_FIELD":1,"PRIVATE_FIELD":2}', 128)
+        except ResponseRejected as error:
+            projected = failure_evidence(error, secrets=())
+            self.assertNotIn("PRIVATE_FIELD", str(error))
+        else:
+            self.fail("Duplicate response fields were admitted")
+
+        self.assertIn("duplicate_field_count=1", projected["diagnostic"])
+        self.assertNotIn("PRIVATE_FIELD", json.dumps(projected))
+
+    def test_classified_wire_error_preserves_owned_decoder_offsets(self):
+        try:
+            read_document(b"private-input-\xff", 128)
+        except ResponseRejected as error:
+            projected = failure_evidence(error, secrets=())
+            self.assertIsInstance(error.__cause__, UnicodeDecodeError)
+        else:
+            self.fail("Invalid response encoding was admitted")
+
+        self.assertIn("ResponseRejected", projected["diagnostic"])
+        self.assertIn("UnicodeDecodeError", projected["diagnostic"])
+        self.assertIn("14", projected["diagnostic"])
+        self.assertNotIn("private-input", json.dumps(projected))
+
     def test_execution_stop_grace_retains_operation_and_allowances(self):
         error = ExecutionStopGraceExpired(
             operation=OperationRef("host", "analysis", "operation"),

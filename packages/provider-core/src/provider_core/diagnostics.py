@@ -49,9 +49,6 @@ def describe_core_failure(error, text, diagnostic_window):
         # The codec excludes values, Pydantic context and documentation URLs.
         return {"message": error.message, "code": error.code.value}
 
-    if type(error) is UnicodeDecodeError:
-        return {"encoding": error.encoding, "start": error.start, "end": error.end, "reason": error.reason}
-
     return core_owned_details(error)
 
 
@@ -122,7 +119,12 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
         nonlocal remaining
         remaining -= 1
 
-        from nmr_diagnostics import DiagnosticSnapshot, Sensitivity, render
+        from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitivity, render
+
+        if isinstance(current, DiagnosticError):
+            from provider_core.diagnostic_reporting import admit_diagnostic
+
+            current, _ = admit_diagnostic(current)
 
         if type(current) is DiagnosticSnapshot:
             # Service/shutdown logging has provider authority but no current
@@ -158,7 +160,9 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
             evidence["omitted_frame_count"] = count - len(frames)
 
         for (owner_fact_name, owner_fact) in describe_owner(current, text, diagnostic_window).items():
-            if type(owner_fact) is str:
+            if type(owner_fact) is DiagnosticSnapshot:
+                owner_fact = describe(owner_fact)
+            elif type(owner_fact) is str:
                 owner_fact = text(owner_fact, 1024)
 
                 if owner_fact_name == "message":

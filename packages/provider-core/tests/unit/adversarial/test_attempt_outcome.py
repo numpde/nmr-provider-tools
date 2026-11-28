@@ -127,7 +127,7 @@ class AttemptOutcomeFailureTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(caught.exception.response, received)
                 self.assertTrue(caught.exception.attempt_mutation_may_have_committed)
                 self.assertLess(len(str(caught.exception)), 1024)
-                self.assertIn("...", str(caught.exception))
+                self.assertIn("withheld", str(caught.exception))
 
     @unittest.skipIf(os.environ.get("PRIVACY_TESTS", "1") == "0", "Privacy tests disabled")
     async def test_outcome_acknowledgement_diagnostics_omit_response_content(self):

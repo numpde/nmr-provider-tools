@@ -13,12 +13,13 @@ from provider_core.container_guard import require_container
 
 require_container()
 
-import reprlib
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from provider_core.validation.upstream.nmr.v1.attempt_request import require_analysis_kind
-from provider_core.response_json import ResponseRejected, read_document
+from nmr_diagnostics import Sensitive, Sensitivity
+
+from provider_core.response_json import ResponseRejected, read_document, response_type_error
 from provider_core.validation.upstream.nmr.v1.timestamps import read_timestamp
 from provider_core.type_requirements import require_type
 
@@ -92,18 +93,22 @@ def read_hello(raw, *, provider_ref):
     """Bind a closed receipt to composition's expected provider, never to key spelling."""
     hello_receipt = read_document(raw, HELLO_RESPONSE_BYTES)
 
-    require_type(hello_receipt, dict, error_factory=ResponseRejected)
+    require_type(hello_receipt, dict, error_factory=response_type_error)
 
     receipt_fields = set(hello_receipt)
     expected_fields = {"schema_id", "provider_ref", "accepted_at"}
 
     if not (receipt_fields == expected_fields):
-        raise ResponseRejected(f"{receipt_fields=} should match {expected_fields=}")
+        observed_field_names = tuple(sorted(receipt_fields))
+        unexpected_field_count = Sensitive(len(receipt_fields - expected_fields), Sensitivity.OPERATOR)
+        required_field_names = Sensitive(tuple(sorted(expected_fields)), Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{unexpected_field_count=}; {observed_field_names=} should match {required_field_names=}")
 
     if not (hello_receipt["schema_id"] == (expected_schema_id := "nmr.provider.hello_response.v1")):
-        raise ResponseRejected(f"{reprlib.repr(hello_receipt['schema_id'])=} should match {expected_schema_id=}")
+        expected_schema_id = Sensitive(expected_schema_id, Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{hello_receipt['schema_id']=} should match {expected_schema_id=}")
 
     if not (hello_receipt["provider_ref"] == provider_ref):
-        raise ResponseRejected(f"{reprlib.repr(hello_receipt['provider_ref'])=} should match {provider_ref=}")
+        raise ResponseRejected(t"{hello_receipt['provider_ref']=} should match {provider_ref=}")
 
     return HelloAccepted(provider_ref, read_timestamp(hello_receipt["accepted_at"]))

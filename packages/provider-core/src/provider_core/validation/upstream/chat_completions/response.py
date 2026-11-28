@@ -9,9 +9,10 @@ from provider_core.container_guard import require_container
 
 require_container()
 
-import reprlib
 
-from provider_core.response_json import ResponseRejected, read_document
+from nmr_diagnostics import Sensitive, Sensitivity
+
+from provider_core.response_json import ResponseRejected, read_document, response_type_error
 from provider_core.type_requirements import require_type
 
 
@@ -48,31 +49,34 @@ def read_choice(response_body: bytes, *, maximum_bytes: int) -> dict:
 
     completion = read_document(response_body, maximum_bytes)
 
-    require_type(completion, dict, error_factory=ResponseRejected)
+    require_type(completion, dict, error_factory=response_type_error)
 
     choices = completion.get("choices")
 
-    require_type(choices, list, error_factory=ResponseRejected)
+    require_type(choices, list, error_factory=response_type_error)
 
     choice_count = len(choices)
     expected_choice_count = 1
 
     if not (choice_count == expected_choice_count):
-        raise ResponseRejected(f"{choice_count=} should equal {expected_choice_count=}")
+        choice_count = Sensitive(choice_count, Sensitivity.OPERATOR)
+        expected_choice_count = Sensitive(expected_choice_count, Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{choice_count=} should equal {expected_choice_count=}")
 
     choice = choices[0]
 
-    require_type(choice, dict, error_factory=ResponseRejected)
+    require_type(choice, dict, error_factory=response_type_error)
 
     assistant_message = choice.get("message")
 
-    require_type(assistant_message, dict, error_factory=ResponseRejected)
+    require_type(assistant_message, dict, error_factory=response_type_error)
 
     message_role = assistant_message.get("role")
     expected_role = "assistant"
 
     if not (message_role == expected_role):
-        raise ResponseRejected(f"{reprlib.repr(message_role)=} should equal {expected_role=}")
+        expected_role = Sensitive(expected_role, Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{message_role=} should equal {expected_role=}")
 
     return choice
 
@@ -83,4 +87,5 @@ def require_completed_finish_reason(finish_reason: object) -> None:
     expected_finish_reasons = ("stop", "tool_calls")
 
     if not (finish_reason in expected_finish_reasons):
-        raise ResponseRejected(f"{reprlib.repr(finish_reason)=} ∉ {expected_finish_reasons=}")
+        expected_finish_reasons = Sensitive(expected_finish_reasons, Sensitivity.PUBLIC)
+        raise ResponseRejected(t"{finish_reason=} ∉ {expected_finish_reasons=}")

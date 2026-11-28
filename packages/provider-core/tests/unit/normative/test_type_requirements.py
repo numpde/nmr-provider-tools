@@ -131,12 +131,15 @@ class TypeRequirementsTests(unittest.TestCase):
         self.assertIn("second", two)
         self.assertNotIn("first", two)
 
-    def test_source_unavailable_uses_repr(self):
+    def test_source_unavailable_preserves_types_without_reading_the_value(self):
         with patch.object(linecache, "getlines", return_value=[]):
             with self.assertRaises(TypeError) as raised:
-                require_type("hello", int)
+                require_type("PRIVATE_INPUT", int)
 
-        self.assertIn("'hello'", str(raised.exception))
+        self.assertIn("source unavailable", str(raised.exception))
+        self.assertIn("str", str(raised.exception))
+        self.assertIn("int", str(raised.exception))
+        self.assertNotIn("PRIVATE_INPUT", str(raised.exception))
 
     def test_unavailable_source_and_unrenderable_value_still_raise_type_error(self):
         class Unrenderable:

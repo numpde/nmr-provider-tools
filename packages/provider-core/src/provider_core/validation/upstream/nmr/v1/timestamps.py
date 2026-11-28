@@ -9,22 +9,21 @@ from provider_core.container_guard import require_container
 require_container()
 
 import re
-import reprlib
 from datetime import datetime
 
-from provider_core.response_json import ResponseRejected
+from provider_core.response_json import ResponseRejected, response_type_error
 from provider_core.type_requirements import require_type
 
 
 def read_timestamp(timestamp):
     """Admit UTC seconds or a nonzero six-digit fraction and a real calendar date."""
 
-    require_type(timestamp, str, error_factory=ResponseRejected)
+    require_type(timestamp, str, error_factory=response_type_error)
 
     if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.(?!000000)[0-9]{6})?Z", timestamp) is None:
-        raise ResponseRejected(f"{reprlib.repr(timestamp)=} should use canonical UTC seconds or nonzero microseconds")
+        raise ResponseRejected(t"{timestamp=} should use canonical UTC seconds or nonzero microseconds")
 
     try:
         return datetime.fromisoformat(timestamp)
     except ValueError as cause:
-        raise ResponseRejected(f"Cannot read {timestamp=}") from cause
+        raise ResponseRejected(t"Cannot read {timestamp=}") from cause

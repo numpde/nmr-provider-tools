@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from provider_core.api import ProviderAPI
 from provider_core.api_errors import ApiFailure
+from provider_core.diagnostics import failure_evidence
 from provider_core.adapters.nmr.v1.signing import SigningIdentity
 from provider_core.transport import ExchangeFailed
 from tests.fakes.api import Transport, reply, response_headers
@@ -83,7 +84,7 @@ class ApiReadFailureTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ApiFailure) as caught:
             await self.api(Transport(observed)).job_input(facts(), analysis_kind_ref="nmr_prediction")
 
-        self.assertIn("job_ref", str(caught.exception))
+        self.assertIn("job_ref", json.dumps(failure_evidence(caught.exception, secrets=())))
         self.assertIs(caught.exception.response, observed)
         self.assertIsNotNone(caught.exception.cause)
 
