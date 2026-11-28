@@ -165,8 +165,11 @@ class DeploymentBindingTests(unittest.TestCase):
             with self.subTest(value=interface_value):
                 raw = definition(1).replace(b'interface = "lo"', f"interface = {interface_value}".encode())
 
-                with self.assertRaisesRegex(BindingDefinitionRejected, "interface"):
+                with self.assertRaises(BindingDefinitionRejected) as caught:
                     parse_deployment_bindings(raw)
+                from provider_core.diagnostics import failure_evidence
+
+                self.assertIn("interface", repr(failure_evidence(caught.exception, secrets=())))
 
     def test_duplicate_identity_unknown_fields_and_absent_selection_refuse(self):
         with self.assertRaises(BindingDefinitionRejected):

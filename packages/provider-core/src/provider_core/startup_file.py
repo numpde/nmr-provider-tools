@@ -11,15 +11,20 @@ require_container()
 
 import os
 import stat
+from string.templatelib import Template
+from typing import LiteralString
+
+from nmr_diagnostics import Sensitive, Sensitivity
 
 from .tools import require_absolute_path
+from .validation.errors import ValueRejected
 
 
-class StartupFileRejected(ValueError):
+class StartupFileRejected(ValueRejected):
     """Safe file-admission context; original read/close causes stay protected."""
 
     # silent-defaults: allow-contract -- Metadata refusal can precede a native error; independent close failures can follow either refusal or interruption.
-    def __init__(self, message, *, cause=None, cleanup_failures=()):
+    def __init__(self, message: Template | LiteralString, *, cause=None, cleanup_failures=()):
         super().__init__(message)
         (self.cause, self.cleanup_failures) = (cause, tuple(cleanup_failures))
 
@@ -34,7 +39,8 @@ def read_startup_file(path, *, maximum_bytes, secret=False):
     try:
         startup_file_fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as cause:
-        raise StartupFileRejected(f"{path=} could not be opened as a regular file without a final symlink.", cause=cause) from None
+        startup_path = Sensitive(str(path), Sensitivity.OPERATOR)
+        raise StartupFileRejected(t"{startup_path=} could not be opened as a regular file without a final symlink.", cause=cause) from None
 
     (startup_bytes, read_failure, close_failure) = (None, None, None)
 
@@ -42,34 +48,44 @@ def read_startup_file(path, *, maximum_bytes, secret=False):
         file_stat = os.fstat(startup_file_fd)
         file_mode = file_stat.st_mode
         permissions = stat.S_IMODE(file_mode)
+        startup_path = Sensitive(str(path), Sensitivity.OPERATOR)
 
         if not stat.S_ISREG(file_mode):
-            raise StartupFileRejected(f"{path=} should be a regular file; {file_mode=:#o}")
+            observed_file_mode = Sensitive(oct(file_mode), Sensitivity.PUBLIC)
+            raise StartupFileRejected(t"{startup_path=} should be a regular file; {observed_file_mode=}")
 
         # Negating > preserves the existing handling of unordered bounds such as NaN
         if not (not (file_stat.st_size > maximum_bytes)):
-            raise StartupFileRejected(f"{path=}: {file_stat.st_size=} exceeds {maximum_bytes=}")
+            file_bytes = Sensitive(file_stat.st_size, Sensitivity.OPERATOR)
+            allowed_file_bytes = Sensitive(maximum_bytes, Sensitivity.PUBLIC)
+            raise StartupFileRejected(t"{startup_path=}: {file_bytes=} exceeds {allowed_file_bytes=}")
 
         if secret:
             expected_owner_id = os.geteuid()
 
             if not (file_stat.st_uid == expected_owner_id):
-                raise StartupFileRejected(f"{path=}: {file_stat.st_uid=} should match {expected_owner_id=}")
+                observed_owner_id = Sensitive(file_stat.st_uid, Sensitivity.OPERATOR)
+                expected_owner_id = Sensitive(expected_owner_id, Sensitivity.OPERATOR)
+                raise StartupFileRejected(t"{startup_path=}: {observed_owner_id=} should match {expected_owner_id=}")
 
             allowed_permissions = (0o400, 0o600)
 
             if not (permissions in allowed_permissions):
-                allowed_permission_modes = [oct(permission) for permission in allowed_permissions]
+                allowed_permission_modes = Sensitive(tuple(oct(permission) for permission in allowed_permissions), Sensitivity.PUBLIC)
+                observed_permissions = Sensitive(oct(permissions), Sensitivity.PUBLIC)
 
-                raise StartupFileRejected(f"{path=}: {permissions=:#o} ∉ {allowed_permission_modes=}")
+                raise StartupFileRejected(t"{startup_path=}: {observed_permissions=} ∉ {allowed_permission_modes=}")
         else:
             allowed_owner_ids = (0, os.geteuid())
 
             if not (file_stat.st_uid in allowed_owner_ids):
-                raise StartupFileRejected(f"{path=}: {file_stat.st_uid=} ∉ {allowed_owner_ids=}")
+                observed_owner_id = Sensitive(file_stat.st_uid, Sensitivity.OPERATOR)
+                allowed_owner_ids = Sensitive(allowed_owner_ids, Sensitivity.OPERATOR)
+                raise StartupFileRejected(t"{startup_path=}: {observed_owner_id=} ∉ {allowed_owner_ids=}")
 
             if not ((permissions & 0o022) == 0):
-                raise StartupFileRejected(f"{path=}: {permissions=:#o} should forbid group and other writes")
+                observed_permissions = Sensitive(oct(permissions), Sensitivity.PUBLIC)
+                raise StartupFileRejected(t"{startup_path=}: {observed_permissions=} should forbid group and other writes")
 
         startup_bytes = bytearray()
 
@@ -82,7 +98,10 @@ def read_startup_file(path, *, maximum_bytes, secret=False):
             startup_bytes.extend(part)
 
         if not ((len(startup_bytes) == file_stat.st_size) and (not (len(startup_bytes) > maximum_bytes))):
-            raise StartupFileRejected(f"{path=}: {len(startup_bytes)=} should match {file_stat.st_size=} within {maximum_bytes=}")
+            read_bytes = Sensitive(len(startup_bytes), Sensitivity.OPERATOR)
+            file_bytes = Sensitive(file_stat.st_size, Sensitivity.OPERATOR)
+            allowed_file_bytes = Sensitive(maximum_bytes, Sensitivity.PUBLIC)
+            raise StartupFileRejected(t"{startup_path=}: {read_bytes=} should match {file_bytes=} within {allowed_file_bytes=}")
 
         startup_bytes = bytes(startup_bytes)
     except BaseException as cause:
@@ -96,7 +115,7 @@ def read_startup_file(path, *, maximum_bytes, secret=False):
     if not ((read_failure is None) or isinstance(read_failure, Exception)):
         if not (close_failure is None):
             raise read_failure from StartupFileRejected(
-                f"{path=} close also failed during interruption.",
+                "Startup file close also failed during interruption.",
                 cause=read_failure.__cause__,
                 cleanup_failures=(close_failure,)
             )
@@ -111,7 +130,7 @@ def read_startup_file(path, *, maximum_bytes, secret=False):
         cleanup_failures = () if close_failure is None else (close_failure,)
 
         raise StartupFileRejected(
-            f"{path=} could not be read and closed; no runtime resources were acquired.",
+            "Startup file could not be read and closed; no runtime resources were acquired.",
             cause=read_failure,
             cleanup_failures=cleanup_failures,
         ) from None

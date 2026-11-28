@@ -171,7 +171,7 @@ def owned_details(error, *, include_message=True):
     """
     kind = type(error)
 
-    if kind is UnicodeDecodeError:
+    if kind in (UnicodeDecodeError, UnicodeEncodeError):
         return {"encoding": error.encoding, "start": error.start, "end": error.end, "reason": error.reason}
 
     if (isinstance(error, OSError)) and (kind in vars(builtins).values()):

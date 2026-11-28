@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 import anyio
 import httpcore
 
+from nmr_diagnostics import Sensitive, Sensitivity
+
 from provider_core.adapters import httpcore as backend_wire
 from provider_core.network import NetworkIOObservation, OwnedNetworkBackend
 from provider_core.http_response import HttpFileResponse, HttpResponse, HttpResponseHead
@@ -31,6 +33,7 @@ from provider_core.transport_errors import ExchangeFailed
 from provider_core.tools import require_absolute_path, require_positive_number
 from provider_core.type_requirements import require_instance, require_type
 from provider_core.validation.upstream.http import require_http_status
+from provider_core.validation.errors import ValueRejected
 
 
 def temporary_io_failure(cause, remaining, *, network_failure=None):
@@ -225,11 +228,13 @@ def require_unix_socket_path(path):
     try:
         path_byte_count = len(path.encode("utf-8"))
     except UnicodeError as cause:
-        raise ValueError(f"{path=} should be valid UTF-8") from cause
+        raise ValueRejected(t"Unix socket {path=} should be valid UTF-8") from cause
 
     # Linux sun_path[108] includes its terminating NUL
     if not (path_byte_count <= (maximum_path_bytes := 107)):
-        raise ValueError(f"{path=} has {path_byte_count=}, exceeding {maximum_path_bytes=}")
+        path_byte_count = Sensitive(path_byte_count, Sensitivity.OPERATOR)
+        maximum_path_bytes = Sensitive(maximum_path_bytes, Sensitivity.PUBLIC)
+        raise ValueRejected(t"Unix socket {path=} has {path_byte_count=}, exceeding {maximum_path_bytes=}")
 
 
 # silent-defaults: allow-contract -- Existing signed/API transports require HTTPS; direct model HTTP needs explicit opt-in.

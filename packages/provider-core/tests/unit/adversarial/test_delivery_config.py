@@ -7,6 +7,7 @@ import pathlib
 from unittest.mock import Mock
 
 from provider_core.delivery_config import DeliveryConfigurationRejected, load_delivery_service
+from provider_core.diagnostics import failure_evidence
 from tests.fakes.delivery_config import DeliveryConfigFiles
 from tests.fakes.delivery import healthy_diagnostics
 
@@ -55,7 +56,11 @@ class DeliveryConfigurationRefusalTests(unittest.TestCase):
             for mode in (0o640, 0o644, 0o666):
                 files.key.chmod(mode)
 
-                with self.subTest(mode=oct(mode)), self.assertRaisesRegex(DeliveryConfigurationRejected, "permissions="):
+                with self.subTest(mode=oct(mode)), self.assertRaises(DeliveryConfigurationRejected) as caught:
                     load_delivery_service(files.configuration_path, on_notice=Mock(), diagnostic_status=healthy_diagnostics)
+                admitted = repr(failure_evidence(caught.exception, secrets=()))
+                self.assertIn(oct(mode), admitted)
+                self.assertIn("0o400", admitted)
+                self.assertIn("0o600", admitted)
 
             self.assertFalse((pathlib.Path(directory) / "state").exists())

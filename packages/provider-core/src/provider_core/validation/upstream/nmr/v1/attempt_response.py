@@ -18,7 +18,7 @@ from hashlib import sha256
 
 from nmr_diagnostics import Sensitive, Sensitivity
 
-from provider_core.response_json import ResponseRejected, read_document, response_type_error
+from provider_core.response_json import ResponseRejected, read_document
 from provider_core.validation.upstream.nmr.v1.timestamps import read_timestamp
 from provider_core.type_requirements import require_type
 
@@ -103,7 +103,7 @@ def require_attempt_ref(execution_attempt_ref):
 def read_attempt(raw, *, execution_attempt_ref, job_ref):
     attempt_response = read_document(raw, ATTEMPT_RESPONSE_BYTES)
 
-    require_type(attempt_response, dict, error_factory=response_type_error)
+    require_type(attempt_response, dict, error_factory=ResponseRejected.from_type_error)
 
     response_fields = set(attempt_response)
     expected_fields = {"schema_id", "execution_attempt_ref", "job_ref", "state", "job_state"}
@@ -131,7 +131,7 @@ def read_attempt(raw, *, execution_attempt_ref, job_ref):
         allowed_attempt_states = Sensitive(ATTEMPT_STATES, Sensitivity.PUBLIC)
         raise ResponseRejected(t"{observed_attempt_state=} should be one of {allowed_attempt_states=}")
 
-    require_type((observed_job_state := attempt_response["job_state"]), str, error_factory=response_type_error)
+    require_type((observed_job_state := attempt_response["job_state"]), str, error_factory=ResponseRejected.from_type_error)
 
     if not (observed_job_state in JOB_STATES):
         allowed_job_states = Sensitive(tuple(sorted(JOB_STATES)), Sensitivity.PUBLIC)
@@ -150,7 +150,7 @@ def read_start(raw, *, job_ref, analysis_kind_ref, provider_ref):
 
     start_response = read_document(raw, ATTEMPT_RESPONSE_BYTES)
 
-    require_type(start_response, dict, error_factory=response_type_error)
+    require_type(start_response, dict, error_factory=ResponseRejected.from_type_error)
 
     response_fields = set(start_response)
 
@@ -196,7 +196,7 @@ def read_start(raw, *, job_ref, analysis_kind_ref, provider_ref):
         allowed_attempt_states = Sensitive(ATTEMPT_STATES, Sensitivity.PUBLIC)
         raise ResponseRejected(t"{admitted_attempt_state=} should be one of {allowed_attempt_states=}")
 
-    require_type((start_replayed := start_response["replayed"]), bool, error_factory=response_type_error)
+    require_type((start_replayed := start_response["replayed"]), bool, error_factory=ResponseRejected.from_type_error)
 
     started_at = read_timestamp(start_response["started_at"])
 
@@ -221,7 +221,7 @@ def read_progress(raw, *, execution_attempt_ref, phase, condition_code):
 
     progress_response = read_document(raw, ATTEMPT_RESPONSE_BYTES)
 
-    require_type(progress_response, dict, error_factory=response_type_error)
+    require_type(progress_response, dict, error_factory=ResponseRejected.from_type_error)
 
     response_fields = set(progress_response)
 
@@ -286,7 +286,7 @@ def _outcome_response(raw, operation, execution_attempt_ref, fields):
     # Authority: pinned provider/schemas/execution_attempt_{complete,fail}_response.v1.schema.json.
     outcome_response = read_document(raw, ATTEMPT_RESPONSE_BYTES)
 
-    require_type(outcome_response, dict, error_factory=response_type_error)
+    require_type(outcome_response, dict, error_factory=ResponseRejected.from_type_error)
 
     response_fields = set(outcome_response)
     expected_fields = {"schema_id", "execution_attempt_ref", "committed_at", "replayed", *fields}
@@ -307,7 +307,7 @@ def _outcome_response(raw, operation, execution_attempt_ref, fields):
     if not ((acknowledged_execution_attempt_ref := outcome_response["execution_attempt_ref"]) == execution_attempt_ref):
         raise ResponseRejected(t"{acknowledged_execution_attempt_ref=} should match {execution_attempt_ref=}")
 
-    require_type((outcome_replayed := outcome_response["replayed"]), bool, error_factory=response_type_error)
+    require_type((outcome_replayed := outcome_response["replayed"]), bool, error_factory=ResponseRejected.from_type_error)
 
     return outcome_response
 
@@ -329,7 +329,7 @@ def read_complete(raw, *, execution_attempt_ref, result_schema_id, result):
     if not ((acknowledged_result_fingerprint := completion_response["result_fingerprint"]) == result_fingerprint):
         raise ResponseRejected(t"{acknowledged_result_fingerprint=} should match {result_fingerprint=}")
 
-    require_type((acknowledged_result_byte_length := completion_response["result_byte_length"]), int, error_factory=response_type_error)
+    require_type((acknowledged_result_byte_length := completion_response["result_byte_length"]), int, error_factory=ResponseRejected.from_type_error)
 
     if not (acknowledged_result_byte_length == submitted_result_byte_length):
         submitted_result_byte_length = Sensitive(submitted_result_byte_length, Sensitivity.OPERATOR)
@@ -337,7 +337,7 @@ def read_complete(raw, *, execution_attempt_ref, result_schema_id, result):
 
     analysis_result_ref = completion_response["analysis_result_ref"]
 
-    require_type(analysis_result_ref, str, error_factory=response_type_error)
+    require_type(analysis_result_ref, str, error_factory=ResponseRejected.from_type_error)
 
     if not re.fullmatch((expected_pattern := r"analysis_result:sha256:[0-9a-f]{64}"), analysis_result_ref):
         expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)

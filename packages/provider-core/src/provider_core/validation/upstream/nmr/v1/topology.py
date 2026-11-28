@@ -9,6 +9,9 @@ from provider_core.container_guard import require_container
 
 require_container()
 
+from nmr_diagnostics import Sensitive, Sensitivity
+
+from provider_core.validation.errors import ValueRejected
 from provider_core.type_requirements import require_type
 
 
@@ -20,7 +23,8 @@ def require_api_topology(expected_topology):
     expected_topologies = ("dev-local", "dev", "web")
 
     if not (expected_topology in expected_topologies):
-        raise ValueError(f"{expected_topology=} should be one of {expected_topologies=}")
+        expected_topologies = Sensitive(expected_topologies, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{expected_topology=} should be one of {expected_topologies=}")
 
     return expected_topology
 

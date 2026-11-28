@@ -17,6 +17,9 @@ from base64 import b64decode, b64encode
 from provider_core.validation.upstream.nmr.v1.attempt_response import require_attempt_ref
 from provider_core.response_json import read_document
 from provider_core.validation.upstream.nmr.v1.job_refs import require_job_ref
+from nmr_diagnostics import Sensitive, Sensitivity
+
+from provider_core.validation.errors import ValueRejected
 from provider_core.type_requirements import require_type
 
 
@@ -36,10 +39,13 @@ def require_provider_attempt_key(provider_attempt_key):
     key_character_count = len(provider_attempt_key)
 
     if not (key_character_count <= (max_key_characters := 128)):
-        raise ValueError(f"{key_character_count=} should be at most {max_key_characters=}")
+        key_character_count = Sensitive(key_character_count, Sensitivity.OPERATOR)
+        max_key_characters = Sensitive(max_key_characters, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{key_character_count=} should be at most {max_key_characters=}")
 
     if not re.fullmatch((expected_pattern := r"[A-Za-z0-9._:-]+"), provider_attempt_key):
-        raise ValueError(f"{provider_attempt_key=} should match {expected_pattern=}")
+        expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{provider_attempt_key=} should match {expected_pattern=}")
 
 
 def require_start_inputs(job_ref, provider_attempt_key):
@@ -60,15 +66,18 @@ def require_start_body(body, *, job_ref):
     expected_fields = {"schema_id", "job_ref", "provider_attempt_key"}
 
     if not (start_request_fields == expected_fields):
-        raise ValueError(f"{start_request_fields=} should match {expected_fields=}")
+        observed_field_names = tuple(sorted(start_request_fields))
+        required_field_names = Sensitive(tuple(sorted(expected_fields)), Sensitivity.PUBLIC)
+        raise ValueRejected(t"{observed_field_names=} should match {required_field_names=}")
 
     expected_schema_id = "nmr.provider.execution_attempt_start_request.v1"
 
     if not ((retained_schema_id := start_request["schema_id"]) == expected_schema_id):
-        raise ValueError(f"{retained_schema_id=} should match {expected_schema_id=}")
+        expected_schema_id = Sensitive(expected_schema_id, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{retained_schema_id=} should match {expected_schema_id=}")
 
     if not ((retained_job_ref := start_request["job_ref"]) == job_ref):
-        raise ValueError(f"{retained_job_ref=} should match {job_ref=}")
+        raise ValueRejected(t"{retained_job_ref=} should match {job_ref=}")
 
     require_provider_attempt_key(start_request["provider_attempt_key"])
 
@@ -79,10 +88,13 @@ def require_analysis_kind(analysis_kind_ref):
     analysis_kind_character_count = len(analysis_kind_ref)
 
     if not (analysis_kind_character_count <= (max_analysis_kind_characters := 128)):
-        raise ValueError(f"{analysis_kind_character_count=} should be at most {max_analysis_kind_characters=}")
+        analysis_kind_character_count = Sensitive(analysis_kind_character_count, Sensitivity.OPERATOR)
+        max_analysis_kind_characters = Sensitive(max_analysis_kind_characters, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{analysis_kind_character_count=} should be at most {max_analysis_kind_characters=}")
 
     if not re.fullmatch((expected_pattern := r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"), analysis_kind_ref):
-        raise ValueError(f"{analysis_kind_ref=} should match {expected_pattern=}")
+        expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{analysis_kind_ref=} should match {expected_pattern=}")
 
 
 def require_progress_inputs(phase, condition_code):
@@ -94,7 +106,7 @@ def require_progress_inputs(phase, condition_code):
     """
 
     if not (phase in ("preparing", "running")):
-        raise ValueError(f"{phase=} should be 'preparing' or 'running'")
+        raise ValueRejected(t"{phase=} should be 'preparing' or 'running'")
 
     if condition_code is not None:
         require_type(condition_code, str)
@@ -102,10 +114,13 @@ def require_progress_inputs(phase, condition_code):
         condition_code_length = len(condition_code)
 
         if not (condition_code_length <= (max_condition_code_characters := 128)):
-            raise ValueError(f"{condition_code_length=} should be at most {max_condition_code_characters=}")
+            condition_code_length = Sensitive(condition_code_length, Sensitivity.OPERATOR)
+            max_condition_code_characters = Sensitive(max_condition_code_characters, Sensitivity.PUBLIC)
+            raise ValueRejected(t"{condition_code_length=} should be at most {max_condition_code_characters=}")
 
         if not re.fullmatch((expected_pattern := r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"), condition_code):
-            raise ValueError(f"{condition_code=} should match {expected_pattern=}")
+            expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
+            raise ValueRejected(t"{condition_code=} should match {expected_pattern=}")
 
 
 def require_provider_ref(provider_ref):
@@ -114,10 +129,13 @@ def require_provider_ref(provider_ref):
     provider_ref_character_count = len(provider_ref)
 
     if not (provider_ref_character_count <= (max_provider_ref_characters := 128)):
-        raise ValueError(f"{provider_ref_character_count=} should be at most {max_provider_ref_characters=}")
+        provider_ref_character_count = Sensitive(provider_ref_character_count, Sensitivity.OPERATOR)
+        max_provider_ref_characters = Sensitive(max_provider_ref_characters, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{provider_ref_character_count=} should be at most {max_provider_ref_characters=}")
 
     if not re.fullmatch((expected_pattern := r"provider:[A-Za-z0-9_.-]+"), provider_ref):
-        raise ValueError(f"{provider_ref=} should match {expected_pattern=}")
+        expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{provider_ref=} should match {expected_pattern=}")
 
 
 def _require_outcome_text(outcome_text, field_name):
@@ -129,10 +147,15 @@ def _require_outcome_text(outcome_text, field_name):
     (min_scalar_characters, max_scalar_characters) = (1, MAX_OUTCOME_TEXT_CHARACTERS)
 
     if not (min_scalar_characters <= scalar_character_count <= max_scalar_characters):
-        raise ValueError(f"{field_name=}; {scalar_character_count=} should be between {min_scalar_characters=} and {max_scalar_characters=}")
+        field_name = Sensitive(field_name, Sensitivity.PUBLIC)
+        scalar_character_count = Sensitive(scalar_character_count, Sensitivity.OPERATOR)
+        min_scalar_characters = Sensitive(min_scalar_characters, Sensitivity.PUBLIC)
+        max_scalar_characters = Sensitive(max_scalar_characters, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{field_name=}; {scalar_character_count=} should be between {min_scalar_characters=} and {max_scalar_characters=}")
 
     if not all(((character != "\x00") and (not (0xD800 <= ord(character) <= 0xDFFF))) for character in outcome_text):
-        raise ValueError(f"{field_name=}; {outcome_text=} should not contain NUL or surrogate code points")
+        field_name = Sensitive(field_name, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{field_name=}; {outcome_text=} should not contain NUL or surrogate code points")
 
 
 def require_failure_code(failure_code):
@@ -145,10 +168,13 @@ def require_failure_code(failure_code):
     failure_code_character_count = len(failure_code)
 
     if not (failure_code_character_count <= (max_failure_code_characters := 128)):
-        raise ValueError(f"{failure_code_character_count=} should be at most {max_failure_code_characters=}")
+        failure_code_character_count = Sensitive(failure_code_character_count, Sensitivity.OPERATOR)
+        max_failure_code_characters = Sensitive(max_failure_code_characters, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{failure_code_character_count=} should be at most {max_failure_code_characters=}")
 
     if not re.fullmatch((expected_pattern := r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"), failure_code):
-        raise ValueError(f"{failure_code=} should match {expected_pattern=}")
+        expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{failure_code=} should match {expected_pattern=}")
 
 
 def require_complete_inputs(execution_attempt_ref, result_schema_id, result):
@@ -166,7 +192,10 @@ def require_complete_inputs(execution_attempt_ref, result_schema_id, result):
     (min_result_bytes, max_result_bytes) = (1, 786432)
 
     if not (min_result_bytes <= result_byte_length <= max_result_bytes):
-        raise ValueError(f"{result_byte_length=} should be between {min_result_bytes=} and {max_result_bytes=}")
+        result_byte_length = Sensitive(result_byte_length, Sensitivity.OPERATOR)
+        min_result_bytes = Sensitive(min_result_bytes, Sensitivity.PUBLIC)
+        max_result_bytes = Sensitive(max_result_bytes, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{result_byte_length=} should be between {min_result_bytes=} and {max_result_bytes=}")
 
 
 def require_fail_inputs(execution_attempt_ref, failure_code, failure_message):
@@ -190,15 +219,18 @@ def _outcome_document(body, operation, maximum_request_bytes, execution_attempt_
     expected_fields = {"schema_id", "execution_attempt_ref", *fields}
 
     if not (outcome_request_fields == expected_fields):
-        raise ValueError(f"{outcome_request_fields=} should match {expected_fields=}")
+        observed_field_names = tuple(sorted(outcome_request_fields))
+        required_field_names = Sensitive(tuple(sorted(expected_fields)), Sensitivity.PUBLIC)
+        raise ValueRejected(t"{observed_field_names=} should match {required_field_names=}")
 
     expected_schema_id = f"nmr.provider.execution_attempt_{operation}_request.v1"  # machine-string: request schema validation requires this exact NMR identifier
 
     if not ((retained_schema_id := outcome_request["schema_id"]) == expected_schema_id):
-        raise ValueError(f"{retained_schema_id=} should match {expected_schema_id=}")
+        expected_schema_id = Sensitive(expected_schema_id, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{retained_schema_id=} should match {expected_schema_id=}")
 
     if not ((retained_execution_attempt_ref := outcome_request["execution_attempt_ref"]) == execution_attempt_ref):
-        raise ValueError(f"{retained_execution_attempt_ref=} should match {execution_attempt_ref=}")
+        raise ValueRejected(t"{retained_execution_attempt_ref=} should match {execution_attempt_ref=}")
 
     return outcome_request
 
@@ -223,19 +255,26 @@ def read_complete_body(body, *, execution_attempt_ref):
     (min_base64_characters, max_base64_characters) = (1, 1048576)
 
     if not (min_base64_characters <= retained_base64_character_count <= max_base64_characters):
-        raise ValueError(f"{retained_base64_character_count=} should be between {min_base64_characters=} and {max_base64_characters=}")
+        retained_base64_character_count = Sensitive(retained_base64_character_count, Sensitivity.OPERATOR)
+        min_base64_characters = Sensitive(min_base64_characters, Sensitivity.PUBLIC)
+        max_base64_characters = Sensitive(max_base64_characters, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{retained_base64_character_count=} should be between {min_base64_characters=} and {max_base64_characters=}")
 
     canonical_result_bytes = b64decode(retained_result_base64, validate=True)
     expected_result_base64 = b64encode(canonical_result_bytes).decode("ascii")
 
     if not (retained_result_base64 == expected_result_base64):
-        raise ValueError(f"{retained_result_base64[-4:]=} should match {expected_result_base64[-4:]=}")
+        retained_base64_character_count = Sensitive(retained_base64_character_count, Sensitivity.OPERATOR)
+        raise ValueRejected(t"Result base64 has noncanonical padding: {retained_base64_character_count=}.")
 
     result_byte_length = len(canonical_result_bytes)
     (min_result_bytes, max_result_bytes) = (1, 786432)
 
     if not (min_result_bytes <= result_byte_length <= max_result_bytes):
-        raise ValueError(f"{result_byte_length=} should be between {min_result_bytes=} and {max_result_bytes=}")
+        result_byte_length = Sensitive(result_byte_length, Sensitivity.OPERATOR)
+        min_result_bytes = Sensitive(min_result_bytes, Sensitivity.PUBLIC)
+        max_result_bytes = Sensitive(max_result_bytes, Sensitivity.PUBLIC)
+        raise ValueRejected(t"{result_byte_length=} should be between {min_result_bytes=} and {max_result_bytes=}")
 
     return (completion_request["result_schema_id"], canonical_result_bytes)
 

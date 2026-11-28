@@ -22,6 +22,8 @@ from dataclasses import asdict, dataclass
 import pathlib
 from urllib.parse import urlsplit
 
+from nmr_diagnostics import Sensitive, Sensitivity
+
 from provider_core.deployment_binding import BindingDefinitionRejected, DeploymentBinding, input_paths, load_deployment_bindings
 from provider_core.deployment_errors import RouteProjectionRejected
 from provider_core.type_requirements import require_type
@@ -61,7 +63,7 @@ def _require_route_path(route_path):
         (absolute_route_path == pathlib.Path("/")) or
         any(((ord(character) < 32) or (ord(character) == 127) or (character == ",")) for character in str(absolute_route_path))
     ):
-        raise RouteProjectionRejected(f"{reprlib.repr(route_path)=} should be a normalized absolute path below root without control characters or commas")
+        raise RouteProjectionRejected(t"{route_path=} should be a normalized absolute path below root without control characters or commas")
 
     return str(absolute_route_path)
 
@@ -70,23 +72,27 @@ def _identity(uid, gid):
     require_type(
         uid,
         int,
-        error_factory=lambda diagnostic: RouteProjectionRejected("Cannot grant API route identity: " + diagnostic),
+        error_factory=RouteProjectionRejected.from_type_error,
     )
 
     # Exclude root and the all-ones UID/GID reserved by ownership syscalls
     (min_linux_id, max_linux_id) = (1, 4294967294)
 
     if not (min_linux_id <= uid <= max_linux_id):
-        raise RouteProjectionRejected(f"{uid=} should be between {min_linux_id=} and {max_linux_id=}")
+        min_linux_id = Sensitive(min_linux_id, Sensitivity.PUBLIC)
+        max_linux_id = Sensitive(max_linux_id, Sensitivity.PUBLIC)
+        raise RouteProjectionRejected(t"{uid=} should be between {min_linux_id=} and {max_linux_id=}")
 
     require_type(
         gid,
         int,
-        error_factory=lambda diagnostic: RouteProjectionRejected("Cannot grant API route identity: " + diagnostic),
+        error_factory=RouteProjectionRejected.from_type_error,
     )
 
     if not (min_linux_id <= gid <= max_linux_id):
-        raise RouteProjectionRejected(f"{gid=} should be between {min_linux_id=} and {max_linux_id=}")
+        min_linux_id = Sensitive(min_linux_id, Sensitivity.PUBLIC)
+        max_linux_id = Sensitive(max_linux_id, Sensitivity.PUBLIC)
+        raise RouteProjectionRejected(t"{gid=} should be between {min_linux_id=} and {max_linux_id=}")
 
 
 def _volume(name, target, *, readonly):
@@ -250,37 +256,39 @@ def render_api_route(binding, *, image, interpreter, namespace, uid, gid, storag
     Omitted service_name preserves delivery's identity-derived service roles.
     """
 
-    require_type(binding, DeploymentBinding, error_factory=RouteProjectionRejected)
+    require_type(binding, DeploymentBinding, error_factory=RouteProjectionRejected.from_type_error)
 
     require_type(
         image,
         str,
-        error_factory=lambda diagnostic: RouteProjectionRejected("Cannot render API route: " + diagnostic),
+        error_factory=RouteProjectionRejected.from_type_error,
     )
 
     if not is_full_image_id(image):
-        raise RouteProjectionRejected(f"Cannot render API route: {reprlib.repr(image)=} should be an immutable full image ID.")
+        raise RouteProjectionRejected(t"Cannot render API route: {image=} should be an immutable full image ID.")
 
     require_type(
         namespace,
         str,
-        error_factory=lambda diagnostic: RouteProjectionRejected("Cannot render API route: " + diagnostic),
+        error_factory=RouteProjectionRejected.from_type_error,
     )
 
     expected_name_pattern = r"[a-z0-9][a-z0-9_-]*"
 
     if re.fullmatch(expected_name_pattern, namespace) is None:
-        raise RouteProjectionRejected(f"{reprlib.repr(namespace)=} should match {expected_name_pattern=}")
+        expected_name_pattern = Sensitive(expected_name_pattern, Sensitivity.PUBLIC)
+        raise RouteProjectionRejected(t"{namespace=} should match {expected_name_pattern=}")
 
     if service_name is not None:
         require_type(
             service_name,
             str,
-            error_factory=lambda diagnostic: RouteProjectionRejected("Cannot render API route: " + diagnostic),
+            error_factory=RouteProjectionRejected.from_type_error,
         )
 
         if re.fullmatch(expected_name_pattern, service_name) is None:
-            raise RouteProjectionRejected(f"{reprlib.repr(service_name)=} should match {expected_name_pattern=}")
+            expected_name_pattern = Sensitive(expected_name_pattern, Sensitivity.PUBLIC)
+            raise RouteProjectionRejected(t"{service_name=} should match {expected_name_pattern=}")
 
     _identity(uid, gid)
     interpreter = _require_route_path(interpreter)
@@ -288,14 +296,14 @@ def render_api_route(binding, *, image, interpreter, namespace, uid, gid, storag
     require_type(
         input_sources,
         dict,
-        error_factory=lambda diagnostic: RouteProjectionRejected("Cannot relocate API route inputs: " + diagnostic),
+        error_factory=RouteProjectionRejected.from_type_error,
     )
 
     provided_input_paths = set(input_sources)
     allowed_input_paths = set(input_paths((binding,)))
 
     if not (provided_input_paths <= allowed_input_paths):
-        raise RouteProjectionRejected(f"{reprlib.repr(provided_input_paths)=} should be a subset of {reprlib.repr(allowed_input_paths)=}")
+        raise RouteProjectionRejected(t"{provided_input_paths=} should be a subset of {allowed_input_paths=}")
 
     for target in input_sources.values():
         _require_route_path(target)
@@ -331,7 +339,7 @@ def render_api_route(binding, *, image, interpreter, namespace, uid, gid, storag
         service["volumes"] = [_bind(storage.path, "/route", readonly=False)]
         client_mount = _bind(storage.path, target, readonly=True)
     else:
-        require_type(storage, (NamedRouteVolume, RouteDirectory), error_factory=RouteProjectionRejected)
+        require_type(storage, (NamedRouteVolume, RouteDirectory), error_factory=RouteProjectionRejected.from_type_error)
 
     networks = _proxy_route(service, binding, interpreter, input_sources, role)
 
@@ -354,7 +362,7 @@ def initialize_route(uid, gid, path, *, shared_group=False):
     _identity(uid, gid)
 
     if not ((effective_uid := os.geteuid()) == 0):
-        raise RouteProjectionRejected(f"{effective_uid=} should be zero to initialize the route volume")
+        raise RouteProjectionRejected(t"{effective_uid=} should be zero to initialize the route volume")
 
     route_root = pathlib.Path(_require_route_path(path))
 
@@ -364,7 +372,7 @@ def initialize_route(uid, gid, path, *, shared_group=False):
     observed = route_root.lstat()
 
     if not stat.S_ISDIR(observed.st_mode):
-        raise RouteProjectionRejected(f"{route_root=}: {stat.S_IFMT(observed.st_mode)=:#o} should be {stat.S_IFDIR=:#o}")
+        raise RouteProjectionRejected(t"{route_root=}: {stat.S_IFMT(observed.st_mode)=:#o} should be {stat.S_IFDIR=:#o}")
 
     if (observed.st_uid, observed.st_gid, stat.S_IMODE(observed.st_mode)) == (uid, gid, mode):
         return
@@ -376,10 +384,10 @@ def initialize_route(uid, gid, path, *, shared_group=False):
 
         if (observed.st_uid, observed.st_gid, stat.S_IMODE(observed.st_mode)) != (uid, gid, mode):
             if not (observed.st_uid == 0):
-                raise RouteProjectionRejected(f"{route_root=}: {observed.st_uid=} should be zero before initialization")
+                raise RouteProjectionRejected(t"{route_root=}: {observed.st_uid=} should be zero before initialization")
 
             if not (len(retained_entries := os.listdir(descriptor)) == 0):
-                raise RouteProjectionRejected(f"{route_root=}: {reprlib.repr(retained_entries)=} should be empty before initialization")
+                raise RouteProjectionRejected(t"{route_root=}: {retained_entries=} should be empty before initialization")
 
             os.fchmod(descriptor, mode)
             os.fchown(descriptor, uid, gid)
@@ -435,7 +443,7 @@ def main():
                 sources = dict(options.input_source)
 
                 if len(sources) != len(options.input_source):
-                    raise RouteProjectionRejected(f"{len(sources)=} should match {len(options.input_source)=}")
+                    raise RouteProjectionRejected(t"{len(sources)=} should match {len(options.input_source)=}")
 
             if options.named_volume:
                 grant = NamedRouteVolume()

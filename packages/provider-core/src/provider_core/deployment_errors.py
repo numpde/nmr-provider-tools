@@ -4,10 +4,12 @@ from provider_core.container_guard import require_container
 
 require_container()
 
+from provider_core.validation.errors import ValueRejected
 
-class BindingDefinitionRejected(ValueError):
+
+class BindingDefinitionRejected(ValueRejected):
     """A safe definition refusal; native/parser evidence remains its cause."""
 
 
-class RouteProjectionRejected(ValueError):
+class RouteProjectionRejected(ValueRejected):
     """A safe refusal of an explicit image, identity, path or storage grant."""

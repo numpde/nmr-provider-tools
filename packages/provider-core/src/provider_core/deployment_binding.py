@@ -21,6 +21,8 @@ import pathlib
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from nmr_diagnostics import Sensitive, Sensitivity
+
 from provider_core.api_config import ApiConfigurationRejected, require_api_fields
 from provider_core.bound_http_proxy import require_interface_name
 from provider_core.delivery_client import DeliveryEndpoint, delivery_volume_name
@@ -37,33 +39,39 @@ def _fields(table, expected, section_name):
     require_type(
         table,
         dict,
-        error_factory=lambda diagnostic: BindingDefinitionRejected(f"{section_name=}; " + diagnostic),
+        error_factory=BindingDefinitionRejected.from_type_error,
     )
 
     if set(table) != set(expected):
         actual_field_names = sorted(table)
         expected_field_names = sorted(expected)
 
-        raise BindingDefinitionRejected(f"{section_name=}: {actual_field_names=} should match {expected_field_names=}")
+        section_name = Sensitive(section_name, Sensitivity.PUBLIC)
+        actual_field_names = tuple(actual_field_names)
+        expected_field_names = Sensitive(tuple(sorted(expected_field_names)), Sensitivity.PUBLIC)
+        raise BindingDefinitionRejected(t"{section_name=}: {actual_field_names=} should match {expected_field_names=}")
 
 
 def _absolute_path(path_text, path_field):
     require_type(
         path_text,
         str,
-        error_factory=lambda diagnostic: BindingDefinitionRejected(f"{path_field=}; " + diagnostic),
+        error_factory=BindingDefinitionRejected.from_type_error,
     )
 
     if not (path_text):
-        raise BindingDefinitionRejected(f"{path_field=}: {path_text=} should be an absolute path")
+        path_field = Sensitive(path_field, Sensitivity.PUBLIC)
+        raise BindingDefinitionRejected(t"{path_field=}: {path_text=} should be an absolute path")
 
     if any((character in path_text) for character in ("\0", "\n", "\r", ",")):
-        raise BindingDefinitionRejected(f"{path_field=}: {reprlib.repr(path_text)=} should contain no NUL, line breaks or commas")
+        path_field = Sensitive(path_field, Sensitivity.PUBLIC)
+        raise BindingDefinitionRejected(t"{path_field=}: {path_text=} should contain no NUL, line breaks or commas")
 
     binding_path = pathlib.Path(path_text)
 
     if (binding_path.anchor != "/") or (".." in binding_path.parts) or (str(binding_path) != path_text) or (not binding_path.name):
-        raise BindingDefinitionRejected(f"{path_field=}: {reprlib.repr(path_text)=} should be a normalized absolute path")
+        path_field = Sensitive(path_field, Sensitivity.PUBLIC)
+        raise BindingDefinitionRejected(t"{path_field=}: {path_text=} should be a normalized absolute path")
 
     return binding_path
 
@@ -109,18 +117,18 @@ class DeploymentBindings:
 
         binding_names = [binding.name for binding in self.bindings]
 
-        raise BindingDefinitionRejected(f"{reprlib.repr(name)=} ∉ {binding_names=}")
+        raise BindingDefinitionRejected(t"{name=} ∉ {binding_names=}")
 
 
 def _route(table, origin):
     require_type(
         table,
         dict,
-        error_factory=lambda diagnostic: BindingDefinitionRejected("Cannot admit delivery route: " + diagnostic),
+        error_factory=BindingDefinitionRejected.from_type_error,
     )
 
     if not ("mode" in table):
-        raise BindingDefinitionRejected(f"{reprlib.repr(set(table))=} should include 'mode'")
+        raise BindingDefinitionRejected(t"{set(table)=} should include 'mode'")
 
     mode = table["mode"]
     route_extra_fields = {
@@ -129,31 +137,33 @@ def _route(table, origin):
         "external": {"resolver_file"},
     }
 
-    require_type(mode, str, error_factory=BindingDefinitionRejected)
+    require_type(mode, str, error_factory=BindingDefinitionRejected.from_type_error)
 
     if not (mode in route_extra_fields):
-        raise BindingDefinitionRejected(f"{reprlib.repr(mode)=} ∉ {set(route_extra_fields)=}")
+        allowed_route_modes = Sensitive(tuple(sorted(route_extra_fields)), Sensitivity.PUBLIC)
+        raise BindingDefinitionRejected(t"{mode=} ∉ {allowed_route_modes=}")
 
     required = {"mode", "interface", "log_level"} | route_extra_fields[mode]
 
     _fields(table, required, "route")
 
-    require_type(table["interface"], str, error_factory=BindingDefinitionRejected)
+    require_type(table["interface"], str, error_factory=BindingDefinitionRejected.from_type_error)
 
     require_interface_name(table["interface"])
 
     if not (table["log_level"] in (expected_log_levels := ("INFO", "DEBUG", "WARNING"))):
-        raise BindingDefinitionRejected(f"{reprlib.repr(table['log_level'])=} ∉ {expected_log_levels=}")
+        expected_log_levels = Sensitive(expected_log_levels, Sensitivity.PUBLIC)
+        raise BindingDefinitionRejected(t"{table['log_level']=} ∉ {expected_log_levels=}")
 
     if mode == "local":
         require_type(
             (table_network_id := table["network_id"]),
             str,
-            error_factory=lambda diagnostic: BindingDefinitionRejected("Cannot admit local delivery route: " + diagnostic),
+            error_factory=BindingDefinitionRejected.from_type_error,
         )
 
         if not is_full_network_id(table_network_id):
-            raise BindingDefinitionRejected(f"{reprlib.repr(table_network_id)=} should be a full immutable Docker network ID")
+            raise BindingDefinitionRejected(t"{table_network_id=} should be a full immutable Docker network ID")
 
     if mode == "external":
         _absolute_path(table["resolver_file"], "resolver file")
@@ -164,14 +174,14 @@ def _route(table, origin):
         require_type(
             addresses,
             list,
-            error_factory=lambda diagnostic: BindingDefinitionRejected("Cannot admit delivery route: " + diagnostic),
+            error_factory=BindingDefinitionRejected.from_type_error,
         )
 
         for address in addresses:
             require_type(
                 address,
                 str,
-                error_factory=lambda diagnostic: BindingDefinitionRejected("Cannot admit delivery route: " + diagnostic),
+                error_factory=BindingDefinitionRejected.from_type_error,
             )
 
     parsed = urlsplit(origin)
@@ -186,16 +196,16 @@ def _route(table, origin):
     policy = ServicePolicy.admit(mode, [service_authority], addresses)
 
     if not (parsed.hostname != "0.0.0.0"):
-        raise BindingDefinitionRejected(f"{parsed.hostname=} should identify a specific API peer")
+        raise BindingDefinitionRejected(t"{parsed.hostname=} should identify a specific API peer")
 
     for (_, peer_address) in policy.addresses:
         if not (not ipaddress.IPv4Address(peer_address).is_unspecified):
-            raise BindingDefinitionRejected(f"{peer_address=} should identify a specific API peer")
+            raise BindingDefinitionRejected(t"{peer_address=} should identify a specific API peer")
 
     if mode == "local":
         for (_, peer_address) in policy.addresses:
             if not (not ipaddress.IPv4Address(peer_address).is_loopback):
-                raise BindingDefinitionRejected(f"Loopback {peer_address=} identifies this proxy for {mode=}")
+                raise BindingDefinitionRejected(t"Loopback {peer_address=} identifies this proxy for {mode=}")
 
     return dict(table)
 
@@ -212,38 +222,43 @@ def _parse_deployment_bindings(raw):
     require_type(
         project,
         str,
-        error_factory=lambda diagnostic: BindingDefinitionRejected("Cannot admit delivery bindings: " + diagnostic),
+        error_factory=BindingDefinitionRejected.from_type_error,
     )
 
     if not (re.fullmatch(project_pattern := r"[a-z0-9][a-z0-9_-]{0,62}", project) is not None):
-        raise BindingDefinitionRejected(f"{reprlib.repr(project)=} should match {project_pattern=}")
+        project_pattern = Sensitive(project_pattern, Sensitivity.PUBLIC)
+        raise BindingDefinitionRejected(t"{project=} should match {project_pattern=}")
 
     require_type(
         uid,
         int,
-        error_factory=lambda diagnostic: BindingDefinitionRejected("Cannot admit delivery bindings: " + diagnostic),
+        error_factory=BindingDefinitionRejected.from_type_error,
     )
 
     (min_owner_id, max_owner_id) = (1, 4294967294)
 
     if not (min_owner_id <= uid <= max_owner_id):
-        raise BindingDefinitionRejected(f"{uid=} should be between {min_owner_id=} and {max_owner_id=}")
+        min_owner_id = Sensitive(min_owner_id, Sensitivity.PUBLIC)
+        max_owner_id = Sensitive(max_owner_id, Sensitivity.PUBLIC)
+        raise BindingDefinitionRejected(t"{uid=} should be between {min_owner_id=} and {max_owner_id=}")
 
     require_type(
         gid,
         int,
-        error_factory=lambda diagnostic: BindingDefinitionRejected("Cannot admit delivery bindings: " + diagnostic),
+        error_factory=BindingDefinitionRejected.from_type_error,
     )
 
     if not (min_owner_id <= gid <= max_owner_id):
-        raise BindingDefinitionRejected(f"{gid=} should be between {min_owner_id=} and {max_owner_id=}")
+        min_owner_id = Sensitive(min_owner_id, Sensitivity.PUBLIC)
+        max_owner_id = Sensitive(max_owner_id, Sensitivity.PUBLIC)
+        raise BindingDefinitionRejected(t"{gid=} should be between {min_owner_id=} and {max_owner_id=}")
 
     require_positive_number(deployment_definition["request_seconds"])
     require_positive_number(deployment_definition["retry_initial_seconds"])
     require_positive_number(deployment_definition["retry_max_seconds"])
 
     if not (deployment_definition["retry_initial_seconds"] <= deployment_definition["retry_max_seconds"]):
-        raise BindingDefinitionRejected(f"{deployment_definition['retry_initial_seconds']=} should be at most {deployment_definition['retry_max_seconds']=}")
+        raise BindingDefinitionRejected(t"{deployment_definition['retry_initial_seconds']=} should be at most {deployment_definition['retry_max_seconds']=}")
 
     _fields(deployment_definition["limits"], {"provider_items", "provider_bytes", "total_items", "total_bytes"}, "limits")
 
@@ -258,11 +273,11 @@ def _parse_deployment_bindings(raw):
     require_type(
         binding_rows,
         list,
-        error_factory=lambda diagnostic: BindingDefinitionRejected("Cannot admit delivery bindings: " + diagnostic),
+        error_factory=BindingDefinitionRejected.from_type_error,
     )
 
     if not (1 <= len(binding_rows) <= MAX_BINDINGS):
-        raise BindingDefinitionRejected(f"{len(binding_rows)=} should be positive and not exceed {MAX_BINDINGS=}")
+        raise BindingDefinitionRejected(t"{len(binding_rows)=} should be positive and not exceed {MAX_BINDINGS=}")
 
     (bindings, binding_names, endpoint_identities) = ([], set(), set())
 
@@ -273,14 +288,15 @@ def _parse_deployment_bindings(raw):
         require_type(
             name,
             str,
-            error_factory=lambda diagnostic: BindingDefinitionRejected("Cannot admit delivery bindings: " + diagnostic),
+            error_factory=BindingDefinitionRejected.from_type_error,
         )
 
         if not (re.fullmatch(binding_name_pattern := r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}", name) is not None):
-            raise BindingDefinitionRejected(f"{reprlib.repr(name)=} should match {binding_name_pattern=}")
+            binding_name_pattern = Sensitive(binding_name_pattern, Sensitivity.PUBLIC)
+            raise BindingDefinitionRejected(t"{name=} should match {binding_name_pattern=}")
 
         if not (name not in binding_names):
-            raise BindingDefinitionRejected(f"{name=} already identifies a binding")
+            raise BindingDefinitionRejected(t"{name=} already identifies a binding")
 
         require_api_fields(row["api"])
 
@@ -291,13 +307,13 @@ def _parse_deployment_bindings(raw):
         binding = DeploymentBinding(name, project, gid, _absolute_path(row["socket_path"], "provider socket"), dict(row["api"]), {})
 
         if not (binding.socket_path.parent != (filesystem_root := pathlib.Path("/"))):
-            raise BindingDefinitionRejected(f"{binding.socket_path=} should have a parent below {filesystem_root=}")
+            raise BindingDefinitionRejected(t"{binding.socket_path=} should have a parent below {filesystem_root=}")
 
         endpoint = binding.endpoint
         endpoint_identity = (endpoint.api_origin, endpoint.provider_ref)
 
         if not (endpoint_identity not in endpoint_identities):
-            raise BindingDefinitionRejected(f"{reprlib.repr(endpoint_identity)=} already belongs to another binding")
+            raise BindingDefinitionRejected(t"{endpoint_identity=} already belongs to another binding")
 
         binding = DeploymentBinding(name, project, gid, binding.socket_path, binding.api, _route(row["route"], endpoint.api_origin))
 
@@ -308,12 +324,12 @@ def _parse_deployment_bindings(raw):
     required_host_items = len(bindings) * limits.provider_items
 
     if not (required_host_items <= limits.total_items):
-        raise BindingDefinitionRejected(f"{required_host_items=} should not exceed {limits.total_items=}")
+        raise BindingDefinitionRejected(t"{required_host_items=} should not exceed {limits.total_items=}")
 
     required_host_bytes = len(bindings) * limits.provider_bytes
 
     if not (required_host_bytes <= limits.total_bytes):
-        raise BindingDefinitionRejected(f"{required_host_bytes=} should not exceed {limits.total_bytes=}")
+        raise BindingDefinitionRejected(t"{required_host_bytes=} should not exceed {limits.total_bytes=}")
 
     return DeploymentBindings(project, uid, gid, deployment_definition["request_seconds"], deployment_definition["retry_initial_seconds"], deployment_definition["retry_max_seconds"], dict(deployment_definition["limits"]), tuple(bindings))
 
@@ -335,7 +351,7 @@ def load_deployment_bindings(path):
     try:
         raw = read_startup_file(path, maximum_bytes=65536)
     except StartupFileRejected as cause:
-        raise BindingDefinitionRejected(f"Cannot load {reprlib.repr(path)=}") from cause
+        raise BindingDefinitionRejected(t"Cannot load {path=}") from cause
 
     return parse_deployment_bindings(raw)
 

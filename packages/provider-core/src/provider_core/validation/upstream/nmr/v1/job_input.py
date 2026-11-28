@@ -41,11 +41,6 @@ class JobInputRejected(ResponseRejected):
     """An observed input fails the wire/identity contract, before scientific work."""
 
 
-def _input_type_error(diagnostic: str) -> JobInputRejected:
-    input_type_mismatch = Sensitive(diagnostic, Sensitivity.OPERATOR)
-    return JobInputRejected(t"{input_type_mismatch=}")
-
-
 @dataclass(frozen=True, slots=True)
 class FeedInputFacts:
     """Admitted identity facts; they do not themselves grant access to a Job."""
@@ -56,7 +51,7 @@ class FeedInputFacts:
     input_byte_length: int
 
     def __post_init__(self):
-        require_type(self.job_ref, str, error_factory=_input_type_error)
+        require_type(self.job_ref, str, error_factory=JobInputRejected.from_type_error)
 
         if not re.fullmatch((expected_pattern := JOB_REF_PATTERN), self.job_ref):
             expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
@@ -66,13 +61,13 @@ class FeedInputFacts:
             required_input_schema = Sensitive(INPUT_SCHEMA, Sensitivity.PUBLIC)
             raise JobInputRejected(t"{self.input_schema_id=} should match {required_input_schema=}")
 
-        require_type(self.input_fingerprint, str, error_factory=_input_type_error)
+        require_type(self.input_fingerprint, str, error_factory=JobInputRejected.from_type_error)
 
         if not re.fullmatch((expected_pattern := r"sha256:[0-9a-f]{64}"), self.input_fingerprint):
             expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
             raise JobInputRejected(t"{self.input_fingerprint=} should match {expected_pattern=}")
 
-        require_type(self.input_byte_length, int, error_factory=_input_type_error)
+        require_type(self.input_byte_length, int, error_factory=JobInputRejected.from_type_error)
 
         min_input_bytes = 1
 
@@ -90,9 +85,9 @@ class VerifiedJobInput:
     specification_bytes: bytes = field(repr=False)
 
     def __post_init__(self):
-        require_type(self.identity, FeedInputFacts, error_factory=_input_type_error)
+        require_type(self.identity, FeedInputFacts, error_factory=JobInputRejected.from_type_error)
 
-        require_type(self.specification_bytes, bytes, error_factory=_input_type_error)
+        require_type(self.specification_bytes, bytes, error_factory=JobInputRejected.from_type_error)
 
         specification_byte_length = len(self.specification_bytes)
 
@@ -128,14 +123,14 @@ def verify_job_input(response_bytes, *, feed):
     noncanonical base64 are rejected. The source payload is never reserialized.
     """
 
-    require_type(feed, FeedInputFacts, error_factory=_input_type_error)
+    require_type(feed, FeedInputFacts, error_factory=JobInputRejected.from_type_error)
 
     try:
         input_response = read_document(response_bytes, MAX_RESPONSE_BYTES)
     except ResponseRejected as cause:
         raise JobInputRejected("Cannot decode the Job input response.") from cause
 
-    require_type(input_response, dict, error_factory=_input_type_error)
+    require_type(input_response, dict, error_factory=JobInputRejected.from_type_error)
 
     response_fields = set(input_response)
     expected_fields = {"schema_id", "job_ref", "input_schema_id", "input_fingerprint", "input_byte_length", "canonical_input_base64"}
@@ -165,7 +160,7 @@ def verify_job_input(response_bytes, *, feed):
 
     observed_input_base64 = input_response["canonical_input_base64"]
 
-    require_type(observed_input_base64, str, error_factory=_input_type_error)
+    require_type(observed_input_base64, str, error_factory=JobInputRejected.from_type_error)
 
     base64_character_count = len(observed_input_base64)
     (min_base64_characters, max_base64_characters) = (1, 87384)

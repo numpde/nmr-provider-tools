@@ -9,33 +9,15 @@ from provider_core.container_guard import require_container
 require_container()
 
 import json
-from string.templatelib import Template
-from typing import LiteralString
-
-from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, sensitivity
+from nmr_diagnostics import Sensitive, Sensitivity
 
 from provider_core.tools import duplicate_json_fields
 from provider_core.type_requirements import require_type
+from provider_core.validation.errors import ValueRejected
 
 
-class ResponseRejected(DiagnosticError, ValueError):
+class ResponseRejected(ValueRejected):
     """Wire admission failure with the original decoder or validator as its cause."""
-
-    def __init__(self, message: Template | LiteralString):
-        # Wire values are unreviewed even when decoding occurs inside an INPUT
-        # operation. A validator explicitly labels only its own approved facts.
-        with sensitivity(Sensitivity.EXTERNAL):
-            super().__init__(message)
-
-
-def response_type_error(diagnostic: str) -> ResponseRejected:
-    """Adapt the shared type checker's code-expression/type explanation.
-
-    This callback receives helper-owned type evidence, never the response value.
-    It is operator detail rather than authored public message text.
-    """
-    response_type_mismatch = Sensitive(diagnostic, Sensitivity.OPERATOR)
-    return ResponseRejected(t"{response_type_mismatch=}")
 
 
 def _unique_fields(field_pairs):
@@ -52,7 +34,7 @@ def _reject_constant(nonfinite_token):
 
 
 def read_document(response_bytes, maximum_bytes):
-    require_type(response_bytes, bytes, error_factory=response_type_error)
+    require_type(response_bytes, bytes, error_factory=ResponseRejected.from_type_error)
 
     response_byte_length = len(response_bytes)
 

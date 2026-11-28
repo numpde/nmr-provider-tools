@@ -12,7 +12,7 @@ require_container()
 
 from nmr_diagnostics import Sensitive, Sensitivity
 
-from provider_core.response_json import ResponseRejected, read_document, response_type_error
+from provider_core.response_json import ResponseRejected, read_document
 from provider_core.type_requirements import require_type
 
 
@@ -49,11 +49,11 @@ def read_choice(response_body: bytes, *, maximum_bytes: int) -> dict:
 
     completion = read_document(response_body, maximum_bytes)
 
-    require_type(completion, dict, error_factory=response_type_error)
+    require_type(completion, dict, error_factory=ResponseRejected.from_type_error)
 
     choices = completion.get("choices")
 
-    require_type(choices, list, error_factory=response_type_error)
+    require_type(choices, list, error_factory=ResponseRejected.from_type_error)
 
     choice_count = len(choices)
     expected_choice_count = 1
@@ -65,11 +65,11 @@ def read_choice(response_body: bytes, *, maximum_bytes: int) -> dict:
 
     choice = choices[0]
 
-    require_type(choice, dict, error_factory=response_type_error)
+    require_type(choice, dict, error_factory=ResponseRejected.from_type_error)
 
     assistant_message = choice.get("message")
 
-    require_type(assistant_message, dict, error_factory=response_type_error)
+    require_type(assistant_message, dict, error_factory=ResponseRejected.from_type_error)
 
     message_role = assistant_message.get("role")
     expected_role = "assistant"

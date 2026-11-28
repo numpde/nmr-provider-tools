@@ -9,6 +9,7 @@ from collections import Counter
 from dataclasses import fields, is_dataclass
 
 from .type_requirements import require_instance, require_type
+from .validation.errors import ValueRejected
 
 
 # Bound scalar metadata evidence; byte fields are identified by their digests
@@ -88,10 +89,12 @@ def require_absolute_path(path: str | pathlib.Path) -> pathlib.Path:
     path = pathlib.Path(path)
 
     if "\0" in str(path):
-        raise ValueError(f"{path=} should not contain NUL characters")
+        rejected_path = str(path)
+        raise ValueRejected(t"{rejected_path=} should not contain NUL characters")
 
     if not path.is_absolute():
-        raise ValueError(f"{path=} should be absolute")
+        rejected_path = str(path)
+        raise ValueRejected(t"{rejected_path=} should be absolute")
 
     return path
 

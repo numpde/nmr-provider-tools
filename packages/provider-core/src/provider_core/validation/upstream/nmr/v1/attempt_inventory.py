@@ -21,7 +21,7 @@ from provider_core.validation.upstream.nmr.v1.attempt_response import ATTEMPT_RE
 from provider_core.validation.upstream.nmr.v1.paging import MAX_PAGE_ITEMS, require_cursor
 from nmr_diagnostics import Sensitive, Sensitivity
 
-from provider_core.response_json import ResponseRejected, read_document, response_type_error
+from provider_core.response_json import ResponseRejected, read_document
 from provider_core.validation.upstream.nmr.v1.timestamps import read_timestamp
 from provider_core.validation.upstream.nmr.v1.job_refs import require_job_ref
 from provider_core.type_requirements import require_type
@@ -54,7 +54,7 @@ def read_attempt_inventory(raw, *, limit):
     """Admit all rows before exposing a page; preserve the server's ordering."""
     inventory_response = read_document(raw, ATTEMPT_RESPONSE_BYTES)
 
-    require_type(inventory_response, dict, error_factory=response_type_error)
+    require_type(inventory_response, dict, error_factory=ResponseRejected.from_type_error)
 
     response_fields = set(inventory_response)
     expected_fields = {"schema_id", "attempts", "next_cursor"}
@@ -73,7 +73,7 @@ def read_attempt_inventory(raw, *, limit):
 
     attempts = inventory_response["attempts"]
 
-    require_type(attempts, list, error_factory=response_type_error)
+    require_type(attempts, list, error_factory=ResponseRejected.from_type_error)
 
     attempt_count = len(attempts)
 
@@ -97,7 +97,7 @@ def read_attempt_inventory(raw, *, limit):
 
 
 def _read_attempt(attempt):
-    require_type(attempt, dict, error_factory=response_type_error)
+    require_type(attempt, dict, error_factory=ResponseRejected.from_type_error)
 
     attempt_fields = set(attempt)
 

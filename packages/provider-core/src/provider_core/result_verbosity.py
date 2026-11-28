@@ -10,8 +10,10 @@ from provider_core.container_guard import require_container
 require_container()
 
 from enum import StrEnum
-import reprlib
 
+from nmr_diagnostics import Sensitive, Sensitivity
+
+from provider_core.validation.errors import ValueRejected
 from provider_core.type_requirements import require_type
 
 
@@ -27,6 +29,6 @@ class ResultVerbosity(StrEnum):
         try:
             return cls(value)
         except ValueError:
-            allowed_verbosity_values = [verbosity_level.value for verbosity_level in cls]
+            allowed_verbosity_values = Sensitive(tuple(verbosity_level.value for verbosity_level in cls), Sensitivity.PUBLIC)
 
-            raise ValueError(f"{reprlib.repr(value)=} should be one of {allowed_verbosity_values=}") from None
+            raise ValueRejected(t"{value=} should be one of {allowed_verbosity_values=}") from None

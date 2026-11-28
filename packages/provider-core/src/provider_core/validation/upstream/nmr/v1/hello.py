@@ -19,8 +19,9 @@ from datetime import datetime
 from provider_core.validation.upstream.nmr.v1.attempt_request import require_analysis_kind
 from nmr_diagnostics import Sensitive, Sensitivity
 
-from provider_core.response_json import ResponseRejected, read_document, response_type_error
+from provider_core.response_json import ResponseRejected, read_document
 from provider_core.validation.upstream.nmr.v1.timestamps import read_timestamp
+from provider_core.validation.errors import ValueRejected
 from provider_core.type_requirements import require_type
 
 # The pinned Hello response owns this byte ceiling.
@@ -51,11 +52,16 @@ def _require_text(announcement_text, field_name, maximum_characters):
     min_characters = 1
 
     if not (min_characters <= len(announcement_text) <= maximum_characters):
-        raise ValueError(f"Cannot announce provider: {field_name=}: expected {min_characters=} ≤ {len(announcement_text)=} ≤ {maximum_characters=}")
+        field_name = Sensitive(field_name, Sensitivity.PUBLIC)
+        min_characters = Sensitive(min_characters, Sensitivity.PUBLIC)
+        maximum_characters = Sensitive(maximum_characters, Sensitivity.PUBLIC)
+        announcement_character_count = Sensitive(len(announcement_text), Sensitivity.PUBLIC)
+        raise ValueRejected(t"Cannot announce provider: {field_name=}: expected {min_characters=} ≤ {announcement_character_count=} ≤ {maximum_characters=}")
 
     # These API fields forbid NUL; U+D800–U+DFFF are surrogates, not Unicode scalar values
     if not (("\0" not in announcement_text) and not any((0xD800 <= ord(character) <= 0xDFFF) for character in announcement_text)):
-        raise ValueError(f"Cannot announce provider: {field_name=} should contain no NUL or surrogate characters")
+        field_name = Sensitive(field_name, Sensitivity.PUBLIC)
+        raise ValueRejected(t"Cannot announce provider: {field_name=} should contain no NUL or surrogate characters")
 
 
 def require_hello_inputs(*, display_name, description, analysis_offerings):
@@ -68,7 +74,8 @@ def require_hello_inputs(*, display_name, description, analysis_offerings):
     max_analysis_offering_count = 64
 
     if not (len(analysis_offerings) <= max_analysis_offering_count):
-        raise ValueError(f"Cannot announce provider: {len(analysis_offerings)=} exceeds {max_analysis_offering_count=}")
+        max_analysis_offering_count = Sensitive(max_analysis_offering_count, Sensitivity.PUBLIC)
+        raise ValueRejected(t"Cannot announce provider: {len(analysis_offerings)=} exceeds {max_analysis_offering_count=}")
 
     kinds = set()
 
@@ -76,7 +83,7 @@ def require_hello_inputs(*, display_name, description, analysis_offerings):
         require_type(offering, AnalysisOffering)
 
         if not (offering.analysis_kind_ref not in kinds):
-            raise ValueError(f"Cannot announce provider: {offering.analysis_kind_ref=} should be unique")
+            raise ValueRejected(t"Cannot announce provider: {offering.analysis_kind_ref=} should be unique")
 
         kinds.add(offering.analysis_kind_ref)
 
@@ -86,14 +93,15 @@ def require_hello_body_size(body):
     max_hello_bytes = 512 * 1024
 
     if not (len(body) <= max_hello_bytes):
-        raise ValueError(f"Cannot announce provider: {len(body)=} exceeds {max_hello_bytes=}")
+        max_hello_bytes = Sensitive(max_hello_bytes, Sensitivity.PUBLIC)
+        raise ValueRejected(t"Cannot announce provider: {len(body)=} exceeds {max_hello_bytes=}")
 
 
 def read_hello(raw, *, provider_ref):
     """Bind a closed receipt to composition's expected provider, never to key spelling."""
     hello_receipt = read_document(raw, HELLO_RESPONSE_BYTES)
 
-    require_type(hello_receipt, dict, error_factory=response_type_error)
+    require_type(hello_receipt, dict, error_factory=ResponseRejected.from_type_error)
 
     receipt_fields = set(hello_receipt)
     expected_fields = {"schema_id", "provider_ref", "accepted_at"}

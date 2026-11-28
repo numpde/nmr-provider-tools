@@ -12,6 +12,10 @@ require_container()
 import reprlib
 import tomllib
 from dataclasses import replace
+from string.templatelib import Template
+from typing import LiteralString
+
+from nmr_diagnostics import Sensitive, Sensitivity
 
 from provider_core.api import ProviderAPI
 from provider_core.api_config import api_settings
@@ -21,14 +25,15 @@ from provider_core.delivery_store import QueueLimits
 from provider_core.startup_file import StartupFileRejected, read_startup_file
 from provider_core.tools import require_absolute_path
 from provider_core.type_requirements import require_type
+from provider_core.validation.errors import ValueRejected
 
 
-class DeliveryConfigurationRejected(ValueError):
+class DeliveryConfigurationRejected(ValueRejected):
     """Safe configuration context; original admission evidence stays protected."""
 
     # A closed-field refusal has no underlying exception; parser and existing owner refusals retain their original cause.
-    def __init__(self, reason, *, cause=None):
-        super().__init__(f"Cannot configure local delivery: {reason=}")
+    def __init__(self, reason: Template | LiteralString, *, cause=None):
+        super().__init__(reason)
         self.cause = cause
 
 
@@ -36,11 +41,14 @@ def _fields(table, expected_fields, section_name):
     require_type(
         table,
         dict,
-        error_factory=lambda diagnostic: DeliveryConfigurationRejected(f"{section_name=}; " + diagnostic),
+        error_factory=DeliveryConfigurationRejected.from_type_error,
     )
 
     if not ((actual_fields := set(table)) == expected_fields):
-        raise DeliveryConfigurationRejected(f"{section_name=}; {reprlib.repr(actual_fields)=} should match {expected_fields=}")
+        section_name = Sensitive(section_name, Sensitivity.PUBLIC)
+        actual_fields = tuple(sorted(actual_fields))
+        expected_fields = Sensitive(tuple(sorted(expected_fields)), Sensitivity.PUBLIC)
+        raise DeliveryConfigurationRejected(t"{section_name=}; {actual_fields=} should match {expected_fields=}")
 
 
 def _binding(table):
@@ -66,7 +74,7 @@ def load_delivery_service(path, *, on_notice, diagnostic_status):
     try:
         raw = read_startup_file(path, maximum_bytes=65536)
     except StartupFileRejected as cause:
-        raise DeliveryConfigurationRejected(str(cause), cause=cause) from None
+        raise DeliveryConfigurationRejected("Cannot read the delivery configuration.", cause=cause) from None
 
     try:
         service_configuration = tomllib.loads(raw.decode("utf-8"))
@@ -90,17 +98,19 @@ def load_delivery_service(path, *, on_notice, diagnostic_status):
     expected_schema_id = "provider-core.delivery.v1"
 
     if not (service_configuration["schema_id"] == expected_schema_id):
-        raise DeliveryConfigurationRejected(f"{reprlib.repr(service_configuration['schema_id'])=} should match {expected_schema_id=}")
+        expected_schema_id = Sensitive(expected_schema_id, Sensitivity.PUBLIC)
+        raise DeliveryConfigurationRejected(t"{service_configuration['schema_id']=} should match {expected_schema_id=}")
 
     _fields(service_configuration["limits"], {"provider_items", "provider_bytes", "total_items", "total_bytes"}, "limits")
     bindings = service_configuration["bindings"]
 
-    require_type(bindings, list, error_factory=DeliveryConfigurationRejected)
+    require_type(bindings, list, error_factory=DeliveryConfigurationRejected.from_type_error)
 
     min_bindings = 1
 
     if not (min_bindings <= len(bindings) <= MAX_BINDINGS):
-        raise DeliveryConfigurationRejected(f"Expected {min_bindings=} ≤ {len(bindings)=} ≤ {MAX_BINDINGS=}")
+        min_bindings = Sensitive(min_bindings, Sensitivity.PUBLIC)
+        raise DeliveryConfigurationRejected(t"Expected {min_bindings=} ≤ {len(bindings)=} ≤ {MAX_BINDINGS=}")
 
     try:
         # Only existing code-owned admission errors cross this translation.
@@ -121,4 +131,4 @@ def load_delivery_service(path, *, on_notice, diagnostic_status):
     except OverflowError as cause:
         raise DeliveryConfigurationRejected("time limits must fit the runtime's finite seconds representation.", cause=cause) from None
     except (TypeError, ValueError) as cause:
-        raise DeliveryConfigurationRejected(str(cause), cause=cause) from None
+        raise DeliveryConfigurationRejected("Cannot admit the delivery configuration.", cause=cause) from None

@@ -20,7 +20,7 @@ from provider_core.validation.upstream.nmr.v1.job_input import FeedInputFacts, J
 from provider_core.validation.upstream.nmr.v1.paging import MAX_PAGE_ITEMS, require_cursor
 from nmr_diagnostics import Sensitive, Sensitivity
 
-from provider_core.response_json import ResponseRejected, read_document, response_type_error
+from provider_core.response_json import ResponseRejected, read_document
 from provider_core.validation.upstream.nmr.v1.timestamps import read_timestamp
 from provider_core.type_requirements import require_type
 
@@ -56,7 +56,7 @@ def read_jobs_page(raw, *, analysis_kind_ref, has_provider_execution_attempt, li
     """Bind a complete page to admitted request facts; preserve server ordering."""
     jobs_response = read_document(raw, PAGE_RESPONSE_BYTES)
 
-    require_type(jobs_response, dict, error_factory=response_type_error)
+    require_type(jobs_response, dict, error_factory=ResponseRejected.from_type_error)
 
     response_fields = set(jobs_response)
 
@@ -83,14 +83,14 @@ def read_jobs_page(raw, *, analysis_kind_ref, has_provider_execution_attempt, li
     if not ((observed_analysis_kind_ref := jobs_response["analysis_kind_ref"]) == analysis_kind_ref):
         raise ResponseRejected(t"{observed_analysis_kind_ref=} should match {analysis_kind_ref=}")
 
-    require_type((observed_has_provider_execution_attempt := jobs_response["has_provider_execution_attempt"]), bool, error_factory=response_type_error)
+    require_type((observed_has_provider_execution_attempt := jobs_response["has_provider_execution_attempt"]), bool, error_factory=ResponseRejected.from_type_error)
 
     if not (observed_has_provider_execution_attempt == has_provider_execution_attempt):
         raise ResponseRejected(t"{observed_has_provider_execution_attempt=} should match {has_provider_execution_attempt=}")
 
     jobs = jobs_response["jobs"]
 
-    require_type(jobs, list, error_factory=response_type_error)
+    require_type(jobs, list, error_factory=ResponseRejected.from_type_error)
 
     job_count = len(jobs)
 
@@ -119,7 +119,7 @@ def read_jobs_page(raw, *, analysis_kind_ref, has_provider_execution_attempt, li
 
 
 def _read_job(job, analysis_kind_ref):
-    require_type(job, dict, error_factory=response_type_error)
+    require_type(job, dict, error_factory=ResponseRejected.from_type_error)
 
     job_fields = set(job)
 

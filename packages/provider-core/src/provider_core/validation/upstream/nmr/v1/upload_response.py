@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 
 from nmr_diagnostics import Sensitive, Sensitivity
 
-from provider_core.response_json import ResponseRejected, read_document, response_type_error
+from provider_core.response_json import ResponseRejected, read_document
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream.nmr.v1.job_refs import require_job_ref
 from provider_core.validation.upstream.nmr.v1.timestamps import read_timestamp
@@ -61,7 +61,7 @@ class ReadGrant:
 
 
 def require_upload_ref(upload_ref):
-    require_type(upload_ref, str, error_factory=response_type_error)
+    require_type(upload_ref, str, error_factory=ResponseRejected.from_type_error)
 
     expected_pattern = r"upload:sha256:[0-9a-f]{64}"
 
@@ -71,7 +71,7 @@ def require_upload_ref(upload_ref):
 
 
 def _fields(upload_fields, expected_fields):
-    require_type(upload_fields, dict, error_factory=response_type_error)
+    require_type(upload_fields, dict, error_factory=ResponseRejected.from_type_error)
 
     if not ((received_fields := set(upload_fields)) == expected_fields):
         observed_field_names = tuple(sorted(received_fields))
@@ -84,7 +84,7 @@ def _byte_facts(upload_fields, *, pending_allowed):
     require_upload_ref(upload_fields["upload_ref"])
     upload_byte_length = upload_fields["byte_length"]
 
-    require_type(upload_byte_length, int, error_factory=response_type_error)
+    require_type(upload_byte_length, int, error_factory=ResponseRejected.from_type_error)
 
     (min_upload_bytes, max_upload_bytes) = (1, 9223372036854775807)
 
@@ -98,14 +98,14 @@ def _byte_facts(upload_fields, *, pending_allowed):
     if pending_allowed and (content_hash is None):
         return
 
-    require_type(content_hash, str, error_factory=response_type_error)
+    require_type(content_hash, str, error_factory=ResponseRejected.from_type_error)
 
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", content_hash):
         raise ResponseRejected(t"{content_hash=} should be 'sha256:' followed by 64 lowercase hexadecimal digits")
 
 
 def _require_download_access(download_url, capability):
-    require_type(download_url, str, error_factory=response_type_error)
+    require_type(download_url, str, error_factory=ResponseRejected.from_type_error)
 
     if not download_url.startswith(expected_prefix := "https://"):
         expected_prefix = Sensitive(expected_prefix, Sensitivity.PUBLIC)
@@ -115,7 +115,7 @@ def _require_download_access(download_url, capability):
         maximum_url_characters = Sensitive(maximum_url_characters, Sensitivity.OPERATOR)
         raise ResponseRejected(t"{len(download_url)=} exceeds {maximum_url_characters=}")
 
-    require_type(capability, str, error_factory=response_type_error)
+    require_type(capability, str, error_factory=ResponseRejected.from_type_error)
 
     min_capability_characters = 1
     max_capability_characters = 2048
@@ -130,7 +130,7 @@ def require_read_grant(grant, *, job_ref):
     """Admit a caller-supplied grant's facts without claiming API issuance."""
     require_job_ref(job_ref)
 
-    require_type(grant, ReadGrant, error_factory=response_type_error)
+    require_type(grant, ReadGrant, error_factory=ResponseRejected.from_type_error)
 
     if not (grant.job_ref == job_ref):
         raise ResponseRejected(t"{grant.job_ref=} should match {job_ref=}")
@@ -146,7 +146,7 @@ def require_read_grant(grant, *, job_ref):
 
     _require_download_access(grant.download_url, grant.capability)
 
-    require_type((actual_expires_at := grant.expires_at), datetime, error_factory=response_type_error)
+    require_type((actual_expires_at := grant.expires_at), datetime, error_factory=ResponseRejected.from_type_error)
 
     if not (grant.expires_at.tzinfo is not None):
         raise ResponseRejected(t"{grant.expires_at=} should include a timezone")
@@ -174,7 +174,7 @@ def read_membership(raw, *, job_ref):
 
     members = membership_response["uploads"]
 
-    require_type(members, list, error_factory=response_type_error)
+    require_type(members, list, error_factory=ResponseRejected.from_type_error)
 
     max_upload_member_count = 64
 
@@ -190,7 +190,7 @@ def read_membership(raw, *, job_ref):
         _byte_facts(member, pending_allowed=True)
         description = member["description"]
 
-        require_type(description, str, error_factory=response_type_error)
+        require_type(description, str, error_factory=ResponseRejected.from_type_error)
 
         if not (len(description) <= max_description_characters):
             max_description_characters = Sensitive(max_description_characters, Sensitivity.OPERATOR)
