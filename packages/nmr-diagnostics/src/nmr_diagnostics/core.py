@@ -422,7 +422,7 @@ def snapshot(
             for child in related(current):
                 if len(owned) >= 32:
                     break
-                if child is not None and child is not current.__cause__ and child is not current.__context__:
+                if child is not None and child is not current.__cause__ and not (context is not None and child is current.__context__):
                     owned.append(visit(child, depth + 1))
             children += tuple(owned)
 

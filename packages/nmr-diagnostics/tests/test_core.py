@@ -12,6 +12,40 @@ class SpectrumReadError(DiagnosticError, ValueError):
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_owned_cause_survives_suppressed_python_context(self):
+        class ReadRejected(Exception):
+            def __init__(self, cause):
+                self.cause = cause
+                super().__init__("Cannot read startup file")
+
+        try:
+            try:
+                raise FileNotFoundError(2, "PRIVATE-PATH")
+            except FileNotFoundError as cause:
+                raise ReadRejected(cause) from None
+        except ReadRejected as error:
+            captured = snapshot(error, related=lambda item: iter((item.cause,)) if isinstance(item, ReadRejected) else iter(()))
+
+        self.assertIsNone(captured.context)
+        self.assertEqual(1, len(captured.children))
+        self.assertEqual("FileNotFoundError", captured.children[0].error_type)
+        self.assertNotIn("PRIVATE-PATH", render(captured))
+
+    def test_owned_relation_does_not_duplicate_captured_native_chain(self):
+        for explicit in (False, True):
+            try:
+                try:
+                    raise FileNotFoundError(2, "PRIVATE-PATH")
+                except FileNotFoundError as cause:
+                    if explicit:
+                        raise RuntimeError("Cannot read startup file") from cause
+                    raise RuntimeError("Cannot read startup file")
+            except RuntimeError as error:
+                captured = snapshot(error, related=lambda item: iter((item.__context__,)) if isinstance(item, RuntimeError) else iter(()))
+
+            self.assertEqual((), captured.children)
+            self.assertEqual("FileNotFoundError", (captured.cause if explicit else captured.context).error_type)
+
     def test_reviewed_native_details_stay_on_the_original_unbound_node(self):
         def details(error):
             operation_count = Sensitive(7, Sensitivity.OPERATOR)
