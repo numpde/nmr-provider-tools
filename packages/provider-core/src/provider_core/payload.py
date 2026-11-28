@@ -28,6 +28,7 @@ from typing import (
 from pydantic import ValidationError
 
 from provider_core._json_schema import _adapter, dataclass_json_schema
+from provider_core.diagnostic_text import redact_credential_fields
 from provider_core.contribution_errors import CallRejected, ErrorCode
 from provider_core.tools import duplicate_json_fields
 from provider_core.type_requirements import require_instance, require_type
@@ -235,7 +236,15 @@ class JsonDataclassCodec[T]:
     def encode(self, value: T) -> bytes:
         require_type(value, self.value_type)
 
-        payload_fields = _adapter(value_type=self.value_type).dump_python(value, mode="json", warnings="error")
+        payload_fields = _adapter(value_type=self.value_type).dump_python(
+            value,
+            mode="json",
+            warnings="error",
+            context={
+                "diagnostic_redactor": redact_credential_fields,
+                "diagnostic_drop_external_text": True,
+            },
+        )
 
         return json.dumps(payload_fields, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("ascii")
 
