@@ -1,0 +1,85 @@
+All-provider diagnostic scenarios -- design requirements, not test results
+=======================================================================
+
+The required common core in each authorized API/log projection is occurrence
+reference, owner scope, operation/phase, useful permitted explanation/facts,
+observed effect/outcome state, primary/secondary relationships, and omissions.
+Omission is truthful incomplete reporting, not a passing completeness result.
+Policy may withhold values, but should preserve a useful explanation of the
+operation and established state. Logs and API can expose different details while
+sharing that core and occurrence. Delivery receipts are separate from content.
+
+Scenario                    Scientific/lifecycle authority  API requirement                         Log requirement / failure handling
+--------------------------  ------------------------------  --------------------------------------  ------------------------------------------
+Startup config rejected     No Attempt exists               Provider-instance diagnostic when       Same core under provider-instance scope;
+                                                            authenticated bootstrap is available     no invented Job; explicit pending API
+Expected input rejected     Reader owns correction facts    Specific condition/values and valid      Same useful facts as permitted; original
+                                                            source identity, not generic invalid     native cause stays separate
+One of several inputs bad   Existing reader budget/owner    Usable results and exact selection IDs;  Same failed-source occurrence; inspection
+                                                            incomplete science distinct from omitted completeness differs from disclosure
+                                                            diagnostic fields                        omission
+Partial batch science       Scientific result owner         Actual partial result/effect state,      Preserve completed-prefix and independent
+                                                            per-entry issues and sufficient facts    failures; do not infer overall FAIL
+Unknown foreign exception   Known outer operation only      Known operation/type/effect state plus   Reviewed structure plus raw evidence only
+                                                            permitted extracted facts/reference      where policy admits it; no invented cause
+Worker/native crash         Observed runner/exit owner      Exit observation, owner/phase and         Capture available stream/exit facts;
+                                                            unknown cause/effect where unknown       do not imply traceback exists
+Cancellation                Existing before/after-entry     Actual interruption and known effects;   Separate interruption and cleanup facts;
+                            authority                       diagnostic does not authorize retry      do not erase primary event
+Cleanup fails after result  Existing settlement authority   Preserve established result plus         Keep cleanup as secondary failure and
+                                                            unsettled cleanup/retirement observation resource state; never overwrite result
+API outage or ACK loss      Existing publication owner      Pending/unconfirmed until genuine ACK;   Correlated publication failure; same
+                                                            retry identical projection/idempotency   occurrence, no repeated science
+Log writer breaks           API outcome remains unchanged   Primary diagnostic can still arrive;     One bounded independent fallback and
+                                                            report log delivery failure separately   delivery-status observation, no recursion
+API and log both unavailable Existing delivery/retention     No false receipt; pending retention or   No false durable log claim; expose/report
+                            owners                          explicitly failed/unconfirmed delivery   failure when an independent path recovers
+Rich projection invalid     Established science unchanged   Fixed-size valid minimum terminal        Primary evidence retained if possible;
+                            by formatter failure            diagnostic + capture/render failure      same minimum fallback; rich omission visible
+Mixed-scope causal group    Each node retains owned scope   Job A projection cannot relabel Job B     Cross-job facts require corresponding
+                                                            facts as A; omit unauthorized edges      authorization; parent scope never grants it
+New model/recipient/policy  Current destination owner       Reauthorize retained classified evidence; Same for stored diagnostic retrieval;
+                                                            no automatic reuse of privileged bytes   no assumed access because once persisted
+Third-party stdout/stderr   Worker/supervisor boundary       Structured lifecycle summary/evidence    Capture before forwarding; no raw inherited
+                                                            according to destination policy          stream in claimed enforced deployment
+Optional debug/info         Diagnostic emission owner       Configured optional filtering allowed;   Same content/projection path, no outcome
+                                                            required evidence bypasses verbosity     authority and no false delivery receipt
+Cross-Job cause deletion    Existing source/storage owners  A core remains; separately scoped B      No surviving B payload via A or log scope;
+                                                            cause becomes unavailable on deletion    inseparable payload expires conservatively
+Non-finite scientific data  Reader/numeric owner            Tagged NaN/infinity remains truthful     Same permitted fact preserved; no invalid
+                                                            evidence alongside useful explanation    JSON or generic capture-failure substitution
+
+Minimum fallback and delivery
+-----------------------------
+
+Scientific source witness: read_declared_companions currently accumulates reads
+before returning and can lose earlier successes on late budget failure. Preserve
+each admitted successful read and source-keyed read failures as they occur. The
+format owner attaches the relevant failure when a required role is unavailable;
+do not flatten a CRC/read cause into generic missing-resource prose. Optional
+alternative probes (for example acqus OR procpar) do not mark the inventory
+incomplete merely because the unused alternative is absent. Test a successful
+companion followed by a real read failure and late budget exhaustion. A unified
+diagnostic schema alone cannot repair these producer-loss behaviors.
+
+Reserve enough terminal envelope capacity for the minimum diagnostic before
+admitting science. Required facts use bounded code-owned identifiers and observed
+state; optional rich graph/prose has a separate budget. If the rich projection
+fails, the minimum names the diagnostic failure and what is omitted, preserving
+the known scientific outcome and original occurrence. It does not convert an
+unknown outcome into FAIL. It does not count as full helpfulness acceptance.
+
+A terminal command commits its minimum API diagnostic atomically with the outcome.
+Choose the minimum before freezing the first terminal request; an uncertain
+already-sent request cannot be replaced. A reduced base stays immutable. Rich
+supplementary evidence has a NEW DiagnosticRef linked to the base. Read paths
+show explicit omissions and related supplements without changing the base's
+content or completeness. Pending publication belongs to publisher receipts;
+the API must not claim it has stored future evidence. Delivery retry keeps the
+same identity and bytes; re-executed science gets a new linked diagnostic.
+
+A failed ancillary logger cannot block science indefinitely. Bounded buffers and
+retention policies must be real configured owners, with overload visible. A
+written stderr record is not proof of downstream durable retention. No new
+all-provider central service is assumed; prefer existing SDK execution/delivery
+and supervisor ownership where their contracts fit.

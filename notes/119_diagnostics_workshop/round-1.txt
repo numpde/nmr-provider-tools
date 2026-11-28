@@ -1,0 +1,211 @@
+Scientific error disclosure: concrete first migration
+====================================================
+
+Status: proposed interfaces and acceptance criteria, not implemented behavior.
+Scope: SECS inspection and its model feedback, including correction and replay.
+No SDK release or consumer behavior change is part of this design artifact.
+
+Required behavior
+-----------------
+
+An unreadable source does not hide readable representations. Its approved
+scientific explanation reaches the model intact. Its original exception remains
+available locally; only evidence admitted for the worker channel crosses that
+channel. A private filename, credential, exception note or metadata value must
+not reach the model merely because it appears inside a diagnostic.
+
+Example: one source has 128 x coordinates and 127 intensities. Another source
+is usable. Return the usable representation, complete=false, and an issue saying
+which authorized source has mismatched arrays and giving both counts. Do not
+replace this with "Invalid input". A local pathname in the cause stays out of
+model feedback. Omitted private evidence does not make the scientific failure
+disappear, change its meaning, or authorize retry.
+
+Current bypasses
+----------------
+
+* conversation.py ToolReply.value accepts object; _feedback serializes it.
+* conversation.py _correct_turn converts ToolRejected directly with str().
+* interpreter.py _dispatch_provider records raw observations and str(rejection).
+* SECS worker_model.py returns discovery dictionaries and str(error)[:2048].
+* SECS session.py forwards facts or recreates InputReadError from that string.
+* SECS interpreter.py passes facts to ToolReply.
+* EncodedPayload freezes codec output. It does not prove disclosure permission.
+
+Changing ToolReply alone leaves correction and history paths open.
+
+1. Scientific observation, owned by nmr-input
+-------------------------------------------
+
+Proposed shape (names illustrative; this is not a second exception hierarchy):
+
+    @dataclass(frozen=True, slots=True, repr=False)
+    class InspectionIssue:
+        source: SourceRef
+        explanation: str
+        cause: Exception | None
+
+    @dataclass(frozen=True, slots=True, repr=False)
+    class InspectionResult:
+        representations: tuple[DiscoveredRepresentation, ...]
+        complete: bool
+        issues: tuple[InspectionIssue, ...]
+
+The reader owns explanation construction. It includes useful, understood facts;
+it is not str(cause), and truncation/control cleaning does not approve disclosure.
+Where a reader already owns structured facts such as array lengths, retain those
+facts in its existing error type instead of parsing its message in the adapter.
+Do not manufacture an exception for a discovery issue that did not throw one.
+
+repr=False means default rendering does not traverse these fields. It is not a
+serialization policy. No generic asdict/default=str operation is allowed here.
+nmr-input imports no provider-core types and has no recipient/grant registry.
+Retained causes are short-lived: tracebacks can retain source arrays and frames.
+
+2. SECS owns two concrete projections, not one allegedly safe dictionary
+----------------------------------------------------------------------
+
+The provider binding defines typed observations after validating its worker
+response, and registers their projections when constructing the interpreter.
+
+    # Proposed binding setup; not an existing API.
+    replies = ReplyProjections(
+        observation_type=InspectionObserved,
+        observation=inspection_model_document,
+        rejection_type=InspectionRejected,
+        rejection=inspection_correction_document,
+    )
+    conversation = ToolConversation(..., reply_projections=replies)
+
+Dispatch returns ToolReply(InspectionObserved(...)). Expected input rejection
+raises InspectionRejected carrying the typed issue and original local cause.
+Neither branch constructs an outgoing JSON dictionary. SDK-owned tool types
+have separate, fixed SDK projections; no registration for dict, object, arbitrary
+subclasses, or a per-message callback is admitted. Setup owns this closed mapping.
+
+The registered model projector returns an explicit JSON document built field by
+field. This function is a reviewed trust boundary: it can still misclassify data.
+Its body is not a generic dataclass serializer or a callback chosen by the model.
+It uses the conversation's bound Job/source scope, not a recipient supplied in
+the observation. The output schema admits only:
+
+* Valid representations and source references already authorized for this Job.
+* Reviewed scientific metadata needed for selecting a representation.
+* Useful reader-owned issue explanations and approved scientific facts.
+* Scientific completeness, plus separate disclosure/truncation omissions.
+
+Unknown metadata does not become model-visible by dictionary expansion. Keys as
+well as values are reviewed. A dynamic name is data, not a schema key. A source
+outside the bound Job is a refused projection, not a redacted valid source.
+
+The protected diagnostic projection separately traverses original causes using
+existing SDK failure_evidence owner hooks. It retains reviewed additional facts
+only for an authorized diagnostic destination. No model projection calls it and
+then forwards its entire result. Credential scrubbing precedes display bounds.
+
+This first implementation classifies fields through closed projection schemas:
+model input, protected diagnostics, and credentials excluded from both outputs.
+It does not invent numeric clearance levels. The application must explicitly
+approve the source/metadata policy and protected destination. Operator access
+does not automatically authorize every scientific value.
+
+3. Sink admission and history, owned by SDK
+-----------------------------------------
+
+The conversation invokes only its registered projector for the exact observation
+type. Plain dict/bytes observations, unknown types and unexpected subclasses are
+rejected before output. The conversation validates the projected document,
+checks configured secrets and freezes it into a private immutable snapshot.
+There is no public SafeText(str), authorize(dict), or AuthorizedPayload(bytes).
+
+Budget calculation, transcript insertion and history use that same snapshot.
+Scientific projection runs once per observation, not on every sizing probe or
+HTTP retry. Final protocol framing freezes the actual transmitted bytes. History
+can paginate admitted facts but cannot recover raw causes through another path.
+
+The existing interpreter captures observations before the conversation sees
+them. Move admission ahead of that capture or make capture use the conversation's
+private admitted snapshot; do not retain the current raw-value replay route.
+SDK internal information tools, dynamic constraint metadata, initial prompts,
+model problem summaries and text corrections each need an explicit owner path.
+Until these paths are covered, claim enforcement only for the migrated path.
+
+An ordinary optional field excluded by policy yields a useful partial document
+with an omission indication. An invalid required field, unknown observation or
+broken projector prevents that send and preserves the underlying issue for
+diagnostics. Projection failure is not reclassified as a scientific rejection.
+
+4. Worker transport is an independent boundary
+--------------------------------------------
+
+Project in the worker while original exceptions exist. The worker response has
+separate model-observation facts and, only when permitted, diagnostic evidence.
+The parent validates the wire schema and creates its own typed observation.
+A worker-supplied audience label, Python type name or "protected" key confers no
+permission. Existing SECS restrictions on child text must be reviewed before
+adding diagnostic text to this channel. Parent redaction cannot undo disclosure
+that already occurred on the channel.
+
+Do not pickle exceptions or grants. Cross-process evidence is a bounded snapshot
+with explicit omissions, not preservation of exception identity. Preserve useful
+cause relationships without wrapping every issue in another synthetic exception.
+The session routes permitted diagnostic evidence to its diagnostic owner and
+passes only the validated scientific observation toward model projection.
+
+5. Optional classified text and with-context
+------------------------------------------
+
+Do not add these to nmr-input to implement the first migration. If subsequent
+model/operator integration needs the same mixed-sensitivity text fragments, add
+an opaque non-str value whose ordinary str/repr is always masked. Only registered
+projectors/renderers may inspect it; no arbitrary public-text downgrade helper.
+Keep classification through composition, including nested values. A dependency-
+free shared type is justified only if both libraries must exchange that type.
+
+A later convenience API can be:
+
+    with conversation.model_output() as output:
+        output.write(inspection_observation)
+
+The conversation already owns the recipient and scope; this does not mint a
+grant. The renderer closes on scope exit and cannot be reused by an outliving
+task. No ContextVar changes str(), repr(), JSON serialization, or log formatting.
+No reveal()->str API exports plaintext that the scope falsely claims to revoke.
+Queued logging needs its own sink policy, not the model renderer's ambient state.
+
+6. Mechanical checks and acceptance
+----------------------------------
+
+Repository checks own an explicit list of disclosure boundary modules. Reject
+raw chat-send/logging/IPC calls outside their owners; direct feedback dicts;
+str(error) in model feedback; generic default=str/asdict serializers on issues;
+and Any, cast or type-ignore escapes in the new boundary APIs. Resolve ordinary
+import aliases in these checks. Keep narrowly reviewed exceptions explicit.
+These are architecture checks, not a claim of whole-program taint analysis.
+
+At actual captured model-request, log and IPC bytes, test:
+
+1. Good source plus bad source: good result and detailed correction survive.
+2. Private canaries in source names, metadata, keys, cause/context/groups/notes:
+   absent from forbidden sinks; approved scientific evidence remains present.
+3. Rejection and history replay follow the same disclosure rules as success.
+4. Raw dictionaries, forged wire labels and unregistered types cannot bypass
+   admission. No sent bytes on required-envelope failure.
+5. Mutation after admission cannot change budgeted or emitted facts.
+6. Another Job cannot reuse the first Job's admitted observation/snapshot.
+7. Credential removal precedes truncation; omissions distinguish policy from
+   size limits without exposing the omitted values or private field names.
+8. Deferred logging cannot use model disclosure permissions. If scoped output is
+   introduced, child-task inheritance, nesting and reuse after close are tested.
+
+Implementation order: nmr-input typed observations and partial-success behavior;
+SECS worker/parent projections with reviewed wire policy; SDK admission covering
+success, corrections and history; migrated SECS end-to-end sink tests; then
+extract any genuinely shared classified-value/rendering mechanism. No optional
+raw-dict compatibility branch remains on the migrated sink. Other consumers need
+an explicit version migration before changing the SDK's public ToolReply API.
+
+Trusted projector authors can deliberately lie about classification, and Python
+code can introspect objects or call another transport. Runtime admission, module
+checks and sink tests prevent mistakes through supported paths; hostile code
+requires a process/OS boundary. This proposal makes no stronger security claim.

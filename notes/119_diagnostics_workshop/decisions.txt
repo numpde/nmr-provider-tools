@@ -1,0 +1,166 @@
+Workshop decisions and adjudication
+==================================
+
+Status
+------
+This records the R1-R5 workshop. Later call-site decisions in
+../120_diagnostic_call_sites.html supersede its producer-API sketches.
+Neither document claims a runtime rollout.
+
+Scope and bar
+-------------
+All diagnostics across all providers; useful correlated API and log information
+is required. Model feedback, IPC and stored/retrieved evidence use the same
+content contract. Strong practical structure/type checks should make bad code
+hard to write; no hostile-Python/whole-program secrecy proof. No legacy interface
+constraints: converge on one end state and delete displaced routes.
+
+Representation alternatives
+---------------------------
+
+A. Native semantic errors plus exact projections preserves domain behavior and
+   avoids a shared scientific-library dependency. Rejected as the sole final
+   all-provider representation: it leaves per-owner prose/projection semantics
+   scattered and makes common composition harder. Keep meaningful domain error
+   types as control-flow owners carrying the common diagnostic content.
+B. Shared immutable classified content gives one model for composition and sink
+   projection. Selected, with a small API; no class/template/registry per sentence.
+   Typed family binding is available for reused structured facts. A simple
+   literal-message helper is acceptable if it immediately produces the same
+   content and does not claim typed kwargs matching it cannot prove.
+C. SensitiveStr or ambient unmasking is insufficient: string operations/JSON and
+   copied task context break the purported boundary. Masked opaque content is
+   useful, but rendering must be explicit and recipient-specific.
+D. Central reporter/scrubbing solves routing, not lost field meaning. Selected
+   reporter ownership plus field policy; credential scrub remains defense in depth.
+E. A new isolated broker is not selected by default. Existing supervisor/delivery
+   boundaries should own output capability and capture foreign streams. Introduce
+   another service only for a demonstrated deployment boundary, not to compensate
+   for a weak content model.
+
+These are partly orthogonal: representation, routing and delivery have separate
+responsibilities. Off-the-shelf SecretStr and OpenTelemetry do not supply domain
+classification or the API read/delivery contract. They can be components later,
+not substitutes for those owners. Detailed comparison also exists in sibling
+nmr-input/notes/002_diagnostic_alternatives.txt.
+
+Specific adjudications
+----------------------
+
+Accepted: R1 narrowed the design to inspection; broadened all-provider API/logs.
+Accepted: code/message-only terminal requests discard useful ProtectedEvidence.
+  Added real TLS/relay/local-log acceptance witness, not a guessed future API.
+Accepted: explanation:str can embed private values before field checks.
+  Shared content retains named values until authorized rendering.
+Accepted: typed inventory must preserve InputSession-issued selection/related IDs.
+Accepted: scope on outer record cannot relabel independent nested causes.
+Accepted: message+facts sketch duplicates authority; final record takes content
+  only. Derived immutable snapshots are allowed; separately editable facts are not.
+Accepted: unknown evidence cannot be inferred from class names received over IPC.
+Accepted: rich projection failure must not block an established outcome forever.
+  Minimum valid terminal diagnostic is selected before the first frozen send.
+Accepted: reduced diagnostic cannot later mutate into rich content under the same
+  identity. New supplement DiagnosticRef links original; reads derive related view.
+Rejected: a third occurrence registry is necessary. AttemptRef + DiagnosticRef and
+  explicit supplement/secondary/retry links meet current needs with fewer owners.
+Accepted: an actual retried scientific failure is a new diagnostic, not a delivery
+  retry of the old diagnostic. Only delivery retry preserves ref and exact bytes.
+Accepted: inherited worker stdout/stderr is a real route missed by source typing.
+  Supervisor captures/drains with bounds; slow logs must not deadlock science.
+Accepted: API storage is an explicitly protected destination, not public disclosure.
+  Admission, stored access/retention and reader projection are separate boundaries.
+Accepted: domain ErrorCode/known-failure authority remains semantic, never inferred
+  from message text by a renderer. The common content is not a retry grant.
+Accepted: all diagnostics does not mean every speculative parser miss becomes an
+  error event. Preserve existing recognizer semantics and avoid pointless noise.
+Accepted: fixed schemas for every sentence are excessive under the practical bar.
+  One-off helpers have honest runtime shape checks; reuse typed families where useful.
+Rejected: plain annotations or a dynamic kwargs builder prove template/type matching.
+  Concrete Pyright probe establishes typed binding; placeholder checks are separate.
+Rejected: per-provider compatibility layers should remain after coordinated refactor.
+  Historical artifacts remain historical; no dual current runtime path is planned.
+Accepted: common source identity must not require a scientific library to know
+  JobScope. Adopt upload/member identity; binding resolves admitted source ownership.
+Accepted: generic content propagated through every exception/issue adds avoidable
+  typing work. Generic template binding normalizes to non-generic content; actual
+  mixed issue/caught-error positive examples pass without Any or casts.
+
+Evidence and ratings
+--------------------
+
+R1 snapshot: round-1.txt. E1 closure7/10; E2 scope/lifetime7/10;
+M1 transparency/resilience7/10; M2 migration6/10. Main deductions: prose leakage,
+lost selection IDs, history handoff and endpoint-policy ambiguity.
+
+R2 snapshot: round-2.txt. E1 8/10; E2 8/10; E3 structural/static7/10;
+M1 8/10; M2 7/10. Main deductions: common API/log core, inherited streams,
+concrete static API and real API authorization/retention/roster decisions.
+
+R3 snapshot: round-3.txt. E1 8/10; E2 8/10; E3 8/10; M1 8/10; M2 7/10.
+Main deductions: residual message/facts split, immutable fallback/supplement
+semantics, incomplete real API/deployment/adoption proof. A reviewer mistakenly
+reported missing Annotated fields in the current typing example; source inspection
+shows them present. Their substantive point remains valid: Annotated metadata is
+not checked as classification truth or recipient policy by the type checker.
+
+No target score was given. Ratings concern design, not production enforcement.
+Runtime adoption and API readback remain unproved; a good design is not a release.
+
+Fresh final review: frozen round-4.txt plus current proof artifacts, without prior
+ratings/decisions supplied. Ownership/single authority9/10; resilience and API/log
+helpfulness9/10. No mandatory architecture contradiction found. Deductions concern
+runtime slot/scope validation, actual principal policies, API readback and log
+retention proof. Reviewer quoted ten negative cases from stale README; verified
+current checker and verifier establish fifteen. README corrected. Source identity
+and non-generic normalized content were reviewed in current probe after R4 freeze;
+the main proposal now states those choices explicitly.
+
+Enforcement re-review of R4/current producer proof: E1 closure8/10, E2 scope8/10,
+E3 practical static8/10. Accepted remaining design findings: ordinary info/debug
+routing and mixed-origin retention/provenance needed explicit rules. Added closed
+level plus owner-path requiredness (verbosity cannot suppress required evidence),
+resolved admission origin retained through capture/IPC/storage, and cross-retention
+causes as scoped records/links. Peer challenged whole mixed-record expiry as the
+normal case because it could erase Job A's diagnosis on Job B deletion; accepted
+that challenge. Earliest expiry remains only conservative fallback for inseparable
+mixed content, with coupled loss visible. These amendments need final review;
+the earlier scores are retained, not silently replaced with a higher verdict.
+
+R5 final amendment review: round-5.txt, SHA256
+9d0e98137c6e8f021e8219cdb4809b6a5e1708c90a3c7032faf833f4784449cc.
+Enforcement: E1 closure9/10, E2 scope/lifetime9/10, E3 practical static8/10.
+Fresh architecture reviewer retained ownership9/10 and resilience/helpfulness9/10.
+Both found the amendments coherent, with no new competing authority or mandatory
+design contradiction. E3 remains lower because the static probe is deliberately
+not integrated production enforcement. No scores grant runtime rollout credit.
+Keep explicit tombstone/link authorization in acceptance: deleting Job B must not
+expose its identifier through Job A's remaining diagnostic relationship.
+
+Joint scientific review accepted common source identity and non-generic normalized
+content, while requiring preservation of source/selection identity and actual
+partial-read/cause propagation. Added tagged non-finite scientific scalar semantics:
+NaN/infinity must not become invalid JSON or erase the original numeric diagnosis.
+Implementation must prove this through codec and both useful output projections.
+
+Final disposition: the design workshop is ready to hand off. The remaining work
+is implementing the specified contract and coordinated API/SDK/provider changes,
+then proving runtime authorization, useful persisted/read-back facts, log output,
+bounded failure behavior and full roster adoption. Numeric capacities and real
+sink retention/access settings belong to that implementation/rollout qualification.
+No production diagnostic path was changed or release published by this workshop.
+
+Concrete experiments
+--------------------
+
+Typing probe: Pyright1.1.414 strict Python3.11 accepts positive examples, rejects
+all fifteen marked bad constructions. Separate stdlib shape probe rejects four
+placeholder/formatting declarations that typing accepts. Bool-as-int is explicitly
+accepted by Python typing; exact runtime validation remains necessary.
+
+Delivery witness: real signed TLS/DeliveryService plus DeliveryNotices. API and
+notice-log helpful-fact assertions are known expected failures. The independent
+private-canary guard passes; setup failures remain hard failures. Readback from
+real API storage and every provider log are not established by this fixture.
+Final rerun with exact Attempt correlation and raw/base64 private-copy guard:
+three tests, two expected failures and one pass, 0.609s test runtime. Expected
+failures are outstanding product requirements, not evidence of delivered facts.

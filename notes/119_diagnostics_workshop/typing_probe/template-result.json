@@ -1,0 +1,25 @@
+{
+  "rejected_declarations": [
+    [
+      "remaining_checks.py",
+      11,
+      "unknown slot or unsupported formatting"
+    ],
+    [
+      "remaining_checks.py",
+      12,
+      "unknown slot or unsupported formatting"
+    ],
+    [
+      "remaining_checks.py",
+      13,
+      "unknown slot or unsupported formatting"
+    ],
+    [
+      "remaining_checks.py",
+      14,
+      "unknown slot or unsupported formatting"
+    ]
+  ],
+  "accepted_schema_templates": 1
+}

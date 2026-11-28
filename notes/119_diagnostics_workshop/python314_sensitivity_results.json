@@ -1,0 +1,98 @@
+{
+  "python": "3.14.10",
+  "experiments": 21,
+  "scope": "language feasibility and negative witnesses; not production enforcement",
+  "results": [
+    {
+      "case": "template_default_rendering",
+      "observed": "Template retains values, but repr(Template) and str(ValueError(Template)) expose a raw string canary"
+    },
+    {
+      "case": "wrapper_inside_template",
+      "observed": "Explicit renderer preserves count while withholding a wrapped string; authorized operator sees it"
+    },
+    {
+      "case": "nested_wrapper",
+      "observed": "A public outer wrapper does not remove the inner SECRET restriction in recursive projection"
+    },
+    {
+      "case": "generic_dataclass_serialization",
+      "observed": "Masked repr is bypassed by dataclasses.asdict; generic serialization is not a disclosure boundary"
+    },
+    {
+      "case": "mutable_template_values",
+      "observed": "Template holds the original mutable value; admission must snapshot it before queueing"
+    },
+    {
+      "case": "conversion_order",
+      "observed": "t-string !r is deferred; the witness withholds before conversion and does not call arbitrary repr"
+    },
+    {
+      "case": "dynamic_format_spec",
+      "observed": "Nested format-spec expressions become a plain format_spec string; restricting only interpolation.value misses this channel"
+    },
+    {
+      "case": "format_spec_label",
+      "observed": "Custom :operator is syntactically accepted and retained; its semantics require a custom processor"
+    },
+    {
+      "case": "wrapper_as_cause",
+      "observed": "raise ... from Sensitive(exception) fails: the cause must be BaseException or None"
+    },
+    {
+      "case": "exception_metadata",
+      "observed": "An attribute preserves exception type, but standard traceback output ignores it; this built-in exception cannot be weak-referenced"
+    },
+    {
+      "case": "exception_group_derivation",
+      "observed": "subgroup drops a group custom attribute while retaining the leaf object and its attribute"
+    },
+    {
+      "case": "queue_handler",
+      "observed": "Default QueueHandler.prepare flattens Template through its repr and clears args/exc_info; capture must precede this"
+    },
+    {
+      "case": "scope_exception_exit",
+      "observed": "An exit hook can label an escaping exception without replacing it, but misses exceptions caught inside the block"
+    },
+    {
+      "case": "capture_time",
+      "observed": "Captured context survives reset; a bare Template constructed inside the scope does not acquire metadata automatically"
+    },
+    {
+      "case": "async_context",
+      "observed": "A child task retains creation context after parent reset; a plain ContextDecorator around async def does not cover coroutine execution"
+    },
+    {
+      "case": "monitoring_raise",
+      "observed": "sys.monitoring RAISE observes a C-origin ValueError caught inside the sensitive scope without changing its exception type"
+    },
+    {
+      "case": "string_subclass",
+      "observed": "Overriding str/repr on a str subclass does not stop JSON exposing its underlying text; concatenation loses the subclass"
+    },
+    {
+      "case": "annotated_field",
+      "observed": "Annotated metadata is discoverable on the schema but does not travel with the extracted plain-string value"
+    },
+    {
+      "case": "logging_factory_context",
+      "observed": "A LogRecord factory snapshots the emitting context before reset or queueing; a late formatter need not inspect ambient context"
+    },
+    {
+      "case": "naive_scope_failure",
+      "observed": "Blindly assigning metadata in __exit__ can replace the escaping exception and skip context reset; a real scope needs finally-reset and non-destructive capture"
+    },
+    {
+      "case": "monitoring_microbenchmark",
+      "observed": {
+        "raises_per_trial": 20000,
+        "median_of_trials": 3,
+        "baseline_seconds": 0.002977,
+        "callback_seconds": 0.004452,
+        "ratio": 1.5,
+        "limit": "Synthetic raise-heavy loop; callback only reads ContextVar; not a provider throughput estimate"
+      }
+    }
+  ]
+}

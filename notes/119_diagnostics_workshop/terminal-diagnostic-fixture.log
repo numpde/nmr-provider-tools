@@ -1,0 +1,747 @@
+bash packages/provider-core/sdk_build/provider_core.sh integration
+Processing /tmp/provider-installer-p01owb8v/pip-26.2.2-py3-none-any.whl
+Installing collected packages: pip
+Successfully installed pip-26.2.2
+Looking in links: /wheelhouse
+Processing /wheelhouse/setuptools-84.1.0-py3-none-any.whl (from -r /tmp/core-build-f6cnseaa/build.lock (line 2))
+Installing collected packages: setuptools
+Successfully installed setuptools-84.1.0
+Processing /tmp/core-build-f6cnseaa/package
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Building wheels for collected packages: provider-core
+  Building wheel for provider-core (pyproject.toml): started
+  Building wheel for provider-core (pyproject.toml): finished with status 'done'
+  Created wheel for provider-core: filename=provider_core-0.7.10-py3-none-any.whl size=431849 sha256=2634695119c3d6082cb0c9eb9e8e183d3efcad63427f6374b83a2006f35ca6d4
+  Stored in directory: /tmp/pip-ephem-wheel-cache-i57iu9jt/wheels/1a/55/85/a7aa86a3dd3d118b712bc1fb4437c0526200d5bfd5c3fe106b
+Successfully built provider-core
+running sdist
+running egg_info
+writing src/provider_core.egg-info/PKG-INFO
+writing dependency_links to src/provider_core.egg-info/dependency_links.txt
+writing requirements to src/provider_core.egg-info/requires.txt
+writing top-level names to src/provider_core.egg-info/top_level.txt
+reading manifest file 'src/provider_core.egg-info/SOURCES.txt'
+reading manifest template 'MANIFEST.in'
+warning: no previously-included files matching '__pycache__' found anywhere in distribution
+warning: no previously-included files matching '*.py[cod]' found anywhere in distribution
+writing manifest file 'src/provider_core.egg-info/SOURCES.txt'
+running check
+creating provider_core-0.7.10
+creating provider_core-0.7.10/src/provider_core
+creating provider_core-0.7.10/src/provider_core.egg-info
+creating provider_core-0.7.10/src/provider_core/adapters
+creating provider_core-0.7.10/src/provider_core/adapters/chat_completions
+creating provider_core-0.7.10/src/provider_core/adapters/nmr
+creating provider_core-0.7.10/src/provider_core/adapters/nmr/v1
+creating provider_core-0.7.10/src/provider_core/validation
+creating provider_core-0.7.10/src/provider_core/validation/upstream
+creating provider_core-0.7.10/src/provider_core/validation/upstream/chat_completions
+creating provider_core-0.7.10/src/provider_core/validation/upstream/nmr
+creating provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+creating provider_core-0.7.10/tests
+creating provider_core-0.7.10/tests/contract
+creating provider_core-0.7.10/tests/contract/adversarial
+creating provider_core-0.7.10/tests/contract/normative
+creating provider_core-0.7.10/tests/fakes
+creating provider_core-0.7.10/tests/fakes/dummy_provider
+creating provider_core-0.7.10/tests/fixtures/nmr_api_v1
+creating provider_core-0.7.10/tests/fixtures/nmr_api_v1/openapi
+creating provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+creating provider_core-0.7.10/tests/integration
+creating provider_core-0.7.10/tests/integration/api
+creating provider_core-0.7.10/tests/integration/api/adversarial
+creating provider_core-0.7.10/tests/integration/chat
+creating provider_core-0.7.10/tests/integration/chat/adversarial
+creating provider_core-0.7.10/tests/integration/chat/normative
+creating provider_core-0.7.10/tests/integration/delivery
+creating provider_core-0.7.10/tests/integration/delivery/adversarial
+creating provider_core-0.7.10/tests/integration/delivery/normative
+creating provider_core-0.7.10/tests/integration/hello
+creating provider_core-0.7.10/tests/integration/hello/adversarial
+creating provider_core-0.7.10/tests/integration/hello/normative
+creating provider_core-0.7.10/tests/integration/transport
+creating provider_core-0.7.10/tests/integration/transport/adversarial
+creating provider_core-0.7.10/tests/integration/transport/normative
+creating provider_core-0.7.10/tests/integration/uploads
+creating provider_core-0.7.10/tests/integration/uploads/adversarial
+creating provider_core-0.7.10/tests/integration/uploads/normative
+creating provider_core-0.7.10/tests/native
+creating provider_core-0.7.10/tests/resilience_proposals
+creating provider_core-0.7.10/tests/unit
+creating provider_core-0.7.10/tests/unit/adapters
+creating provider_core-0.7.10/tests/unit/adapters/nmr
+creating provider_core-0.7.10/tests/unit/adapters/nmr/v1
+creating provider_core-0.7.10/tests/unit/adapters/nmr/v1/adversarial
+creating provider_core-0.7.10/tests/unit/adapters/nmr/v1/normative
+creating provider_core-0.7.10/tests/unit/adapters/normative
+creating provider_core-0.7.10/tests/unit/adversarial
+creating provider_core-0.7.10/tests/unit/known_risks
+creating provider_core-0.7.10/tests/unit/normative
+creating provider_core-0.7.10/tests/unit/validation
+creating provider_core-0.7.10/tests/unit/validation/upstream
+creating provider_core-0.7.10/tests/unit/validation/upstream/adversarial
+creating provider_core-0.7.10/tests/unit/validation/upstream/nmr
+creating provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1
+creating provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/adversarial
+creating provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/normative
+copying files to provider_core-0.7.10...
+copying MANIFEST.in -> provider_core-0.7.10
+copying README.md -> provider_core-0.7.10
+copying pyproject.toml -> provider_core-0.7.10
+copying src/provider_core/__init__.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/_embedded_operation.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/_embedded_support.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/_json_schema.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/_type_requirements.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/analysis.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/api.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/api_config.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/api_errors.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/async_runner_session.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/attempt_record.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/attempt_shutdown.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/batch_call.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/bound_http_proxy.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/chat.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/chat_errors.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/chat_process.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/chat_tls.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/chat_wire.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/chat_worker.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/container_guard.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/contribution.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/contribution_declaration.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/contribution_errors.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/controller.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/conversation.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/conversation_errors.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/decoded_body.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/delivery_client.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/delivery_config.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/delivery_discard.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/delivery_handoff.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/delivery_ipc.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/delivery_logging.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/delivery_main.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/delivery_service.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/delivery_store.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/delivery_worker.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/deployment_binding.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/deployment_errors.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/deployment_route.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/diagnostic_text.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/diagnostics.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/embedded_host.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/execution.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/execution_setup.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/failure_collection.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/failure_projection.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/hello_publisher.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/hosting.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/http_response.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/input_tool.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/interpreter.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/interpreter_settings.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/job_service.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/lifetime.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/network.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/ownership.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/payload.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/preparation_tool.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/process_call.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/process_host.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/process_signals.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/process_status.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/process_wire.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/process_worker.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/producer_checkpoint.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/provider_clients.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/provider_proxy.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/response_json.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/result_verbosity.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/runner.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/runner_protocol.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/runner_session.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/scientific.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/scientific_call.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/scientific_invocation.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/shared_delivery_client.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/shared_delivery_config.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/shared_delivery_ipc.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/shared_delivery_service.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/shared_delivery_worker.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/shared_grants.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/starting.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/startup_file.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/state_slots.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/submission.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/task_boundary.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/tools.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/transport.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/transport_errors.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/type_requirements.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/unix_http.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/upload_file.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/upload_workspace.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/uploads.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core/verified_file.py -> provider_core-0.7.10/src/provider_core
+copying src/provider_core.egg-info/PKG-INFO -> provider_core-0.7.10/src/provider_core.egg-info
+copying src/provider_core.egg-info/SOURCES.txt -> provider_core-0.7.10/src/provider_core.egg-info
+copying src/provider_core.egg-info/dependency_links.txt -> provider_core-0.7.10/src/provider_core.egg-info
+copying src/provider_core.egg-info/requires.txt -> provider_core-0.7.10/src/provider_core.egg-info
+copying src/provider_core.egg-info/top_level.txt -> provider_core-0.7.10/src/provider_core.egg-info
+copying src/provider_core/adapters/__init__.py -> provider_core-0.7.10/src/provider_core/adapters
+copying src/provider_core/adapters/dns.py -> provider_core-0.7.10/src/provider_core/adapters
+copying src/provider_core/adapters/http_proxy.py -> provider_core-0.7.10/src/provider_core/adapters
+copying src/provider_core/adapters/httpcore.py -> provider_core-0.7.10/src/provider_core/adapters
+copying src/provider_core/adapters/chat_completions/__init__.py -> provider_core-0.7.10/src/provider_core/adapters/chat_completions
+copying src/provider_core/adapters/chat_completions/diagnostics.py -> provider_core-0.7.10/src/provider_core/adapters/chat_completions
+copying src/provider_core/adapters/chat_completions/encoding.py -> provider_core-0.7.10/src/provider_core/adapters/chat_completions
+copying src/provider_core/adapters/chat_completions/request.py -> provider_core-0.7.10/src/provider_core/adapters/chat_completions
+copying src/provider_core/adapters/chat_completions/response.py -> provider_core-0.7.10/src/provider_core/adapters/chat_completions
+copying src/provider_core/adapters/chat_completions/tools.py -> provider_core-0.7.10/src/provider_core/adapters/chat_completions
+copying src/provider_core/adapters/nmr/__init__.py -> provider_core-0.7.10/src/provider_core/adapters/nmr
+copying src/provider_core/adapters/nmr/v1/__init__.py -> provider_core-0.7.10/src/provider_core/adapters/nmr/v1
+copying src/provider_core/adapters/nmr/v1/attempt_request.py -> provider_core-0.7.10/src/provider_core/adapters/nmr/v1
+copying src/provider_core/adapters/nmr/v1/attempt_response.py -> provider_core-0.7.10/src/provider_core/adapters/nmr/v1
+copying src/provider_core/adapters/nmr/v1/discovery.py -> provider_core-0.7.10/src/provider_core/adapters/nmr/v1
+copying src/provider_core/adapters/nmr/v1/hello.py -> provider_core-0.7.10/src/provider_core/adapters/nmr/v1
+copying src/provider_core/adapters/nmr/v1/job_input.py -> provider_core-0.7.10/src/provider_core/adapters/nmr/v1
+copying src/provider_core/adapters/nmr/v1/response_envelope.py -> provider_core-0.7.10/src/provider_core/adapters/nmr/v1
+copying src/provider_core/adapters/nmr/v1/signing.py -> provider_core-0.7.10/src/provider_core/adapters/nmr/v1
+copying src/provider_core/adapters/nmr/v1/upload_request.py -> provider_core-0.7.10/src/provider_core/adapters/nmr/v1
+copying src/provider_core/adapters/nmr/v1/upload_store.py -> provider_core-0.7.10/src/provider_core/adapters/nmr/v1
+copying src/provider_core/validation/__init__.py -> provider_core-0.7.10/src/provider_core/validation
+copying src/provider_core/validation/evidence.py -> provider_core-0.7.10/src/provider_core/validation
+copying src/provider_core/validation/upstream/__init__.py -> provider_core-0.7.10/src/provider_core/validation/upstream
+copying src/provider_core/validation/upstream/content_encoding.py -> provider_core-0.7.10/src/provider_core/validation/upstream
+copying src/provider_core/validation/upstream/dns.py -> provider_core-0.7.10/src/provider_core/validation/upstream
+copying src/provider_core/validation/upstream/docker_ids.py -> provider_core-0.7.10/src/provider_core/validation/upstream
+copying src/provider_core/validation/upstream/host_resolver.py -> provider_core-0.7.10/src/provider_core/validation/upstream
+copying src/provider_core/validation/upstream/http.py -> provider_core-0.7.10/src/provider_core/validation/upstream
+copying src/provider_core/validation/upstream/http_proxy.py -> provider_core-0.7.10/src/provider_core/validation/upstream
+copying src/provider_core/validation/upstream/chat_completions/__init__.py -> provider_core-0.7.10/src/provider_core/validation/upstream/chat_completions
+copying src/provider_core/validation/upstream/chat_completions/response.py -> provider_core-0.7.10/src/provider_core/validation/upstream/chat_completions
+copying src/provider_core/validation/upstream/chat_completions/tool_calls.py -> provider_core-0.7.10/src/provider_core/validation/upstream/chat_completions
+copying src/provider_core/validation/upstream/nmr/__init__.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr
+copying src/provider_core/validation/upstream/nmr/v1/__init__.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/attempt_inventory.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/attempt_request.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/attempt_response.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/credential.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/hello.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/job_feed.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/job_input.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/job_refs.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/paging.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/recovery.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/request_ids.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/response_envelope.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/signing.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/timestamps.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/topology.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/upload_response.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying src/provider_core/validation/upstream/nmr/v1/upload_store.py -> provider_core-0.7.10/src/provider_core/validation/upstream/nmr/v1
+copying tests/__init__.py -> provider_core-0.7.10/tests
+copying tests/requirements.in -> provider_core-0.7.10/tests
+copying tests/requirements.lock -> provider_core-0.7.10/tests
+copying tests/run_suite.py -> provider_core-0.7.10/tests
+copying tests/contract/__init__.py -> provider_core-0.7.10/tests/contract
+copying tests/contract/api_release.py -> provider_core-0.7.10/tests/contract
+copying tests/contract/client_only.py -> provider_core-0.7.10/tests/contract
+copying tests/contract/provider_calls.py -> provider_core-0.7.10/tests/contract
+copying tests/contract/test_installation.py -> provider_core-0.7.10/tests/contract
+copying tests/contract/adversarial/__init__.py -> provider_core-0.7.10/tests/contract/adversarial
+copying tests/contract/adversarial/test_api_release.py -> provider_core-0.7.10/tests/contract/adversarial
+copying tests/contract/normative/__init__.py -> provider_core-0.7.10/tests/contract/normative
+copying tests/contract/normative/test_api_release.py -> provider_core-0.7.10/tests/contract/normative
+copying tests/fakes/__init__.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/acquisition.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/api.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/api_tls.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/attempt_inventory.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/attempt_store.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/attempts.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/b3_provider_shutdown.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/b3_repetition_fault.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/b4_prose_outage.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/chat_process_fault.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/chat_reply_fault.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/checkpoint_execution.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/child_peer.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/child_session.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/condition_recovery.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/conditions.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/controller.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/conversation.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/crashing_analysis.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/credential.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/delivery.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/delivery_config.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/deployment.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/execution.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/hello.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/job_feed.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/job_input.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/job_service.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/lease_exec_probe.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/lifetime_contender.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/live_analysis.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/magnet.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/outcomes.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/phase_progress.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/proxy_logs.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/runner.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/scientific_process.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/scientific_process_worker.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/secs_sources.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/task_boundary_witness.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/tls_peer.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/tls_shutdown.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/transport.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/unix_http.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/unix_proxy.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/upload_child_session.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/uploads.py -> provider_core-0.7.10/tests/fakes
+copying tests/fakes/dummy_provider/__init__.py -> provider_core-0.7.10/tests/fakes/dummy_provider
+copying tests/fakes/dummy_provider/binding.py -> provider_core-0.7.10/tests/fakes/dummy_provider
+copying tests/fakes/dummy_provider/science.py -> provider_core-0.7.10/tests/fakes/dummy_provider
+copying tests/fixtures/nmr_api_v1/manifest.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1
+copying tests/fixtures/nmr_api_v1/openapi/openapi.v1.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/openapi
+copying tests/fixtures/nmr_api_v1/schemas/execution_attempt_complete_request.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/execution_attempt_complete_response.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/execution_attempt_fail_request.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/execution_attempt_fail_response.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/execution_attempt_progress_request.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/execution_attempt_progress_response.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/execution_attempt_read_response.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/execution_attempt_start_request.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/execution_attempt_start_response.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/execution_attempts_list_response.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/hello_request.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/hello_response.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/job_input_read_response.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/job_upload_set_read_response.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/jobs_list_response.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/fixtures/nmr_api_v1/schemas/upload_read_capability_response.v1.schema.json -> provider_core-0.7.10/tests/fixtures/nmr_api_v1/schemas
+copying tests/integration/__init__.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_api_input.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_api_network_availability.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_attempt_api.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_attempt_inventory.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_attempt_outcome.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_attempt_progress.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_attempt_start.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_batch_call.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_child_retirement.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_execution.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_failure_transparency.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_job_discovery.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_job_service_hosts.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_magnet_adaptation.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_provider_proxy.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_terminal_diagnostic_delivery.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_terminal_store.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_transport_peer.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_upload_acquisition.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_upload_api.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/test_upload_network_reset.py -> provider_core-0.7.10/tests/integration
+copying tests/integration/api/__init__.py -> provider_core-0.7.10/tests/integration/api
+copying tests/integration/api/adversarial/__init__.py -> provider_core-0.7.10/tests/integration/api/adversarial
+copying tests/integration/api/adversarial/test_api_envelope.py -> provider_core-0.7.10/tests/integration/api/adversarial
+copying tests/integration/chat/__init__.py -> provider_core-0.7.10/tests/integration/chat
+copying tests/integration/chat/adversarial/__init__.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_b4_prose_service_retry.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_chat.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_chat_process_recovery.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_chat_reply_boundary.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_conversation.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_delivery_interleavings.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_fuzz_interpreter_http_recovery.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_fuzz_lifecycle.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_fuzz_prose_service_outage.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_fuzz_provider_http_shutdown.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_model_reply_permission.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/adversarial/test_text_correction.py -> provider_core-0.7.10/tests/integration/chat/adversarial
+copying tests/integration/chat/normative/__init__.py -> provider_core-0.7.10/tests/integration/chat/normative
+copying tests/integration/chat/normative/test_chat.py -> provider_core-0.7.10/tests/integration/chat/normative
+copying tests/integration/chat/normative/test_conversation.py -> provider_core-0.7.10/tests/integration/chat/normative
+copying tests/integration/chat/normative/test_interpreter.py -> provider_core-0.7.10/tests/integration/chat/normative
+copying tests/integration/chat/normative/test_text_correction.py -> provider_core-0.7.10/tests/integration/chat/normative
+copying tests/integration/delivery/__init__.py -> provider_core-0.7.10/tests/integration/delivery
+copying tests/integration/delivery/adversarial/__init__.py -> provider_core-0.7.10/tests/integration/delivery/adversarial
+copying tests/integration/delivery/adversarial/test_b4_delivery_progress.py -> provider_core-0.7.10/tests/integration/delivery/adversarial
+copying tests/integration/delivery/adversarial/test_b4_publication_stall.py -> provider_core-0.7.10/tests/integration/delivery/adversarial
+copying tests/integration/delivery/adversarial/test_shared_service_cancellation.py -> provider_core-0.7.10/tests/integration/delivery/adversarial
+copying tests/integration/delivery/normative/__init__.py -> provider_core-0.7.10/tests/integration/delivery/normative
+copying tests/integration/delivery/normative/test_delivery_ipc.py -> provider_core-0.7.10/tests/integration/delivery/normative
+copying tests/integration/delivery/normative/test_delivery_process.py -> provider_core-0.7.10/tests/integration/delivery/normative
+copying tests/integration/delivery/normative/test_delivery_service.py -> provider_core-0.7.10/tests/integration/delivery/normative
+copying tests/integration/delivery/normative/test_delivery_worker.py -> provider_core-0.7.10/tests/integration/delivery/normative
+copying tests/integration/delivery/normative/test_resilience_proxy_malformed.py -> provider_core-0.7.10/tests/integration/delivery/normative
+copying tests/integration/delivery/normative/test_shared_delivery_ipc.py -> provider_core-0.7.10/tests/integration/delivery/normative
+copying tests/integration/delivery/normative/test_shared_delivery_service.py -> provider_core-0.7.10/tests/integration/delivery/normative
+copying tests/integration/hello/__init__.py -> provider_core-0.7.10/tests/integration/hello
+copying tests/integration/hello/adversarial/__init__.py -> provider_core-0.7.10/tests/integration/hello/adversarial
+copying tests/integration/hello/adversarial/test_hello.py -> provider_core-0.7.10/tests/integration/hello/adversarial
+copying tests/integration/hello/normative/__init__.py -> provider_core-0.7.10/tests/integration/hello/normative
+copying tests/integration/hello/normative/test_hello.py -> provider_core-0.7.10/tests/integration/hello/normative
+copying tests/integration/transport/__init__.py -> provider_core-0.7.10/tests/integration/transport
+copying tests/integration/transport/adversarial/__init__.py -> provider_core-0.7.10/tests/integration/transport/adversarial
+copying tests/integration/transport/adversarial/test_fuzz_ragged_tls_shutdown.py -> provider_core-0.7.10/tests/integration/transport/adversarial
+copying tests/integration/transport/adversarial/test_ragged_tls_shutdown.py -> provider_core-0.7.10/tests/integration/transport/adversarial
+copying tests/integration/transport/adversarial/test_response_head.py -> provider_core-0.7.10/tests/integration/transport/adversarial
+copying tests/integration/transport/adversarial/test_transport_proxy.py -> provider_core-0.7.10/tests/integration/transport/adversarial
+copying tests/integration/transport/adversarial/test_unix_http.py -> provider_core-0.7.10/tests/integration/transport/adversarial
+copying tests/integration/transport/normative/__init__.py -> provider_core-0.7.10/tests/integration/transport/normative
+copying tests/integration/transport/normative/test_decoded_transport.py -> provider_core-0.7.10/tests/integration/transport/normative
+copying tests/integration/transport/normative/test_fuzz_ragged_tls_shutdown.py -> provider_core-0.7.10/tests/integration/transport/normative
+copying tests/integration/transport/normative/test_fuzz_retirement.py -> provider_core-0.7.10/tests/integration/transport/normative
+copying tests/integration/transport/normative/test_ragged_tls_shutdown.py -> provider_core-0.7.10/tests/integration/transport/normative
+copying tests/integration/transport/normative/test_response_file.py -> provider_core-0.7.10/tests/integration/transport/normative
+copying tests/integration/transport/normative/test_tls_peer_timeouts.py -> provider_core-0.7.10/tests/integration/transport/normative
+copying tests/integration/transport/normative/test_transport_proxy.py -> provider_core-0.7.10/tests/integration/transport/normative
+copying tests/integration/transport/normative/test_transport_tls_shutdown.py -> provider_core-0.7.10/tests/integration/transport/normative
+copying tests/integration/transport/normative/test_unix_http.py -> provider_core-0.7.10/tests/integration/transport/normative
+copying tests/integration/uploads/__init__.py -> provider_core-0.7.10/tests/integration/uploads
+copying tests/integration/uploads/fixtures.py -> provider_core-0.7.10/tests/integration/uploads
+copying tests/integration/uploads/adversarial/__init__.py -> provider_core-0.7.10/tests/integration/uploads/adversarial
+copying tests/integration/uploads/adversarial/test_secs_sources.py -> provider_core-0.7.10/tests/integration/uploads/adversarial
+copying tests/integration/uploads/normative/__init__.py -> provider_core-0.7.10/tests/integration/uploads/normative
+copying tests/integration/uploads/normative/test_secs_sources.py -> provider_core-0.7.10/tests/integration/uploads/normative
+copying tests/native/__init__.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_async_runner_session.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_capacity_partition.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_configured_members.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_contribution_declaration.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_embedded_host.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_execution_setup.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_execution_stop_grace.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_host_context.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_installation.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_observation.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_original_future.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_process_host.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_process_lifecycle.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_process_wire.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_process_worker.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_scientific_call.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_scientific_invocation.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_scientific_registration.py -> provider_core-0.7.10/tests/native
+copying tests/native/test_typed_contribution.py -> provider_core-0.7.10/tests/native
+copying tests/resilience_proposals/test_resilience_authorization_recovery.py -> provider_core-0.7.10/tests/resilience_proposals
+copying tests/resilience_proposals/test_resilience_binding_isolation.py -> provider_core-0.7.10/tests/resilience_proposals
+copying tests/resilience_proposals/test_resilience_proxy_capacity.py -> provider_core-0.7.10/tests/resilience_proposals
+copying tests/unit/__init__.py -> provider_core-0.7.10/tests/unit
+copying tests/unit/adapters/__init__.py -> provider_core-0.7.10/tests/unit/adapters
+copying tests/unit/adapters/nmr/__init__.py -> provider_core-0.7.10/tests/unit/adapters/nmr
+copying tests/unit/adapters/nmr/v1/__init__.py -> provider_core-0.7.10/tests/unit/adapters/nmr/v1
+copying tests/unit/adapters/nmr/v1/adversarial/__init__.py -> provider_core-0.7.10/tests/unit/adapters/nmr/v1/adversarial
+copying tests/unit/adapters/nmr/v1/adversarial/test_attempt_request.py -> provider_core-0.7.10/tests/unit/adapters/nmr/v1/adversarial
+copying tests/unit/adapters/nmr/v1/adversarial/test_signing.py -> provider_core-0.7.10/tests/unit/adapters/nmr/v1/adversarial
+copying tests/unit/adapters/nmr/v1/normative/__init__.py -> provider_core-0.7.10/tests/unit/adapters/nmr/v1/normative
+copying tests/unit/adapters/nmr/v1/normative/test_attempt_request.py -> provider_core-0.7.10/tests/unit/adapters/nmr/v1/normative
+copying tests/unit/adapters/nmr/v1/normative/test_hello.py -> provider_core-0.7.10/tests/unit/adapters/nmr/v1/normative
+copying tests/unit/adapters/nmr/v1/normative/test_signing.py -> provider_core-0.7.10/tests/unit/adapters/nmr/v1/normative
+copying tests/unit/adapters/normative/__init__.py -> provider_core-0.7.10/tests/unit/adapters/normative
+copying tests/unit/adapters/normative/test_dns.py -> provider_core-0.7.10/tests/unit/adapters/normative
+copying tests/unit/adapters/normative/test_http_proxy.py -> provider_core-0.7.10/tests/unit/adapters/normative
+copying tests/unit/adversarial/__init__.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_analysis_outcomes.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_api.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_api_config.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_api_envelope.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_api_unavailability.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_attempt_api.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_attempt_inventory.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_attempt_outcome.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_attempt_progress.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_attempt_record.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_attempt_shutdown.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_attempt_start.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_chat_process_projection.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_chat_tls.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_chat_wire.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_controller.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_controller_recovery.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_delivery_availability.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_delivery_config.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_delivery_store.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_execution.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_execution_condition_recovery.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_execution_conditions.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_execution_job_policy.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_execution_observation.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_execution_progress.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_execution_recovery.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_failure_projection.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_hello.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_job_feed.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_lifetime.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_live_ownership.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_network.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_observed_crash_recovery.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_ownership.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_prepared_identity.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_producer_checkpoint.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_provider_proxy.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_proxy_posture.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_result_verbosity.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_runner.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_startup_file.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_suppressed_outcome.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_task_boundary_candidate.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_transport.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_upload_acquisition.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_upload_api.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_upload_file_acquisition.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/adversarial/test_upload_snapshot.py -> provider_core-0.7.10/tests/unit/adversarial
+copying tests/unit/known_risks/__init__.py -> provider_core-0.7.10/tests/unit/known_risks
+copying tests/unit/known_risks/test_mixed_literal_known_risk.py -> provider_core-0.7.10/tests/unit/known_risks
+copying tests/unit/normative/__init__.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_analysis_outcomes.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_api.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_api_envelope.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_api_network_availability.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_api_publication_material.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_attempt_api.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_attempt_inventory.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_attempt_outcome.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_attempt_progress.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_attempt_record.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_attempt_start.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_b4_execution_failure_age.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_batch_adapter.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_batch_call.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_bound_http_proxy.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_bound_http_proxy_unix.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_chat_process_contract.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_cleanup_settlement.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_condition_retry_after.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_controller.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_controller_condition_recovery.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_controller_held_failure.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_controller_progress.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_controller_recovery.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_controller_revocation.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_controller_revocation_continuation.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_controller_revocation_observers.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_decoded_body.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_delivery_config.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_delivery_diagnostics.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_delivery_execution.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_delivery_handoff.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_delivery_logging.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_delivery_operator_status.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_delivery_store.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_deployment_binding.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_deployment_error_cli.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_deployment_route.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_eager_initialization.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_execution.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_execution_condition_recovery.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_execution_conditions.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_execution_job_policy.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_execution_permission.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_execution_progress.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_execution_recovery.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_failure_collection.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_failure_evidence_budget.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_failure_projection.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_fuzz_delivery.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_fuzz_interpreter.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_fuzz_transport_cleanup.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_grant_renewal.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_hello.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_hello_publisher.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_hosting_observation.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_input_tool.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_interpreter.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_interpreter_settings.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_job_feed.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_job_service.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_live_control_budget.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_live_controller.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_live_execution.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_live_replacement.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_observation_retry_after.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_observed_crash.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_parallel_runner.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_preparation_tool.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_prepared_identity.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_process_signals.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_process_status.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_producer_checkpoint.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_prose_service.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_provider_clients.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_provider_proxy.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_provider_service.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_proxy_logging.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_result_consumption.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_result_verbosity.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_runner.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_runner_entrypoint.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_runner_startup.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_shared_delivery_config.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_starting.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_submission.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_test_runner_summary.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_tls_peer_diagnostics.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_transport.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_transport_network_origin.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_transport_not_after.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_type_expectations.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_type_requirements.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_acquisition.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_api.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_collection.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_file_acquisition.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_head_admission.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_recovery.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_recovery_cleanup.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_recovery_exhaustion.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_snapshot.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_transfer_owner.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_transfer_retry.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_transfer_retry_cancellation.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_upload_workspace.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_uploads_retry_delegation.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/normative/test_verified_file.py -> provider_core-0.7.10/tests/unit/normative
+copying tests/unit/validation/__init__.py -> provider_core-0.7.10/tests/unit/validation
+copying tests/unit/validation/upstream/__init__.py -> provider_core-0.7.10/tests/unit/validation/upstream
+copying tests/unit/validation/upstream/adversarial/__init__.py -> provider_core-0.7.10/tests/unit/validation/upstream/adversarial
+copying tests/unit/validation/upstream/adversarial/test_dns.py -> provider_core-0.7.10/tests/unit/validation/upstream/adversarial
+copying tests/unit/validation/upstream/adversarial/test_http.py -> provider_core-0.7.10/tests/unit/validation/upstream/adversarial
+copying tests/unit/validation/upstream/adversarial/test_http_proxy.py -> provider_core-0.7.10/tests/unit/validation/upstream/adversarial
+copying tests/unit/validation/upstream/nmr/__init__.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr
+copying tests/unit/validation/upstream/nmr/v1/__init__.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1
+copying tests/unit/validation/upstream/nmr/v1/adversarial/__init__.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/adversarial
+copying tests/unit/validation/upstream/nmr/v1/adversarial/test_attempt_inventory.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/adversarial
+copying tests/unit/validation/upstream/nmr/v1/adversarial/test_credential.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/adversarial
+copying tests/unit/validation/upstream/nmr/v1/adversarial/test_hello.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/adversarial
+copying tests/unit/validation/upstream/nmr/v1/adversarial/test_job_feed.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/adversarial
+copying tests/unit/validation/upstream/nmr/v1/adversarial/test_job_input.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/adversarial
+copying tests/unit/validation/upstream/nmr/v1/adversarial/test_response_envelope.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/adversarial
+copying tests/unit/validation/upstream/nmr/v1/normative/__init__.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/normative
+copying tests/unit/validation/upstream/nmr/v1/normative/test_attempt_inventory.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/normative
+copying tests/unit/validation/upstream/nmr/v1/normative/test_credential.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/normative
+copying tests/unit/validation/upstream/nmr/v1/normative/test_job_feed.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/normative
+copying tests/unit/validation/upstream/nmr/v1/normative/test_job_input.py -> provider_core-0.7.10/tests/unit/validation/upstream/nmr/v1/normative
+Writing provider_core-0.7.10/setup.cfg
+Creating tar archive
+removing 'provider_core-0.7.10' (and everything under it)
+Processing /tmp/provider-installer-fql7r50e/pip-26.2.2-py3-none-any.whl
+Installing collected packages: pip
+Successfully installed pip-26.2.2
+Looking in links: /wheelhouse, /tmp/core-tests-lyj4hejq/release
+Processing /wheelhouse/annotated_types-0.8.0-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 1))
+Processing /wheelhouse/anyio-4.15.1-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 5))
+Processing /wheelhouse/certifi-2026.10.23-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 9))
+Processing /wheelhouse/cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 15))
+Processing /wheelhouse/cryptography-50.0.0-cp311-abi3-manylinux_2_34_x86_64.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 117))
+Processing /wheelhouse/h11-0.16.0-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 165))
+Processing /wheelhouse/http_sf-1.2.1-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 169))
+Processing /wheelhouse/httpcore-1.0.9-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 173))
+Processing /wheelhouse/httpx-0.28.1-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 177))
+Processing /wheelhouse/idna-3.20-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 181))
+Processing /wheelhouse/pycparser-3.11-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 187))
+Processing /wheelhouse/pydantic-2.14.3-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 191))
+Processing /wheelhouse/pydantic_core-2.50.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 195))
+Processing /wheelhouse/typing_extensions-4.16.0-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 337))
+Processing /wheelhouse/tomli_w-1.2.0-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 343))
+Processing /wheelhouse/typing_inspection-0.4.5-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 346))
+Processing /tmp/core-tests-lyj4hejq/release/provider_core-0.7.10-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 350))
+Processing /wheelhouse/hypothesis-6.150.0-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 354))
+Processing /wheelhouse/sortedcontainers-2.4.0-py2.py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/behavioral-install.lock (line 356))
+Installing collected packages: sortedcontainers, typing-inspection, typing-extensions, tomli-w, pydantic-core, pydantic, pycparser, provider-core, idna, hypothesis, httpx, httpcore, http-sf, h11, cryptography, cffi, certifi, anyio, annotated-types
+
+Successfully installed annotated-types-0.8.0 anyio-4.15.1 certifi-2026.10.23 cffi-2.1.1 cryptography-50.0.0 h11-0.16.0 http-sf-1.2.1 httpcore-1.0.9 httpx-0.28.1 hypothesis-6.150.0 idna-3.20 provider-core-0.7.10 pycparser-3.11 pydantic-2.14.3 pydantic-core-2.50.4 sortedcontainers-2.4.0 tomli-w-1.2.0 typing-extensions-4.16.0 typing-inspection-0.4.5
+No broken requirements found.
+Processing /tmp/provider-installer-lqs2vc33/pip-26.2.2-py3-none-any.whl
+Installing collected packages: pip
+Successfully installed pip-26.2.2
+Looking in links: /wheelhouse
+Processing /wheelhouse/setuptools-84.1.0-py3-none-any.whl (from -r /core-build.lock (line 2))
+Installing collected packages: setuptools
+Successfully installed setuptools-84.1.0
+No broken requirements found.
+Processing /tmp/core-tests-lyj4hejq/mocks/mock-numpy/source
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Building wheels for collected packages: mock-numpy
+  Building wheel for mock-numpy (pyproject.toml): started
+  Building wheel for mock-numpy (pyproject.toml): finished with status 'done'
+  Created wheel for mock-numpy: filename=mock_numpy-0.1.0-py3-none-any.whl size=5896 sha256=3d45b561dbe2067a89a136b469e4e33c99ac47f3cf10bef98cd0ca63e0ea06f6
+  Stored in directory: /tmp/pip-ephem-wheel-cache-krjnyfzh/wheels/e5/c3/5d/812d0b9089a3bb9d110e2af04eb8b8be2e0f626c2249718bbc
+Successfully built mock-numpy
+Looking in links: /wheelhouse, /tmp/core-tests-lyj4hejq/mocks/mock-numpy/release
+Processing /tmp/core-tests-lyj4hejq/mocks/mock-numpy/release/mock_numpy-0.1.0-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/mocks/mock-numpy/project-install.lock (line 1))
+Installing collected packages: mock-numpy
+Successfully installed mock-numpy-0.1.0
+No broken requirements found.
+Processing /tmp/core-tests-lyj4hejq/examples/dummy-provider-example/source
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Building wheels for collected packages: dummy-provider-example
+  Building wheel for dummy-provider-example (pyproject.toml): started
+  Building wheel for dummy-provider-example (pyproject.toml): finished with status 'done'
+  Created wheel for dummy-provider-example: filename=dummy_provider_example-0.1.0-py3-none-any.whl size=11462 sha256=847fcf9fac0aaa8388c0ffe68f5b8490612c0217b9aa0a8350af7483f1af4569
+  Stored in directory: /tmp/pip-ephem-wheel-cache-_aiggwi5/wheels/e3/5d/14/784daf76bfee7d51ccf08ea16e35e4909e0d7e3dcfacd2c8f4
+Successfully built dummy-provider-example
+Looking in links: /wheelhouse, /tmp/core-tests-lyj4hejq/examples/dummy-provider-example/release
+Processing /tmp/core-tests-lyj4hejq/examples/dummy-provider-example/release/dummy_provider_example-0.1.0-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/examples/dummy-provider-example/project-install.lock (line 1))
+Installing collected packages: dummy-provider-example
+Successfully installed dummy-provider-example-0.1.0
+No broken requirements found.
+Processing /tmp/core-tests-lyj4hejq/examples/nmrpeak-mock-provider-example/source
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Building wheels for collected packages: nmrpeak-mock-provider-example
+  Building wheel for nmrpeak-mock-provider-example (pyproject.toml): started
+  Building wheel for nmrpeak-mock-provider-example (pyproject.toml): finished with status 'done'
+  Created wheel for nmrpeak-mock-provider-example: filename=nmrpeak_mock_provider_example-0.1.0-py3-none-any.whl size=13386 sha256=a7cb0a941ea5fc49a2385426b1b73e3895dabfee21c071c0093de32c0f5e1c86
+  Stored in directory: /tmp/pip-ephem-wheel-cache-h_xc_o5d/wheels/cd/6e/a6/dcb98cb2d1e27fd7dc551270b0c61cb97c29a61ef505f265b3
+Successfully built nmrpeak-mock-provider-example
+Looking in links: /wheelhouse, /tmp/core-tests-lyj4hejq/examples/nmrpeak-mock-provider-example/release
+Processing /tmp/core-tests-lyj4hejq/examples/nmrpeak-mock-provider-example/release/nmrpeak_mock_provider_example-0.1.0-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/examples/nmrpeak-mock-provider-example/project-install.lock (line 1))
+Installing collected packages: nmrpeak-mock-provider-example
+Successfully installed nmrpeak-mock-provider-example-0.1.0
+No broken requirements found.
+Processing /tmp/core-tests-lyj4hejq/examples/reference-match-provider-example/source
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Building wheels for collected packages: reference-match-provider-example
+  Building wheel for reference-match-provider-example (pyproject.toml): started
+  Building wheel for reference-match-provider-example (pyproject.toml): finished with status 'done'
+  Created wheel for reference-match-provider-example: filename=reference_match_provider_example-0.1.0-py3-none-any.whl size=8351 sha256=9896f1f6a036431a463524681a3c91d6e12f01c9528eb4130d58a8a9e1212cdf
+  Stored in directory: /tmp/pip-ephem-wheel-cache-g4xmieb7/wheels/bb/05/43/49942faff4930ac0a9f0e179b3a49180b7e7536587ee94a7e2
+Successfully built reference-match-provider-example
+Looking in links: /wheelhouse, /tmp/core-tests-lyj4hejq/examples/reference-match-provider-example/release
+Processing /tmp/core-tests-lyj4hejq/examples/reference-match-provider-example/release/reference_match_provider_example-0.1.0-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/examples/reference-match-provider-example/project-install.lock (line 1))
+Installing collected packages: reference-match-provider-example
+Successfully installed reference-match-provider-example-0.1.0
+No broken requirements found.
+Processing /tmp/core-tests-lyj4hejq/examples/spectrum-summary-provider-example/source
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Building wheels for collected packages: spectrum-summary-provider-example
+  Building wheel for spectrum-summary-provider-example (pyproject.toml): started
+  Building wheel for spectrum-summary-provider-example (pyproject.toml): finished with status 'done'
+  Created wheel for spectrum-summary-provider-example: filename=spectrum_summary_provider_example-0.1.0-py3-none-any.whl size=8781 sha256=3cedafc5da45d2adc512ac7838366be0bfc7345dd46afaa4564b70b6e25987c7
+  Stored in directory: /tmp/pip-ephem-wheel-cache-i00jxdkt/wheels/74/64/f3/739ad15c9adc6f1143188684f4b7f360032a33dec6eb189f44
+Successfully built spectrum-summary-provider-example
+Looking in links: /wheelhouse, /tmp/core-tests-lyj4hejq/examples/spectrum-summary-provider-example/release
+Processing /tmp/core-tests-lyj4hejq/examples/spectrum-summary-provider-example/release/spectrum_summary_provider_example-0.1.0-py3-none-any.whl (from -r /tmp/core-tests-lyj4hejq/examples/spectrum-summary-provider-example/project-install.lock (line 1))
+Installing collected packages: spectrum-summary-provider-example
+Successfully installed spectrum-summary-provider-example-0.1.0
+No broken requirements found.
+test_authorized_scientific_facts_reach_api_publication (tests.integration.test_terminal_diagnostic_delivery.TerminalDiagnosticDeliveryTests.test_authorized_scientific_facts_reach_api_publication) ... expected failure
+test_authorized_scientific_facts_reach_delivery_notice_log (tests.integration.test_terminal_diagnostic_delivery.TerminalDiagnosticDeliveryTests.test_authorized_scientific_facts_reach_delivery_notice_log) ... expected failure
+test_private_evidence_is_not_copied_wholesale_to_either_sink (tests.integration.test_terminal_diagnostic_delivery.TerminalDiagnosticDeliveryTests.test_private_evidence_is_not_copied_wholesale_to_either_sink) ... ok
+SUITE_TIME integration mode=serial seconds=0.381
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.381s
+
+OK (expected failures=2)

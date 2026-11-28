@@ -1,0 +1,54 @@
+Provider diagnostic inventory -- read-only source observations, 2026-11-28
+========================================================================
+
+All source references below are relative to /home/ra/repos. These are code
+observations, not installed-version or deployment proof. The inventory must be
+reconciled with the actual provider release/deployment roster before claiming
+all-provider adoption. Related repositories use different SDK versions.
+
+Provider        Current scientific evidence                  Current operator route                  Confirmed gap / qualification boundary
+--------------  -------------------------------------------  --------------------------------------  --------------------------------------------
+SECS            secs-repro/src/secs_inference/provider/       main.py:277-285 process-fatal stderr;     Outcome evidence not terminal API-delivered;
+                session.py:59-89                              runtime startup exits                    no shared per-Job scientific log route
+NMRNet          nmrnet-repro/nmrnet_provider/                 process.py:299-315 via SDK write_notice   write_notice is stderr, not API; scientific
+                session.py:265-274; interpreter.py:369-385     despite _write_api_notice alias          evidence not in terminal API payload
+NMRPeak         nmrpeak-repro/nmrpeak_provider/               provider_process.py:358-364;              Rich outcome evidence not generally routed
+                analysis_session.py:392-423                   journal_api.py:64-71                     to same process notice/API path
+Magnet G01      magnet-deploy/models/g_01_nmr_forward/        magnet-deploy/magnet_provider/           No corresponding common sink for selected
+                provider/magnet_provider_bindings/           controller.py:130-214,468-480             scientific outcome evidence found
+                g_01_nmr_forward/processor.py:320-338
+ChefNMR2        chefnmr2-repro/containers/provider/           application.py:80-109,186-203 and          Per-Job evidence does reach local logs;
+                application.py:80-109,186-203                  model/binding.py:137-167                  API summary separate; retention unproved
+MolDeTr         moldetr-repro provider/model input pieces     No complete application lifecycle        Job application/interpreter/delivery/main
+                                                             found in inspected checkout              integration remains unqualified
+
+Shared SDK evidence
+-------------------
+
+nmr-provider-tools/packages/provider-core/src/provider_core/analysis.py:61-76
+requires ProtectedEvidence on AnalysisFailure. execution.py:1280-1287 sends only
+code/message through fail_body; success result likewise does not publish its
+ProtectedEvidence. diagnostics.py has reusable bounded owner projections.
+runner.py:225-233 inherits scientific worker stdout/stderr. Source-level reporter
+checks cannot alone close this runtime route.
+
+API contract evidence
+---------------------
+
+nmr-api-v1/nmr_api/provider/_schema_contracts_v1.py:552-573 has a closed failure
+request with failure_code/failure_message. operations/execution_attempt_outcome.py
+persists that scalar pair; operations/execution_attempt_progress.py:60-97 admits
+phase and optional condition_code. No structured diagnostic append/read resource
+was found in the inspected routes/schema. API change and read authorization are
+required; SDK evidence construction alone is insufficient.
+
+Executable witness
+------------------
+
+packages/provider-core/tests/integration/test_terminal_diagnostic_delivery.py
+uses real signed TLS, DeliveryClient/DeliveryService and DeliveryNotices. Current
+useful API facts and useful notice-log facts are two visible expected failures;
+wholesale private-evidence disclosure is a separate ordinary passing guard.
+This is request-emission and local log evidence, not an actual server persistence
+or user-readback test. Markers must be removed when corresponding acceptance is
+implemented; unexpected success forces review rather than silently blessing it.

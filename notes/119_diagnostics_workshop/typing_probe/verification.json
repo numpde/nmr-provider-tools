@@ -1,0 +1,10 @@
+{
+  "checker": "1.1.414",
+  "rejected_cases": 15,
+  "accepted_files": [
+    "schemas.py",
+    "cases/accepted.py",
+    "cases/remaining_checks.py"
+  ],
+  "limit": "Placeholder legality and exact scalar validation require separate checks."
+}

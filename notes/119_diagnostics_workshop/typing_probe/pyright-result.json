@@ -1,0 +1,253 @@
+{
+    "version": "1.1.414",
+    "time": "1795866284035",
+    "generalDiagnostics": [
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"Literal['128']\" cannot be assigned to parameter \"coordinate_count\" of type \"int\" in function \"__init__\"\n  \"Literal['128']\" is not assignable to \"int\"",
+            "range": {
+                "start": {
+                    "line": 6,
+                    "character": 49
+                },
+                "end": {
+                    "line": 6,
+                    "character": 54
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument missing for parameter \"intensity_count\"",
+            "range": {
+                "start": {
+                    "line": 9,
+                    "character": 4
+                },
+                "end": {
+                    "line": 9,
+                    "character": 53
+                }
+            },
+            "rule": "reportCallIssue"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"str\" cannot be assigned to parameter \"template\" of type \"LiteralString\" in function \"__init__\"\n  \"str\" is not assignable to \"LiteralString\"",
+            "range": {
+                "start": {
+                    "line": 12,
+                    "character": 34
+                },
+                "end": {
+                    "line": 12,
+                    "character": 43
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"str\" cannot be assigned to parameter \"template\" of type \"LiteralString\" in function \"__init__\"\n  \"str\" is not assignable to \"LiteralString\"",
+            "range": {
+                "start": {
+                    "line": 15,
+                    "character": 34
+                },
+                "end": {
+                    "line": 15,
+                    "character": 60
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"Literal['flattened explanation']\" cannot be assigned to parameter \"facts\" of type \"ArrayLengths\" in function \"bind\"\n  \"Literal['flattened explanation']\" is not assignable to \"ArrayLengths\"",
+            "range": {
+                "start": {
+                    "line": 18,
+                    "character": 31
+                },
+                "end": {
+                    "line": 18,
+                    "character": 54
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"Literal['raw diagnostic']\" cannot be assigned to parameter \"diagnostic\" of type \"DiagnosticRecord\" in function \"record\"\n  \"Literal['raw diagnostic']\" is not assignable to \"DiagnosticRecord\"",
+            "range": {
+                "start": {
+                    "line": 21,
+                    "character": 20
+                },
+                "end": {
+                    "line": 21,
+                    "character": 36
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"dict[str, str]\" cannot be assigned to parameter \"diagnostic\" of type \"DiagnosticRecord\" in function \"record\"",
+            "range": {
+                "start": {
+                    "line": 22,
+                    "character": 20
+                },
+                "end": {
+                    "line": 22,
+                    "character": 49
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"ValueError\" cannot be assigned to parameter \"diagnostic\" of type \"DiagnosticRecord\" in function \"record\"\n  \"ValueError\" is not assignable to \"DiagnosticRecord\"",
+            "range": {
+                "start": {
+                    "line": 23,
+                    "character": 20
+                },
+                "end": {
+                    "line": 23,
+                    "character": 47
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"Literal['raw message']\" cannot be assigned to parameter \"content\" of type \"DiagnosticContent\" in function \"__init__\"\n  \"Literal['raw message']\" is not assignable to \"DiagnosticContent\"",
+            "range": {
+                "start": {
+                    "line": 24,
+                    "character": 29
+                },
+                "end": {
+                    "line": 24,
+                    "character": 42
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"Literal[Category.JOB_CONTENT, Category.OPERATOR_DETAIL, Category.UNREVIEWED_EXTERNAL, Category.CREDENTIAL]\" cannot be assigned to parameter \"arg\" of type \"Never\" in function \"assert_never\"\n  Type \"Literal[Category.JOB_CONTENT, Category.OPERATOR_DETAIL, Category.UNREVIEWED_EXTERNAL, Category.CREDENTIAL]\" is not assignable to type \"Never\"\n    Type \"Literal[Category.JOB_CONTENT]\" is not assignable to type \"Never\"",
+            "range": {
+                "start": {
+                    "line": 31,
+                    "character": 25
+                },
+                "end": {
+                    "line": 31,
+                    "character": 33
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"str\" cannot be assigned to parameter \"member\" of type \"ClassifiedValue\" in function \"message\"\n  \"str\" is not assignable to \"ClassifiedValue\"",
+            "range": {
+                "start": {
+                    "line": 34,
+                    "character": 45
+                },
+                "end": {
+                    "line": 34,
+                    "character": 57
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"Literal[2]\" cannot be assigned to parameter \"count\" of type \"ClassifiedValue\" in function \"message\"\n  \"Literal[2]\" is not assignable to \"ClassifiedValue\"",
+            "range": {
+                "start": {
+                    "line": 35,
+                    "character": 43
+                },
+                "end": {
+                    "line": 35,
+                    "character": 44
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"ValueError\" cannot be assigned to parameter \"cause\" of type \"ClassifiedValue\" in function \"message\"\n  \"ValueError\" is not assignable to \"ClassifiedValue\"",
+            "range": {
+                "start": {
+                    "line": 36,
+                    "character": 44
+                },
+                "end": {
+                    "line": 36,
+                    "character": 65
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"object\" cannot be assigned to parameter \"value\" of type \"Scalar\" in function \"source_fact\"\n  Type \"object\" is not assignable to type \"Scalar\"\n    \"object\" is not assignable to \"str\"\n    \"object\" is not assignable to \"int\"\n    \"object\" is not assignable to \"float\"\n    \"object\" is not assignable to \"bool\"\n    \"object\" is not assignable to \"None\"",
+            "range": {
+                "start": {
+                    "line": 37,
+                    "character": 16
+                },
+                "end": {
+                    "line": 37,
+                    "character": 24
+                }
+            },
+            "rule": "reportArgumentType"
+        },
+        {
+            "file": "/work/cases/rejected.py",
+            "severity": "error",
+            "message": "Argument of type \"Literal['unattributed text']\" cannot be assigned to parameter \"value\" of type \"SourceReference\" in function \"source_fact\"\n  \"Literal['unattributed text']\" is not assignable to \"SourceReference\"",
+            "range": {
+                "start": {
+                    "line": 38,
+                    "character": 16
+                },
+                "end": {
+                    "line": 38,
+                    "character": 35
+                }
+            },
+            "rule": "reportArgumentType"
+        }
+    ],
+    "summary": {
+        "filesAnalyzed": 4,
+        "errorCount": 15,
+        "warningCount": 0,
+        "informationCount": 0,
+        "timeInSec": 0.674
+    }
+}

@@ -1,0 +1,62 @@
+{
+  "python": "3.14.10 (main, Oct 26 2026, 22:39:27) [GCC 15.2.0]",
+  "experiments": 14,
+  "results": [
+    {
+      "case": "disabled_before_factory",
+      "observed": "Disabled DEBUG skips record factory, but t-string expressions have already executed"
+    },
+    {
+      "case": "extra_after_factory",
+      "observed": "Per-call extra reaches the record after factory invocation; factory kwargs did not contain source"
+    },
+    {
+      "case": "adapter_merge",
+      "observed": "Default adapter drops call extra; merge_extra=True lets call extra override bound source. Neither mode proves ownership"
+    },
+    {
+      "case": "ancestor_filter",
+      "observed": "Propagated child record bypassed parent logger filter and parent logger severity; parent handler still received it"
+    },
+    {
+      "case": "cached_exception_text",
+      "observed": "First formatter cached exception text on the shared record; subsequent public formatter reused private text without calling its own exception renderer"
+    },
+    {
+      "case": "replacement_handler_filter",
+      "observed": "Python 3.14 handler filter returning a replacement LogRecord isolates that handler's top-level projection"
+    },
+    {
+      "case": "queue_prepare",
+      "observed": "Default queue preparation flattened Template to exposing repr and shallow-copied record; nested metadata changed after preparation"
+    },
+    {
+      "case": "handler_error_fallback",
+      "observed": "Default handler formatting-error report wrote the raw Template canary to stderr when raiseExceptions=True"
+    },
+    {
+      "case": "last_resort",
+      "observed": "Unconfigured standalone logger used lastResort and exposed raw Template representation to stderr"
+    },
+    {
+      "case": "queue_full",
+      "observed": "Bounded queue discarded new event through handler error path; log.error returned None, no admission receipt"
+    },
+    {
+      "case": "capture_then_project",
+      "observed": "One synchronous snapshot preserved counts, isolated later mutation, and produced different permitted views with the same occurrence ID"
+    },
+    {
+      "case": "transport_keeps_classification",
+      "observed": "Explicit synthetic evidence encoding preserved category and source, unlike encoding only rendered text; this wire still contains private evidence and requires an admitted channel"
+    },
+    {
+      "case": "context_is_not_revocation",
+      "observed": "Child task and explicit bound value retained source after parent context reset; scope exit is not revocation of disclosure permission"
+    },
+    {
+      "case": "async_capture_timing",
+      "observed": "An async logging function called inside a scope but awaited after exit captured the later context; synchronous capture before async delivery avoids that ambiguity"
+    }
+  ]
+}

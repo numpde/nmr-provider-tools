@@ -1,0 +1,402 @@
+Unified provider diagnostics: design workshop
+============================================
+
+Revision R3 working draft. Design only; runtime enforcement is not implemented.
+Scope: ALL diagnostics throughout ALL providers, with useful API and log output.
+Model feedback, worker IPC, queues and stored/retrieved evidence follow the same
+contract. SECS inspection is one acceptance case, not the design boundary.
+
+Purpose and mandatory conditions
+-------------------------------
+
+Preserve enough evidence to explain what operation failed, why, what effects are
+known, and what can safely happen next. Expected local failures must not discard
+unaffected scientific results. Primary, cleanup, reporting and delivery failures
+remain distinct. Diagnostics do not grant scientific retry, release ownership,
+or turn an unknown outcome into failure or success.
+
+Practical mechanical enforcement is required: ordinary producer code cannot send arbitrary
+strings, dictionaries or exceptions to a diagnostic sink. Source/type checks
+must reject those paths. Every supported sink enforces the same structured
+contract with explicit recipient-specific projection. Semantic classification
+still has a trusted owner; neither type annotations nor redaction can prove that
+an author labeled a value truthfully. Make the intended path easy and mistakes
+conspicuous; do not build an anti-evasion framework for arbitrary Python code.
+
+A useful API diagnostic is not just a code and generic sentence. It includes:
+occurrence identity linking API/log evidence; operation and phase; specific
+permitted explanation and relevant facts; established effect/result state;
+independent secondary failures; and explicit withheld/truncated/unavailable
+indications. This is the required common core for each authorized API/log
+projection, not an optional collection of useful fields. A missing core fact
+must be explicitly unavailable/withheld, and remains a diagnosability gap rather
+than passing completeness. A model may receive a useful subset. Logs are not
+assumed to have permission to contain everything omitted from the API.
+
+Current evidence and gaps
+-------------------------
+
+* SDK analysis.py AnalysisFailure has code, message:str and ProtectedEvidence.
+  execution.py _terminal constructs fail_body(ref, code, message), without that
+  evidence. AnalysisSuccess evidence also does not become an API diagnostic.
+* nmr-api-v1 _schema_contracts_v1.py failure command accepts failure_code and
+  failure_message, with additionalProperties=false. ExecutionAttempt progress
+  has phase, condition_code and timestamp. Structured lifecycle diagnostics
+  require an API storage, publication and authorized read-path change.
+* SDK conversation.py ToolReply accepts object and _feedback JSON-encodes it.
+  _correct_turn uses str(rejection). interpreter.py history captures raw reply
+  values and str(rejection). Internal tools also return arbitrary dictionaries.
+* diagnostics.py already owns bounded causal traversal, redaction before bounds,
+  and original owner hooks. delivery_logging.py separates output failure from
+  API delivery decisions, but stream success does not prove Docker retention.
+* SECS worker_model/session/interpreter flatten expected errors into strings and
+  forward discovery facts into model feedback. The diagnostic channel separately
+  restricts child text. Neither path authorizes a new mixed diagnostic envelope.
+
+Do not confuse captured, encoded, handed off, API-acknowledged, stream-written,
+log-retained and user-readable. These are different observable states.
+
+1. Typed facts first; message composition where it pays for itself
+----------------------------------------------------------------
+
+First-party errors and observations own one common immutable diagnostic content
+value. Meaningful domain exceptions remain control-flow carriers around that
+content; do not create a class for every sentence. For example, ScopeLimitError
+can expose source/budget through the same fact value used by its diagnostic,
+instead of maintaining attrs, formatted prose and evidence independently.
+
+For otherwise-prose diagnostics mixing private and useful values, use a small
+literal message with classified fields. For reused structured fact families,
+typed schema binding gives stronger checking. These are producer conveniences
+feeding ONE captured record and projection path, not competing diagnostic stores.
+The same facts drive readable prose and structured API fields; no independent
+mutable copy of a count/name in explanation, facts and evidence.
+
+Maintain a tiny dependency-free content distribution in nmr-provider-tools for
+scientific libraries and SDK alike. It must support Python 3.11
+without provider-core's Python/dependency requirements. provider_core's namespace
+itself is startup-free; the packaging objection is version/dependency coupling,
+not a claim that all its modules are container-guarded. No new repository/service
+is required. First-party producers converge on this content contract; an adapter
+for unknown foreign exceptions remains necessary, not a legacy alternative for
+owned errors. Typed-family and simple-message constructors must normalize to
+the same immutable content, classification and rendering rules immediately.
+
+The shared algebra is closed: exact scalar values, typed opaque references,
+sequences, named records and messages. No object/Any, arbitrary __format__,
+__dict__, pickle, or callback serialization. Message templates are authored
+literals with named slots, not preformatted strings. Slots declare value kind,
+classification and scope interpretation at definition time. Callers supply values;
+they cannot choose a weaker classification per occurrence.
+
+Typed family example (interface tested in typing_probe; no renderer implemented):
+
+    @dataclass(frozen=True, slots=True, repr=False)
+    class ArrayLengths(DiagnosticFacts):
+        source: Annotated[SourceReference, Category.JOB_CONTENT]
+        coordinate_count: Annotated[int, Category.JOB_CONTENT]
+        intensity_count: Annotated[int, Category.JOB_CONTENT]
+
+    ARRAY_LENGTH_MISMATCH = MessageTemplate(
+        ArrayLengths,
+        "Cannot read {source}: {coordinate_count} coordinates but {intensity_count} intensities.",
+    )
+
+    message = ARRAY_LENGTH_MISMATCH.bind(ArrayLengths(source_reference, 128, 127))
+
+The typechecker verifies fact construction/binding and literal template origin.
+Template definition checks verify placeholder names and restricted formatting;
+they can run during schema import/qualification instead of a bespoke AST engine.
+The checkout AST probe demonstrates the distinction, not a mandatory new checker.
+An optional small Message(literal, named classified fields) builder is suitable
+for ordinary one-off prose; it has runtime/qualification slot-name checks, not
+the typed-family guarantee. Do not promise compile-time kwargs/schema matching.
+constant templates do not magically prove privacy. Definitions live only in
+reviewed producer schema modules. A secret embedded in an authored literal is a
+schema defect; it is not repaired by a marker type.
+
+Classifications describe content, not recipient rank. Initial exhaustive cases:
+CODE_FACT (authored operation/code facts), JOB_CONTENT (source/science data),
+OPERATOR_DETAIL (local execution/configuration details), UNREVIEWED_EXTERNAL
+(foreign exception/log text), and CREDENTIAL. Scope belongs to each owned node or
+reference, not just the outer record. Same-owner scalar fields can share that
+node's scope; nested causes retain their independent origin. A Job A wrapper
+cannot relabel a Job B cause. Unknown-origin foreign evidence stays protected.
+Scientific libraries retain SourceRef; bindings resolve it through existing
+admitted source ownership, rather than requiring libraries to mint Job grants.
+Credentials have no diagnostic destination. Individual fact sensitivity is
+schema-owned; counts are not inherently public just because they are numbers.
+
+Composition preserves slots. No f-string/concatenation converts a Message into
+plain text. str/repr remain masked, independent of context. No public
+SafeText(str), authorize(dict), or arbitrary classification downgrade. Templates
+permit simple named placeholders only: no attribute/index traversal or custom
+format callbacks. Dynamic field labels are data, not schema keys.
+
+Mixed prose is an immediate requirement: a ZIP member name embedded into an
+explanation must remain a classified slot. Keeping explanation:str would destroy
+that distinction before the sink can enforce it. Reader-owned structured errors
+retain useful domain facts; adapters never parse their prose to recover fields.
+
+2. One diagnostic occurrence, multiple projections
+-------------------------------------------------
+
+SDK captures one immutable DiagnosticRecord from the actual operation owner:
+
+    DiagnosticRecord(
+        occurrence=OccurrenceRef(...),
+        scope=ProviderScope(...) | JobScope(...) | AttemptScope(...),
+        operation=..., phase=..., observed_state=...,
+        message=..., facts=...,
+        causes=..., secondary_failures=..., omissions=...,
+    )
+
+This is a shape sketch, not a new event enum per scientific error. Keep existing
+provider ErrorCode vocabularies. Close the VALUE algebra, not the universe of
+provider failures. Operation/phase definitions are provider-owned reviewed
+constants; effect state comes from the existing execution/lifecycle authority.
+No diagnostic subsystem maintains a competing execution state machine.
+
+Startup may have provider-instance scope without an Attempt. Acquisition,
+interpretation, preparation, science, worker exit, cancellation, cleanup and
+publication use their true owner scope. Worker death without child evidence
+records observed exit and unknown cause/effect state; it invents no child reason.
+Ordinary foreign exceptions enter one protected capture adapter, not an implicit
+str-to-public path. Reviewed exact owners extract useful structured facts.
+
+Original exceptions remain local and short-lived. Capture cause/context/group
+edges once with identity references and explicit bounds; do not add duplicate
+wrapper chains. Persist/transport only a reviewed structured snapshot. Preserve
+independent cleanup/reporting failures without replacing the primary cause.
+
+The occurrence reference is stable through API/log projections and retry.
+Projection records its destination/policy identity and omissions. Shared identity
+means the same occurrence; it does not require identical fields in every sink.
+
+3. Sinks and recipient policy
+----------------------------
+
+Application composition binds actual destinations and permitted scope. Ordinary
+producer APIs take DiagnosticRecord (or a domain Message accepted by the capture
+owner), never raw strings/dicts/BaseException. The native exception capture entry
+is separate and only available to reviewed lifecycle/foreign-code boundaries.
+
+    reporter.record(diagnostic)       # capture/handoff, not proof of delivery
+    api_diagnostics.publish(record)   # SDK-owned sink; not application transport
+    operator_log.write(record)        # SDK-owned sink; not logging.Logger
+
+These names illustrate responsibilities, not several new public ways to bypass
+one another. One reporter owns routing to configured sinks. Producer code has no
+raw sink handle. Binding registration identifies exact domain types/schemas and
+reviewed projectors at setup, never callbacks or category choices per event.
+
+A policy exhaustively decides each classification for an actual destination,
+recipient, scope and purpose. No ordered public<model<operator clearance ladder.
+API user diagnostic access, model endpoints, operator logs, IPC receiver and
+storage readers are different destinations. Approved source identity may reach
+the authorized Job user/model; host paths do not automatically follow it.
+
+Each renderer authorizes fields, then formats. A forbidden optional slot becomes
+an explicit neutral placeholder; approved counts/operation remain useful. A
+required source outside the bound scope refuses that projection. Unknown fields
+never become public via **metadata or generic asdict. Credentials are scrubbed
+before display bounds as defense in depth, not as authority for other fields.
+A minimal mandatory explanation/operation/state record must fit the envelope;
+optional verbose text can be shortened with explicit omission facts.
+
+Freeze the admitted structured snapshot once for that recipient/policy. Budget,
+transcript and history paging reuse it; final protocol encoding freezes bytes
+for retries. Endpoint change, different Job, changed policy or storage retrieval
+requires a new authorization decision. Keep permitted classified evidence if
+later projection is needed. Never reconstruct facts previously omitted. A stale
+policy snapshot is not reusable merely because it belongs to the same Job.
+
+A with-context may group an operation or return an explicitly configured renderer.
+It never changes str/repr/JSON/log formatting or confers ambient permission.
+Deferred logs authorize at their own sink; plaintext already emitted cannot be
+revoked by leaving a context. Do not add revocable grants or task-identity machinery
+without an actual need. Direct reporter calls are the initial interface.
+
+4. API and logs: delivery is part of the contract
+------------------------------------------------
+
+There are no legacy constraints. Replace message/evidence duplication rather
+than adding another field beside it. AnalysisFailure carries one diagnostic;
+its machine code and readable explanation derive from that same content.
+AnalysisSuccess carries its scientific result and terminal diagnostic, including
+warnings/partial-result observations where appropriate. Prepared-input identity
+and other non-diagnostic proof remain owned separately; do not turn diagnostic
+data into a science-admission or resource-release authority.
+
+Both terminal commands carry their required API diagnostic in the same database
+transaction as the established outcome. Store one diagnostic record/reference,
+not independently editable failure_message, facts and evidence blobs. Clients
+render the structured message. Terminal state is derived from the actual outcome
+command/transaction, not a second provider-supplied status inside the diagnostic.
+The terminal replay comparison covers the entire canonical outcome+diagnostic.
+
+Other lifecycle diagnostics need a separately scoped append/read API resource
+using the same diagnostic schema, including provider-instance events with no
+Attempt. A diagnostic resource never changes Attempt outcome or authorizes
+retry. Its concrete route/auth/schema must be agreed with the API owner, not
+invented in a provider and called delivered. Clients read only their authorized
+projection. Terminal and appended events share one diagnostic collection/schema;
+terminal records are created only by the outcome transaction. Append cannot
+terminalize an Attempt or overwrite a terminal diagnosis. Occurrence IDs are
+distinct within an Attempt: an Attempt may have many observations and secondary
+failures, not one reused event ID. A reference alone is insufficient if no
+accessible record exists. Use existing Job-read authorization for Job/Attempt
+readback, provider ownership for writes and provider-instance observations;
+operator-only fields require their own admitted destination, not Job visibility.
+
+SDK publication retains immutable projected records until acknowledged or an
+explicit, observable retention/failure condition is reached. Idempotency uses
+occurrence identity plus payload identity; conflicting bytes for the same
+immutable publication are rejected. A lost response is unconfirmed delivery,
+not success or a fresh occurrence. Reuse existing publication ownership where
+its contract fits; do not stuff unrelated events into the terminal outbox.
+
+API and log outputs have separate delivery observations. Log stream write proves
+only the local write. If durable retention is required, an acknowledged collector
+or durable spool contract is needed; current Docker nonblocking logs cannot
+promise it. API success must not be relabeled failure because the log sink broke.
+Conversely, an operator log is not proof that the API user received the diagnosis.
+
+Bound queue/backlog size, retry budget and retention explicitly. Preserve primary
+failure and essential correlation/state ahead of optional verbosity. A full or
+broken reporter uses one predeclared minimal reporter-failure record through an
+independent bounded fallback; it does not recurse through the failed formatter.
+Reserve room for a minimum valid terminal diagnostic before science admission.
+If rich capture/projection fails or exceeds its budget, publish the established
+outcome with a code-owned minimum containing occurrence, operation/state and the
+diagnostic failure/omission. Do not hold a known result hostage to its formatter.
+Do not fabricate a terminal failure when effects are unknown. Rich diagnostic
+availability remains explicitly reduced/pending/unavailable, never called fully
+diagnosed. Required terminal API diagnostics use delivery settlement rules.
+Ancillary diagnostic failure cannot rerun scientific work or erase good results.
+When all sinks are unavailable, record unconfirmed/failed delivery as far as
+possible; no contract can guarantee delivery without a functioning destination.
+Bootstrap without credentials may only retain/log evidence until API authority
+exists. That limitation must be visible, never disguised as API publication.
+
+5. Structural and static enforcement
+-----------------------------------
+
+A. Closed source contract. Typed constructors and sinks have no str/dict/bytes/
+Any overload. Template definitions declare slots; binding must match names/types.
+Foreign errors use the protected capture entry, never the model/API explanation
+constructor. Runtime decoding checks the same closed versioned wire schema.
+
+B. Exhaustive policy. Category and projection-decision unions require exhaustive
+handling with no permissive fallback. Adding a category makes missing policy
+cases fail the type/check lane. API/log/model policies must explicitly address
+unknown external evidence; a worker-provided label cannot mint permission.
+
+C. Explicit emitter owners. Targeted repository checks restrict diagnostic HTTP sends,
+logging, stderr/stdout diagnostics, exception/traceback serialization, IPC and
+storage encoding to designated boundary modules. Scientific data IO remains
+owned by its scientific lane; this is not a ban on all file/network use. Catch
+ordinary raw logging/serialization and aliased imports in diagnostic paths, with
+narrow reviewed exceptions. Do not implement whole-program call resolution or an
+anti-reflection system. Producers receive the reporter, not raw sink handles.
+
+D. Strong type gate. Run a maintained strict type-check lane for contract,
+contract/projection/reporter boundaries. Avoid Any/casts/ignores that erase these
+interfaces; don't require a wholesale typing rewrite of scientific internals.
+Typechecking covers literal templates and typed fact families; import-time schema
+validation and focused tests cover placeholder names/formatting. LiteralString
+alone is insufficient. The pinned Pyright experiment proves ten concrete type
+rejections; integration into maintained all-provider CI remains work to do.
+
+E. Negative fixtures. CI must demonstrate rejection of dynamic/f-string templates,
+private-name interpolation into explanations, raw sink dict/str/error, alias-import
+logging bypass, unknown category, forged wire label, unsupported formatter,
+and direct history replay of raw evidence. Deliberate casts are conspicuous
+review exceptions, not a claim of an unbreakable type system. Positive
+fixtures prove legitimate detailed diagnostics remain straightforward to write.
+Tests of a detector do not substitute for running it on every provider source.
+
+F. Foreign/runtime escapes. Third-party prints/logging and uncaught tracebacks are
+not statically governed application code. Worker/launcher boundaries capture raw
+streams as protected evidence before forwarding; no inherited raw stderr path
+may silently bypass claimed log policy. Early process/runtime crashes need an
+external supervisor observation, not a fabricated Python cause. Scope the proof
+to boundaries actually deployed; ordinary Python introspection is not a hostile-
+code security boundary. No whole-program taint claim is made.
+
+6. Concrete SECS/nmr-input migration witness
+-------------------------------------------
+
+InputSession's typed public inventory must preserve session-issued selection IDs,
+source references, kinds, metadata and related_ids. Internal discovery candidates
+(key/locator/components) are not replacements for those public choices.
+InspectionIssue carries Message plus domain facts/source and local original cause;
+there is no unrestricted explanation:str forwarding into the model.
+
+Worker projection occurs before IPC; parent validates allowed fields into a typed
+observation. Child-supplied audience/type labels are not grants. Model projection
+runs before interpreter history capture; correction, SDK information tools,
+dynamic constraints, problem summaries and initial source metadata use declared
+paths too. No optional raw-dict fallback remains on a migrated conversation.
+
+Test two sources: one valid, one with 128 coordinates/127 intensities and a
+private local path in its cause. The authorized API/log/model projection receives
+its permitted source identity, both counts and useful reason. Forbidden paths,
+credentials and notes are absent. Partial success remains usable with identical
+selection IDs. Replay under a different recipient reauthorizes evidence.
+
+7. Adoption, proof and remaining decisions
+-----------------------------------------
+
+Inventory every provider and every diagnostic producer/sink before claiming
+completion: startup/configuration, acquisition, interpretation, preparation,
+science/partial success, worker exit, cancellation, cleanup, delivery and the
+reporter itself. For each record, test producer facts separately from actual
+API/log delivery/readback; check cross-provider consistency of common fields.
+A provider without application orchestration is an open integration, not a pass.
+
+Build one coherent end state across the content package, SDK, API, worker wire
+and every provider. No parallel current route, permissive raw constructor, dual
+read or compatibility adapter remains just to preserve the old shape. Update
+producer and consumer together; working slices do not define shipped interfaces.
+SDK-owned errors migrate too. Historical released artifacts remain historical;
+the new contract is released as new artifacts, not edited over an old release.
+
+Delete displaced diagnostic message/evidence pairs, per-provider traceback/JSON
+renderers, raw ToolReply/correction/history diagnostic conversions and duplicated
+sink publication. Retain real non-diagnostic identity/proof and domain outcome
+authorities. See scenario_matrix.txt and provider_inventory.txt for witnesses.
+
+Required decisive proof: all static negative/positive fixtures; all-provider
+source checks; mixed-sensitivity causes/notes/keys/source canaries captured at
+actual API requests, logs, IPC and stored readback; helpful permitted facts
+present; primary/secondary failure distinction; mutation after capture; another
+Job/endpoint/policy; queue saturation; API outage/ACK loss; broken log writer;
+reporter failure without recursion; child/native/early startup crash; continued
+partial science where allowed. Design ratings confer no implementation credit.
+
+Open decisions requiring evidence/owner agreement: concrete API append/read and
+terminal schema; actual recipient/category permission matrix; acceptable queue/
+retention/loss semantics for each sink; provider deployment roster and complete
+adoption proof. Typed-family syntax has a concrete feasibility witness, not a
+finished production type/check lane. These must be settled
+before declaring the contract implementable across all providers.
+
+Workshop record
+---------------
+
+R1 was a SECS inspection design and was too narrow for the intended task.
+Independent ratings: closure E1 7/10; authority/lifetime E2 7/10; transparency/
+resilience M1 7/10; migration feasibility M2 6/10. Accepted deductions: missing
+exact history handoff and endpoint-policy rules; explanation:str can embed private
+facts; internal representations lose issued selection IDs; version migration was
+not coherent enough. R2 addresses these and explicitly expands to all-provider
+API/log diagnostics with strong structural/static enforcement.
+
+R2 ratings: closure E1 8/10; authority/lifetime E2 8/10; static/structural E3 7/10;
+transparency/resilience M1 8/10; migration feasibility M2 7/10. Accepted findings:
+need a mandatory common API/log core, real stream-capture/deployment proof,
+concrete type-check syntax/toolchain, API read/authorization decisions, and
+per-node scopes for mixed-job causal graphs. R3 also reflects the user's practical
+enforcement bar and absence of legacy constraints. No scores imply implemented
+enforcement. The current text remains a proposal, not a released contract.

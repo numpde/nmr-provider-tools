@@ -1,0 +1,8 @@
+{
+  "include": ["schemas.py", "cases"],
+  "typeCheckingMode": "strict",
+  "pythonVersion": "3.11",
+  "extraPaths": ["."],
+  "reportMissingModuleSource": "none",
+  "reportUnnecessaryTypeIgnoreComment": "error"
+}
