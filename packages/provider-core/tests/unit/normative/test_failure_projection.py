@@ -38,6 +38,23 @@ from tests.fakes.attempts import ATTEMPT_REF, observation
 
 
 class CoreFailureProjectionTests(unittest.TestCase):
+    def test_forged_owner_name_cannot_admit_foreign_properties(self):
+        class Foreign(RuntimeError):
+            __module__ = "provider_core.api_errors"
+
+            @property
+            def operation(self):
+                raise AssertionError("Foreign owner property was read")
+
+            @property
+            def cause(self):
+                raise AssertionError("Foreign cause property was read")
+
+        Foreign.__name__ = "ApiFailure"
+        error = Foreign("PRIVATE")
+        self.assertEqual({}, owned_details(error))
+        self.assertEqual((), tuple(owned_relationships(error)))
+
     def test_native_os_failure_keeps_errno_without_source_arguments_on_the_wire(self):
         captured, evidence = admit_diagnostic(OSError(5, "PRIVATE_ERROR", "/PRIVATE_PATH"))
         projected = failure_evidence(captured, secrets=())

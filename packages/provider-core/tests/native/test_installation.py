@@ -10,12 +10,56 @@ import sys
 import tempfile
 import unittest
 import pathlib
+import subprocess
+import ast
 
 from provider_core.upload_file import VerifiedUploadFile, UploadFileReadFailed, read_upload_file
 from tests.fakes.runner import RunningSupervisor, worker_pid
 
 
 class NativeInstallationTests(unittest.TestCase):
+    def test_native_diagnostic_admission_keeps_facts_without_api_imports(self):
+        probe = '''
+import sys
+from nmr_diagnostics import Sensitivity, render
+from provider_core.diagnostic_reporting import admit_diagnostic
+from provider_core.failure_projection import owned_details, owned_relationships
+error = OSError(5, "PRIVATE_ERROR", "/PRIVATE_PATH")
+error.__cause__ = OSError(2, "PRIVATE_CAUSE")
+captured, evidence = admit_diagnostic(error)
+assert captured.error_type == "OSError", captured.error_type
+assert captured.cause.error_type == "FileNotFoundError", captured.cause
+assert b"PRIVATE" not in evidence.content
+view = render(captured, allowed=frozenset({Sensitivity.OPERATOR}))
+assert "errno" in view and "5" in view and "2" in view, view
+assert not {"httpx", "cryptography", "provider_core.api", "provider_core.execution"}.intersection(sys.modules)
+from provider_core.api_errors import ApiFailure
+failure = ApiFailure("read Job input", "Response rejected", cause=error)
+assert owned_details(failure)["operation"] == "read Job input"
+assert ("owned cause", error) in tuple(owned_relationships(failure))
+assert not {"httpx", "cryptography"}.intersection(sys.modules)
+'''
+        completed = subprocess.run([sys.executable, "-I", "-B", "-c", probe], capture_output=True, text=True)
+        self.assertEqual(0, completed.returncode, completed.stderr)
+
+    def test_diagnostic_owner_references_name_existing_source_declarations(self):
+        import provider_core
+        from provider_core import failure_projection
+
+        package = pathlib.Path(provider_core.__file__).parent
+        source = ast.parse(pathlib.Path(failure_projection.__file__).read_text())
+        references = {
+            node.value for node in ast.walk(source)
+            if isinstance(node, ast.Constant) and type(node.value) is str and node.value.startswith("provider_core.")
+        }
+        self.assertTrue(references)
+        for reference in sorted(references):
+            with self.subTest(reference=reference):
+                module, _, name = reference.rpartition(".")
+                owner_source = package.joinpath(*module.split(".")[1:]).with_suffix(".py")
+                declarations = ast.parse(owner_source.read_text()).body
+                self.assertIn(name, [node.name for node in declarations if isinstance(node, ast.ClassDef)])
+
     def test_native_conversation_dispatches_without_api_dependencies(self):
         from provider_core.conversation import ToolConversation, ToolFinished
         from tests.fakes.conversation import call, endpoint
@@ -119,7 +163,11 @@ class NativeInstallationTests(unittest.TestCase):
         distribution = importlib.metadata.distribution("provider-core")
 
         self.assertTrue(distribution.requires)
-        self.assertEqual({"pydantic==2.14.3"}, {requirement for requirement in distribution.requires if ";" not in requirement})
+        expected = {
+            name + "==" + importlib.metadata.version(name)
+            for name in ("pydantic", "nmr-diagnostics")
+        }
+        self.assertEqual(expected, {requirement for requirement in distribution.requires if ";" not in requirement})
         installer = json.loads(pathlib.Path("/opt/provider-tools/installer/release.json").read_text())
 
         self.assertEqual(f"pip-{importlib.metadata.version('pip')}-py3-none-any.whl", installer["name"])
