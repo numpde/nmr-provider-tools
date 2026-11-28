@@ -227,7 +227,7 @@ def _build_candidate(source, runtime_lock, build_lock, pool, output, lock_fd):
 
         require_type(release_version, str)
 
-        release_version_pattern = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+        release_version_pattern = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:(?:a|b|rc)(0|[1-9][0-9]*))?"
 
         if not re.fullmatch(release_version_pattern, release_version):
             raise ValueError(f"{_BUILD_EVIDENCE.repr(release_version)=} should match {release_version_pattern=}")
@@ -474,6 +474,12 @@ def release(source, runtime_lock, build_lock, pool, output, revision):
 
     if not re.fullmatch(expected_revision_pattern, revision):
         raise ValueError(f"{_BUILD_EVIDENCE.repr(revision)=} should match {expected_revision_pattern=}")
+
+    release_version = tomllib.loads((source / "pyproject.toml").read_text())["project"]["version"]
+    stable_version_pattern = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+
+    if not re.fullmatch(stable_version_pattern, release_version):
+        raise ValueError(f"Cannot prepare a stable release: {release_version=} should match {stable_version_pattern=}")
 
     source_files = source_inventory(source)
     source_files[SDK_TYPE_REQUIREMENTS.as_posix()] = source_file_identity(TYPE_REQUIREMENTS_SOURCE)

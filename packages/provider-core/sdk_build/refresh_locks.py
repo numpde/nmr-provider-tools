@@ -33,7 +33,7 @@ def projects(source):
     return roles
 
 
-def refresh(source, output):
+def refresh(source, output, wheelhouse=None):
     """Stage every requirements lock before the host publishes any of them."""
     with tempfile.TemporaryDirectory(prefix="sdk-lock-intent-") as temporary:
         work = pathlib.Path(temporary)
@@ -55,6 +55,7 @@ def refresh(source, output):
                     "--only-binary=:all:",
                     "--default-index",
                     "https://pypi.org/simple",
+                    *([] if wheelhouse is None else ["--find-links", str(wheelhouse)]),
                     "--generate-hashes",
                     "--no-header",
                     "--no-annotate",
@@ -70,9 +71,10 @@ def main():
 
     parser.add_argument("--source", type=pathlib.Path, required=True)
     parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--wheelhouse", type=pathlib.Path)
     arguments = parser.parse_args()
 
-    refresh(arguments.source, arguments.output)
+    refresh(arguments.source, arguments.output, arguments.wheelhouse)
 
 
 if __name__ == "__main__":

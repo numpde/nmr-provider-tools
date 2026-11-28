@@ -82,6 +82,16 @@ class ProviderCoreRefreshTests(unittest.TestCase):
         self.assertEqual(1, resolver.call_count)
         self.assertEqual([], list(self.output.iterdir()))
 
+    def test_selected_private_wheel_pool_reaches_every_resolver_role(self):
+        with patch.object(refresh_locks.subprocess, "run") as resolver:
+            refresh_locks.refresh(self.root, self.output, self.pool)
+
+        self.assertEqual(3, resolver.call_count)
+
+        for invocation in resolver.call_args_list:
+            command = invocation.args[0]
+            self.assertEqual(str(self.pool), command[command.index("--find-links") + 1])
+
 
 class CheckerResolverSourceTests(unittest.TestCase):
     def setUp(self):

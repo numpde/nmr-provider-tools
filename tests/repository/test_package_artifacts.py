@@ -30,13 +30,24 @@ from operations.release.qualify import (
     wheel_payload,
 )
 
-from sdk_build.core_environment import behavioral_install_lock, build_source_wheel, normalize_sdist, package_listing
+from sdk_build.core_environment import behavioral_install_lock, build_source_wheel, normalize_sdist, package_listing, release
 from tools.wheelhouse import digest
 from tools.artifact_metadata import metadata_mismatch
 from tests.repository.quality.sources import ROOT, source_files
 
 
 class PackageArtifactTests(unittest.TestCase):
+    def test_prerelease_candidate_cannot_prepare_a_stable_release(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = pathlib.Path(temporary)
+            (source / "pyproject.toml").write_text('[project]\nversion="0.8.0a6"\n')
+
+            with patch("sdk_build.core_environment.build_candidate") as build:
+                with self.assertRaisesRegex(ValueError, "Cannot prepare a stable release"):
+                    release(source, source / "runtime.lock", source / "build.lock", source, source, "a" * 40)
+
+            build.assert_not_called()
+
     def test_phase_timer_reports_failure_without_replacing_it(self):
         failure = RuntimeError("phase failed")
         output = io.StringIO()

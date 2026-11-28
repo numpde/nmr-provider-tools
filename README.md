@@ -211,6 +211,16 @@ delivery SDK wheels use their exact declared HTTPS sources. Offline checks and
 builds read the shared cache with networking disabled. Lock refresh is explicit;
 acquisition and builds never update dependency selections.
 
+Private diagnostics candidates use the same commands with an explicitly selected
+private `WHEELHOUSE`, containing the exact locked public wheels and the issued
+diagnostics wheel. Keep candidate bytes out of the shared public cache. Lock
+refresh accepts that read-only wheel directory through `WHEELHOUSE`; the lock
+still records distribution names, versions and hashes, never local file URLs.
+The current diagnostics candidate has no public acquisition origin, so these
+private proofs do not authorize publication or make shared-cache acquisition
+complete. Candidate unit builds accept alpha, beta and release-candidate
+versions; stable release preparation continues to require `X.Y.Z`.
+
 `packages/provider-core/sdk_build/` acquires SDK dependencies, builds distributions
 and runs tests against the installed SDK. `operations/release/` qualifies the
 resulting release artifacts and publishes them to GitHub.

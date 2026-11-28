@@ -31,10 +31,18 @@ worker=(--read-only --cap-drop ALL --security-opt no-new-privileges:true
     --mount "type=bind,src=$operation_directory/source,dst=/intent,readonly"
     --mount "type=bind,src=$operation_directory/locks,dst=/locks"
     --entrypoint python3)
+resolver_arguments=()
+if [[ ${WHEELHOUSE_INPUT_ORIGIN-} == 'command line' ]]; then
+    source "$root/host/tools/wheelhouse_path.sh"
+    select_wheelhouse
+    require_wheelhouse_pool
+    worker+=(--mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly")
+    resolver_arguments=(--wheelhouse /wheelhouse)
+fi
 operation_reserve_acquisition_receipt
 if controller_native 'SDK lock refresh' untimed stdio bash "$root/operations/docker/docker.sh" run \
     --image "$checker_image" --retired-receipt "$operation_acquisition_receipt" -- "${worker[@]}" -- \
-    -B -m sdk_build.refresh_locks --source /intent --output /locks; then :; else
+    -B -m sdk_build.refresh_locks --source /intent --output /locks "${resolver_arguments[@]}"; then :; else
     refresh_status=$?
     printf '%s' "$inference_diagnostic" >&2
     exit "$refresh_status"
