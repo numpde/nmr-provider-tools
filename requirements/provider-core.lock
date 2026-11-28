@@ -184,8 +184,8 @@ idna==3.20 \
     # via
     #   anyio
     #   httpx
-nmr-diagnostics==0.1.0a8 \
-    --hash=sha256:f7e79e1ca2c45b727afb2da9305106752f3ccc3240c6cd3a2c6375d8b51ef0fa
+nmr-diagnostics==0.1.0a9 \
+    --hash=sha256:84f03c0958eed09bf731baf368f317fade06929e2c3449e60891ab62b2f9c070
     # Private issued wheel; publication remains a separate release gate.
 pycparser==3.11 \
     --hash=sha256:51d5a8ba2be0bbe440b99d2112604c95bbbc3c2748a64260186c541e1729cd80 \
