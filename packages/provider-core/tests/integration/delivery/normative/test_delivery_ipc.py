@@ -252,6 +252,18 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(facts["event"], "delivery_request_rejected")
         self.assertEqual(self.queue.inventory(self.endpoint.api_origin, self.endpoint.provider_ref), [])
 
+    @unittest.skipIf(os.environ.get("PRIVACY_TESTS", "1") == "0", "Privacy tests disabled")
+    async def test_wrong_binding_refusal_omits_request(self):
+        response = AsyncMock(wraps=self.inbox._respond)
+        self.inbox._respond = response
+
+        await self._wrong_binding_refusal()
+
+        (_connection, _writer, status, payload) = response.call_args.args
+        self.assertEqual(400, status)
+        self.assertEqual({"error": "The request does not match this provider's delivery protocol."}, payload)
+        self.assertNotIn("private-canary", json.dumps(payload))
+
     async def test_lost_status_response_does_not_claim_durable_enqueue(self):
         delivery_outcome = outcome()
 

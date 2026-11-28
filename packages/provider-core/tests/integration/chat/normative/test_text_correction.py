@@ -82,9 +82,13 @@ class TextCorrectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("assistant", assistant["role"])
         self.assertEqual("fixture reasoning", assistant["reasoning_content"])
         self.assertEqual(rejected_arguments, json.loads(assistant["tool_calls"][0]["function"]["arguments"]))
-        self.assertEqual({"role": "tool", "tool_call_id": "bad", "content": diagnostic}, tool)
+        self.assertEqual({"role": "tool", "tool_call_id": "bad", "content": diagnostic + "\nCaused by ValueError: [withheld]"}, tool)
+        self.assertNotIn("PRIVATE scientific admission cause", tool["content"])
         self.assertEqual({"role": "user", "content": "correction-v1\n"}, user)
-        self.assertEqual(((1, rejection),), conversation_result.correction_failures)
+        ((turn, retained),) = conversation_result.correction_failures
+        self.assertEqual(1, turn)
+        self.assertEqual(rejection.retained_diagnostic().occurrence, retained.occurrence)
+        self.assertEqual("ValueError", retained.cause.error_type)
 
     @unittest.skipIf(os.environ.get("PRIVACY_TESTS", "1") == "0", "Privacy tests disabled")
     async def test_correction_observation_omits_diagnostics_and_scientific_cause(self):

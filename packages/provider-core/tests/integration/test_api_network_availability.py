@@ -101,7 +101,7 @@ class ApiNetworkAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             async with UnixProxy(peer.origin, "tunnel") as proxy:
                 proxy.server.close()
                 await proxy.server.wait_closed()
-                pathlib.Path(proxy.socket_path).unlink()
+                self.assertFalse(pathlib.Path(proxy.socket_path).exists())
                 transport = HttpTransport(trust=peer.trust, exchange_seconds=1, retirement_seconds=.2, proxy_socket=proxy.socket_path)
 
                 api = ProviderAPI(

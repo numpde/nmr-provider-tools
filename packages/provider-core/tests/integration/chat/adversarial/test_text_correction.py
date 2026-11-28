@@ -83,8 +83,8 @@ class TextCorrectionBoundaryTests(unittest.IsolatedAsyncioTestCase):
         await conversation.retire()
 
     @unittest.skipIf(os.environ.get("PRIVACY_TESTS", "1") == "0", "Privacy tests disabled")
-    async def test_secret_rejection_never_reaches_feedback_or_a_second_model_request(self):
-        model = recording_endpoint("only", call("first", "submit", {}), call("unused", "submit", {}))
+    async def test_secret_rejection_is_redacted_before_bounded_repair(self):
+        model = recording_endpoint("only", call("first", "submit", {}), call("accepted", "submit", {}))
 
         conversation = ToolConversation(
             (model,),
@@ -93,11 +93,21 @@ class TextCorrectionBoundaryTests(unittest.IsolatedAsyncioTestCase):
             text_correction=TextCorrection(user_content="correction-v1\n"),
         )
 
-        with self.assertRaises(ConversationFailed) as caught:
-            await conversation.run([], [], AsyncMock(side_effect=ToolRejected("Cannot use KEY_SECRET.")))
+        rejection = ToolRejected("Cannot use KEY_SECRET.")
+        result = await conversation.run([], [], AsyncMock(side_effect=[rejection, ToolFinished("selected")]))
 
-        self.assertEqual(1, model.complete.await_count)
-        self.assertNotIn("KEY_SECRET", str(caught.exception))
+        self.assertEqual(2, model.complete.await_count)
+        self.assertEqual("selected", result.value)
+        self.assertNotIn("KEY_SECRET", json.dumps(model.requests))
+        self.assertNotIn(b"KEY_SECRET", result.observation)
+        (_assistant, feedback, instruction) = model.requests[1]
+        self.assertEqual("Cannot use [redacted].", feedback["content"])
+        self.assertEqual({"role": "user", "content": "correction-v1\n"}, instruction)
+        self.assertEqual(feedback["content"], conversation.correction_text(rejection))
+        self.assertEqual(1, json.loads(result.observation)["corrections"])
+        ((turn, retained),) = result.correction_failures
+        self.assertEqual(1, turn)
+        self.assertEqual(rejection.retained_diagnostic().occurrence, retained.occurrence)
         await conversation.retire()
 
     async def _invalid_arguments_repair(self):
