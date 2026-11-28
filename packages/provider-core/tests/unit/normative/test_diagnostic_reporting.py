@@ -15,6 +15,18 @@ from tests.fakes.outcomes import FailureCode
 
 
 class DiagnosticReportingTests(unittest.TestCase):
+    def test_foreign_unicode_text_is_withheld_from_actual_operator_payload(self):
+        for error in (UnicodeDecodeError("PRIVATE-CODEC", b"private", 1, 3, "PRIVATE-REASON"), UnicodeEncodeError("PRIVATE-CODEC", "private", 1, 3, "PRIVATE-REASON")):
+            outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot decode input as UTF-8.", error=error)
+            acknowledged = acknowledge_start(record(), admission())
+            bound = AttemptDiagnostic(acknowledged, outcome.error)
+            operator = bound.operator_payload(acknowledged, summary=outcome.message, code=outcome.code.value, maximum_bytes=4096).decode()
+            self.assertNotIn("PRIVATE", operator)
+            self.assertNotIn(b"PRIVATE", outcome.evidence.content)
+            self.assertIn("start", operator)
+            self.assertIn("end", operator)
+            self.assertIn("Cannot decode input as UTF-8.", operator)
+
     def outcome(self):
         with sensitivity(Sensitivity.INPUT):
             expected_points = 128

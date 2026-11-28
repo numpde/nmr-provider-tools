@@ -8,6 +8,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from provider_core.api import ProviderAPI
 from provider_core.api_errors import ApiFailure
+from provider_core.response_json import ResponseRejected
+from provider_core.diagnostic_reporting import admit_diagnostic
 from provider_core.adapters.nmr.v1.signing import SigningIdentity
 from provider_core.transport import ExchangeFailed, HttpResponseHead
 from tests.fakes.api import Transport, reply, response_headers
@@ -63,6 +65,9 @@ class ApiEnvelopeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIs(caught.exception.response, observed)
                     self.assertEqual((caught.exception.status, caught.exception.request_id), (200, "request:header"))
                     self.assertIsNone(caught.exception.problem_code)
+                    self.assertIsInstance(caught.exception.cause, ResponseRejected)
+                    captured, _ = admit_diagnostic(caught.exception)
+                    self.assertTrue(any(child.error_type == "ResponseRejected" for child in captured.children))
                     self.assertEqual(len(transport.calls), 1)
 
     async def _bad_body_failures(self):

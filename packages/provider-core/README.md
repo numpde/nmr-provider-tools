@@ -928,10 +928,10 @@ response and endpoint-fallback rules.
 ## Package and qualification
 
 Use the [GitHub releases](https://github.com/numpde/nmr-provider-tools/releases)
-on Python 3.12 or later. Each release supplies one wheel, its source distribution,
+on Python 3.14 or later for this diagnostic runtime. Each release supplies one wheel, its source distribution,
 two installation locks and qualification evidence. The full `install.lock` includes
 API dependencies; `native-install.lock` installs that same SDK wheel and its
-Pydantic validation dependencies for scientific workers. For ordinary dependency declarations, request
+Pydantic validation and shared diagnostic dependencies for scientific workers. For ordinary dependency declarations, request
 `provider-core[api]` when using API or delivery modules.
 
 Native lifecycle helpers and `provider_core.upload_file` use only the standard

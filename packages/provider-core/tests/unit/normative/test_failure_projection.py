@@ -163,9 +163,31 @@ class CoreFailureProjectionTests(unittest.TestCase):
             projected = failure_evidence(error, secrets=())
 
         self.assertEqual(14, projected["start"])
-        self.assertEqual("utf-8", projected["encoding"])
-        self.assertIn("reason", projected)
+        self.assertEqual(15, projected["end"])
+        self.assertNotIn("encoding", projected)
+        self.assertNotIn("reason", projected)
         self.assertNotIn("private-input", json.dumps(projected))
+
+    def test_foreign_unicode_constructor_text_is_not_operator_evidence(self):
+        for error in (UnicodeDecodeError("PRIVATE-CODEC", b"private", 1, 3, "PRIVATE-REASON"), UnicodeEncodeError("PRIVATE-CODEC", "private", 1, 3, "PRIVATE-REASON")):
+            projected = failure_evidence(error, secrets=())
+            self.assertEqual(1, projected["start"])
+            self.assertEqual(3, projected["end"])
+            self.assertNotIn("PRIVATE", json.dumps(projected))
+
+    def test_capability_refusal_preserves_typed_cause_without_echoing_input(self):
+        from provider_core.adapters.nmr.v1.upload_store import download_request
+        from provider_core.diagnostic_reporting import admit_diagnostic
+        from provider_core.response_json import ResponseRejected
+        from provider_core.upload_file import UploadFailed
+
+        with self.assertRaises(UploadFailed) as caught:
+            download_request("https://store.example/upload", capability="PRIVATE CAPABILITY")
+
+        self.assertIsInstance(caught.exception.cause, ResponseRejected)
+        captured, evidence = admit_diagnostic(caught.exception)
+        self.assertTrue(any(child.error_type == "ResponseRejected" for child in captured.children))
+        self.assertNotIn(b"PRIVATE", evidence.content)
 
     def test_decoded_child_failure_reaches_protected_evidence_with_redacted_locations(self):
         secret = "child-private-canary"

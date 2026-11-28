@@ -27,7 +27,7 @@ def download_request(target: str, *, capability: str) -> httpx.Request:
     try:
         require_download_capability(capability)
     except ResponseRejected as rejection:
-        raise UploadFailed(str(rejection)) from None
+        raise UploadFailed("Download capability was rejected", cause=rejection) from None
 
     download_http_request = httpx.Request("GET", target, headers={"Authorization": "Bearer " + capability})
 
@@ -43,4 +43,4 @@ def verify_store_headers(response: HttpResponse | HttpResponseHead, grant: ReadG
     try:
         require_store_headers(response, grant)
     except ResponseRejected as rejection:
-        raise UploadFailed(str(rejection), response=response) from None
+        raise UploadFailed("Upload store response headers were rejected", response=response, cause=rejection) from None

@@ -30,7 +30,7 @@ def require_api_headers(response, operation, expected_topology):
     try:
         require_headers(response, expected_topology)
     except ResponseRejected as rejection:
-        raise ApiFailure(operation, str(rejection), response=response) from None
+        raise ApiFailure(operation, "API response headers were rejected", response=response, cause=rejection) from None
 
 
 def require_api_envelope(response, operation, expected_topology):

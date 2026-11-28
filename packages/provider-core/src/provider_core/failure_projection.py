@@ -172,7 +172,9 @@ def owned_details(error, *, include_message=True):
     kind = type(error)
 
     if kind in (UnicodeDecodeError, UnicodeEncodeError):
-        return {"encoding": error.encoding, "start": error.start, "end": error.end, "reason": error.reason}
+        # Codec names and reason text are constructor-controlled foreign data.
+        # The enclosing reader owns its reviewed codec/operation explanation.
+        return {"start": error.start, "end": error.end}
 
     if (isinstance(error, OSError)) and (kind in vars(builtins).values()):
         # Native errno is useful independently of source-bearing strerror/path
