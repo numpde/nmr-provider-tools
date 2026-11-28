@@ -134,7 +134,8 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
             origins = frozenset() if current.origin is None else frozenset({current.origin})
             return {
                 "diagnostic_ref": current.occurrence,
-                "diagnostic": diagnostic_text(render(admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.OPERATOR}), origins=origins)),
+                "exception_type": current.error_type,
+                "message": diagnostic_text(render(admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.OPERATOR}), origins=origins)),
             }
 
         if id(current) in seen:

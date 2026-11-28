@@ -58,8 +58,8 @@ class CoreFailureProjectionTests(unittest.TestCase):
     def test_native_os_failure_keeps_errno_without_source_arguments_on_the_wire(self):
         captured, evidence = admit_diagnostic(OSError(5, "PRIVATE_ERROR", "/PRIVATE_PATH"))
         projected = failure_evidence(captured, secrets=())
-        self.assertIn("errno", projected["diagnostic"])
-        self.assertIn("5", projected["diagnostic"])
+        self.assertIn("errno", projected["message"])
+        self.assertIn("5", projected["message"])
         self.assertNotIn(b"PRIVATE", evidence.content)
 
     def test_response_contract_is_useful_without_unreviewed_schema_or_state(self):
@@ -75,7 +75,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
                     projected = failure_evidence(error, secrets=())
                 else:
                     self.fail("Malformed response was admitted")
-                self.assertIn(expected, projected["diagnostic"])
+                self.assertIn(expected, projected["message"])
                 self.assertNotIn("PRIVATE_", json.dumps(projected))
 
     def test_missing_source_cannot_promote_a_response_value_to_operator_text(self):
@@ -86,9 +86,9 @@ class CoreFailureProjectionTests(unittest.TestCase):
                 projected = failure_evidence(error, secrets=())
             else:
                 self.fail("Text response bytes were admitted")
-        self.assertIn("source unavailable", projected["diagnostic"])
-        self.assertIn("str", projected["diagnostic"])
-        self.assertIn("bytes", projected["diagnostic"])
+        self.assertIn("source unavailable", projected["message"])
+        self.assertIn("str", projected["message"])
+        self.assertIn("bytes", projected["message"])
         self.assertNotIn("PRIVATE_RESPONSE", json.dumps(projected))
 
     def test_owner_supplied_snapshot_uses_the_same_projection_and_secret_policy(self):
@@ -104,7 +104,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
             describe_owner=lambda error, text, window: {"worker": captured},
         )
         self.assertEqual(captured.occurrence, projected["worker"]["diagnostic_ref"])
-        self.assertIn("permitted_count=57", projected["worker"]["diagnostic"])
+        self.assertIn("permitted_count=57", projected["worker"]["message"])
         for private in (configured_secret, "private-input", "PRIVATE_NATIVE"):
             self.assertNotIn(private, json.dumps(projected))
 
@@ -117,7 +117,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
         else:
             self.fail("Duplicate response fields were admitted")
 
-        self.assertIn("duplicate_field_count=1", projected["diagnostic"])
+        self.assertIn("duplicate_field_count=1", projected["message"])
         self.assertNotIn("PRIVATE_FIELD", json.dumps(projected))
 
     def test_classified_wire_error_preserves_owned_decoder_offsets(self):
@@ -129,9 +129,9 @@ class CoreFailureProjectionTests(unittest.TestCase):
         else:
             self.fail("Invalid response encoding was admitted")
 
-        self.assertIn("ResponseRejected", projected["diagnostic"])
-        self.assertIn("UnicodeDecodeError", projected["diagnostic"])
-        self.assertIn("14", projected["diagnostic"])
+        self.assertIn("ResponseRejected", projected["message"])
+        self.assertIn("UnicodeDecodeError", projected["message"])
+        self.assertIn("14", projected["message"])
         self.assertNotIn("private-input", json.dumps(projected))
 
     def test_execution_stop_grace_retains_operation_and_allowances(self):
