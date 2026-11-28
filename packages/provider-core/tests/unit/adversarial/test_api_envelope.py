@@ -65,9 +65,10 @@ class ApiEnvelopeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIs(caught.exception.response, observed)
                     self.assertEqual((caught.exception.status, caught.exception.request_id), (200, "request:header"))
                     self.assertIsNone(caught.exception.problem_code)
-                    self.assertIsInstance(caught.exception.cause, ResponseRejected)
+                    self.assertIsNone(caught.exception.cause)
+                    self.assertIsInstance(caught.exception.__cause__, ResponseRejected)
                     captured, _ = admit_diagnostic(caught.exception)
-                    self.assertTrue(any(child.error_type == "ResponseRejected" for child in captured.children))
+                    self.assertEqual("ResponseRejected", captured.cause.error_type)
                     self.assertEqual(len(transport.calls), 1)
 
     async def _bad_body_failures(self):

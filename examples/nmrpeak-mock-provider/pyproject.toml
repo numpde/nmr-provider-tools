@@ -7,7 +7,7 @@ name = "nmrpeak-mock-provider-example"
 version = "0.1.0"
 description = "NMRPeak-shaped scientific hosting with lightweight model and service stand-ins"
 requires-python = ">=3.14"
-dependencies = ["provider-core[api]==0.8.0a9"]
+dependencies = ["provider-core[api]==0.8.0a10"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

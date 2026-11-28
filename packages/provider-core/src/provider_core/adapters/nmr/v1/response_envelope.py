@@ -30,7 +30,10 @@ def require_api_headers(response, operation, expected_topology):
     try:
         require_headers(response, expected_topology)
     except ResponseRejected as rejection:
-        raise ApiFailure(operation, "API response headers were rejected", response=response, cause=rejection) from None
+        # The receipt/transport cause slot drives publication recovery policy.
+        # A header refusal remains binding-wide; retain diagnostics by ordinary
+        # native chaining without turning it into a per-item receipt refusal.
+        raise ApiFailure(operation, "API response headers were rejected", response=response) from rejection
 
 
 def require_api_envelope(response, operation, expected_topology):

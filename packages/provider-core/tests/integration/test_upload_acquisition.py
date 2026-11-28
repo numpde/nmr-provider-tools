@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import stat
 import unittest
 import pathlib
@@ -191,7 +192,8 @@ class UploadAcquisitionIntegrationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(UploadFailed) as caught:
                 await owner.acquire(UPLOAD_REF)
 
-            self.assertIn("content-length", str(caught.exception))
+            from provider_core.diagnostics import failure_evidence
+            self.assertIn("content-length", json.dumps(failure_evidence(caught.exception, secrets=())))
             self.assertEqual(owner.received_bytes, 0)
             await asyncio.wait_for(peer.closed.wait(), 1)
             self.assertTrue(transport.retirement_confirmed)
