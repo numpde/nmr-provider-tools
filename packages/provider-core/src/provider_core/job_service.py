@@ -340,6 +340,7 @@ class JobService:
             start_policy=LiveStartPolicy(self.policy.feed_seconds, self.retry_notice, self.recovery_notice),
             maximum_terminal_bytes=131072,
             preparation_slots=self.preparations,
+            diagnostic_secrets=self.diagnostic_secrets,
             delivery=self.new_delivery(),
             on_delivery_retry=self.retry_notice,
             delivery_retry_initial_seconds=self.policy.feed_seconds,

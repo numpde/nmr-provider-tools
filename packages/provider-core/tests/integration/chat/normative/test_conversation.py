@@ -22,14 +22,14 @@ class ConversationTests(unittest.IsolatedAsyncioTestCase):
             if arguments:
                 raise rejection
 
-            self.assertEqual(conversation.correction_failures, [(1, rejection)])
+            self.assertEqual(conversation.correction_failures, [(1, rejection.error)])
 
             return ToolFinished("selected")
 
         conversation_result = await conversation.run([], [], dispatch)
 
-        self.assertEqual(conversation_result.correction_failures, ((1, rejection),))
-        self.assertIs(conversation_result.correction_failures[0][1].__cause__, cause)
+        self.assertEqual(conversation_result.correction_failures, ((1, rejection.error),))
+        self.assertEqual(conversation_result.correction_failures[0][1].cause.error_type, type(cause).__name__)
         self.assertEqual(json.loads(conversation_result.observation)["corrections"], 1)
         await conversation.retire()
 

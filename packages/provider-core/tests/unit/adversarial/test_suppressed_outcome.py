@@ -135,7 +135,7 @@ class SuppressionOutcomeTests(unittest.IsolatedAsyncioTestCase):
         session.preparation = AnalysisFailure(
             code=FailureCode.INVALID_INPUT,
             message="Supply coordinates.",
-            evidence=ProtectedEvidence("evidence.v1", b"reason"),
+            error=ValueError("reason"),
         )
 
         transport = Transport(

@@ -64,7 +64,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
         session.preparation = AnalysisFailure(
             code=FailureCode.INPUT_REJECTED,
             message="Supply a geometry.",
-            evidence=ProtectedEvidence("evidence.v1", b"reason"),
+            error=ValueError("reason"),
         )
 
         terminal = await live_executor(

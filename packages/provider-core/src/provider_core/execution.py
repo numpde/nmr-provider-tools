@@ -59,6 +59,7 @@ from provider_core.producer_checkpoint import (
 from provider_core.transport import ExchangeFailed
 from provider_core.tools import metadata_mismatch_message, require_positive_number
 from provider_core.type_requirements import require_type
+from provider_core.diagnostic_reporting import AttemptDiagnostic
 
 
 # Keep ordinary identifiers complete while bounding rejected configuration text
@@ -377,6 +378,7 @@ class AttemptExecutor:
         on_unconfirmed_phase_progress=None,
         condition_recovery=None,
         preparation_slots=None,
+        diagnostic_secrets=(),
     ):
         claim.require_live(scope)
 
@@ -426,6 +428,7 @@ class AttemptExecutor:
         self._on_unconfirmed_phase_progress = on_unconfirmed_phase_progress
         self._condition_recovery = condition_recovery
         self._preparation_slots = preparation_slots
+        self._diagnostic_secrets = tuple(diagnostic_secrets)
         self._condition_failure = self._latest_condition_failure = self._condition_receipt = None
         self._task = None
         self._observation_wait = None
@@ -446,6 +449,8 @@ class AttemptExecutor:
         self._crash_notice = asyncio.Event()
         self._delivery_outcome = self._delivery_acceptance = None
         self._delivery_diagnostic_failure = None
+        self._terminal_diagnostic = None
+        self._diagnostic_emitted = False
         self._handoff_wait = self._retirement_task = None
         self._api_failure = None
         self._operation_interruption = None
@@ -643,6 +648,7 @@ class AttemptExecutor:
 
         if type(prepared) is AnalysisFailure:
             self._outcome = prepared
+            self._bind_diagnostic(prepared)
         else:
             require_type(prepared, PreparedAnalysis)
 
@@ -689,6 +695,7 @@ class AttemptExecutor:
 
         if type(prepared) is AnalysisFailure:
             self._outcome = prepared
+            self._bind_diagnostic(prepared)
 
             self._refresh_failure()
 
@@ -700,6 +707,7 @@ class AttemptExecutor:
         # Capture before any final read or caught report failure can compete
         # with the returned science. Retention grants no publication authority.
         self._outcome = outcome
+        self._bind_diagnostic(outcome)
 
         self._refresh_failure()
 
@@ -809,6 +817,7 @@ class AttemptExecutor:
         outcome = crash.public_failure()
         self._observed_crash = crash
         self._outcome = outcome
+        self._bind_diagnostic(outcome)
 
         self._crash_notice.set()
         self._refresh_failure()
@@ -1277,6 +1286,14 @@ class AttemptExecutor:
         self._record = record
 
 
+    def _bind_diagnostic(self, outcome):
+        # This result returned through this Execution's original Session/batch
+        # participant. Bind at that route, not from an arbitrary sink argument
+        # or equality of scientific inputs. This trusts the producer's source
+        # attribution; random origin UUIDs are not independent access grants.
+        if type(outcome) is AnalysisFailure and self._terminal_diagnostic is None:
+            self._terminal_diagnostic = AttemptDiagnostic(self._record, outcome.error, secrets=self._diagnostic_secrets)
+
     def _terminal(self):
         reference = self._record.admission.execution_attempt_ref
 
@@ -1284,7 +1301,15 @@ class AttemptExecutor:
             body = complete_body(reference, self._outcome.result.format, self._outcome.result.content)
             operation = TerminalOperation.COMPLETE
         elif type(self._outcome) is AnalysisFailure:
-            body = fail_body(reference, self._outcome.code.value, self._outcome.message)
+            if not self._diagnostic_emitted:
+                self._diagnostic_emitted = True
+                try:
+                    self._terminal_diagnostic.emit_operator(self._record, summary=self._outcome.message, code=self._outcome.code.value)
+                except Exception as diagnostic_error:
+                    if self._delivery_diagnostic_failure is None:
+                        self._delivery_diagnostic_failure = diagnostic_error
+            message = self._terminal_diagnostic.job_text(self._record, summary=self._outcome.message)
+            body = fail_body(reference, self._outcome.code.value, message)
             operation = TerminalOperation.FAIL
         else:
             require_type(self._outcome, (AnalysisSuccess, AnalysisFailure))

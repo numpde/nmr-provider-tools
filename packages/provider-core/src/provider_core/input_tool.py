@@ -42,7 +42,8 @@ class _JsonInputTool:
         """
 
         if name != self.name:
-            raise ToolRejected(f"Cannot accept {name=}; submit input using {self.name=}")
+            required_tool_name = self.name
+            raise ToolRejected(t"Cannot accept {name=}; submit input using {required_tool_name=}")
 
         return self.codec.decode(payload=json.dumps(obj=arguments).encode(encoding="utf-8"))
 

@@ -21,6 +21,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
+from nmr_diagnostics import DiagnosticSnapshot
 
 from provider_core.chat_errors import ChatFailed
 from provider_core.adapters.chat_completions.tools import function_tool, tool_name, tool_parameters, user_message
@@ -38,6 +39,7 @@ from provider_core.conversation import (
 )
 
 from provider_core.conversation_errors import ConversationFailed, ToolRejected
+from provider_core.model_feedback import feedback_document
 from provider_core.transport_errors import ExchangeFailed
 from provider_core.tools import require_finite_number, require_positive_number
 from provider_core.type_requirements import require_instance, require_type
@@ -54,7 +56,7 @@ _RETRYABLE_STATUSES = {408, 429, 500, 502, 503, 504}
 type Document = dict[str, Any]
 
 type ModelFailure = tuple[int, BaseException]
-type CorrectionFailure = tuple[int, int, BaseException]
+type CorrectionFailure = tuple[int, int, DiagnosticSnapshot]
 type RecordKind = Literal["rejected_proposal", "tool_observation", "unverified_interpretation_problem"]
 
 
@@ -627,14 +629,16 @@ class _History:
         expected_fields = {"records"}
 
         if not (set(arguments) == expected_fields):
-            raise ToolRejected(f"{reprlib.repr(set(arguments))=} should match {expected_fields=}")
+            received_fields = tuple(sorted(arguments))
+            expected_field_names = tuple(sorted(expected_fields))
+            raise ToolRejected(t"{received_fields=} should match {expected_field_names=}")
 
         require_instance(queries, list, error_factory=ToolRejected)
 
         (min_history_records, max_history_records) = (1, 8)
 
         if not (min_history_records <= (query_count := len(queries)) <= max_history_records):
-            raise ToolRejected(f"{query_count=} should be between {min_history_records=} and {max_history_records=}")
+            raise ToolRejected(t"{query_count=} should be between {min_history_records=} and {max_history_records=}")
 
         record_replies: list[Document] = []
 
@@ -644,7 +648,9 @@ class _History:
             expected_query_fields = {"ref", "cursor"}
 
             if not (set(query) <= expected_query_fields):
-                raise ToolRejected(f"{reprlib.repr(set(query))=} should be a subset of {expected_query_fields=}")
+                received_query_fields = tuple(sorted(query))
+                expected_query_field_names = tuple(sorted(expected_query_fields))
+                raise ToolRejected(t"{received_query_fields=} should be a subset of {expected_query_field_names=}")
 
             require_instance((query_ref := query.get("ref")), str, error_factory=ToolRejected)
 
@@ -654,7 +660,7 @@ class _History:
             require_type(cursor, int, error_factory=ToolRejected)
 
             if not (0 <= cursor):
-                raise ToolRejected(f"{cursor=} should be nonnegative")
+                raise ToolRejected(t"{cursor=} should be nonnegative")
 
             record = self._records.get(query["ref"])
             status = "deferred"
@@ -672,7 +678,8 @@ class _History:
         # Every requested reference needs a status even when an earlier page
         # consumes the data allowance. Fill pages around those reserved entries.
         if not fits({"records": record_replies}):
-            raise ToolRejected(f"The history reply for {len(queries)=} does not fit the remaining context")
+            history_query_count = len(queries)
+            raise ToolRejected(t"The history reply for {history_query_count=} does not fit the remaining context")
 
         for (index, query) in enumerate(queries):
             record = self._records.get(query["ref"])
@@ -698,7 +705,8 @@ class _History:
         fits: Callable[[Document], bool],
     ) -> Document:
         if cursor > len(record.data):
-            raise ToolRejected(f"{cursor=} should be at most {len(record.data)=}")
+            record_bytes = len(record.data)
+            raise ToolRejected(t"{cursor=} should be at most {record_bytes=}")
 
         complete = record.page(cursor, len(record.data))
 
@@ -760,18 +768,21 @@ class _DescribeInputConstraints:
         expected_fields = {"tool", "field"}
 
         if not (set(arguments) <= expected_fields):
-            raise ToolRejected(f"{reprlib.repr(set(arguments))=} should be a subset of {expected_fields=}")
+            received_fields = tuple(sorted(arguments))
+            expected_field_names = tuple(sorted(expected_fields))
+            raise ToolRejected(t"{received_fields=} should be a subset of {expected_field_names=}")
 
         require_instance(name, str, error_factory=ToolRejected)
 
         if not (name in self._schemas):
-            raise ToolRejected(f"{reprlib.repr(name)=} should be in {reprlib.repr(list(self._schemas))=}")
+            available_tool_names = tuple(self._schemas)
+            raise ToolRejected(t"{name=} should be in {available_tool_names=}")
 
         if field_path is not None:
             require_instance(field_path, str, error_factory=ToolRejected)
 
             if not (field_path):
-                raise ToolRejected(f"{reprlib.repr(field_path)=} should be nonempty")
+                raise ToolRejected(t"{field_path=} should be nonempty")
 
         if self._reader is not None:
             metadata = await self._reader(name, field_path, not_after=not_after)
@@ -800,7 +811,7 @@ class _DescribeInputConstraints:
                 properties = parent["properties"]
 
             if not (part in properties):
-                raise ToolRejected(f"{reprlib.repr(field_path)=} should name a declared property of {reprlib.repr(name)=}")
+                raise ToolRejected(t"{field_path=} should name a declared property of {name=}")
 
             schema = properties[part]
             required = ("required" in parent) and (part in parent["required"])
@@ -892,7 +903,7 @@ class _Tools:
 
     async def dispatch(self, name: str, arguments: Document, *, not_after: float) -> ToolReply | ToolFinished:
         if not (name in self.provider.schemas):
-            raise ToolRejected(f"{reprlib.repr(name)=} should name an available provider tool")
+            raise ToolRejected(t"{name=} should name an available provider tool")
 
         return await self.provider.dispatch(name, arguments, not_after=not_after)
 
@@ -1121,7 +1132,7 @@ class _ModelVisit:
 
     @staticmethod
     def _feedback(tool_feedback: object, budget: Document) -> Document:
-        return {"value": tool_feedback, "interpreter_budget": budget}
+        return {"value": feedback_document(tool_feedback), "interpreter_budget": budget}
 
     def _read_history(self, arguments: Document) -> Document:
         # Keep the size predicate stable during prefix search. The clock margin
@@ -1187,7 +1198,7 @@ class _ModelVisit:
                 self.number,
                 "rejected_proposal",
                 name,
-                {**captured_arguments, "rejection": str(rejection)},
+                {**captured_arguments, "rejection": self.conversation.correction_text(rejection)},
             )
 
             raise
@@ -1201,7 +1212,7 @@ class _ModelVisit:
                 self.number,
                 "tool_observation",
                 name,
-                {**captured_arguments, "value": outcome.value},
+                {**captured_arguments, "value": feedback_document(outcome.value)},
             )
 
         return outcome

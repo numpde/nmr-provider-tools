@@ -177,7 +177,7 @@ def owned_relationships(error):
         yield ("source reader interruption", error.interruption)
 
 
-def owned_details(error):
+def owned_details(error, *, include_message=True):
     """Return fresh scalar facts for protected, redacted consumer reporting.
 
     Only exact reviewed owner types may provide text/fields. Received metadata
@@ -245,7 +245,9 @@ def owned_details(error):
     ):
         return {}
 
-    details = {"message": str(error)}
+    # Shared snapshots already own classified prose. Their scalar projection
+    # must not stringify an old unreviewed message merely to discard it later.
+    details = {"message": str(error)} if include_message else {}
 
     if kind is DecodedBodyRejected:
         details["reason"] = error.reason

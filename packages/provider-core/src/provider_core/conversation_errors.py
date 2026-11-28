@@ -4,9 +4,67 @@ from provider_core.container_guard import require_container
 
 require_container()
 
+from string.templatelib import Template
+from typing import LiteralString
+from dataclasses import replace
+
+from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitivity, sensitivity, render, snapshot
+
 
 class ToolRejected(ValueError):
-    """An owned, public correction reason; never raw model or worker diagnostics."""
+    """A correction retaining one immutable cause, never native worker frames.
+
+    Tool owners supply their original error or a literal/template reason. The
+    conversation projects it for the current model; exception stringification
+    remains masked. Rejection is control flow, not a new scientific diagnosis.
+    """
+
+    def __init__(self, error: BaseException | DiagnosticSnapshot | Template | LiteralString):
+        from provider_core.diagnostic_reporting import admit_diagnostic
+        from provider_core.payload import PayloadRejected
+
+        if isinstance(error, PayloadRejected):
+            # This codec-owned explanation already excludes input values and
+            # Pydantic context. Retain its reviewed field paths and constraints.
+            with sensitivity(Sensitivity.INPUT):
+                rejection_reason = error.message
+                captured = snapshot(DiagnosticError(t"{rejection_reason=}"))
+            cause, _ = admit_diagnostic(error)
+            captured = replace(captured, cause=cause)
+        elif isinstance(error, (BaseException, DiagnosticSnapshot)):
+            captured, _ = admit_diagnostic(error)
+        else:
+            with sensitivity(Sensitivity.INPUT):
+                captured = DiagnosticSnapshot.from_message(error)
+        self.error = captured
+        # A transported snapshot does not carry permission to disclose INPUT.
+        # Local tool errors/templates belong to this conversation's operation;
+        # worker snapshots need the acquisition owner's explicit source bind.
+        self._input_origins = frozenset() if isinstance(error, DiagnosticSnapshot) or captured.origin is None else frozenset({captured.origin})
+        # Retain only identity, not the native exception or its frame graph.
+        # ``raise ToolRejected(error) from error`` must not capture it twice.
+        self._supplied_error_id = id(error) if isinstance(error, BaseException) else None
+        super().__init__(render(captured))
+
+    @property
+    def input_origins(self) -> frozenset[str]:
+        return self._input_origins
+
+    @classmethod
+    def _from_admitted_source(cls, diagnostic: DiagnosticSnapshot):
+        rejection = cls(diagnostic)
+        if rejection.error.origin is not None:
+            rejection._input_origins = frozenset({rejection.error.origin})
+        return rejection
+
+    def retained_diagnostic(self) -> DiagnosticSnapshot:
+        """Freeze native chaining attached by ``raise ... from ...`` at catch."""
+        from provider_core.diagnostic_reporting import admit_diagnostic
+
+        if self.error.cause is None and self.__cause__ is not None and id(self.__cause__) != self._supplied_error_id:
+            cause, _ = admit_diagnostic(self.__cause__)
+            self.error = replace(self.error, cause=cause)
+        return self.error
 
 
 class ConversationFailed(RuntimeError):

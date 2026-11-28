@@ -168,7 +168,7 @@ class PreparationTool[PreparedT]:
         try:
             scientific_input = self.tool_definition.decode(name=name, arguments=arguments)
         except CallRejected as cause:
-            raise ToolRejected(cause.message) from cause
+            raise ToolRejected(cause) from cause
 
         call_binding = self.tool_definition.call_binding
 
@@ -220,7 +220,7 @@ class PreparationTool[PreparedT]:
                 if not (operation_observation.outcome is Outcome.REJECTED):
                     raise
 
-                raise ToolRejected(cause.message) from cause
+                raise ToolRejected(cause) from cause
 
         if self.prepared_state_handle is None:
             self.prepared_state_handle = await self.state_output_slot.reference(call=self.tool_definition.call_binding, operation=preparation_operation)

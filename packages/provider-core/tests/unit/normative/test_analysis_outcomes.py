@@ -17,12 +17,13 @@ class Report:
 
 class AnalysisOutcomeTests(unittest.TestCase):
     def test_failure_retains_the_producers_declared_code(self):
-        evidence = ProtectedEvidence("fixture.failure.v1", b"private evidence")
-        outcome = AnalysisFailure(code=FailureCode.INVALID_INPUT, message="Supply observations.", evidence=evidence)
+        error = ValueError("private evidence")
+        outcome = AnalysisFailure(code=FailureCode.INVALID_INPUT, message="Supply observations.", error=error)
 
         self.assertIs(outcome.code, FailureCode.INVALID_INPUT)
         self.assertEqual(outcome.code.value, "invalid_input")
-        self.assertIs(outcome.evidence, evidence)
+        self.assertEqual(outcome.error.error_type, "ValueError")
+        self.assertNotIn(b"private evidence", outcome.evidence.content)
 
     def test_success_binds_the_json_schema_to_the_encoded_report(self):
         codec = JsonDataclassCodec(format="fixture.report.v1", value_type=Report)

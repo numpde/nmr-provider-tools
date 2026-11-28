@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import unittest
+from contextlib import closing
 from contextlib import redirect_stderr
 
 from provider_core.api_errors import ApiFailure
@@ -68,7 +69,7 @@ class DeliveryDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("system_exit_code", report)
 
     def _sqlite_failure_report(self):
-        with sqlite3.connect(":memory:") as database:
+        with closing(sqlite3.connect(":memory:")) as database:
             try:
                 database.execute('SELECT * FROM "PRIVATE_SQL_TABLE"')
             except sqlite3.Error as cause:
@@ -90,7 +91,7 @@ class DeliveryDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("SELECT", rendered)
 
     def test_sqlite_extended_result_codes_remain_exact_and_absent_codes_are_not_invented(self):
-        with sqlite3.connect(":memory:") as database:
+        with closing(sqlite3.connect(":memory:")) as database:
             database.execute("CREATE TABLE private_values(value UNIQUE)")
             database.execute("INSERT INTO private_values VALUES (1)")
 

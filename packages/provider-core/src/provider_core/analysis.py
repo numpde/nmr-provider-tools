@@ -13,6 +13,10 @@ require_container()
 from dataclasses import dataclass, field
 from enum import auto
 from typing import Protocol
+from typing import LiteralString
+
+from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, sensitivity
+from provider_core.diagnostic_reporting import admit_diagnostic
 
 from provider_core.attempt_record import AcknowledgedAttempt, ProtectedEvidence
 from provider_core.contribution_errors import ErrorCode
@@ -58,7 +62,7 @@ class AnalysisSuccess:
         require_type(self.evidence, ProtectedEvidence)
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+@dataclass(frozen=True, slots=True, kw_only=True, init=False)
 class AnalysisFailure:
     """A public failure whose producer declares its code through ErrorCode.
 
@@ -68,15 +72,21 @@ class AnalysisFailure:
 
     code: ErrorCode
     message: str = field(repr=False)
+    error: DiagnosticSnapshot = field(repr=False)
     evidence: ProtectedEvidence = field(repr=False)
 
-    def __post_init__(self):
-        require_instance(self.code, ErrorCode)
-        require_failure_code(self.code.value)
-        require_type(self.evidence, ProtectedEvidence)
+    def __init__(self, *, code: ErrorCode, message: LiteralString, error: BaseException | DiagnosticSnapshot):
+        require_instance(code, ErrorCode)
+        require_failure_code(code.value)
+        require_type(message, str)
+        captured, evidence = admit_diagnostic(error)
+        object.__setattr__(self, "code", code)
+        object.__setattr__(self, "message", message)
+        object.__setattr__(self, "error", captured)
+        object.__setattr__(self, "evidence", evidence)
 
 
-class ObservedWorkerCrash(RuntimeError):
+class ObservedWorkerCrash(DiagnosticError, RuntimeError):
     """Original native exit evidence supplied by the current scientific owner.
 
     Construction does not authorize FAIL. Core must still admit this exact
@@ -112,28 +122,23 @@ class ObservedWorkerCrash(RuntimeError):
         (self.runner, self.native_exit) = (runner, original_worker_exit)
         (self.evidence, self.cause) = (evidence, cause)
 
-        super().__init__(f"{original_worker_exit.returncode=} during {phase=}")
+        with sensitivity(Sensitivity.PUBLIC):
+            worker_returncode = original_worker_exit.returncode
+            worker_role = Sensitive(original_worker_exit.role, Sensitivity.OPERATOR)
+            worker_generation = Sensitive(original_worker_exit.generation, Sensitivity.OPERATOR)
+            worker_operation = Sensitive(original_worker_exit.operation, Sensitivity.OPERATOR)
+            super().__init__(t"{worker_returncode=} during {phase=}; {worker_role=}; {worker_generation=}; {worker_operation=}")
+        self.__cause__ = cause
 
     @classmethod
     def from_session(cls, acknowledged, *, phase, owner, runner, evidence, cause):
         return cls(acknowledged, phase=phase, owner=owner, runner=runner, evidence=evidence, cause=cause)
 
     def public_failure(self):
-        # A signal number does not establish why that signal was sent.
-        phase = {"preparing": "preparation", "running": "calculation"}[self.phase]
-
-        return_code = self.native_exit.returncode
-
-        if return_code < 0:
-            signal_number = -return_code
-            reason = f"Worker exited unexpectedly during {phase = } after receiving {signal_number = }. No verified outcome was returned."
-        else:
-            reason = f"Worker exited unexpectedly during {phase = } with {return_code = }. No verified outcome was returned."
-
         return AnalysisFailure(
             code=self.Code.WORKER_CRASHED,
-            message=reason,
-            evidence=self.evidence,
+            message="Worker exited unexpectedly without a verified scientific result.",
+            error=self,
         )
 
 

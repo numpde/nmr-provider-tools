@@ -108,7 +108,7 @@ class ChildSession:
             return AnalysisFailure(
                 code=FailureCode.INPUT_REJECTED,
                 message="The scripted peer rejected preparation before generation.",
-                evidence=evidence,
+                error=ValueError("The scripted peer rejected preparation before generation."),
             )
 
         if preparation_reply != (expected_preparation_reply := {"state": "prepared", "source_fingerprint": fingerprint}):

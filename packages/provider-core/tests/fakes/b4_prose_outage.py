@@ -351,7 +351,7 @@ async def run_outage(directory, *, mode, backlog, seed):
                 unavailable = AnalysisFailure(
                     code=FailureCode.INTERPRETER_UNAVAILABLE,
                     message="The prose service was unavailable within this Job's interpretation deadline.",
-                    evidence=ProtectedEvidence("fixture.interpreter.failure.v1", b"original interpreter failure retained"),
+                    error=failure,
                 )
 
             return unavailable

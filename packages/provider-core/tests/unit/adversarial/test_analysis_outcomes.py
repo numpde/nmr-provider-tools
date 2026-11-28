@@ -18,13 +18,13 @@ class AnalysisOutcomeRefusalTests(unittest.TestCase):
     def test_failure_refuses_raw_strings_including_an_enum_wire_value(self):
         for code in ("invalid_input", FailureCode.INVALID_INPUT.value, 1):
             with self.subTest(code=code), self.assertRaises(TypeError):
-                AnalysisFailure(code=code, message="Supply observations.", evidence=self.evidence)
+                AnalysisFailure(code=code, message="Supply observations.", error=ValueError("input"))
 
     def test_failure_refuses_a_declared_code_outside_the_public_wire_profile(self):
         malformed = ErrorCode("Malformed", {"INVALID": "not/a/public/code"})
 
         with self.assertRaises(ValueError):
-            AnalysisFailure(code=malformed.INVALID, message="Supply observations.", evidence=self.evidence)
+            AnalysisFailure(code=malformed.INVALID, message="Supply observations.", error=ValueError("input"))
 
     def test_success_refuses_an_independent_schema_and_content(self):
         with self.assertRaises(TypeError):

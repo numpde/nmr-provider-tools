@@ -4,8 +4,11 @@ import asyncio
 import json
 from itertools import chain, repeat
 import unittest
+from unittest.mock import patch
+from nmr_diagnostics import DiagnosticError, Sensitivity, sensitivity
 
-from provider_core.analysis import AnalysisOutcomeUnresolved
+from provider_core.analysis import AnalysisFailure, AnalysisOutcomeUnresolved
+from tests.fakes.outcomes import FailureCode
 from provider_core.chat import ChatFailed
 from provider_core.api_errors import ApiFailure
 from provider_core.transport import ExchangeFailed
@@ -28,7 +31,7 @@ class ResidentWorker:
 
 
 class JobServiceTests(unittest.IsolatedAsyncioTestCase):
-    def service(self, *, session, delivery, stopping):
+    def service(self, *, session, delivery, stopping, diagnostic_secrets=()):
         jobs_page = page()
         jobs_page['next_cursor'] = None
         discovery = Transport(api_reply(json.dumps(jobs_page).encode()))
@@ -65,9 +68,50 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             new_api=lambda: api(next(transports), 'https://api.example'),
             new_delivery=lambda: delivery,
             stopping=stopping,
+            diagnostic_secrets=diagnostic_secrets,
         )
 
         return (service, hello)
+
+    async def test_configured_secret_reaches_attempt_projection_even_when_operator_output_fails(self):
+        stopping = asyncio.Event()
+
+        class FailedSession(LiveSession):
+            async def execute(self, prepared, *, report_condition):
+                self.events.append("execute")
+                with sensitivity(Sensitivity.INPUT, independent=True):
+                    expected_points = 128
+                    got_points = 127
+                    calibration_label = "UNLABELLED-CONFIGURED-SECRET"
+                    self.failure = AnalysisFailure(
+                        code=FailureCode.INPUT_REJECTED, message="Cannot decode spectrum.",
+                        error=DiagnosticError(t"{expected_points=} but {got_points=}; {calibration_label=}"),
+                    )
+                return self.failure
+
+        class StopAfterDelivery(RecordingDelivery):
+            async def submit(self, delivery_item):
+                accepted = await super().submit(delivery_item)
+                stopping.set()
+                return accepted
+
+        session = FailedSession()
+        delivery = StopAfterDelivery()
+        service, _ = self.service(
+            session=session, delivery=delivery, stopping=stopping,
+            diagnostic_secrets=("UNLABELLED-CONFIGURED-SECRET",),
+        )
+        with patch("provider_core.diagnostic_reporting.AttemptDiagnostic.emit_operator", side_effect=OSError("broken diagnostic sink")):
+            await asyncio.wait_for(service.serve(), timeout=3)
+        self.assertEqual(["prepare", "execute", "retire"], session.events)
+        self.assertEqual(1, len(delivery.delivery_outcomes))
+        body = json.loads(delivery.delivery_outcomes[0].body)
+        self.assertEqual(session.failure.code.value, body["failure_code"])
+        self.assertIn(session.failure.error.occurrence, body["failure_message"])
+        self.assertIn("expected_points=128", body["failure_message"])
+        self.assertIn("got_points=127", body["failure_message"])
+        self.assertNotIn("UNLABELLED-CONFIGURED-SECRET", body["failure_message"])
+        self.assertEqual((), service.claims.live_owners())
 
     def test_shutdown_report_preserves_redacted_original_failure_graph(self):
         (service, _) = self.service(session=LiveSession(), delivery=RecordingDelivery(), stopping=asyncio.Event())

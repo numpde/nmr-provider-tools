@@ -193,6 +193,7 @@ class AttemptController:
         on_unconfirmed_phase_progress=None,
         condition_recovery=None,
         preparation_slots=None,
+        diagnostic_secrets=(),
         admission_stopping=None,
     ):
         claims._require_live_view()
@@ -247,6 +248,7 @@ class AttemptController:
         self._on_unconfirmed_phase_progress = on_unconfirmed_phase_progress
         self._condition_recovery = condition_recovery
         self._preparation_slots = preparation_slots
+        self._diagnostic_secrets = tuple(diagnostic_secrets)
 
         (self.api, self._claims, self.session) = (api, claims, session)
         self.scope = scope
@@ -735,6 +737,7 @@ class AttemptController:
             on_unconfirmed_phase_progress=self._on_unconfirmed_phase_progress,
             condition_recovery=self._condition_recovery,
             preparation_slots=self._preparation_slots,
+            diagnostic_secrets=self._diagnostic_secrets,
         )
 
         return AttemptExecutor.live(

@@ -182,6 +182,9 @@ class DeliveryInbox:
                         lambda reader, writer, selected=endpoint: self._client(selected, reader, writer),
                         sock=listener,
                         limit=MAX_HEADER_BYTES,
+                        # _socket_grant owns identity-checked unlink. Python
+                        # 3.13+ otherwise removes the path before that check.
+                        cleanup_socket=False,
                     )
                 except BaseException as cause:
                     self.on_failure(

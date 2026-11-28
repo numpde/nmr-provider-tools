@@ -216,7 +216,7 @@ async def scenario(marker, report, seed):
                 outcome = AnalysisFailure(
                     code=FailureCode.INTERPRETER_FAILED,
                     message="The prose-interpretation HTTPS request exceeded its original deadline.",
-                    evidence=ProtectedEvidence("fixture.interpreter.failure.v1", b"original timeout retained by session"),
+                    error=failure,
                 )
             else:
                 outcome = prepared.value

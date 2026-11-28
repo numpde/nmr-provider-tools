@@ -16,6 +16,7 @@ import json
 import re
 import reprlib
 from dataclasses import dataclass, field
+from nmr_diagnostics import Sensitivity, render
 
 from provider_core.chat_errors import ChatFailed
 from provider_core.conversation_errors import ConversationFailed, ToolRejected
@@ -514,7 +515,7 @@ class ToolConversation:
         max_argument_bytes = self._argument_bytes
 
         if (max_argument_bytes is not None) and (argument_byte_count > max_argument_bytes):
-            raise ToolRejected(f"{argument_byte_count=} should be at most {max_argument_bytes=}")
+            raise ToolRejected(t"{argument_byte_count=} should be at most {max_argument_bytes=}")
 
         try:
             (arguments, canonical_arguments_text) = chat_tools.decode_arguments(argument_bytes)
@@ -528,18 +529,29 @@ class ToolConversation:
         return (arguments, canonical_arguments_text)
 
     def _feedback(self, identifier, tool_feedback):
+        from provider_core.model_feedback import feedback_document
+
+        tool_feedback = feedback_document(tool_feedback)
         self._require_no_secrets(tool_feedback)
         self._messages.append(chat_tools.tool_message(identifier, _encode(tool_feedback).decode("ascii")))
 
+    def correction_text(self, rejection):
+        """Project the same retained rejection for feedback and later history."""
+        from provider_core.diagnostics import operator_redactor
+
+        captured = rejection.retained_diagnostic().redacted(operator_redactor(secrets=self._secrets), drop_external_text=True)
+        origins = rejection.input_origins
+        return render(captured, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}), origins=origins)
+
     def _correct_turn(self, calls, rejection):
-        reason = str(rejection)
+        reason = self.correction_text(rejection)
 
         self._require_no_secrets(reason)
         self.last_rejection = reason
 
         self._corrections += 1
 
-        self.correction_failures.append((self._turns, rejection))
+        self.correction_failures.append((self._turns, rejection.retained_diagnostic()))
 
         if (self._max_corrections is not None) and (self._corrections >= self._max_corrections):
             raise ConversationFailed(f"Cannot interpret the request: the {self._max_corrections = } correction budget was exhausted.")

@@ -61,6 +61,50 @@ def feedback(messages):
 
 
 class InterpreterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_projected_source_observation_survives_budget_envelope_and_history(self):
+        from dataclasses import dataclass
+        from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitivity, sensitivity, snapshot
+        from provider_core.model_feedback import UploadDiagnostic, UploadFeedback
+        from provider_core.payload import JsonDataclassCodec
+        from provider_core.validation.upstream.nmr.v1.upload_response import UploadMember, UploadSet
+
+        @dataclass
+        class Inspection:
+            diagnostic: DiagnosticSnapshot
+            complete: bool
+
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            expected_points = 128
+            got_points = 127
+            captured = snapshot(DiagnosticError(t"{expected_points=} but {got_points=}"))
+        upload_ref = "upload:sha256:" + "a" * 64
+        projected = UploadFeedback(
+            job_ref="job:example", uploads=UploadSet("job:example", (UploadMember(upload_ref, "spectrum", 128, None),)), maximum_bytes=4096,
+        ).encode(
+            codec=JsonDataclassCodec(format="test.inspection.v1", value_type=Inspection), value=Inspection(captured, False),
+            sources=(upload_ref,), diagnostics=(UploadDiagnostic(upload_ref, captured),),
+        )
+        model = endpoint(
+            "fixture", call("inspect", "inspect", {}),
+            call("history", "read_interpretation_records", {"records": [{"ref": "record-1"}]}), call("finish", "prepare", {}),
+        )
+        requests = []
+        original = model.complete
+
+        async def complete(messages, tools, **kwargs):
+            requests.append(deepcopy(messages))
+            return await original(messages, tools, **kwargs)
+
+        model.complete = AsyncMock(side_effect=complete)
+        owner = interpreter(model)
+        result = await owner.run([], TOOLS, AsyncMock(side_effect=[ToolReply(projected), ToolFinished("ready")]))
+        self.assertEqual("ready", result.value)
+        for document in (feedback(requests[1])["value"], json.loads(feedback(requests[2])["value"]["records"][0]["json_text"])["value"]):
+            self.assertEqual(captured.occurrence, document["diagnostic"]["diagnostic_ref"])
+            self.assertIn("expected_points=128", document["diagnostic"]["message"])
+            self.assertFalse(document["complete"])
+        await owner.retire()
+
     def test_invalid_deployment_budgets_fail_before_endpoint_creation(self):
         setting_names = (
             "interpretation_budget_seconds",
@@ -703,7 +747,9 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         (visit, turn, failure) = interpretation_result.correction_failures[0]
 
         self.assertEqual((visit, turn), (1, 1))
-        self.assertIsInstance(failure, ToolRejected)
+        from nmr_diagnostics import DiagnosticSnapshot
+        self.assertIsInstance(failure, DiagnosticSnapshot)
+        self.assertIsNotNone(failure.cause)
         await owner.retire()
         self.assertEqual(owner.correction_failures, interpretation_result.correction_failures)
 
@@ -893,7 +939,8 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(interpretation_result.value, "ready")
         self.assertEqual(len(interpretation_result.correction_failures), 1)
-        self.assertIsInstance(interpretation_result.correction_failures[0][2], ToolRejected)
+        from nmr_diagnostics import DiagnosticSnapshot
+        self.assertIsInstance(interpretation_result.correction_failures[0][2], DiagnosticSnapshot)
 
     async def test_accepted_preparation_remains_owned_when_model_retirement_fails(self):
         prepared = object()

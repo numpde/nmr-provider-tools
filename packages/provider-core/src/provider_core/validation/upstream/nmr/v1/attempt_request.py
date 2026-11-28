@@ -24,6 +24,11 @@ from provider_core.type_requirements import require_type
 # repo-check: allow-module-constant
 MAX_COMPLETE_REQUEST_BYTES = 2097152
 
+# Pinned v1 failure_message/result_schema_id maxLength; projection and admission
+# share this authority instead of maintaining separate text-size policies.
+# repo-check: allow-module-constant
+MAX_OUTCOME_TEXT_CHARACTERS = 1024
+
 
 def require_provider_attempt_key(provider_attempt_key):
     require_type(provider_attempt_key, str)
@@ -121,7 +126,7 @@ def _require_outcome_text(outcome_text, field_name):
     require_type(outcome_text, str)
 
     scalar_character_count = len(outcome_text)
-    (min_scalar_characters, max_scalar_characters) = (1, 1024)
+    (min_scalar_characters, max_scalar_characters) = (1, MAX_OUTCOME_TEXT_CHARACTERS)
 
     if not (min_scalar_characters <= scalar_character_count <= max_scalar_characters):
         raise ValueError(f"{field_name=}; {scalar_character_count=} should be between {min_scalar_characters=} and {max_scalar_characters=}")

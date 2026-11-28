@@ -321,7 +321,7 @@ async def scenario(marker, report):
                 failed = AnalysisFailure(
                     code=FailureCode.INTERPRETER_FAILED,
                     message="The model request did not complete within its time allowance.",
-                    evidence=ProtectedEvidence("fixture.interpreter.failure.v1", b"original failure retained by session"),
+                    error=failure,
                 )
             except ConversationRetirementFailed as failure:
                 self.failure = failure

@@ -225,7 +225,7 @@ class ObservedCrashTests(unittest.IsolatedAsyncioTestCase):
             (AnalysisFailure(
                 code=FailureCode.INPUT_REJECTED,
                 message="Input was rejected",
-                evidence=evidence,
+                error=ValueError("Input was rejected"),
             ), TerminalOperation.FAIL),
         ):
             with self.subTest(operation=expected):

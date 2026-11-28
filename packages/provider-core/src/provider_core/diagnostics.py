@@ -122,6 +122,19 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
         nonlocal remaining
         remaining -= 1
 
+        from nmr_diagnostics import DiagnosticSnapshot, Sensitivity, render
+
+        if type(current) is DiagnosticSnapshot:
+            # Service/shutdown logging has provider authority but no current
+            # Job/source grant. Retained correction snapshots have no native
+            # traceback attributes and must not be fed to the old walker.
+            admitted = current.redacted(redact, drop_external_text=True)
+            origins = frozenset() if current.origin is None else frozenset({current.origin})
+            return {
+                "diagnostic_ref": current.occurrence,
+                "diagnostic": diagnostic_text(render(admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.OPERATOR}), origins=origins)),
+            }
+
         if id(current) in seen:
             return {"exception_reference": seen[id(current)]}
 
