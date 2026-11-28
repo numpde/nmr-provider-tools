@@ -7,7 +7,8 @@ if [[ -v CHECK_SOURCE_ROOT_INPUT_ORIGIN && $CHECK_SOURCE_ROOT_INPUT_ORIGIN == 'c
     if [[ ! -v CHECK_SOURCE_ROOT_INPUT_ORIGIN || $CHECK_SOURCE_ROOT_INPUT_ORIGIN != 'command line' ||
           ! -v CHECK_SOURCE_FILES_INPUT_ORIGIN || $CHECK_SOURCE_FILES_INPUT_ORIGIN != 'command line' ||
           ! -v CHECK_SOURCE_ROOT_INPUT || ! -v CHECK_SOURCE_FILES_INPUT ||
-          ! -v TEST_PATTERN_INPUT_ORIGIN || $TEST_PATTERN_INPUT_ORIGIN != 'command line' || $suite != tests/repository/quality ]]; then
+          $suite != tests/repository/quality ]] ||
+       [[ ${diagnostics_selection:-0} != 1 && ( ! -v TEST_PATTERN_INPUT_ORIGIN || $TEST_PATTERN_INPUT_ORIGIN != 'command line' ) ]]; then
         printf '%s\n' 'CHECK_SOURCE_ROOT and CHECK_SOURCE_FILES should accompany TEST_PATTERN on one quality target.' >&2
         exit 2
     fi

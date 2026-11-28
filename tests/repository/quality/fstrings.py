@@ -7,6 +7,11 @@ require_container()
 import ast
 import re
 
+# The maintained checker uses Python 3.14. Feature detection also keeps this
+# helper importable by older tools without claiming they can parse Templates.
+STRING_NODES = (ast.JoinedStr, getattr(ast, "TemplateStr", ast.JoinedStr))
+FIELD_NODES = (ast.FormattedValue, getattr(ast, "Interpolation", ast.FormattedValue))
+
 
 _DEBUG_SUFFIX = re.compile(rb"(?:\s|\)|\#[^\n]*(?:\n|$))*=(?!=)")
 

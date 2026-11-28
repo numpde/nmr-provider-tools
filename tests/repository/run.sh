@@ -15,7 +15,11 @@ if [[ $# != 1 ]]; then
     exit 2
 fi
 pattern='test*.py'
+diagnostics_selection=0
+diagnostics_runtime=0
 case "$1" in
+    tests/repository/diagnostics) suite=tests/repository/quality; diagnostics_selection=1; diagnostics_runtime=1 ;;
+    tests/unit/diagnostics) suite=packages/nmr-diagnostics/tests; diagnostics_runtime=1 ;;
     tests/repository) suite=tests/repository ;;
     tests/repository/quality) suite=tests/repository/quality ;;
     tests/repository/quality/report) suite=tests/repository/quality ;;
@@ -31,7 +35,7 @@ case "$1" in
     *) printf 'Cannot select repository checks: unknown target %q. Use make help.\n' "$1" >&2; exit 2 ;;
 esac
 if [[ -v TEST_PATTERN_INPUT_ORIGIN && $TEST_PATTERN_INPUT_ORIGIN == 'command line' ]]; then
-    if [[ $1 != tests/repository && $suite != tests/repository/quality ]]; then
+    if [[ $1 != tests/repository && $suite != tests/repository/quality && $1 != tests/unit/diagnostics ]]; then
         printf '%s\n' 'Cannot select repository test: TEST_PATTERN requires tests/repository or tests/repository/quality.' >&2
         exit 2
     fi
@@ -59,6 +63,11 @@ fi
 source "$root/operations/checker/image_identity.sh"
 fingerprint=$(checker_fingerprint checker)
 image="nmr-provider-tools/checker:$fingerprint"
+if [[ $diagnostics_runtime == 1 ]]; then
+    # The stdlib-only diagnostic lane needs Template parsing. It does not need
+    # the older checker's OS/build dependencies or claim its image admission.
+    image=sha256:eb2c62658b8d51bff0acc408504b76521d02030de56a8a3c1e830083e89b89d2
+fi
 mounts=()
 shopt -s dotglob nullglob
 for entry in ./*; do
@@ -79,8 +88,10 @@ if [[ $printing == 1 ]]; then
     if ! docker_client_prepare print; then printf '%s' "$docker_client_diagnostic" >&2; exit 2; fi
 else
     operation_begin
-    checker_admit_image "$fingerprint" checker
-    image=$checker_image
+    if [[ $diagnostics_runtime == 0 ]]; then
+        checker_admit_image "$fingerprint" checker
+        image=$checker_image
+    fi
     metadata=$operation_directory/root-entries
     find . -mindepth 1 -maxdepth 1 -printf '%y\t%f\0' > "$metadata"
     chmod 444 "$metadata"
@@ -91,7 +102,7 @@ arguments=(--init --pull=never --network=none --read-only
     --user "$uid:$gid" --tmpfs /tmp:rw,noexec,nosuid,nodev,size=67108864
     --workdir /workspace --env HOME=/tmp --env PYTHONDONTWRITEBYTECODE=1
     --env "PRIVACY_TESTS=$privacy_tests"
-    --env PYTHONPATH=/workspace:/workspace/packages/provider-core:/workspace/packages/acquisition:/workspace/packages/acquisition/build:/workspace/packages/type-requirements/src --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1
+    --env PYTHONPATH=/workspace:/workspace/packages/provider-core:/workspace/packages/acquisition:/workspace/packages/acquisition/build:/workspace/packages/type-requirements/src:/workspace/packages/nmr-diagnostics/src --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1
     --env "NMR_PROVIDER_TOOLS_EXPECTED_UID=$uid" --env "NMR_PROVIDER_TOOLS_EXPECTED_GID=$gid"
     "${mounts[@]}"
     "${selection_mounts[@]}" "${selection_environment[@]}"
@@ -111,7 +122,11 @@ if [[ $1 == tests/repository/quality/report ]]; then
 else
     arguments+=(unittest)
 fi
-if [[ $suite == release ]]; then
+if [[ $diagnostics_selection == 1 && $pattern == 'test*.py' ]]; then
+    arguments+=(tests.repository.quality.test_diagnostic_message_posture tests.repository.quality.test_debug_fstring_posture tests.repository.quality.test_diagnostic_flow_posture -v)
+elif [[ $suite == packages/nmr-diagnostics/tests ]]; then
+    arguments+=(discover -s "$suite" -p "$pattern" -v)
+elif [[ $suite == release ]]; then
     arguments+=(tests.repository.test_publish tests.repository.test_package_artifacts tests.repository.test_acquisition_bundle tests.repository.test_acquisition_source_update
                 tests.repository.test_delivery_release tests.repository.test_wheelhouse
                 tests.repository.test_provider_core_acquire tests.repository.test_provider_core_refresh -v)

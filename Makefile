@@ -114,7 +114,7 @@ export TEST_PATTERN_INPUT
 ifneq ($(words $(MAKECMDGOALS)),1)
 $(error TEST_PATTERN requires exactly one repository, repository-quality or unit, native, contract or integration provider-core target)
 endif
-ifeq ($(filter $(MAKECMDGOALS),tests/repository tests/repository/quality tests/repository/quality/report tests/unit/provider-core tests/native/provider-core tests/contract/provider-core tests/integration/provider-core),)
+ifeq ($(filter $(MAKECMDGOALS),tests/repository tests/repository/quality tests/repository/quality/report tests/repository/diagnostics tests/unit/diagnostics tests/unit/provider-core tests/native/provider-core tests/contract/provider-core tests/integration/provider-core),)
 $(error TEST_PATTERN requires exactly one repository, repository-quality or unit, native, contract or integration provider-core target)
 endif
 endif
@@ -135,7 +135,7 @@ ifneq ($(filter command line,$(origin CHECK_SOURCE_ROOT) $(origin CHECK_SOURCE_F
 ifneq ($(words $(MAKECMDGOALS)),1)
 $(error CHECK_SOURCE_ROOT and CHECK_SOURCE_FILES require one quality target)
 endif
-ifeq ($(filter $(MAKECMDGOALS),tests/repository/quality tests/repository/quality/report),)
+ifeq ($(filter $(MAKECMDGOALS),tests/repository/quality tests/repository/quality/report tests/repository/diagnostics),)
 $(error CHECK_SOURCE_ROOT and CHECK_SOURCE_FILES require one quality target)
 endif
 endif
@@ -472,6 +472,10 @@ tests/repository/quality:
 	bash tests/repository/run.sh tests/repository/quality
 
 .PHONY: tests/repository/quality/report
+.PHONY: tests/repository/diagnostics tests/unit/diagnostics
+tests/repository/diagnostics tests/unit/diagnostics:
+	@bash tests/repository/run.sh $@
+
 tests/repository/quality/report:
 	@bash tests/repository/run.sh tests/repository/quality/report
 

@@ -1,5 +1,49 @@
 # Selected consumer source checks
 
+The diagnostic candidate has a Python 3.14 lane using the existing operation
+lifecycle and file selection. It runs the diagnostic-message and debug-field
+checks, plus the adoption-independent diagnostic-flow check, together by default.
+Supply `TEST_PATTERN=test_<name>.py` for a focused
+run; the core unit target supports the same selector:
+
+```sh
+make tests/repository/diagnostics DOCKER_CONTEXT=agentic \
+    CHECK_SOURCE_ROOT=/home/ra/repos/nmr-input \
+    CHECK_SOURCE_FILES='src/nmr_input/errors.py src/nmr_input/jcamp.py'
+make tests/unit/diagnostics DOCKER_CONTEXT=agentic
+```
+
+This offline lane requires the cached CPython 3.14 image pinned in `run.sh`.
+It never pulls an image. Include domain exception definitions with selected
+callers so the diagnostic check can follow their inheritance. The check follows
+ordinary imports and aliases; it is not whole-program taint analysis. Deferred
+message typing supplements the source check. No scientific dependencies are
+needed to inspect consumer source.
+
+`test_diagnostic_flow_posture.py` reports caught-exception text conversion,
+exception interpolation, eager JSON/byte decoding in recognized logging calls,
+message-field stringification and records carrying both `message` and
+`diagnostic`. The last two require owner review; syntax does not establish a
+leak or duplicate authority. Native chaining, `exc_info=error`, ordinary scalar
+formatting and scientific JSON serialization outside logging are accepted.
+Detection follows direct catch bindings, simple aliases, annotated exception
+parameters and ordinary logging/JSON imports. It does not trace arbitrary
+helpers, stored pre-rendered strings or runtime logger factories.
+Selected mixed diagnostic carriers are recognized from their declared
+Snapshot/exception/Template union. Visible preformatting is rejected in that
+argument and in `DiagnosticSnapshot.from_message`; native error and snapshot
+references remain valid. Indirect values still depend on the typed contract.
+Direct t-strings passed to recognized standard-library logging calls are also
+refused: the standard formatter does not perform classified Template projection
+and may print the raw interpolation values. Use the shared diagnostic sink;
+construction-time sensitivity alone does not modify standard logging. Simple
+same-scope Template assignments/aliases and typed Template parameters are tracked.
+Existing SDK/provider findings are migration work, not exempted by lack of adoption.
+The current generic scan reports five findings in ChefNMR2's four failure-path
+modules and 46 across this SDK's production inventory. Those scans fail until
+the owners resolve the findings; the migrated nmr-input errors/JCAMP modules
+pass all 23 diagnostic-lane tests. No baseline suppression is installed.
+
 Run an existing detector against explicitly selected Python files:
 
 ```sh

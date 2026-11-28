@@ -83,5 +83,5 @@ class PortInventoryTests(unittest.TestCase):
         base_image_script = ROOT / "operations/docker/base_image.sh"
 
         self.assertFalse(base_image_script.is_symlink())
-        self.assertEqual(1, len(re.findall(rb"python:3\.12\.[0-9]+-slim-bookworm@sha256:[0-9a-f]{64}", base_image_script.read_bytes())))
+        self.assertEqual(1, len(re.findall(rb"python:3\.14\.[0-9]+-slim-bookworm@sha256:[0-9a-f]{64}", base_image_script.read_bytes())))
         self.assertFalse((ROOT / "config/checker-image.txt").exists())

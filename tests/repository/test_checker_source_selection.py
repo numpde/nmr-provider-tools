@@ -39,9 +39,9 @@ class CheckerSourceSelectionTests(unittest.TestCase):
             "CHECK_SOURCE_FILES_INPUT": "consumer/adapter.py tests/test_adapter.py",
         }
 
-    def preview(self, **overrides):
+    def preview(self, *, target="tests/repository/quality", **overrides):
         return subprocess.run(
-            ["bash", str(sources.CHECKER_ROOT / "tests/repository/run.sh"), "--print", "tests/repository/quality"],
+            ["bash", str(sources.CHECKER_ROOT / "tests/repository/run.sh"), "--print", target],
             env=self.environment | overrides,
             capture_output=True,
             text=True,
@@ -68,6 +68,28 @@ class CheckerSourceSelectionTests(unittest.TestCase):
         self.assertIn("CHECK_SOURCE_ROOT=/selected-source", arguments)
         self.assertIn("--read-only", arguments)
         self.assertIn("--network=none", arguments)
+
+    def test_diagnostic_lane_selects_both_checks_without_weakening_file_grants(self):
+        result = self.preview(target="tests/repository/diagnostics", TEST_PATTERN_INPUT_ORIGIN="undefined")
+        self.assertEqual(0, result.returncode, msg=result.stderr)
+        arguments = shlex.split(result.stdout)
+        self.assertIn("tests.repository.quality.test_diagnostic_message_posture", arguments)
+        self.assertIn("tests.repository.quality.test_debug_fstring_posture", arguments)
+        self.assertIn("tests.repository.quality.test_diagnostic_flow_posture", arguments)
+        self.assertIn("sha256:eb2c62658b8d51bff0acc408504b76521d02030de56a8a3c1e830083e89b89d2", arguments)
+        self.assertIn("CHECK_SOURCE_ROOT=/selected-source", arguments)
+        self.assertIn("--network=none", arguments)
+        rejected = self.preview(target="tests/repository/diagnostics", TEST_PATTERN_INPUT_ORIGIN="undefined", CHECK_SOURCE_FILES_INPUT="secrets/key.py")
+        self.assertEqual(2, rejected.returncode)
+        self.assertEqual("", rejected.stdout)
+
+    def test_diagnostic_lane_honors_a_selected_module(self):
+        result = self.preview(target="tests/repository/diagnostics", TEST_PATTERN_INPUT="test_diagnostic_message_posture.py")
+        self.assertEqual(0, result.returncode, msg=result.stderr)
+        arguments = shlex.split(result.stdout)
+        self.assertIn("discover", arguments)
+        self.assertEqual("test_diagnostic_message_posture.py", arguments[arguments.index("-p") + 1])
+        self.assertNotIn("tests.repository.quality.test_debug_fstring_posture", arguments)
 
     def test_private_missing_traversing_and_symlinked_files_are_refused_before_dispatch(self):
         (self.consumer_root / "linked").symlink_to(self.consumer_root / "consumer", target_is_directory=True)

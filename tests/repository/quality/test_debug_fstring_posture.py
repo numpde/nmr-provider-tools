@@ -34,6 +34,7 @@ from dataclasses import dataclass
 
 from .sources import CHECKER_ROOT, REPOSITORY_ROOT, python_sources
 from .fstrings import is_debug_expression as _is_debug_expression
+from .fstrings import FIELD_NODES, STRING_NODES
 
 
 _LITERAL_FIELD = re.compile(
@@ -77,7 +78,7 @@ def _interpolation_findings(*, source_path: pathlib.Path, source: str, joined: a
         )
         for formatted_value in joined.values
         if
-        isinstance(formatted_value, ast.FormattedValue) and
+        isinstance(formatted_value, FIELD_NODES) and
         (not _is_debug_expression(source=source, formatted=formatted_value))
     ]
 
@@ -156,9 +157,19 @@ def _findings(*, source_path: pathlib.Path, source: str) -> list[_Finding]:
 
     # Dynamic widths and precisions control rendering; they are not facts in the
     # resulting text. Nested f-strings inside ordinary expressions still count.
-    format_specs = {id(node.format_spec) for node in ast.walk(node=tree) if isinstance(node, ast.FormattedValue)}
+    format_specs = {id(node.format_spec) for node in ast.walk(node=tree) if isinstance(node, FIELD_NODES)}
 
     parents = {child: parent for parent in ast.walk(node=tree) for child in ast.iter_child_nodes(node=parent)}
+    # API documentation may name keyword assignments; it is not rendered
+    # diagnostic prose. Only actual Python docstrings receive this treatment.
+    docstrings = {
+        owner.body[0].value
+        for owner in ast.walk(tree)
+        if isinstance(owner, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and owner.body and isinstance(owner.body[0], ast.Expr)
+        and isinstance(owner.body[0].value, ast.Constant)
+        and isinstance(owner.body[0].value.value, str)
+    }
 
     # Constants directly inside JoinedStr are synthesized string pieces,
     # not independent source literals. A pragma belongs to their complete f-string.
@@ -166,19 +177,21 @@ def _findings(*, source_path: pathlib.Path, source: str) -> list[_Finding]:
         node
         for node in ast.walk(node=tree)
         if
-        ((isinstance(node, ast.JoinedStr)) and (id(node) not in format_specs)) or
+        ((isinstance(node, STRING_NODES)) and (id(node) not in format_specs)) or
         (isinstance(node, ast.Constant) and
          isinstance(node.value, str) and
-         (not isinstance(parents.get(node), ast.JoinedStr)))
+         (not isinstance(parents.get(node), STRING_NODES)))
     ]
 
     (exempt_literals, findings) = _machine_string_exemptions(source_path=source_path, source=source, literals=literals)
 
     for node in ast.walk(node=tree):
+        if node in docstrings:
+            continue
         if (node in exempt_literals) or (isinstance(node, ast.Constant) and (parents.get(node) in exempt_literals)):
             continue
 
-        if (isinstance(node, ast.JoinedStr)) and (id(node) not in format_specs):
+        if (isinstance(node, STRING_NODES)) and (id(node) not in format_specs):
             findings.extend(_interpolation_findings(source_path=source_path, source=source, joined=node))
         elif isinstance(node, ast.Constant):
             findings.extend(_constant_findings(source_path=source_path, literal=node))
@@ -187,6 +200,23 @@ def _findings(*, source_path: pathlib.Path, source: str) -> list[_Finding]:
 
 
 class DebugFstringPostureTests(unittest.TestCase):
+    def test_keyword_assignments_in_real_docstrings_are_not_diagnostic_prose(self) -> None:
+        source = 'def read():\n    """Use independent=True at source entry."""\n    message = "ready=true"\n'
+        findings = _findings(source_path=pathlib.Path("example.py"), source=source)
+        self.assertEqual(["ready"], [finding.expression for finding in findings])
+
+    @unittest.skipUnless(hasattr(ast, "TemplateStr"), "Template checks require Python 3.14")
+    def test_templates_use_the_same_debug_field_rule(self) -> None:
+        for source, expected in (
+            ('message = t"{expected_points=} but {got_points=}"', []),
+            ('message = t"expected {expected_points}; got {got_points}"', ["expected_points", "got_points"]),
+            ('message = t"{duration=:.2f}"', []),
+            ('message = t"{(duration)=}"', []),
+        ):
+            with self.subTest(source=source):
+                findings = _findings(source_path=pathlib.Path("consumer.py"), source=source)
+                self.assertEqual(expected, [finding.expression for finding in findings])
+
     def test_machine_string_pragmas_are_explicit_and_attached_to_one_literal(self) -> None:
         cases = {
             "url.py.fixture": [],
