@@ -4,92 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import os
-from pathlib import Path
 import signal
-import sys
-from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from provider_core.analysis_calls import AnalysisCalls
 from provider_core.contribution_errors import CallRejected
-from provider_core.hosting import OperationPolicy, ResultConsumption
-from provider_core.process_host import ProcessExecutionHost
 from provider_core.process_wire import RemoteScienceError
-from provider_core.runner_session import RunnerSession
 from provider_core.upload_workspace import UploadWorkspace
-from tests.fakes.analysis_calls import AnalysisCallScience, Input, Result
-from tests.fakes.runner import RunningSupervisor
+from provider_core.hosting import ResultConsumption
+from tests.fakes.analysis_calls import AnalysisCallsTestCase, AnalysisCallScience, Input, Result
 
 
-class AnalysisCallsTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory(prefix="analysis-calls-")))
-        worker = Path(__file__).parent.parent / "fakes/scientific_process_worker.py"
-        runner = RunningSupervisor(
-            operation_seconds=None,
-            role="analysis-calls",
-            worker_argv=(sys.executable, "-I", "-B", str(worker)),
-            environment={
-                "PROVIDER_CORE_IN_CONTAINER": os.environ["PROVIDER_CORE_IN_CONTAINER"],
-                "SCIENTIFIC_PROCESS_IGNORE_TERM": (
-                    "1"
-                    if self._testMethodName in (
-                        "test_close_retires_a_blocked_original_call_before_joining_it",
-                        "test_uncertain_upload_close_retires_process_before_workspace_unlinks",
-                    ) else "0"
-                ),
-            },
-        )
-        self.addCleanup(runner.close)
-        self.session = runner.session(startup_seconds=5, retirement_seconds=4)
-        self.addCleanup(self.session.close)
-        self.host = ProcessExecutionHost(
-            session=self.session,
-            input_bytes=4096,
-            result_bytes=4096,
-            state_values=1,
-            progress_records=1,
-            initialization_seconds=5,
-            retirement_seconds=1,
-        )
-        self.addAsyncCleanup(self.retire_host)
-        self.contribution = await self.host.start(
-            contribution_type=AnalysisCallScience,
-            constructor="tests.fakes.analysis_calls:construct",
-            startup={
-                "root": str(self.root),
-                "witness_directory": str(self.root),
-                "scenario": "analysis-calls",
-            },
-            requirements=frozenset(),
-        )
-        self.policy = OperationPolicy(
-            queue_stop_request_seconds=5,
-            execution_stop_request_seconds=5,
-            cleanup_overdue_flag_seconds=2,
-            reject_encoded_input_over_bytes=1024,
-            reject_encoded_result_over_bytes=1024,
-        )
-
-    async def retire_host(self):
-        if not self.host.retiring:
-            await self.host.__aexit__(None, None, None)
-
-        if self.host.retirement is not None:
-            observation = await self.host.retirement.observe(after=None, wait_seconds=0)
-
-            while not observation.settled:
-                observation = await self.host.retirement.observe(
-                    after=observation.revision,
-                    wait_seconds=1,
-                )
-
-    def open_calls(self):
-        return AnalysisCalls(host=self.host, contribution=self.contribution, operation_policy=self.policy)
-
+class AnalysisCallsTests(AnalysisCallsTestCase):
     async def test_success_releases_exact_results_and_reuses_one_analysis(self):
         calls = self.open_calls()
 
