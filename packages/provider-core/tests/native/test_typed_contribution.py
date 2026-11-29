@@ -236,7 +236,7 @@ class TypedContributionTests(unittest.TestCase):
 
         self.assertIs(PayloadRejected.Code.DUPLICATE_FIELD, caught.exception.code)
         self.assertEqual("duplicate_field", caught.exception.code.value)
-        self.assertIn("'values': 2", str(caught.exception))
+        self.assertIn("'values': 2", caught.exception.message)
 
         invalid_payloads = (
             b'{"values":[true]}',
