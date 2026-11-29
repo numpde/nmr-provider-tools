@@ -38,6 +38,15 @@ from tests.fakes.attempts import ATTEMPT_REF, observation
 
 
 class CoreFailureProjectionTests(unittest.TestCase):
+    def test_reviewed_owner_message_is_separate_from_unreviewed_cause_text(self):
+        error = ApiFailure("read Job input", "API response document was rejected", cause=ValueError("PRIVATE-CAUSE-TEXT"))
+        self.assertIn("API response document was rejected", owned_details(error)["message"])
+        self.assertNotIn("message", owned_details(error, include_message=False))
+        protected = json.dumps(failure_evidence(error, secrets=()))
+        self.assertIn("API response document was rejected", protected)
+        self.assertIn("ValueError", protected)
+        self.assertNotIn("PRIVATE-CAUSE-TEXT", protected)
+
     def test_forged_owner_name_cannot_admit_foreign_properties(self):
         class Foreign(RuntimeError):
             __module__ = "provider_core.api_errors"

@@ -273,6 +273,7 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=[], second=self.science.inputs)
 
     async def test_scientific_retry_requires_explicit_authorization(self):
+        self.science.failure = OSError(5, "PRIVATE-CALCULATION-DETAIL")
         self.science.failures_remaining = 1
         calculate = self.call(error_policy={"max_attempts": 3}, method=Calculator.calculate)
 
@@ -290,12 +291,15 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(target="provider_core.scientific_call.sleep", side_effect=backoff),
-            self.assertLogs(logger="provider_core.scientific_call", level="WARNING"),
+            self.assertLogs(logger="provider_core.scientific_call", level="WARNING") as reported,
         ):
             prediction = await calculate(scientific_input=scientific_input)
 
         self.assertEqual(first=Sample(count=3), second=prediction)
         self.assertEqual(first=[Sample(count=1), Sample(count=2), Sample(count=2)], second=self.science.inputs)
+        self.assertIn("OSError", reported.output[0])
+        self.assertIn("errno", reported.output[0])
+        self.assertNotIn("PRIVATE-CALCULATION-DETAIL", reported.output[0])
 
     async def test_scientific_retry_refuses_undeclared_failures_and_subclasses(self):
         for failure in (ValueError("Invalid calculation input"), PermissionError("Model access refused")):

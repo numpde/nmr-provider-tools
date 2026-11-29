@@ -530,6 +530,24 @@ class BoundProxyTests(unittest.TestCase):
             server.assert_not_called()
             probe.connect.assert_not_called()
 
+    def test_startup_admission_reports_native_failure_without_echoing_its_text(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            ready = pathlib.Path(temporary) / "proxy.port"
+            output = io.StringIO()
+            with patch.object(bound_http_proxy, "require_interface", side_effect=ValueError("PRIVATE-STARTUP-CANARY")), \
+                 patch.object(bound_http_proxy.socket, "socket") as probe, \
+                 patch.object(bound_http_proxy, "ProxyServer") as server, \
+                 patch.object(bound_http_proxy.sys, "argv", ["proxy", "--interface", "eth0", "--port", "0", "--ready-file", str(ready)]), \
+                 capture_proxy_logs(output), self.assertRaises(SystemExit) as stopped:
+                bound_http_proxy.main()
+            self.assertEqual(1, stopped.exception.code)
+            self.assertFalse(ready.exists())
+            probe.assert_not_called()
+            server.assert_not_called()
+            self.assertIn("Proxy startup admission failed", output.getvalue())
+            self.assertIn("ValueError", output.getvalue())
+            self.assertNotIn("PRIVATE-STARTUP-CANARY", output.getvalue())
+
     def test_omitted_listener_port_rejects_before_interface_socket_and_readiness(self):
         with tempfile.TemporaryDirectory() as temporary:
             ready = pathlib.Path(temporary) / "proxy.port"

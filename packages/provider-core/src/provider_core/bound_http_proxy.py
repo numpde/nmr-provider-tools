@@ -698,7 +698,8 @@ def main() -> None:
         if args.resolver_file is not None:
             dns_servers = _dns_servers(args.resolver_file)
     except (ValueError, OSError) as error:
-        raise SystemExit(str(error)) from None
+        log_failure("Proxy startup admission", error)
+        raise SystemExit(1) from None
 
     # Prove interface binding before publishing readiness, without any transfer.
     if args.interface != "system":

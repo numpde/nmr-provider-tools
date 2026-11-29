@@ -19,6 +19,7 @@ import time
 from types import ModuleType
 
 from provider_core.validation.upstream.http import read_visible_ascii_header
+from provider_core.diagnostic_text import OperatorNote
 
 
 def _owner(value):
@@ -184,6 +185,7 @@ def owned_details(error, *, include_message=True):
     kind = _owner(error)
 
     if kind == "provider_core.scientific_call.ExecutionStopGraceExpired":
+        # diagnostic-flow: allow-message-field-stringification -- Exact execution-owner prose accompanies its retained operation and timing facts only in protected operator evidence; proof=packages/provider-core/tests/unit/normative/test_failure_projection.py::CoreFailureProjectionTests.test_execution_stop_grace_retains_operation_and_allowances
         return {
             "message": str(error),
             "operation_id": error.operation.operation_id,
@@ -245,6 +247,7 @@ def owned_details(error, *, include_message=True):
 
     # Shared snapshots already own classified prose. Their scalar projection
     # must not stringify an old unreviewed message merely to discard it later.
+    # diagnostic-flow: allow-message-field-stringification -- The closed exact-owner registry supplies protected legacy operator prose; source-bound shared capture explicitly disables it; proof=packages/provider-core/tests/unit/normative/test_failure_projection.py::CoreFailureProjectionTests.test_reviewed_owner_message_is_separate_from_unreviewed_cause_text
     details = {"message": str(error)} if include_message else {}
 
     if kind == "provider_core.scientific_call.AdmissionRejected":
@@ -313,6 +316,10 @@ def owned_details(error, *, include_message=True):
 
     if kind in ("provider_core.upload_file.UploadFailed", "provider_core.upload_file.UploadInputRejected", "provider_core.uploads.UploadRecoveryExhausted"):
         details["grant_issued"] = error.grant_issued
+        if type(error.reason) is OperatorNote:
+            # Only explicitly reviewed literal context, never an arbitrary
+            # grant URL or the old unclassified reason string, survives capture.
+            details["reason"] = str(error.reason)
 
         if error.response is not None:
             details.update(status=error.response.status, request_id=_diagnostic_request_id(error.response.headers))

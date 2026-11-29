@@ -15,6 +15,7 @@ import resource
 import subprocess
 import sys
 import tempfile
+import traceback
 
 if __name__ == "__main__":
     # Load the checkout and its pure type helper under isolated Python
@@ -66,7 +67,7 @@ def capture_command_output(arguments):
             )
         except (OSError, subprocess.TimeoutExpired) as cause:
             raise RetirementRefused(
-                f"Image inspection/removal client did not complete: {cause=!s}; retain remaining images",
+                "Image inspection/removal client did not complete; retain remaining images",
             ) from cause
 
         if command_result.returncode:
@@ -353,9 +354,12 @@ def main():
     # silent-defaults: allow-exception-outcome -- An explicit image-retirement refusal is reported and terminates the CLI with nonzero status.
     except RetirementRefused as failure:
         print(
-            f"Cannot complete image retirement: {failure=!s}. Earlier removals are not rolled back.",
+            "Cannot complete image retirement. Earlier removals are not rolled back.",
             file=sys.stderr,
         )
+        # This command's final local operator terminal owns the native cause
+        # chain; it is never a provider API/model diagnostic payload.
+        traceback.print_exception(failure, file=sys.stderr)
 
         return 2
     # silent-defaults: allow-exception-outcome -- Malformed private metadata is reported as a nonzero image-retirement failure, never a successful empty result.

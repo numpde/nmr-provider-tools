@@ -9,6 +9,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from provider_core.api import ProviderAPI
 from provider_core.api_errors import ApiFailure
+from provider_core.response_json import ResponseRejected
+from provider_core.diagnostics import failure_evidence
 from provider_core.adapters.nmr.v1.attempt_request import complete_body, fail_body
 from provider_core.adapters.nmr.v1.signing import SigningIdentity
 from provider_core.transport import ExchangeFailed
@@ -127,7 +129,12 @@ class AttemptOutcomeFailureTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(caught.exception.response, received)
                 self.assertTrue(caught.exception.attempt_mutation_may_have_committed)
                 self.assertLess(len(str(caught.exception)), 1024)
-                self.assertIn("withheld", str(caught.exception))
+                self.assertIsInstance(caught.exception.cause, ResponseRejected)
+                self.assertIn("withheld", str(caught.exception.cause))
+                self.assertNotIn(oversized_identifier, str(caught.exception))
+                protected = json.dumps(failure_evidence(caught.exception, secrets=()))
+                self.assertIn("ResponseRejected", protected)
+                self.assertNotIn(oversized_identifier, protected)
 
     @unittest.skipIf(os.environ.get("PRIVACY_TESTS", "1") == "0", "Privacy tests disabled")
     async def test_outcome_acknowledgement_diagnostics_omit_response_content(self):

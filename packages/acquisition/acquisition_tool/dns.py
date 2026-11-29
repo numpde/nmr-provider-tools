@@ -110,8 +110,10 @@ def main():
         with os.fdopen(descriptor, "w", encoding="ascii") as output:
             output.writelines(resolver_adapter.nameserver_lines(servers))
     except ResolverCaptureFailed as error:
+        # diagnostic-flow: allow-exception-text-flattening -- The resolver owner authors this local operator refusal and preserves its native cause; proof=tests/repository/test_acquisition_dns.py::ResolverCaptureTests.test_manager_timeout_is_explicit_and_does_not_choose_another_source
         parser.exit(2, f"{error=!s}\n")
     except (OSError, UnicodeError) as error:
+        # diagnostic-flow: allow-exception-text-flattening -- Only the local acquisition operator receives native resolver-file failures, never provider/model consumers; proof=tests/repository/test_acquisition_dns.py::ResolverCaptureTests.test_capture_file_is_private_and_cannot_replace_existing_operation_inputs
         parser.exit(
             2,
             f"Cannot prepare acquisition resolver capture: {error=!s}\n",

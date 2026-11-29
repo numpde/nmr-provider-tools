@@ -255,6 +255,7 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
         message = failure.message
     else:
         try:
+            # diagnostic-flow: allow-exception-text-flattening -- The private bounded process codec retains type, frames, causes, context, notes and groups alongside rendered text; proof=packages/provider-core/tests/native/test_process_wire.py::ProcessWireTests.test_child_traceback_locations_survive_causes_and_groups_without_local_payloads
             message = str(failure)
         except BaseException as cause:
             message = f"Failure text unavailable: {type(cause)=} raised by __str__"

@@ -24,6 +24,7 @@ from provider_core.attempt_record import RecoveryScope, StartPending
 from provider_core.attempt_shutdown import drain_attempts
 from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy
 from provider_core.diagnostics import failure_evidence
+from provider_core.diagnostic_reporting import admit_diagnostic
 from provider_core.execution import ConditionRecovery, ExecutionFailed, ObservationRecovery
 from provider_core.failure_collection import FailureCollector
 from provider_core.hello_publisher import HelloPublisher
@@ -232,6 +233,7 @@ class JobService:
         # todo: Review endpoint diagnostic disclosure and log retention; redaction
         # removes supplied secrets and credential fields, not every private value.
         diagnostic = failure_evidence(cause, secrets=self.diagnostic_secrets)
+        # diagnostic-flow: allow-eager-diagnostic-log-serialization -- This operator sink encodes the already bounded and secret-redacted evidence graph; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_shutdown_report_preserves_redacted_original_failure_graph
         log.error(f"Provider operation failed; diagnostic={json.dumps(diagnostic, ensure_ascii=True)}")
 
     @property
@@ -272,7 +274,10 @@ class JobService:
                     if not self.api.can_retry_job_discovery(error):
                         raise
 
-                    log.warning(f"Job discovery failed; {error=}")
+                    captured, _ = admit_diagnostic(error)
+                    diagnostic = failure_evidence(captured, secrets=self.diagnostic_secrets)
+                    # diagnostic-flow: allow-eager-diagnostic-log-serialization -- Project once at the operator sink after removing foreign prose and configured secrets; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo
+                    log.warning("Job discovery will retry; diagnostic=%s", json.dumps(diagnostic, ensure_ascii=True))
                     seconds = self.policy.feed_seconds
 
                     if error.retry_after_seconds is not None:

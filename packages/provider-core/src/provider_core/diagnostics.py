@@ -43,6 +43,7 @@ def describe_core_failure(error, text, diagnostic_window):
     """Provide the default three-argument renderer hook for reviewed SDK facts."""
 
     if type(error) is DiagnosticOutputRefused:
+        # diagnostic-flow: allow-message-field-stringification -- This exact output owner authors only byte-count/write refusals for the protected operator graph; proof=packages/provider-core/tests/unit/normative/test_failure_evidence_budget.py::FailureEvidenceBudgetTests.test_required_root_overflow_is_refused_without_replacing_outcome
         return {"message": str(error)}
 
     if type(error) is PayloadRejected:

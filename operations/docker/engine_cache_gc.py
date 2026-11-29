@@ -247,6 +247,7 @@ def main():
         return 0
     # silent-defaults: allow-exception-outcome -- Failed installation exits with failure; proof=tests/repository/test_checker_cache_gc.py::EngineCacheGCTests.test_timer_failure_reports_saved_native_policy
     except (TypeError, ValueError, RuntimeError) as failure:
+        # diagnostic-flow: allow-exception-text-flattening -- Final local operator stderr retains native configuration and timer context, without an API/model recipient; proof=tests/repository/test_checker_cache_gc.py::EngineCacheGCTests.test_timer_failure_reports_saved_native_policy
         print(f"Cannot configure/run engine cache GC: {failure=!s}", file=sys.stderr)
 
         return 2

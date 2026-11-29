@@ -10,10 +10,13 @@ from asyncio import CancelledError, get_running_loop, shield, sleep, timeout_at
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import logging
+import json
 
 from provider_core.contribution import CallBinding, NoInput, ref
 from provider_core.embedded_host import InProcessExecutionHost
 from provider_core.failure_collection import FailureCollector
+from provider_core.diagnostic_reporting import admit_diagnostic
+from provider_core.diagnostics import failure_evidence
 
 from provider_core.hosting import (
     AdmissionCode,
@@ -281,9 +284,13 @@ class ScientificCall[InputT, OutputT]:
                     ):
                         raise
 
+                    captured, _ = admit_diagnostic(error)
+                    diagnostic = failure_evidence(captured, secrets=())
+                    # diagnostic-flow: allow-eager-diagnostic-log-serialization -- The retry sink renders admitted operator facts while retaining the original retry failure below; proof=packages/provider-core/tests/native/test_scientific_call.py::ScientificCallTests.test_scientific_retry_requires_explicit_authorization
                     log.warning(
                         f"Retrying scientific call {self.binding.description.name=}: "
-                        f"{attempt=}, {self.error_policy.max_attempts=}, {delay=}; {error=}"
+                        f"{attempt=}, {self.error_policy.max_attempts=}, {delay=}; diagnostic=%s",
+                        json.dumps(diagnostic, ensure_ascii=True),
                     )
 
                     previous_failures.append(error)

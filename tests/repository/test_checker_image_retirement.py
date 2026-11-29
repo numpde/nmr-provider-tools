@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from operations.docker.image_retirement import RetirementRefused, capture_command_output, retire, select_images, retained_image_ids
 
@@ -77,6 +78,14 @@ class Engine:
 
 
 class ImageRetirementTests(unittest.TestCase):
+    def test_client_interruption_retains_the_original_cause_without_repackaging_its_text(self):
+        original = OSError(5, "PRIVATE-CLIENT-DETAIL")
+        with patch("operations.docker.image_retirement.subprocess.run", side_effect=original), self.assertRaises(RetirementRefused) as caught:
+            capture_command_output(["docker", "image", "inspect"])
+        self.assertIs(original, caught.exception.__cause__)
+        self.assertIn("Image inspection/removal client did not complete", str(caught.exception))
+        self.assertNotIn("PRIVATE-CLIENT-DETAIL", str(caught.exception))
+
     def test_failed_client_preserves_its_stderr(self):
         with self.assertRaises(RetirementRefused) as caught:
             capture_command_output(

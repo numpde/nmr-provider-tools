@@ -26,6 +26,7 @@ import httpcore
 import httpx
 
 from provider_core.api_errors import ApiFailure
+from provider_core.diagnostic_text import OperatorNote
 from provider_core.adapters.nmr.v1.upload_store import download_request, download_target, verify_store_headers
 from provider_core.task_boundary import contain_task_exit
 from provider_core.transport import ExchangeFailed, temporary_io_failure
@@ -673,7 +674,7 @@ class UploadTransfer:
         expected_download_url = download_target(self._origin, grant.upload_ref)
 
         if not (grant.download_url == expected_download_url):
-            raise UploadFailed(f"{_UPLOAD_EVIDENCE.repr(grant.download_url)=} should match {_UPLOAD_EVIDENCE.repr(expected_download_url)=}")
+            raise UploadFailed(OperatorNote("Upload read grant URL does not match the configured store target"))
 
         grant_checked_at = datetime.now(UTC)
 

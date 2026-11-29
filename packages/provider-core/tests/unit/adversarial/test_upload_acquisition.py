@@ -1,6 +1,7 @@
 """Acquisition accounts failed work and refuses changed or foreign sources."""
 
 import asyncio
+import json
 import unittest
 import os
 from dataclasses import replace
@@ -143,7 +144,7 @@ class UploadAcquisitionTests(unittest.IsolatedAsyncioTestCase):
             original.upload_ref,
             original.byte_length,
             original.content_hash,
-            "https://foreign.example/bytes",
+            "https://foreign.example/bytes?opaque=PRIVATE-URL-CAPABILITY",
             original.capability,
             original.expires_at,
         )
@@ -166,6 +167,19 @@ class UploadAcquisitionTests(unittest.IsolatedAsyncioTestCase):
         (failure, _store) = await self._foreign_url_refusal()
 
         self.assertNotIn("private-bearer", str(failure))
+        self.assertNotIn("PRIVATE-URL-CAPABILITY", str(failure))
+        from provider_core.diagnostics import failure_evidence
+
+        projected = json.dumps(failure_evidence(failure, secrets=()))
+        self.assertIn("does not match the configured store target", projected)
+        self.assertNotIn("PRIVATE-URL-CAPABILITY", projected)
+        self.assertNotIn("private-bearer", projected)
+        from provider_core.diagnostic_reporting import admit_diagnostic
+
+        captured, _ = admit_diagnostic(failure)
+        operator = json.dumps(failure_evidence(captured, secrets=()))
+        self.assertIn("does not match the configured store target", operator)
+        self.assertNotIn("PRIVATE-URL-CAPABILITY", operator)
 
     async def test_failed_download_bytes_are_charged_and_not_refunded(self):
         (owner, api, store) = sources(total_bytes=8)

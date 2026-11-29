@@ -6,6 +6,10 @@ stringification is also reported when the value's type is unknown. JSON or
 byte decoding inside recognized logging calls needs review at the output owner.
 Records with both message and diagnostic need review for duplicated authority.
 No finding claims that sensitive data actually leaked.
+
+Reviewed final encoders and operator sinks use a rule-specific exception on the
+adjacent statement, with a reason and an existing repository test reference.
+Unknown, broad or stale exceptions fail the check; they do not authorize data.
 """
 
 from tools.container_guard import require_container
@@ -13,12 +17,16 @@ from tools.container_guard import require_container
 require_container()
 
 import ast
+import io
+import re
+import tokenize
+import tempfile
 from dataclasses import dataclass
 import pathlib
 import unittest
 
 from .fstrings import FIELD_NODES
-from .sources import python_sources
+from .sources import python_sources, ROOT
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +44,7 @@ def _name(node: ast.AST) -> str:
     return ""
 
 
-def diagnostic_flow_findings(source: str) -> list[Finding]:
+def diagnostic_flow_findings(source: str, *, proof_root: pathlib.Path | None = None) -> list[Finding]:
     tree = ast.parse(source)
     findings: set[tuple[int, str, str]] = set()
     json_encoders = {"json.dumps"}
@@ -239,12 +247,78 @@ def diagnostic_flow_findings(source: str) -> list[Finding]:
             self.exceptions = previous
 
     Scanner().visit(tree)
+    # An actual encoder or final operator sink must render something. Require
+    # a local, rule-specific ownership explanation and a named proof instead
+    # of suppressing entire modules, functions or arbitrary future findings.
+    rules = {
+        "exception-text-flattening", "exception-as-log-text", "message-field-stringification",
+        "eager-diagnostic-log-serialization", "parallel-diagnostic-message",
+        "preformatted-tool-rejection", "template-to-standard-logging",
+    }
+    statements = [node for node in ast.walk(tree) if isinstance(node, (ast.Expr, ast.Assign, ast.AnnAssign, ast.Return, ast.Raise))]
+    prefix = "# diagnostic-flow: "
+    pattern = r"allow-([a-z,-]+) -- (\S.*); proof=([A-Za-z0-9_/.-]+\.py::[A-Za-z0-9_.]+)"
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type != tokenize.COMMENT or not token.string.startswith(prefix):
+            continue
+        match = re.fullmatch(pattern, token.string.removeprefix(prefix))
+        adjacent = [node for node in statements if node.lineno == token.start[0] + 1 and node.col_offset == token.start[1]]
+        selected = set() if match is None else set(match[1].split(","))
+        covered = set()
+        if match is not None and selected <= rules and len(adjacent) == 1:
+            statement = adjacent[0]
+            covered = {item for item in findings if statement.lineno <= item[0] <= statement.end_lineno and item[1] in selected}
+        valid_proof = match is not None and (proof_root is None or _proof_exists(proof_root, match[3]))
+        if not selected or {item[1] for item in covered} != selected or not valid_proof:
+            findings.add((token.start[0], "invalid-diagnostic-flow-exception", token.string))
+        else:
+            findings.difference_update(covered)
     return [Finding(*finding) for finding in sorted(findings)]
+
+
+def _proof_exists(root: pathlib.Path, reference: str) -> bool:
+    path, name = reference.split("::")
+    target = (root / path).resolve()
+    if not target.is_relative_to(root.resolve()) or not target.is_file():
+        return False
+    owner = ast.parse(target.read_text(encoding="utf-8"))
+    for part in name.split("."):
+        matches = [node for node in owner.body if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == part]
+        if len(matches) != 1:
+            return False
+        owner = matches[0]
+    return isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)) and owner.name.startswith("test_")
 
 
 class DiagnosticFlowPostureTests(unittest.TestCase):
     def rules(self, source):
         return [finding.rule for finding in diagnostic_flow_findings(source)]
+
+    def test_reviewed_sink_exception_is_adjacent_specific_and_cannot_hide_other_rules(self):
+        accepted = '# diagnostic-flow: allow-exception-text-flattening -- Private bounded wire encoder retains the graph; proof=tests/test_wire.py::WireTests.test_graph\n'
+        self.assertEqual([], self.rules('def pack(error: Exception):\n    ' + accepted + '    return str(error)\n'))
+        self.assertEqual(["message-field-stringification"], self.rules('def pack(error: Exception):\n    ' + accepted + '    return {"message": str(error)}\n'))
+        self.assertEqual(["exception-text-flattening", "invalid-diagnostic-flow-exception"], sorted(self.rules('def pack(error: Exception):\n    ' + accepted + '\n    return str(error)\n')))
+        self.assertEqual(["invalid-diagnostic-flow-exception"], self.rules(accepted + 'value = 1\n'))
+
+    def test_sink_exception_cannot_waive_a_function_or_use_unknown_rules_without_proof(self):
+        for comment in (
+            '# diagnostic-flow: allow-everything -- Private sink; proof=tests/test_wire.py::test_graph\n',
+            '# diagnostic-flow: allow-exception-text-flattening -- Private sink\n',
+            '# diagnostic-flow: allow-exception-text-flattening -- ; proof=tests/test_wire.py::test_graph\n',
+        ):
+            self.assertIn("invalid-diagnostic-flow-exception", self.rules('def pack(error: Exception):\n    ' + comment + '    return str(error)\n'))
+        self.assertIn("invalid-diagnostic-flow-exception", self.rules('# diagnostic-flow: allow-exception-text-flattening -- Entire function; proof=tests/test_wire.py::test_graph\ndef pack(error: Exception):\n    return str(error)\n'))
+
+    def test_repository_sink_exception_requires_an_existing_test_inside_the_source_root(self):
+        source = 'def pack(error: Exception):\n    # diagnostic-flow: allow-exception-text-flattening -- Private wire retains the graph; proof=tests/test_proof.py::ProofTests.test_boundary\n    return str(error)\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            (root / "tests").mkdir()
+            (root / "tests/test_proof.py").write_text("class ProofTests:\n    def test_boundary(self):\n        pass\n")
+            self.assertEqual([], diagnostic_flow_findings(source, proof_root=root))
+            for invalid in (source.replace("test_boundary", "test_absent"), source.replace("tests/test_proof.py", "../tests/test_proof.py")):
+                self.assertIn("invalid-diagnostic-flow-exception", [finding.rule for finding in diagnostic_flow_findings(invalid, proof_root=root)])
 
     @unittest.skipUnless(hasattr(ast, "TemplateStr"), "Template checks require Python 3.14")
     def test_standard_logging_does_not_process_classified_templates(self):
@@ -301,6 +375,6 @@ class DiagnosticFlowPostureTests(unittest.TestCase):
         findings = [
             f"{path}:{finding.line}: {finding.rule}: {finding.expression}"
             for path in python_sources(production_only=True)
-            for finding in diagnostic_flow_findings(path.read_text(encoding="utf-8"))
+            for finding in diagnostic_flow_findings(path.read_text(encoding="utf-8"), proof_root=ROOT)
         ]
         self.assertEqual([], findings, msg="\n".join(findings))

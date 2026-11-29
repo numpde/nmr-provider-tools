@@ -55,6 +55,7 @@ class DeliveryDeploymentRejected(ValueError):
 
 def _details(error, text, diagnostic_window):
     if type(error) in (DeliveryDeploymentRejected, BindingDefinitionRejected, RouteProjectionRejected):
+        # diagnostic-flow: allow-message-field-stringification -- Exact owned grant refusals are protected operator evidence, never a Job/model view; proof=tests/deployment/test_freezer.py::InstalledDeploymentTests.test_cli_help_and_render_keep_safe_owned_refusal
         return {"message": str(error)}
 
     return owned_details(error)
