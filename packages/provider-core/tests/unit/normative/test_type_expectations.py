@@ -28,10 +28,9 @@ class TypeExpectationTests(unittest.TestCase):
         with self.assertRaises(PayloadRejected) as rejected:
             codec.decode(b'{"number":"not a number"}')
 
-        self.assertIn("number", str(rejected.exception))
         self.assertIsNotNone(rejected.exception.__cause__)
         self.assertEqual(PayloadRejected.Code.INVALID_VALUE, rejected.exception.code)
-        self.assertNotIn("not a number", str(rejected.exception))
+        self.assertNotIn("not a number", rejected.exception.message)
         diagnostics = json.loads(rejected.exception.message)
 
         self.assertEqual(["number"], diagnostics[0]["loc"])

@@ -192,7 +192,7 @@ class TypeRequirementsTests(unittest.TestCase):
                     requirement(rejected_operand, int, error_factory=reject)
 
                 self.assertIs(PayloadRejected.Code.INVALID_VALUE, raised.exception.code)
-                self.assertIn("rejected_operand", str(raised.exception))
+                self.assertIn("rejected_operand", raised.exception.message)
 
     def test_factory_is_unused_for_matches_and_invalid_expected_types(self):
         reject = Mock(side_effect=AssertionError("Domain rejection should not be constructed"))
