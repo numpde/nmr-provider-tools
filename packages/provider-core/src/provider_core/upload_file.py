@@ -88,6 +88,55 @@ class VerifiedUploadFile:
     name: str = field(repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class UploadFileSet:
+    """Detached verified-file facts; the workspace still owns read admission.
+
+    read() belongs in the supervised reader. The caller retains the workspace
+    through reader retirement and checks require_available immediately before
+    dispatch. This descriptor neither extends source lifetime nor reacquires data.
+    """
+
+    job_ref: str  # repo-check: allow-identifier-type -- File-set Job identity is checked against every receipt before source reads.
+    directory: str = field(repr=False)
+    receipts: tuple[VerifiedUploadFile, ...] = field(repr=False)
+    maximum_bytes: int
+    maximum_total_bytes: int
+
+    def read(self) -> dict[str, VerifiedUpload]:
+        """Snapshot the collection through the existing identity/hash/size owner."""
+        require_type(self.receipts, tuple, error_factory=UploadFileReadFailed)
+        receipts = {}
+
+        for receipt in self.receipts:
+            require_type(receipt, VerifiedUploadFile, error_factory=UploadFileReadFailed)
+
+            if not (receipt.upload_ref not in receipts):
+                # repo-check: allow-literal-guard-error -- Upload references are private identifiers; keep this fixed duplicate-ref refusal from echoing them.
+                raise UploadFileReadFailed("A verified file set cannot contain duplicate Upload receipts")
+
+            receipts[receipt.upload_ref] = receipt
+
+        try:
+            descriptor = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except OSError as cause:
+            raise UploadFileReadFailed("Cannot open the verified source directory", cause=cause) from None
+
+        read_failure = None
+
+        try:
+            return read_upload_files(
+                receipts, job_ref=self.job_ref, directory_fd=descriptor,
+                maximum_bytes=self.maximum_bytes, maximum_total_bytes=self.maximum_total_bytes,
+            )
+        except BaseException as cause:
+            read_failure = cause
+
+            raise
+        finally:
+            _close_read_descriptor(descriptor, read_failure)
+
+
 def read_upload_files(receipts, *, job_ref, directory_fd, maximum_bytes, maximum_total_bytes):
     """Return verified snapshots keyed by Upload, or fail the whole collection.
 
@@ -192,32 +241,35 @@ def read_upload_file(receipt, *, directory_fd, maximum_bytes):
 
         raise
     finally:
-        try:
-            os.close(upload_source_fd)
-        except OSError as cause:
-            close_failure = UploadFileReadFailed(
-                f"Cannot confirm closure of {upload_source_fd=}; retire its reader before releasing the source",
-                cause=cause,
+        _close_read_descriptor(upload_source_fd, read_failure)
+
+
+def _close_read_descriptor(upload_source_fd, read_failure):
+    try:
+        os.close(upload_source_fd)
+    except OSError as cause:
+        close_failure = UploadFileReadFailed(
+            f"Cannot confirm closure of {upload_source_fd=}; retire its reader before releasing the source",
+            cause=cause,
+        )
+
+        if type(read_failure) is UploadFileReadFailed:
+            read_failure.cleanup_failures = (*read_failure.cleanup_failures, close_failure)
+        elif isinstance(read_failure, asyncio.CancelledError):
+            # Preserve the actual cancellation and its previous cause,
+            # as JobUploads._link_file_interruption does for acquired-file I/O.
+            retained = UploadFileReadFailed(
+                f"Reading {upload_source_fd=} was interrupted before confirmed closure",
+                cause=read_failure.__cause__,
+                cleanup_failures=(close_failure,),
+                interruption=read_failure,
             )
 
-            if type(read_failure) is UploadFileReadFailed:
-                read_failure.cleanup_failures = (*read_failure.cleanup_failures, close_failure)
-            elif isinstance(read_failure, asyncio.CancelledError):
-                # Preserve the actual cancellation and its previous cause,
-                # as JobUploads._link_file_interruption does for acquired-file I/O.
-                retained = UploadFileReadFailed(
-                    f"Reading {upload_source_fd=} was interrupted before confirmed closure",
-                    cause=read_failure.__cause__,
-                    cleanup_failures=(close_failure,),
-                    interruption=read_failure,
-                )
-
-                read_failure.__cause__ = retained
-            elif not (read_failure is None):
-                raise BaseExceptionGroup(f"Reading and closing {upload_source_fd=} failed independently", [read_failure, close_failure]) from None
-            else:
-                raise close_failure from None
-
+            read_failure.__cause__ = retained
+        elif not (read_failure is None):
+            raise BaseExceptionGroup(f"Reading and closing {upload_source_fd=} failed independently", [read_failure, close_failure]) from None
+        else:
+            raise close_failure from None
 
 def _read_upload_snapshot(upload_source_fd, receipt):
     try:

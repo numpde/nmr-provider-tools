@@ -774,6 +774,7 @@ class JobUploads:
         self._requests_started = 0
         self._received_bytes = 0
         self._inspected_membership = None
+        self._observed_membership = None
         self._active = False
         self._retiring = False
         self._grant_issued = False
@@ -787,6 +788,18 @@ class JobUploads:
             account=self._account_bytes,
             exchange_owner=self,
         )
+
+    @property
+    def observed_membership(self):
+        """Last admitted API observation, retained even if grant selection resets."""
+
+        return self._observed_membership
+
+    @property
+    def limits(self):
+        """The original immutable work limits; access never resets spent budgets."""
+
+        return self._limits
 
     @property
     def last_failure(self):
@@ -1140,6 +1153,7 @@ class JobUploads:
         async with self._operation():
             async def observe():
                 self._inspected_membership = await self._call(self._api, self._api.uploads, self.job_ref)
+                self._observed_membership = self._inspected_membership
 
                 return self._inspected_membership
 
@@ -1189,12 +1203,10 @@ class JobUploads:
 
     async def _grant(self, selected):
         refreshed_membership = await self._call(self._api, self._api.uploads, self.job_ref)
+        self._observed_membership = refreshed_membership
 
         if refreshed_membership != self._inspected_membership:
             self._require_request_capacity()
-
-            if refreshed_membership.job_ref != self._inspected_membership.job_ref:
-                raise UploadInputRejected(f"{refreshed_membership.job_ref=} should match {self._inspected_membership.job_ref=}")
 
             if len(refreshed_membership.members) != len(self._inspected_membership.members):
                 raise UploadInputRejected(f"{len(refreshed_membership.members)=} should match {len(self._inspected_membership.members)=}")

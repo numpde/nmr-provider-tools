@@ -1025,6 +1025,29 @@ refuses a deadline that leaves no work interval before the retirement reserve.
 Call `open()`, `await workspace.inspect()`, and `await workspace.acquire(ref)`;
 do not bypass this owner with direct concurrent `JobUploads` operations.
 
+`JobUploads.observed_membership` retains the last admitted Job-specific API
+observation, separately from the inspected membership required for a fresh grant.
+`workspace.membership` exposes that same observation. The workspace reuses a file
+only while its exact observed member metadata matches its acquisition. Changed
+or removed members invalidate current receipts, including changes discovered by
+a refused grant refresh. Identical later reappearance cannot revive a receipt.
+Historical `receipts` remain available; they do not select current reader input.
+
+`files = workspace.selection(refs)` returns a detached
+`provider_core.upload_file.UploadFileSet`; omitting refs selects all currently
+valid acquired files. Its tuple of receipts and original immutable Upload limits
+supply the native reader's per-file and aggregate snapshot caps. The descriptor
+owns no clock, acquisition or read admission. In the supervised worker,
+`files.read()` returns the existing `VerifiedUpload` snapshots through
+`read_upload_files`, owning and closing the directory descriptor there.
+
+After the last await before source-dependent dispatch, combine execution
+permission with `workspace.require_available(selection=files)`. This checks both
+the lifetime and that exact selection against the current cache: a file set
+created before an intervening membership observation may now be stale.
+A descriptor from another workspace is an operational error. Retained descriptors
+and paths remain facts; they never authorize a later source read on their own.
+
 The SDK closes admission and starts teardown **before** expiry, reserving
 `retirement_seconds` to cancel and join its active source operation, stop readers,
 retire API/store and file I/O, close the directory descriptor, and remove the

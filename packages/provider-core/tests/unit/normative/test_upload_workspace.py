@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from provider_core.upload_file import UploadFailed, read_upload_files
+from provider_core.validation.upstream.nmr.v1.upload_response import UploadMember, UploadSet
 from provider_core.upload_workspace import UploadWorkspace, UploadWorkspaceExpired, UploadWorkspaceExpiryFailed
 from tests.fakes.acquisition import file_sources
 from tests.fakes.uploads import UPLOAD_REF
@@ -87,7 +88,14 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 await finish.wait()
                 return SimpleNamespace(upload_ref=upload_ref)
 
-            uploads = SimpleNamespace(acquire_file=acquire, retire=AsyncMock())
+            uploads = SimpleNamespace(
+                acquire_file=acquire,
+                retire=AsyncMock(),
+                observed_membership=UploadSet(
+                    "job:example",
+                    (UploadMember(UPLOAD_REF, "fixture", 0, None),),
+                ),
+            )
             readers = AsyncMock()
             workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=uploads, retirement_seconds=1, file_retirement_seconds=1,
                                         retire_readers=readers)
@@ -261,7 +269,14 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(ended.is_set())
                 self.assertTrue(directory.exists())
 
-            uploads = SimpleNamespace(acquire_file=acquire, retire=retire_uploads)
+            uploads = SimpleNamespace(
+                acquire_file=acquire,
+                retire=retire_uploads,
+                observed_membership=UploadSet(
+                    "job:example",
+                    (UploadMember(UPLOAD_REF, "fixture", 0, None),),
+                ),
+            )
             workspace = UploadWorkspace(directory, uploads=uploads,
                 expires_at=asyncio.get_running_loop().time() + 1,
                 retirement_seconds=0.75, file_retirement_seconds=0.75, retire_readers=AsyncMock())

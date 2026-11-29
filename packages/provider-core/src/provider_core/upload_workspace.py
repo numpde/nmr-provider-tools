@@ -13,7 +13,7 @@ from types import MappingProxyType
 from typing import LiteralString
 
 from provider_core.diagnostic_text import OperatorNote
-from provider_core.upload_file import UploadFailed
+from provider_core.upload_file import UploadFailed, UploadFileSet, UploadInputRejected
 from provider_core.tools import require_positive_number
 
 
@@ -76,6 +76,7 @@ class UploadWorkspace:
         self._retired = False
         self._close_failure = None
         self._receipts = {}
+        self._receipt_members = {}
         self._operation = asyncio.Lock()
         self._source_operation = None
         self._retirement = None
@@ -102,6 +103,54 @@ class UploadWorkspace:
 
         return MappingProxyType(self._receipts)
 
+    @property
+    def membership(self):
+        """Actual last observed membership, not a promise of future server state."""
+
+        return self.uploads.observed_membership
+
+    def _sync_receipts(self):
+        members = {}
+
+        if self.membership is not None:
+            members = {
+                member.upload_ref: member for member in self.membership.members
+            }
+
+        self._receipt_members = {
+            ref: member for ref, member in self._receipt_members.items()
+            if members.get(ref) == member
+        }
+
+        return members
+
+    def selection(self, refs=None):
+        """Detach current acquired files; absent refs selects the valid cache.
+
+        Historical receipts never restore a removed binding. Original immutable
+        Upload limits also cap each reader snapshot without refunding acquisition.
+        """
+        self.require_available()
+
+        return self._selected_file_set(refs)
+
+    def _selected_file_set(self, refs):
+        self._sync_receipts()
+        selected = tuple(self._receipt_members) if refs is None else tuple(dict.fromkeys(refs))
+
+        if not all((ref in self._receipt_members for ref in selected)):
+            # repo-check: allow-literal-guard-error -- The unavailable Upload reference is private source metadata and is not rendered.
+            raise UploadInputRejected(OperatorNote("Selected Upload has no current verified source receipt"))
+
+        # repo-check: allow-tuple-generator -- The wire DTO requires an immutable receipt tuple, built in selection order without an intermediate mutable list.
+        return UploadFileSet(
+            self.uploads.job_ref,
+            str(self.directory),
+            tuple(self._receipts[ref] for ref in selected),
+            self.uploads.limits.per_source_bytes,
+            self.uploads.limits.total_bytes,
+        )
+
     def _require_lifetime(self):
         if self._created and (monotonic() >= self.expires_at - self._retirement_seconds):
             self._begin_expiry()
@@ -109,12 +158,24 @@ class UploadWorkspace:
         if self._expired:
             raise UploadWorkspaceExpired("The source lifetime ended; no further source work is admitted")
 
-    def require_available(self):
-        """Check synchronously immediately before dispatch; never renew lifetime."""
+    def require_available(self, *, selection=None):
+        """Check lifetime and optional exact selection after the last await before dispatch."""
         self._require_lifetime()
 
-        if (not self._created) or self._retiring:
+        if not (self._created and (not self._retiring)):
+            # repo-check: allow-literal-guard-error -- The fixed message names the workspace state without disclosing its source binding.
             raise UploadFailed("Source work requires an open workspace")
+
+        if selection is not None:
+            if not ((selection.job_ref == self.uploads.job_ref) and (selection.directory == str(self.directory))):
+                # repo-check: allow-literal-guard-error -- Workspace paths and Job identifiers are private source metadata.
+                raise UploadFailed(OperatorNote("Reader selection belongs to another source workspace"))
+
+            current = self._selected_file_set(receipt.upload_ref for receipt in selection.receipts)
+
+            if not (current == selection):
+                # repo-check: allow-literal-guard-error -- Selection identity is private; this refusal does not echo refs or paths.
+                raise UploadInputRejected(OperatorNote("The verified source selection changed before reader dispatch"))
 
     def open(self):
         """Create exclusively and arm the fixed lifetime before any acquisition."""
@@ -161,20 +222,48 @@ class UploadWorkspace:
         """Inspect membership under the same fixed lifetime as file acquisition."""
 
         async with self._operation:
-            return await self._run_source_operation(self.uploads.inspect)
+            try:
+                return await self._run_source_operation(self.uploads.inspect)
+            finally:
+                self._sync_receipts()
 
     async def acquire(self, upload_ref):
-        """Retain successful receipts without extending their fixed lifetime."""
+        """Reuse an exactly observed member or acquire once through JobUploads."""
 
         async with self._operation:
-            receipt = await self._run_source_operation(lambda: self.uploads.acquire_file(
-                upload_ref, directory_fd=self._directory_fd,
-                retirement_seconds=self._file_retirement_seconds,
-            ))
+            self.require_available()
+            members = self._sync_receipts()
 
-            self._receipts[receipt.upload_ref] = receipt
+            if not (upload_ref in members):
+                # repo-check: allow-literal-guard-error -- The absent Upload ref is private source metadata and must not be echoed.
+                raise UploadInputRejected(OperatorNote("Select an Upload from this workspace's observed membership"))
 
-            return receipt
+            selected = members[upload_ref]
+
+            if self._receipt_members.get(upload_ref) == selected:
+                return self._receipts[upload_ref]
+
+            async def acquire_file():
+                receipt = await self.uploads.acquire_file(
+                    upload_ref, directory_fd=self._directory_fd,
+                    retirement_seconds=self._file_retirement_seconds,
+                )
+
+                # Retain the verified handoff before this owned task completes;
+                # caller cancellation or the post-await expiry guard may refuse
+                # delivery while these transfer facts still belong here.
+                self._receipts[receipt.upload_ref] = receipt
+
+                self._receipt_members[receipt.upload_ref] = selected
+
+                return receipt
+
+            try:
+                return await self._run_source_operation(acquire_file)
+            finally:
+                # A grant refresh may observe a changed sibling before refusing
+                # acquisition. Adopt that actual observation even on failure.
+                self._sync_receipts()
 
     async def _run_source_operation(self, operation):
         self.require_available()
