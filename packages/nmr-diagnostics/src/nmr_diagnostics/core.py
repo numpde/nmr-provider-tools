@@ -379,15 +379,27 @@ def snapshot(
 
     def visit(current: BaseException | DiagnosticSnapshot, depth: int) -> DiagnosticSnapshot:
         if isinstance(current, DiagnosticSnapshot):
-            return current
-        occurrence = current._diagnostic_occurrence if isinstance(current, DiagnosticError) else uuid4().hex
-        origin = current._diagnostic_origin if isinstance(current, DiagnosticError) else None
+            occurrence, origin = current.occurrence, current.origin
+        else:
+            occurrence = current._diagnostic_occurrence if isinstance(current, DiagnosticError) else uuid4().hex
+            origin = current._diagnostic_origin if isinstance(current, DiagnosticError) else None
 
         if (id(current) in seen) or (remaining[0] <= 0) or (depth >= 8):
             return DiagnosticSnapshot(occurrence, "omitted", _Message(("[cause omitted]",)), omitted=True, origin=origin)
 
         seen.add(id(current))
         remaining[0] -= 1
+
+        if isinstance(current, DiagnosticSnapshot):
+            # Retained graphs consume this composition's depth/node budget too.
+            # Their facts and origin stay owned by the original capture.
+            return replace(
+                current,
+                cause=None if current.cause is None else visit(current.cause, depth + 1),
+                context=None if current.context is None else visit(current.context, depth + 1),
+                children=tuple(visit(child, depth + 1) for child in current.children[:32]),
+                omitted=current.omitted or len(current.children) > 32,
+            )
 
         if isinstance(current, DiagnosticError):
             message = current._diagnostic_message
@@ -417,12 +429,14 @@ def snapshot(
         # repo-check: allow-tuple-generator -- Eagerly detach group members from native exception objects into the immutable snapshot.
         children = tuple(visit(child, depth + 1) for child in current.exceptions[:32]) if isinstance(current, BaseExceptionGroup) else ()
 
+        relations_omitted = False
         if related is not None:
             owned = []
             for child in related(current):
-                if len(owned) >= 32:
-                    break
                 if child is not None and child is not current.__cause__ and not (context is not None and child is current.__context__):
+                    if len(children) + len(owned) >= 32:
+                        relations_omitted = True
+                        break
                     owned.append(visit(child, depth + 1))
             children += tuple(owned)
 
@@ -441,7 +455,7 @@ def snapshot(
             context,
             children,
             frozen_notes,
-            locations_omitted or (isinstance(current, BaseExceptionGroup) and (len(current.exceptions) > 32)),
+            locations_omitted or relations_omitted or (isinstance(current, BaseExceptionGroup) and (len(current.exceptions) > 32)),
             captured_locations,
             origin,
         )

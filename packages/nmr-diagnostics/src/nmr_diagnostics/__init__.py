@@ -16,6 +16,7 @@ from .core import (
 )
 
 from .codec import DiagnosticCodec
+from .projection import project
 
 __all__ = (
     "DiagnosticError",
@@ -24,6 +25,7 @@ __all__ = (
     "Sensitive",
     "Sensitivity",
     "render",
+    "project",
     "sensitivity",
     "snapshot",
 )
