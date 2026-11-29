@@ -1034,6 +1034,49 @@ class ProcessExecutionHost:
 
         return self.retirement
 
+    async def retire_worker(self, *, deadline):
+        """Stop and confirm this process host by the caller's monotonic deadline.
+
+        Unlike retire_readers(), this does not retain a settled warm worker.
+        It is for owners that cannot prove a returned operation released every
+        worker-local resource, such as a source descriptor whose close failed.
+        The existing native retirement remains the sole stop, kill and reap owner.
+        """
+        require_running_loop(self.loop)
+        require_positive_number(deadline)
+
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Worker retirement has no remaining deadline allowance")
+
+        self._reader_stop_requested = True
+        retirement = self.retire()
+
+        if self.native is not None:
+            try:
+                self.native.request_stop()
+            except BaseException:
+                # AsyncRunnerSession retains its original stop failure, and
+                # this host cleanup reports that same owner after joining it.
+                pass
+
+        async with asyncio.timeout_at(deadline):
+            await asyncio.shield(retirement.task)
+
+        observation = await retirement.observe(after=None, wait_seconds=0)
+
+        if not observation.settled:
+            causes = [failure.cause for failure in observation.failures]
+
+            if causes:
+                raise BaseExceptionGroup("Worker retirement remains unconfirmed", causes)
+
+            raise RuntimeError("Worker retirement returned without a settled resource checkpoint")
+
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Worker retirement was not confirmed before its deadline")
+
+        return observation
+
     @property
     def reader_retirement_seconds(self):
         """Scientific grace plus this session's aggregate native allowance.
@@ -1082,26 +1125,9 @@ class ProcessExecutionHost:
         observation = await cleanup.observe(after=None, wait_seconds=0)
 
         if not observation.settled:
-            self._reader_stop_requested = True
-
-            retirement = self.retire()
-
             # Do not spend another scientific grace on fallback. The native
             # owner already retains stop failures and must still be joined.
-            self.native.request_stop()
-
-            async with asyncio.timeout_at(deadline):
-                await asyncio.shield(retirement.task)
-
-            observation = await retirement.observe(after=None, wait_seconds=0)
-
-            if not observation.settled:
-                causes = [failure.cause for failure in observation.failures]
-
-                if causes:
-                    raise BaseExceptionGroup("Scientific reader retirement remains unconfirmed", causes)
-
-                raise RuntimeError("Scientific reader retirement returned without a settled resource checkpoint")
+            observation = await self.retire_worker(deadline=deadline)
 
         if time.monotonic() >= deadline:
             raise TimeoutError("Scientific readers were not confirmed retired before their deadline")

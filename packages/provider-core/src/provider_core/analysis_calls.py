@@ -1,0 +1,293 @@
+"""Serialize typed calls within one process-host analysis."""
+
+from __future__ import annotations
+
+from provider_core.container_guard import require_container
+
+require_container()
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import cast
+
+from provider_core.contribution import CallBinding, NoInput
+from provider_core.contribution_errors import CallRejected
+from provider_core.hosting import (
+    CleanupObservation,
+    NotAdmitted,
+    Observation,
+    OperationPolicy,
+    ResultConsumption,
+    _start_owned_task,
+)
+from provider_core.process_host import ProcessExecutionHost
+from provider_core.scientific import HostedContribution
+from provider_core.scientific_call import AdmissionRejected
+from provider_core.submission import Submission
+from provider_core.type_requirements import require_type
+
+
+@dataclass(slots=True)
+class _Call:
+    submission: Submission
+    binding: CallBinding
+    task: asyncio.Task | None = None
+    observation: Observation | None = None
+    consumption: ResultConsumption | None = None
+    failure_reported: bool = False
+
+    def released_successfully(self) -> bool:
+        """Use the exact call and release owners to authorize the next call."""
+        if (self.task is None) or (not self.task.done()) or self.task.cancelled():
+            return False
+
+        if self.task.exception() is not None:
+            return False
+
+        return (self.consumption is not None) and (self.consumption.release is not None)
+
+
+class AnalysisCalls:
+    """Keep one process-host analysis open across serial, result-releasing calls.
+
+    The host and hosted contribution remain externally owned. This object owns
+    the single analysis and closes it without retiring a settled warm host. Call
+    methods cannot exchange state handles in this first shared composition.
+    """
+
+    def __init__(
+        self,
+        *,
+        host: ProcessExecutionHost,
+        contribution: HostedContribution,
+        operation_policy: OperationPolicy,
+    ) -> None:
+        require_type(host, ProcessExecutionHost)
+        require_type(contribution, HostedContribution)
+        require_type(operation_policy, OperationPolicy)
+
+        self.host = host
+        self.contribution = contribution
+        self.operation_policy = operation_policy
+        self._analysis = host.open_analysis(
+            allocations=frozenset({contribution.allocation}),
+            retain_results=False,
+        )
+        self._serial = asyncio.Lock()
+        self._closed = False
+        self._last: _Call | None = None
+        self._retirement: asyncio.Task[CleanupObservation] | None = None
+        self._worker_retirement: asyncio.Task[CleanupObservation] | None = None
+
+    @property
+    def last_failure(self) -> BaseException | None:
+        """Return the latest original error, including one whose waiter canceled."""
+        call = self._last
+
+        if (call is None) or (call.task is None) or (not call.task.done()) or call.task.cancelled():
+            return None
+
+        return call.task.exception()
+
+    async def invoke[InputT, OutputT](
+        self,
+        *,
+        method: Callable[..., OutputT],
+        scientific_input: InputT | NoInput = NoInput(),
+        require_execution: Callable[[], None] | None = None,
+    ) -> OutputT:
+        """Run one call; only an observed calculation rejection permits correction."""
+        if self._closed:
+            raise RuntimeError("AnalysisCalls is closed")
+
+        binding = self.contribution.call(method=method)
+
+        if (binding.description.state_inputs != ()) or (binding.description.state_outputs != ()):
+            raise ValueError("AnalysisCalls does not admit methods with state ports")
+
+        submission = Submission.from_call(
+            analysis_executor=self._analysis,
+            call_binding=binding,
+            scientific_input=scientific_input,
+            states={},
+            reservation_ref=self._analysis.reservation(allocation=self.contribution.allocation),
+            operation_policy=self.operation_policy,
+        )
+
+        # Cancellation while queued has no scientific effect and must not leave
+        # a detached task that can submit later.
+        await self._serial.acquire()
+        task_started = False
+        try:
+            if self._closed:
+                raise RuntimeError("AnalysisCalls is closed")
+
+            previous = self._last
+
+            if (previous is not None) and not (
+                previous.released_successfully() or self._permits_correction(previous)
+            ):
+                failure = self.last_failure
+
+                if failure is not None:
+                    # A canceled observer can re-enter once to receive the
+                    # original failure. Only then can a confirmed rejection
+                    # authorize a corrected call.
+                    previous.failure_reported = True
+                    raise failure
+
+                raise RuntimeError("The prior scientific call did not establish a released result or input rejection")
+
+            call = _Call(submission=submission, binding=binding)
+            task = _start_owned_task(
+                lambda: self._run_call(call=call, require_execution=require_execution),
+            )
+            call.task = task
+            task_started = True
+            self._last = call
+
+            try:
+                return await asyncio.shield(task)
+            except asyncio.CancelledError:
+                raise
+            except BaseException:
+                call.failure_reported = True
+                raise
+            finally:
+                if task.done():
+                    self._serial.release()
+                else:
+                    # The owned call remains the only operation on this analysis.
+                    task.add_done_callback(lambda _done: self._serial.release())
+        finally:
+            if not task_started:
+                self._serial.release()
+
+    async def _run_call[OutputT](
+        self,
+        *,
+        call: _Call,
+        require_execution: Callable[[], None] | None,
+    ) -> OutputT:
+        submission = call.submission
+
+        if self._closed:
+            raise RuntimeError("AnalysisCalls closed before scientific submission")
+
+        if require_execution is not None:
+            require_execution()
+
+        # No await may separate the final capability check from admission.
+        if self._closed:
+            raise RuntimeError("AnalysisCalls closed before scientific submission")
+
+        admission = submission.submit()
+
+        if isinstance(admission, NotAdmitted):
+            raise AdmissionRejected(admission)
+
+        observation = await submission.wait()
+        call.observation = observation
+        result = observation.require_result()
+        decoded: list[OutputT] = []
+
+        async def decode(payload: bytes) -> None:
+            decoded.append(cast(OutputT, call.binding.result_codec.decode(payload)))
+
+        consumption = ResultConsumption(operation=admission, result=result, receive=decode)
+        call.consumption = consumption
+        await consumption.consume()
+
+        return decoded[0]
+
+    @staticmethod
+    def _permits_correction(call: _Call) -> bool:
+        if (call.task is None) or (not call.task.done()) or call.task.cancelled() or (call.observation is None):
+            return False
+
+        failure = call.task.exception()
+
+        if not isinstance(failure, CallRejected):
+            return False
+
+        if not call.failure_reported:
+            return False
+
+        return any(
+            observed.phase == "calculation" and observed.cause is failure
+            for observed in call.observation.failures
+        )
+
+    @staticmethod
+    def _requires_worker_retirement(call: _Call | None) -> bool:
+        if (call is None) or (call.observation is None):
+            return False
+
+        return any(
+            failure.phase == "calculation" and not isinstance(failure.cause, CallRejected)
+            for failure in call.observation.failures
+        )
+
+    def _start_reader_retirement(self, *, deadline: float) -> asyncio.Task[CleanupObservation]:
+        if (self._retirement is None) or self._cleanup_attempt_failed(self._retirement):
+            self._retirement = _start_owned_task(
+                lambda: self.host.retire_readers(analysis=self._analysis, deadline=deadline),
+            )
+
+        return self._retirement
+
+    def _start_worker_retirement(self, *, deadline: float) -> asyncio.Task[CleanupObservation]:
+        if (self._worker_retirement is None) or self._cleanup_attempt_failed(self._worker_retirement):
+            self._worker_retirement = _start_owned_task(
+                lambda: self.host.retire_worker(deadline=deadline),
+            )
+
+        return self._worker_retirement
+
+    @staticmethod
+    def _cleanup_attempt_failed(task: asyncio.Task[CleanupObservation]) -> bool:
+        return task.done() and (task.cancelled() or (task.exception() is not None))
+
+    async def close(self, *, deadline: float) -> CleanupObservation:
+        """Seal once, retire readers by the caller deadline, then join the call."""
+        self._closed = True
+
+        if self._requires_worker_retirement(self._last):
+            retirement = self._start_worker_retirement(deadline=deadline)
+        else:
+            retirement = self._start_reader_retirement(deadline=deadline)
+
+        # Native retirement starts before joining the serial call. Historical
+        # call/codec errors remain available through last_failure; they do not
+        # invalidate a settled reader-retirement receipt.
+        observation = await asyncio.shield(retirement)
+
+        if self._last is not None:
+            task = self._last.task
+
+            if task is not None:
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    current = asyncio.current_task()
+
+                    if (current is not None) and current.cancelling():
+                        raise
+
+                    if not task.cancelled():
+                        raise
+                except BaseException:
+                    # Call errors remain on the original task and are available
+                    # through last_failure; only the retirement receipt decides
+                    # whether the workspace may remove its source files.
+                    pass
+
+        # A calculation may finish with a source-reader error while graceful
+        # analysis closure is already in progress. Do not return its settled
+        # warm-worker receipt as proof that an uncertain worker-local fd closed.
+        if self._requires_worker_retirement(self._last) and not self.host.retired:
+            worker_retirement = self._start_worker_retirement(deadline=deadline)
+            observation = await asyncio.shield(worker_retirement)
+
+        return observation
