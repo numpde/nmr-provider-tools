@@ -149,8 +149,6 @@ class _FileBody:
         self._descriptor = descriptor
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="provider-response")
         self._pending = None
-        self.byte_length = 0
-        self.digest = hashlib.sha256()
 
     @property
     def pending(self):
@@ -160,12 +158,7 @@ class _FileBody:
         await self._run_file_io(_require_output_file, self._descriptor)
 
     async def write(self, chunk):
-        for offset in range(0, len(chunk), 65536):
-            await self._run_file_io(_write_file_chunk, self._descriptor, memoryview(chunk)[offset : offset + 65536])
-
-        self.byte_length += len(chunk)
-
-        self.digest.update(chunk)
+        await self._run_file_io(_write_file_chunk, self._descriptor, chunk)
 
     async def _run_file_io(self, operation, *args):
         # Register the original future before yielding. File admission and each
@@ -333,7 +326,7 @@ class HttpTransport:
         if self._proxy_socket is not None:
             backend_wire.require_connect_host(http_request.url.raw_host)
 
-    async def _perform(self, http_request, maximum_bytes, account_bytes, outcome, output_fd, before_body, decoder_factory, not_after):
+    async def _perform(self, http_request, maximum_bytes, account_bytes, outcome, output_fd, writer, before_body, decoder_factory, not_after):
         if (not_after is not None) and ((monotonic_now := asyncio.get_running_loop().time()) >= not_after):
             outcome.primary = TimeoutError(f"{not_after=} expired before task entry at {monotonic_now=}")
 
@@ -342,8 +335,9 @@ class HttpTransport:
         client = None
         response = None
 
-        # silent-defaults: allow-contract -- No output descriptor selects the buffered response; a supplied descriptor selects file output.
-        file_body = None if output_fd is None else _FileBody(output_fd)
+        # The caller retains a remote writer; only a borrowed local descriptor
+        # creates an executor owned by this transport.
+        file_body = writer if output_fd is None else _FileBody(output_fd)
 
         network = None
 
@@ -422,6 +416,7 @@ class HttpTransport:
             body = bytearray() if file_body is None else None
 
             received_body_bytes = 0
+            digest = hashlib.sha256()
             iterator = response.aiter_stream().__aiter__()
 
             while True:
@@ -450,7 +445,10 @@ class HttpTransport:
                 if file_body is None:
                     body.extend(chunk if decoder is None else decoder.feed(chunk))
                 else:
-                    await file_body.write(chunk)
+                    for offset in range(0, len(chunk), 65536):
+                        await file_body.write(bytes(chunk[offset : offset + 65536]))
+
+                    digest.update(chunk)
 
             if decoder is not None:
                 decoder.finish()
@@ -463,8 +461,8 @@ class HttpTransport:
                 outcome.response = HttpFileResponse(
                     head.status,
                     head.headers,
-                    file_body.byte_length,
-                    "sha256:" + file_body.digest.hexdigest()
+                    received_body_bytes,
+                    "sha256:" + digest.hexdigest()
                 )
         except BaseException as failure:
             # The owner observes this task separately, so cancellation cannot
@@ -500,8 +498,8 @@ class HttpTransport:
                     outcome.cleanup_failures.append(failure)
 
             if file_body is not None:
-                # Stop network I/O first, then observe the same disk future.
-                # A blocked write keeps _perform and this transport's owner alive.
+                # Stop network I/O first, then join the original disk write or
+                # remote request. Cancellation cannot grant a competing write.
                 while file_body.pending:
                     try:
                         await file_body.settle()
@@ -514,7 +512,8 @@ class HttpTransport:
                         else:
                             outcome.cleanup_failures.append(failure)
 
-                file_body.shutdown()
+                if output_fd is not None:
+                    file_body.shutdown()
 
         return outcome
 
@@ -580,6 +579,7 @@ class HttpTransport:
             account_bytes=account_bytes,
             owner=owner,
             output_fd=None,
+            writer=None,
             before_body=before_body,
             decoder_factory=None,
             not_after=not_after,
@@ -622,6 +622,7 @@ class HttpTransport:
             account_bytes=account_bytes,
             owner=owner,
             output_fd=None,
+            writer=None,
             before_body=before_body,
             decoder_factory=decoder_for,
             not_after=not_after,
@@ -650,12 +651,37 @@ class HttpTransport:
             account_bytes=account_bytes,
             owner=owner,
             output_fd=output_fd,
+            writer=None,
             before_body=before_body,
             decoder_factory=None,
             not_after=not_after,
         )
 
-    async def _exchange(self, http_request, *, maximum_bytes, account_bytes, owner, output_fd, before_body, decoder_factory, not_after):
+    async def exchange_to(self, request, *, writer, maximum_bytes, account_bytes=None, owner=None, before_body=None, not_after=None):
+        """Stream bounded chunks to a retained writer without lending a file fd.
+
+        The writer admits its original file before network dispatch. Each write
+        completes before the next chunk is requested. Its pending operation must
+        remain joinable through settle() after cancellation; this transport joins
+        it after closing the network, without closing or aborting the file itself.
+        Acquisition owns final receipt verification and file retirement.
+        """
+        if writer is None:
+            raise TypeError("Streaming a response requires its retained file writer")
+
+        return await self._exchange(
+            request,
+            maximum_bytes=maximum_bytes,
+            account_bytes=account_bytes,
+            owner=owner,
+            output_fd=None,
+            writer=writer,
+            before_body=before_body,
+            decoder_factory=None,
+            not_after=not_after,
+        )
+
+    async def _exchange(self, http_request, *, maximum_bytes, account_bytes, owner, output_fd, writer, before_body, decoder_factory, not_after):
         if not (self._active is None):
             raise ExchangeFailed(f"{self._active=} should be None before starting another HTTP exchange")
 
@@ -686,7 +712,7 @@ class HttpTransport:
         received = _Outcome()
 
         task = asyncio.create_task(
-            self._perform(http_request, maximum_bytes, account_bytes, received, output_fd, before_body, decoder_factory, not_after),
+            self._perform(http_request, maximum_bytes, account_bytes, received, output_fd, writer, before_body, decoder_factory, not_after),
             name="provider-core-http-exchange"
         )
 
