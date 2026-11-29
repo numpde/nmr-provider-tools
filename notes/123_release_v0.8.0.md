@@ -28,3 +28,11 @@ diagnostic persistence or an API graph-read endpoint. The known schema gap
 remains an explicit expected-failure fixture. Diagnostic output failure does
 not change a known scientific outcome, replay work or release an uncertain
 claim. Publication does not update a deployment.
+
+Upload workspaces now require an explicit fixed removal deadline. They stop
+admission with a reserved teardown interval, cancel and join active source
+operations, and automatically stop readers and remove files. Composition must
+provide deadline-bounded stop/kill/reap and check workspace admission at actual
+reader dispatch. Missed deadlines and unconfirmed cleanup remain explicit
+failures, rather than successful cache expiry. Transfer receipt facts remain
+available for provenance after removal.

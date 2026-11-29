@@ -999,20 +999,38 @@ which lasts until the next source operation.
 `UploadRecoveryExhausted` identifies a retryable outage whose bounded recovery
 ended after its original resources retired; its cause retains the current outage.
 
-`provider_core.upload_workspace.UploadWorkspace` retains successful files around
-a supplied `JobUploads`. Supply a fresh directory under a caller-private parent,
-`retirement_seconds`, and an async `retire_readers` operation. Call `open()`, then
-`await acquire(upload_ref)` after inspecting membership through `JobUploads`.
-The read-only `receipts` view and `directory` provide the scientific handoff.
-Selection and cached-receipt reuse remain application decisions.
+`provider_core.upload_workspace.UploadWorkspace` owns acquired files under a
+fixed, caller-selected `expires_at` deadline on the monotonic clock. Supply a
+fresh directory under a caller-private parent, `retirement_seconds` reserved
+for complete teardown, and an async `retire_readers(*, deadline)` operation.
+The removal deadline never moves when a source is read or acquired. `open()`
+refuses a deadline that leaves no work interval before the retirement reserve.
+Call `open()`, `await workspace.inspect()`, and `await workspace.acquire(ref)`;
+do not bypass this owner with direct concurrent `JobUploads` operations.
 
-Before `await workspace.retire()`, stop admitting readers and finish direct
-operations on the supplied `JobUploads`. Retirement waits for workspace transfers,
-awaits `retire_readers`, and retires acquisition I/O before deleting files.
-The reader operation must join every reader or raise; a returned boolean is not
-interpreted as proof. Failed retirement retains the directory for retry. An
-uncertain descriptor close requires enclosing-process retirement before external
-cleanup. Existing directories are refused on open, never silently removed.
+The SDK closes admission and starts teardown **before** expiry, reserving
+`retirement_seconds` to cancel and join its active source operation, stop readers,
+retire API/store and file I/O, close the directory descriptor, and remove the
+workspace. `retire_readers` must seal scientific dispatch and stop, kill and reap
+admitted readers within its supplied absolute deadline. Merely timing out an
+analysis waiter cannot establish that a worker released its open files.
+
+Call `workspace.require_available()` synchronously after the last await before
+dispatching a scientific reader; combine it with the existing execution-permission
+check at the actual submission boundary. It rejects work after teardown begins.
+`directory` and the read-only `receipts` remain available as provenance after
+retirement; a saved path or receipt does not authorize another read.
+
+`await workspace.retire()` starts early teardown or joins the original one.
+`await workspace.wait_closed()` observes automatic expiry even when no more
+acquisitions occur. Cancelling an observer leaves cleanup owned by the workspace.
+Only confirmed reader/I/O quiescence and removal count as success. A reader,
+filesystem or deadline failure raises `UploadWorkspaceExpiryFailed` with the
+original cause; retained files are **not** reported as successfully expired.
+The enclosing supervisor must settle failed cleanup. Later cleanup can be joined
+again, but cannot turn a missed deadline into a successful expiry observation.
+An uncertain descriptor close requires enclosing-process retirement before
+external cleanup. An existing directory is never adopted or deleted.
 
 Scientific workers can call `provider_core.upload_file.read_upload_files` with a
 receipt dictionary, expected `job_ref`, borrowed `directory_fd`, `maximum_bytes`

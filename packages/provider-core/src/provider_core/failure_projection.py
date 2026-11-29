@@ -87,6 +87,8 @@ def owned_relationships(error):
         "provider_core.starting.StartFailed",
         "provider_core.chat_errors.ChatFailed",
         "provider_core.upload_file.UploadFailed",
+        "provider_core.upload_workspace.UploadWorkspaceExpired",
+        "provider_core.upload_workspace.UploadWorkspaceExpiryFailed",
         "provider_core.uploads.UploadRecoveryExhausted",
         "provider_core.upload_file.UploadInputRejected",
         "provider_core.upload_file.UploadFileReadFailed",
@@ -108,6 +110,8 @@ def owned_relationships(error):
         "provider_core.execution.ExecutionFailed",
         "provider_core.transport_errors.ExchangeFailed",
         "provider_core.upload_file.UploadFailed",
+        "provider_core.upload_workspace.UploadWorkspaceExpired",
+        "provider_core.upload_workspace.UploadWorkspaceExpiryFailed",
         "provider_core.uploads.UploadRecoveryExhausted",
         "provider_core.upload_file.UploadInputRejected",
         "provider_core.upload_file.UploadFileReadFailed",
@@ -156,7 +160,8 @@ def owned_relationships(error):
             elif error.network_io.context is not None:
                 yield ("network I/O original context", error.network_io.context)
 
-    if kind in ("provider_core.upload_file.UploadFailed", "provider_core.upload_file.UploadInputRejected", "provider_core.uploads.UploadRecoveryExhausted"):
+    if kind in ("provider_core.upload_file.UploadFailed", "provider_core.upload_file.UploadInputRejected", "provider_core.uploads.UploadRecoveryExhausted",
+                "provider_core.upload_workspace.UploadWorkspaceExpired", "provider_core.upload_workspace.UploadWorkspaceExpiryFailed"):
         yield ("acquisition interruption", error.interruption)
 
     if kind == "provider_core.upload_file.UploadFileReadFailed":
@@ -222,6 +227,8 @@ def owned_details(error, *, include_message=True):
         "provider_core.conversation_errors.ToolRejected",
         "provider_core.interpreter.ModelReportedInterpretationProblem",
         "provider_core.upload_file.UploadFailed",
+        "provider_core.upload_workspace.UploadWorkspaceExpired",
+        "provider_core.upload_workspace.UploadWorkspaceExpiryFailed",
         "provider_core.uploads.UploadRecoveryExhausted",
         "provider_core.upload_file.UploadInputRejected",
         "provider_core.upload_file.UploadFileReadFailed",
@@ -314,7 +321,8 @@ def owned_details(error, *, include_message=True):
         details["outcome_in_memory"] = error.outcome is not None
         details["condition_receipt_received"] = error.condition_receipt is not None
 
-    if kind in ("provider_core.upload_file.UploadFailed", "provider_core.upload_file.UploadInputRejected", "provider_core.uploads.UploadRecoveryExhausted"):
+    if kind in ("provider_core.upload_file.UploadFailed", "provider_core.upload_file.UploadInputRejected", "provider_core.uploads.UploadRecoveryExhausted",
+                "provider_core.upload_workspace.UploadWorkspaceExpired", "provider_core.upload_workspace.UploadWorkspaceExpiryFailed"):
         details["grant_issued"] = error.grant_issued
         if type(error.reason) is OperatorNote:
             # Only explicitly reviewed literal context, never an arbitrary
