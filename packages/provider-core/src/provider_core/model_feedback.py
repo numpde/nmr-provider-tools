@@ -107,6 +107,8 @@ class UploadFeedback:
             require_type(binding.diagnostic, DiagnosticSnapshot)
             if binding.upload_ref not in membership:
                 raise ValueError("Diagnostic source is outside current Job membership")
+            if binding.upload_ref not in sources:
+                raise ValueError("Diagnostic source is outside the declared observation sources")
             previous = attributed.get(binding.diagnostic.occurrence)
             if previous is not None and previous != binding:
                 raise ValueError("One diagnostic occurrence cannot acquire conflicting source attributions")

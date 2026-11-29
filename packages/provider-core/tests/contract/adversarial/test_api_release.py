@@ -11,7 +11,7 @@ import pathlib
 
 from provider_core.api_errors import ApiFailure
 from provider_core.validation.upstream.nmr.v1.job_input import JobInputRejected, verify_job_input
-from tests.contract.api_release import RELEASE_ROOT, PinnedApiRelease
+from tests.contract.api_release import RELEASE_ROOT, SOURCE_REVISION, PinnedApiRelease
 from tests.contract.provider_calls import provider_calls
 from tests.fakes.api import Transport, reply
 from tests.fakes.job_input import facts
@@ -48,7 +48,10 @@ class ReleasedApiRefusalTests(PinnedApiRelease, unittest.IsolatedAsyncioTestCase
                 elif mutation == "manifest":
                     manifest_path = root / "manifest.json"
 
-                    manifest_path.write_bytes(manifest_path.read_bytes().replace(b"12a53e72", b"22a53e72"))
+                    original = manifest_path.read_bytes()
+                    changed = original.replace(SOURCE_REVISION.encode("ascii"), b"0" * 40)
+                    self.assertNotEqual(original, changed)
+                    manifest_path.write_bytes(changed)
                 elif mutation == "missing":
                     schema_path.unlink()
                 elif mutation == "extra":

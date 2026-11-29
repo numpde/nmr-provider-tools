@@ -16,12 +16,13 @@ import re
 import stat
 import sys
 
-from nmr_diagnostics import DiagnosticCodec, DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, render, sensitivity, snapshot
+from nmr_diagnostics import DiagnosticCodec, DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, project, render, sensitivity, snapshot
 
 from provider_core.attempt_record import AcknowledgedAttempt, MAX_EVIDENCE_BYTES, ProtectedEvidence
 from provider_core.diagnostic_text import redact_credential_fields
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_OUTCOME_TEXT_CHARACTERS
+from provider_core.validation.upstream.nmr.v1.failure_diagnostic import MAX_FAILURE_DIAGNOSTIC_BYTES, require_failure_diagnostic
 
 
 def _owned_native_details(error):
@@ -173,7 +174,7 @@ class AttemptDiagnostic:
     def _origins(self) -> frozenset[str]:
         return frozenset() if self.error.origin is None else frozenset({self.error.origin})
 
-    def job_text(self, record: AcknowledgedAttempt, *, summary: str) -> str:
+    def job_text(self, record: AcknowledgedAttempt, *, summary: str, maximum_characters: int = MAX_OUTCOME_TEXT_CHARACTERS) -> str:
         """Produce the existing v1 API's useful, bounded source-authorized view."""
         self._require_owner(record)
         admitted = self.error.redacted(self._redact, drop_external_text=True)
@@ -186,7 +187,30 @@ class AttemptDiagnostic:
         # rather than letting malformed authored prose prevent terminalization.
         text = "".join((ascii(character)[1:-1] if (character == "\x00") or (0xD800 <= ord(character) <= 0xDFFF) else character) for character in text)
 
-        return _bounded_text(text, suffix=suffix, maximum=MAX_OUTCOME_TEXT_CHARACTERS)
+        return _bounded_text(text, suffix=suffix, maximum=min(maximum_characters, MAX_OUTCOME_TEXT_CHARACTERS))
+
+    def job_diagnostic(self, record: AcknowledgedAttempt) -> dict:
+        """Freeze the same occurrence as an admitted, bounded API view."""
+        self._require_owner(record)
+        admitted = self.error.redacted(self._redact, drop_external_text=True)
+        document = project(
+            admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}),
+            origins=self._origins(), maximum_bytes=MAX_FAILURE_DIAGNOSTIC_BYTES - 64,
+        )
+        document["schema_id"] = "nmr.failure_diagnostic.v1"
+        require_failure_diagnostic(document)
+        return document
+
+    def unavailable_job_diagnostic(self, record: AcknowledgedAttempt) -> dict:
+        """Keep outcome identity after the execution owner retains a projection failure."""
+        self._require_owner(record)
+        document = {"schema_id": "nmr.failure_diagnostic.v1", "root": 0, "nodes": [{
+            "occurrence": self.error.occurrence, "error_type": None,
+            "origin": None, "message": ["Structured diagnostic projection unavailable"],
+            "cause": None, "context": None, "children": [], "omitted": True,
+        }]}
+        require_failure_diagnostic(document)
+        return document
 
     def operator_payload(self, record: AcknowledgedAttempt, *, summary: str, code: str, maximum_bytes: int) -> bytes:
         """Project approved facts for the provider's private diagnostic stream."""

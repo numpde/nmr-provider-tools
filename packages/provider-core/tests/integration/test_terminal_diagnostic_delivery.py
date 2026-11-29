@@ -1,14 +1,13 @@
-"""Existing API text and operator output work; structured API storage is open.
+"""Signed terminal delivery preserves the admitted structured occurrence.
 
-The expected failure exposes the current structured-API gap, not permission to
-copy ProtectedEvidence wholesale. Setup proves real signed terminal publication;
-it runs outside expected-failure handling so unrelated setup failures stay red.
-No future API envelope or diagnostic endpoint is assumed. Readback needs the
-versioned server contract and is not established by this TLS peer.
+The TLS peer proves exact retained publication and acknowledgements. Database
+persistence and authorized Job-history readback are qualified by the paired API
+suite; no private DiagnosticCodec payload is admitted as a public document.
 """
 
 import asyncio
 import base64
+from contextlib import nullcontext
 from dataclasses import replace
 import io
 import json
@@ -40,30 +39,8 @@ from tests.fakes.job_input import response
 from tests.fakes.outcomes import FailureCode
 
 
-def _contains_facts(document, expected):
-    """Require actual structured facts, not JSON hidden inside a message string."""
-    if type(document) is dict:
-        return all(document.get(name) == value for name, value in expected.items()) or any(
-            _contains_facts(child, expected) for child in document.values()
-        )
-    if type(document) is list:
-        return any(_contains_facts(child, expected) for child in document)
-    return False
-
-
-def _contains_reference(document, expected_reference):
-    """Find the exact Attempt reference without choosing a future wire envelope."""
-    if type(document) is str:
-        return document == expected_reference
-    if type(document) is dict:
-        return any(_contains_reference(child, expected_reference) for child in document.values())
-    if type(document) is list:
-        return any(_contains_reference(child, expected_reference) for child in document)
-    return False
-
-
 class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+    async def _deliver(self, projection_failure=None):
         # These facts are explicitly authorized for both destinations in this
         # fixture. The adjacent private canary is authorized for neither.
         self.scientific_facts = {
@@ -79,6 +56,7 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
             intensity_count = 127
             private_note = Sensitive(self.private_canary, Sensitivity.SECRET)
             error = DiagnosticError(t"{cause_kind=}; {coordinate_count=} but {intensity_count=}; {private_note=}")
+        error.__cause__ = ValueError("FOREIGN_CAUSE_PRIVATE")
         selected_failure = AnalysisFailure(
             code=FailureCode.INPUT_REJECTED,
             message=failure_message,
@@ -89,13 +67,18 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
             acknowledge_start(record(), admission()), summary=failure_message,
         )
         self.encoded_private_evidence = base64.b64encode(selected_failure.evidence.content).decode("ascii")
+        diagnostic = AttemptDiagnostic(acknowledge_start(record(), admission()), selected_failure.error)
+        expected_graph = (
+            diagnostic.job_diagnostic(acknowledge_start(record(), admission()))
+            if projection_failure is None else diagnostic.unavailable_job_diagnostic(acknowledge_start(record(), admission()))
+        )
         replies = [
             start_response(), observation(), response(), progress_response(),
             progress_response(condition_code="waiting_capacity"), progress_response(),
             observation(), progress_response(phase="running"), observation(),
             progress_response(phase="running", condition_code="waiting_capacity"),
             progress_response(phase="running"), observation(),
-            fail_response(failure_code=selected_failure.code.value, failure_message=failure_message),
+            fail_response(failure_code=selected_failure.code.value, failure_message=failure_message, failure_diagnostic=expected_graph),
         ]
         log_stream = io.StringIO()
         notices = DeliveryNotices(log_stream, secrets=())
@@ -142,13 +125,17 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     acknowledged = await AttemptStarter.live(client, claim, scope=selected_scope).start(pending)
                     with tempfile.TemporaryFile(mode="w+") as operator_stream:
                         with patch("provider_core.diagnostic_reporting.sys.stderr", operator_stream):
-                            accepted = await live_executor(
+                            executor = live_executor(
                                 client, probe, claim, session,
                                 delivery=delivery, on_delivery_retry=Mock(),
                                 delivery_retry_initial_seconds=0.01, delivery_retry_max_seconds=0.02,
                                 allowed_job_states=frozenset({"open"}), poll_seconds=1,
                                 task_settle_seconds=0.1,
-                            ).run(acknowledged)
+                            )
+                            projection = nullcontext() if projection_failure is None else patch("provider_core.diagnostic_reporting.project", side_effect=projection_failure)
+                            with projection:
+                                accepted = await executor.run(acknowledged)
+                            self.projection_failure = executor.delivery_diagnostic_failure
                         operator_stream.seek(0)
                         self.operator_output = operator_stream.read()
                     self.assertIs(type(accepted), DeliveryAcceptedCheckpoint)
@@ -173,25 +160,27 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.log_documents = [json.loads(line) for line in log_stream.getvalue().splitlines()]
         self.assertTrue(self.log_documents, "The log witness must include actual delivery notices")
 
-    @unittest.expectedFailure
-    def test_authorized_scientific_facts_reach_api_publication(self):
-        # Known server gap: the current API has no structured diagnostic field.
-        self.assertTrue(
-            any(
-                _contains_facts(document, self.scientific_facts)
-                and _contains_reference(document, self.attempt_ref)
-                for document in self.api_documents
-            ),
-            "API publication lost the authorized scientific cause and both array lengths",
-        )
+    async def test_authorized_scientific_facts_reach_api_publication(self):
+        await self._deliver()
+        document = self.api_documents[-1]["failure_diagnostic"]
+        self.assertEqual("nmr.failure_diagnostic.v1", document["schema_id"])
+        root = document["nodes"][0]
+        self.assertEqual(self.diagnostic_ref, root["occurrence"])
+        fields = [part["value"] for part in root["message"] if type(part) is dict and "value" in part]
+        self.assertEqual(["FixtureCoordinateIntensityMismatch", 128, 127], fields)
+        self.assertEqual("ValueError", document["nodes"][root["cause"]]["error_type"])
+        self.assertNotIn("FOREIGN_CAUSE_PRIVATE", json.dumps(document))
+        self.assertLessEqual(len(json.dumps(document, separators=(",", ":")).encode()), 4096)
 
-    def test_private_evidence_is_not_copied_wholesale_to_either_sink(self):
+    async def test_private_evidence_is_not_copied_wholesale_to_either_sink(self):
+        await self._deliver()
         self.assertNotIn(self.private_canary, json.dumps(self.api_documents))
         self.assertNotIn(self.private_canary, json.dumps(self.log_documents))
         self.assertNotIn(self.encoded_private_evidence, json.dumps(self.api_documents))
         self.assertNotIn(self.encoded_private_evidence, json.dumps(self.log_documents))
 
-    def test_existing_api_message_and_required_operator_stream_are_helpful(self):
+    async def test_existing_api_message_and_required_operator_stream_are_helpful(self):
+        await self._deliver()
         message = self.api_documents[-1]["failure_message"]
         for view in (message, self.operator_output):
             self.assertIn("coordinate_count=128", view)
@@ -200,3 +189,16 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(self.diagnostic_ref, view)
             self.assertNotIn(self.private_canary, view)
         self.assertLessEqual(len(message), 1024)
+
+    async def test_projection_failure_keeps_known_fail_and_frame_free_secondary_evidence(self):
+        await self._deliver(RuntimeError("PRIVATE-PROJECTION-CAUSE"))
+        root = self.api_documents[-1]["failure_diagnostic"]["nodes"][0]
+        self.assertEqual(self.diagnostic_ref, root["occurrence"])
+        self.assertTrue(root["omitted"])
+        self.assertEqual("RuntimeError", self.projection_failure.error_type)
+        self.assertTrue(self.projection_failure.locations)
+        self.assertIn("Cannot project structured diagnostic " + self.diagnostic_ref, self.operator_output)
+        self.assertIn("RuntimeError", self.operator_output)
+        self.assertIn(self.projection_failure.occurrence, self.operator_output)
+        self.assertNotIn("PRIVATE-PROJECTION-CAUSE", self.operator_output)
+        self.assertNotIn("PRIVATE-PROJECTION-CAUSE", json.dumps(self.api_documents))

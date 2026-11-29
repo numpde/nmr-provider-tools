@@ -59,7 +59,7 @@ from provider_core.producer_checkpoint import (
 from provider_core.transport import ExchangeFailed
 from provider_core.tools import metadata_mismatch_message, require_positive_number
 from provider_core.type_requirements import require_type
-from provider_core.diagnostic_reporting import AttemptDiagnostic
+from provider_core.diagnostic_reporting import AttemptDiagnostic, admit_diagnostic
 
 
 # Keep ordinary identifiers complete while bounding rejected configuration text
@@ -1308,8 +1308,29 @@ class AttemptExecutor:
                 except Exception as diagnostic_error:
                     if self._delivery_diagnostic_failure is None:
                         self._delivery_diagnostic_failure = diagnostic_error
-            message = self._terminal_diagnostic.job_text(self._record, summary=self._outcome.message)
-            body = fail_body(reference, self._outcome.code.value, message)
+            # ASCII JSON can expand one Unicode scalar to twelve bytes. Reserve
+            # room for the complete 4 KiB graph and request identities under
+            # the API's unchanged 16 KiB body limit.
+            message = self._terminal_diagnostic.job_text(self._record, summary=self._outcome.message, maximum_characters=768)
+            try:
+                diagnostic = self._terminal_diagnostic.job_diagnostic(self._record)
+            except Exception as projection_error:
+                # Preserve the secondary failure without keeping its native
+                # frames or changing the known scientific outcome.
+                captured_projection_error = admit_diagnostic(projection_error)[0]
+                if self._delivery_diagnostic_failure is None:
+                    self._delivery_diagnostic_failure = captured_projection_error
+                try:
+                    AttemptDiagnostic(self._record, captured_projection_error, secrets=self._diagnostic_secrets).emit_operator(
+                        self._record, summary="Cannot project structured diagnostic " + self._outcome.error.occurrence,
+                        code=self._outcome.code.value,
+                    )
+                except Exception:
+                    # The original projection failure remains retained even
+                    # when its output sink also fails. Neither changes FAIL.
+                    pass
+                diagnostic = self._terminal_diagnostic.unavailable_job_diagnostic(self._record)
+            body = fail_body(reference, self._outcome.code.value, message, failure_diagnostic=diagnostic)
             operation = TerminalOperation.FAIL
         else:
             require_type(self._outcome, (AnalysisSuccess, AnalysisFailure))

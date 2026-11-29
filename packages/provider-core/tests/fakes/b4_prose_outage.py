@@ -275,8 +275,8 @@ async def run_outage(directory, *, mode, backlog, seed):
                 result_byte_length=len(content),
             )
         else:
-            (code, message) = read_fail_body(body, execution_attempt_ref=reference)
-            receipt = fail_response(execution_attempt_ref=reference, failure_code=code, failure_message=message)
+            (code, message, diagnostic) = read_fail_body(body, execution_attempt_ref=reference)
+            receipt = fail_response(execution_attempt_ref=reference, failure_code=code, failure_message=message, **({} if diagnostic is None else {"failure_diagnostic": diagnostic}))
 
         publication_receipts.append(receipt)
 

@@ -292,9 +292,9 @@ async def scenario(marker, report, seed):
                 result_byte_length=len(content),
             )
 
-        (code, message) = read_fail_body(body, execution_attempt_ref=reference)
+        (code, message, diagnostic) = read_fail_body(body, execution_attempt_ref=reference)
 
-        return fail_response(execution_attempt_ref=reference, failure_code=code, failure_message=message)
+        return fail_response(execution_attempt_ref=reference, failure_code=code, failure_message=message, **({} if diagnostic is None else {"failure_diagnostic": diagnostic}))
 
     def prose_response_mode(request_head, _body):
         if request_head.split(b" ")[1] == b"/hang":

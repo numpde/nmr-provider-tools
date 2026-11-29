@@ -36,5 +36,5 @@ typing-inspection==0.4.5 \
 
 # First-party pins use the verified public artifact identities below.
 
-nmr-diagnostics==0.1.0 \
-    --hash=sha256:8509b5c53faaeb9548b54f6c3986eba1341d6e7aa2aab41ae0ddb3dbdca8b52a
+nmr-diagnostics==0.1.1 \
+    --hash=sha256:ed3bb50ee332efb54a0feb9ef139f9351ffe51ddaf774fe1261f852f9c7d8d68

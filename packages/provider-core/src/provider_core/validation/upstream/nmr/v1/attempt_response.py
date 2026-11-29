@@ -21,6 +21,7 @@ from nmr_diagnostics import Sensitive, Sensitivity
 from provider_core.response_json import ResponseRejected, read_document
 from provider_core.validation.upstream.nmr.v1.timestamps import read_timestamp
 from provider_core.type_requirements import require_type
+from provider_core.validation.upstream.nmr.v1.failure_diagnostic import canonical_diagnostic, require_failure_diagnostic
 
 # The pinned Attempt response has this wire byte ceiling.
 # repo-check: allow-module-constant
@@ -280,6 +281,7 @@ class AttemptFailure:
     failure_message: str = field(repr=False)
     committed_at: datetime
     replayed: bool
+    failure_diagnostic: bytes | None = field(default=None, repr=False)
 
 
 def _outcome_response(raw, operation, execution_attempt_ref, fields):
@@ -354,8 +356,9 @@ def read_complete(raw, *, execution_attempt_ref, result_schema_id, result):
     )
 
 
-def read_fail(raw, *, execution_attempt_ref, failure_code, failure_message):
-    failure_response = _outcome_response(raw, "fail", execution_attempt_ref, ("failure_code", "failure_message"))
+def read_fail(raw, *, execution_attempt_ref, failure_code, failure_message, failure_diagnostic=None):
+    fields = ("failure_code", "failure_message") if failure_diagnostic is None else ("failure_code", "failure_message", "failure_diagnostic")
+    failure_response = _outcome_response(raw, "fail", execution_attempt_ref, fields)
 
     if not ((acknowledged_failure_code := failure_response["failure_code"]) == failure_code):
         raise ResponseRejected(t"{acknowledged_failure_code=} should match {failure_code=}")
@@ -363,10 +366,18 @@ def read_fail(raw, *, execution_attempt_ref, failure_code, failure_message):
     if not ((acknowledged_failure_message := failure_response["failure_message"]) == failure_message):
         raise ResponseRejected(t"{acknowledged_failure_message=} should match {failure_message=}")
 
+    encoded_diagnostic = None
+    if failure_diagnostic is not None:
+        require_failure_diagnostic(failure_response["failure_diagnostic"])
+        encoded_diagnostic = canonical_diagnostic(failure_diagnostic)
+        if canonical_diagnostic(failure_response["failure_diagnostic"]) != encoded_diagnostic:
+            raise ResponseRejected("API acknowledged a different structured failure diagnostic")
+
     return AttemptFailure(
         execution_attempt_ref,
         failure_code,
         failure_message,
         read_timestamp(failure_response["committed_at"]),
-        failure_response["replayed"]
+        failure_response["replayed"],
+        encoded_diagnostic,
     )

@@ -21,6 +21,7 @@ from nmr_diagnostics import Sensitive, Sensitivity
 
 from provider_core.validation.errors import ValueRejected
 from provider_core.type_requirements import require_type
+from provider_core.validation.upstream.nmr.v1.failure_diagnostic import require_failure_diagnostic
 
 
 # The retained COMPLETE request body ceiling also bounds delivery IPC intake
@@ -210,7 +211,7 @@ def require_fail_inputs(execution_attempt_ref, failure_code, failure_message):
     _require_outcome_text(failure_message, "failure message")
 
 
-def _outcome_document(body, operation, maximum_request_bytes, execution_attempt_ref, fields):
+def _outcome_document(body, operation, maximum_request_bytes, execution_attempt_ref, fields, *, optional_fields=()):
     outcome_request = read_document(body, maximum_request_bytes)
 
     require_type(outcome_request, dict)
@@ -218,7 +219,7 @@ def _outcome_document(body, operation, maximum_request_bytes, execution_attempt_
     outcome_request_fields = set(outcome_request)
     expected_fields = {"schema_id", "execution_attempt_ref", *fields}
 
-    if not (outcome_request_fields == expected_fields):
+    if not (expected_fields <= outcome_request_fields <= expected_fields | set(optional_fields)):
         observed_field_names = tuple(sorted(outcome_request_fields))
         required_field_names = Sensitive(tuple(sorted(expected_fields)), Sensitivity.PUBLIC)
         raise ValueRejected(t"{observed_field_names=} should match {required_field_names=}")
@@ -281,9 +282,12 @@ def read_complete_body(body, *, execution_attempt_ref):
 
 def read_fail_body(body, *, execution_attempt_ref):
     """Admit exact public failure facts; do not normalize their text."""
-    failure_request = _outcome_document(body, "fail", 16384, execution_attempt_ref, ("failure_code", "failure_message"))
+    failure_request = _outcome_document(body, "fail", 16384, execution_attempt_ref, ("failure_code", "failure_message"), optional_fields=("failure_diagnostic",))
 
     require_failure_code(failure_request["failure_code"])
     _require_outcome_text(failure_request["failure_message"], "failure message")
 
-    return (failure_request["failure_code"], failure_request["failure_message"])
+    diagnostic = failure_request.get("failure_diagnostic")
+    if diagnostic is not None:
+        require_failure_diagnostic(diagnostic)
+    return (failure_request["failure_code"], failure_request["failure_message"], diagnostic)

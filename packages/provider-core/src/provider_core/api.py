@@ -750,7 +750,7 @@ class ProviderAPI:
         preserves exact accepted text; it does not guess which content is secret.
         """
         require_attempt_ref(execution_attempt_ref)
-        (failure_code, failure_message) = read_fail_body(body, execution_attempt_ref=execution_attempt_ref)
+        (failure_code, failure_message, failure_diagnostic) = read_fail_body(body, execution_attempt_ref=execution_attempt_ref)
         (request_method, request_path) = fail_route()
 
         response = await self._exchange(
@@ -770,6 +770,7 @@ class ProviderAPI:
                 execution_attempt_ref=execution_attempt_ref,
                 failure_code=failure_code,
                 failure_message=failure_message,
+                failure_diagnostic=failure_diagnostic,
             )
         except ResponseRejected as cause:
             raise self._remember_failure(

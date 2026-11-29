@@ -4,17 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "provider-core"
-version = "0.8.0"
+version = "0.9.0"
 description = "Contained NMR API provider operations and recovery"
 readme = "README.md"
 requires-python = ">=3.14"
-dependencies = ["pydantic==2.14.3", "nmr-diagnostics==0.1.0"]
+dependencies = ["pydantic==2.14.3", "nmr-diagnostics==0.1.1"]
 
 [[tool.provider-core.dependency-artifacts]]
 distribution = "nmr-diagnostics"
-version = "0.1.0"
-url = "https://github.com/numpde/nmr-provider-tools/releases/download/nmr-diagnostics-v0.1.0/nmr_diagnostics-0.1.0-py3-none-any.whl"
-sha256 = "8509b5c53faaeb9548b54f6c3986eba1341d6e7aa2aab41ae0ddb3dbdca8b52a"
+version = "0.1.1"
+url = "https://github.com/numpde/nmr-provider-tools/releases/download/nmr-diagnostics-v0.1.1/nmr_diagnostics-0.1.1-py3-none-any.whl"
+sha256 = "ed3bb50ee332efb54a0feb9ef139f9351ffe51ddaf774fe1261f852f9c7d8d68"
 
 [project.optional-dependencies]
 api = ["cryptography==50.0.0", "http-sf==1.2.1", "httpx==0.28.1", "httpcore==1.0.9", "h11==0.16.0", "tomli-w==1.2.0"]

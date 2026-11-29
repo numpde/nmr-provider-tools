@@ -273,6 +273,12 @@ def owned_details(error, *, include_message=True):
     if kind == "provider_core.decoded_body.DecodedBodyRejected":
         details["reason"] = error.reason
 
+    if kind == "provider_core.interpreter.InterpretationFailed":
+        # Preserve allocation facts from the owner without inventing a causal
+        # role for generic group edges or copying unreviewed endpoint prose.
+        details["failed_model_visits"] = tuple(visit for visit, _ in error.failures)
+        details["correction_locations"] = tuple((visit, turn) for visit, turn, _ in error.correction_failures)
+
     if kind == "provider_core.analysis.ObservedWorkerCrash":
         details.update(
             {

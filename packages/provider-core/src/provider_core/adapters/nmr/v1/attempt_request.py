@@ -17,6 +17,7 @@ from provider_core.validation.upstream.nmr.v1.attempt_request import (
     require_progress_inputs,
     require_start_inputs,
 )
+from provider_core.validation.upstream.nmr.v1.failure_diagnostic import require_failure_diagnostic
 
 
 def attempt_route(execution_attempt_ref: str) -> tuple[str, str]:
@@ -119,10 +120,15 @@ def complete_body(execution_attempt_ref, result_schema_id, result):
     )
 
 
-def fail_body(execution_attempt_ref, failure_code, failure_message):
+def fail_body(execution_attempt_ref, failure_code, failure_message, *, failure_diagnostic=None):
     """Encode the supplied failure explanation without truncation or cleanup."""
 
     require_fail_inputs(execution_attempt_ref, failure_code, failure_message)
+
+    diagnostic_fields = {}
+    if failure_diagnostic is not None:
+        require_failure_diagnostic(failure_diagnostic)
+        diagnostic_fields["failure_diagnostic"] = failure_diagnostic
 
     return (
         json
@@ -132,6 +138,7 @@ def fail_body(execution_attempt_ref, failure_code, failure_message):
                 "execution_attempt_ref": execution_attempt_ref,
                 "failure_code": failure_code,
                 "failure_message": failure_message,
+                **diagnostic_fields,
             },
             separators=(",", ":"),
         )

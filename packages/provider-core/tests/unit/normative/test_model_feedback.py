@@ -79,6 +79,12 @@ class ModelFeedbackTests(unittest.TestCase):
         with self.assertRaises(Exception):
             self.encode(diagnostic=snapshot(DiagnosticError("Different occurrence")))
 
+    def test_current_job_membership_does_not_authorize_an_undeclared_observation_source(self):
+        other = "upload:sha256:" + "b" * 64
+        self.uploads = UploadSet("job:example", (*self.uploads.members, UploadMember(other, "other", 128, None)))
+        with self.assertRaises(ValueError):
+            self.encode(sources=(other,))
+
     def test_byte_budget_is_after_projection_and_does_not_mutate_science(self):
         self.encode()
         with self.assertRaises(ModelFeedbackBudgetExceeded) as refused:

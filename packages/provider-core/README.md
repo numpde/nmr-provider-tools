@@ -24,7 +24,7 @@ inference, offerings, model configuration and their execution policy.
 
 ## Diagnostics
 
-SDK 0.8 requires Python 3.14 and `nmr-diagnostics==0.1.0`. Use named debug
+The SDK uses the shared `nmr-diagnostics` package and requires Python 3.14. Use named debug
 interpolations for dynamic facts, preserving the original error at each boundary:
 
 ```python
@@ -55,11 +55,22 @@ Do not copy `str(error)` into another message or make a provider-local serialize
 Standard Python logging does not process templates or sensitivity; the SDK owns
 its diagnostic output boundaries.
 
-Terminal API text and operator output share the captured occurrence reference.
-The current API accepts a bounded failure message, not the full structured
-graph. Structured API persistence and readback remain separate work. Failure
-to write diagnostics does not replace a known scientific outcome or authorize
-another calculation.
+Terminal API text, structured failure facts and operator output share the
+captured occurrence reference. The SDK publishes a bounded Job-safe graph of
+typed public and root-source facts, causes and explicit omissions. Protected
+operator evidence is not copied into that graph. Independently originated
+causes remain withheld unless their source is separately admitted; wrapping an
+exception group does not create source authority.
+
+The paired API contract stores this graph atomically with failure code/message
+and returns it through existing authorized Job history when the reader requests
+`include_diagnostic=true`. Default history responses retain their legacy shape.
+Delivery retries reuse
+the exact retained bytes and verify the echoed diagnostic. Upgrade the API to
+support `nmr.failure_diagnostic.v1` before enabling this SDK; an old server's
+refusal never triggers a silent text-only retry. Failure to project diagnostics
+retains the occurrence with an explicit unavailable marker and does not change
+a known scientific outcome or authorize another calculation.
 
 ## Scientific contributions
 

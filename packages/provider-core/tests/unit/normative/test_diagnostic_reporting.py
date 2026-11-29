@@ -16,6 +16,67 @@ from tests.fakes.outcomes import FailureCode
 
 
 class DiagnosticReportingTests(unittest.TestCase):
+    def test_interpreter_allocation_facts_remain_operator_only(self):
+        original = InterpretationFailed(((2, ValueError("PRIVATE-MODEL")),), ((7, 11, ValueError("PRIVATE-TURN")),))
+        outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot interpret input", error=original)
+        acknowledged = acknowledge_start(record(), admission())
+        bound = AttemptDiagnostic(acknowledged, outcome.error)
+        operator = bound.operator_payload(acknowledged, summary=outcome.message, code=outcome.code.value, maximum_bytes=4096).decode()
+        self.assertIn("failed_model_visits", operator)
+        self.assertIn("correction_locations", operator)
+        self.assertIn("[7, 11]", operator)
+        self.assertNotIn("PRIVATE", operator)
+        self.assertNotIn("correction_locations", json.dumps(bound.job_diagnostic(acknowledged)))
+
+    def test_structured_job_view_keeps_facts_and_identity_without_operator_or_secret_values(self):
+        from provider_core.validation.upstream.nmr.v1.failure_diagnostic import canonical_diagnostic
+
+        outcome = self.outcome()
+        acknowledged = acknowledge_start(record(), admission())
+        bound = AttemptDiagnostic(acknowledged, outcome.error, secrets=("UNLABELLED-CONFIGURED-CREDENTIAL",))
+        document = bound.job_diagnostic(acknowledged)
+        encoded = canonical_diagnostic(document)
+        self.assertEqual(outcome.error.occurrence, document["nodes"][0]["occurrence"])
+        self.assertLessEqual(len(encoded), 4096)
+        facts = [part["value"] for part in document["nodes"][0]["message"] if type(part) is dict and "value" in part]
+        self.assertIn(128, facts)
+        self.assertIn(127, facts)
+        self.assertNotIn(b"OPERATOR-LOCATION", encoded)
+        self.assertNotIn(b"UNLABELLED-CONFIGURED-CREDENTIAL", encoded)
+
+    def test_projection_failure_reaches_the_execution_owner(self):
+        outcome = self.outcome()
+        acknowledged = acknowledge_start(record(), admission())
+        original = ValueError("PRIVATE")
+        with patch("provider_core.diagnostic_reporting.project", side_effect=original), self.assertRaises(ValueError) as failed:
+            AttemptDiagnostic(acknowledged, outcome.error).job_diagnostic(acknowledged)
+        self.assertIs(original, failed.exception)
+
+    def test_projection_schema_drift_reaches_the_execution_owner(self):
+        from provider_core.response_json import ResponseRejected
+
+        outcome = self.outcome()
+        acknowledged = acknowledge_start(record(), admission())
+        with patch("provider_core.diagnostic_reporting.project", return_value={"unexpected": "PRIVATE"}), self.assertRaises(ResponseRejected):
+            AttemptDiagnostic(acknowledged, outcome.error).job_diagnostic(acknowledged)
+
+    def test_wire_acknowledgement_distinguishes_boolean_from_integer_facts(self):
+        from copy import deepcopy
+        from provider_core.response_json import ResponseRejected
+        from provider_core.validation.upstream.nmr.v1.attempt_response import read_fail
+        from tests.fakes.attempts import fail_response
+
+        with sensitivity(Sensitivity.INPUT):
+            got_points = 1
+            outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot read input", error=DiagnosticError(t"{got_points=}"))
+        acknowledged = acknowledge_start(record(), admission())
+        document = AttemptDiagnostic(acknowledged, outcome.error).job_diagnostic(acknowledged)
+        altered = deepcopy(document)
+        altered["nodes"][0]["message"][1]["value"] = True
+        response = fail_response(failure_code=outcome.code.value, failure_message=outcome.message, failure_diagnostic=altered)
+        with self.assertRaises(ResponseRejected):
+            read_fail(response, execution_attempt_ref=acknowledged.admission.execution_attempt_ref, failure_code=outcome.code.value, failure_message=outcome.message, failure_diagnostic=document)
+
     def test_foreign_unicode_text_is_withheld_from_actual_operator_payload(self):
         for error in (UnicodeDecodeError("PRIVATE-CODEC", b"private", 1, 3, "PRIVATE-REASON"), UnicodeEncodeError("PRIVATE-CODEC", "private", 1, 3, "PRIVATE-REASON")):
             outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot decode input as UTF-8.", error=error)
