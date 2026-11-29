@@ -22,6 +22,32 @@ from tests.fakes.scientific_process import witness_events
 
 class AnalysisCallsTests(AnalysisCallsTestCase):
 
+    async def test_backend_closed_refusal_does_not_authorize_another_submission(self):
+        calls = self.open_calls()
+        retirement = await self.host.retire_worker(
+            deadline=time.monotonic() + self.host.reader_retirement_seconds,
+        )
+
+        self.assertTrue(retirement.settled)
+
+        with self.assertRaises(AdmissionRejected) as first:
+            await calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
+
+        original_submission = calls._last.submission
+
+        self.assertIsNotNone(original_submission)
+        self.assertIs(AdmissionCode.CLOSED, first.exception.refusal.code)
+        self.assertFalse(calls.last_call_start_deadline_expired)
+
+        with self.assertRaises(AdmissionRejected) as second:
+            await calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
+
+        self.assertIs(first.exception, second.exception)
+        self.assertIs(original_submission, calls._last.submission)
+        self.assertFalse((self.root / "calls").exists())
+        self.assertIsNone(calls.unreported_failure)
+        await calls.close(deadline=time.monotonic() + self.host.reader_retirement_seconds)
+
     async def test_callback_deadline_error_does_not_authorize_handoff_but_allows_a_fresh_call(self):
         calls = self.open_calls()
 
