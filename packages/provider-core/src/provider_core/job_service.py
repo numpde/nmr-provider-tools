@@ -38,7 +38,7 @@ from provider_core.ownership import AttemptClaims, LiveAttemptLimits, LiveCapaci
 from provider_core.process_host import ProcessExecutionHost
 from provider_core.process_signals import termination_signals
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
-from provider_core.tools import require_positive_number, require_type
+from provider_core.tools import require_nonnegative_number, require_positive_number, require_type
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 
 
@@ -154,6 +154,7 @@ class JobService:
         condition_recovery: ConditionRecovery | None,
         new_hello_retry_policy: Callable[[ProviderAPI], Callable[[ApiFailure], float]],
         on_hello_accepted: Callable | None,
+        pre_start_delay_seconds: Callable[[], float] | None,
         maximum_preparations=1,
         diagnostic_secrets=(),
     ):
@@ -187,6 +188,9 @@ class JobService:
             raise ValueError(f"Cannot configure preparation concurrency: {maximum_preparations=} must be positive")
 
         self.diagnostic_secrets = tuple(diagnostic_secrets)
+        if pre_start_delay_seconds is not None and not callable(pre_start_delay_seconds):
+            raise TypeError("pre_start_delay_seconds must be callable or None")
+        self.pre_start_delay_seconds = pre_start_delay_seconds
         self.preparations = asyncio.Semaphore(maximum_preparations)
         self.offerings = tuple(offerings)
 
@@ -312,6 +316,8 @@ class JobService:
         """Poll each available offering; a shared API backoff pauses all discovery."""
 
         while not self.stopping.is_set():
+            if not await self._wait_for_pre_start_admission():
+                return
             for offering in self.available_offerings:
                 if offering.host in self.unavailable_hosts:
                     continue
@@ -363,6 +369,12 @@ class JobService:
                     # Keep this bounded page and its current entry while capacity
                     # is held by science, retirement or delivery. Do not lose its tail.
                     while True:
+                        # Re-read readiness after awaits, then recheck mutable
+                        # admission facts before constructing or starting a controller.
+                        if not await self._wait_for_pre_start_admission():
+                            return
+                        if offering.host in self.unavailable_hosts:
+                            break
                         try:
                             self.claims.require_capacity(terminal_bytes=131072, input_bytes=job.input.input_byte_length)
                         except LiveCapacityFull:
@@ -383,6 +395,20 @@ class JobService:
 
             if not any(self.cursors.values()):
                 await self.pause(self.policy.feed_seconds)
+
+    async def _wait_for_pre_start_admission(self):
+        """Wait out a consumer-owned cooldown while SDK owns timing and stop."""
+        while not self.stopping.is_set():
+            delay = (
+                0.0
+                if self.pre_start_delay_seconds is None
+                else require_nonnegative_number(self.pre_start_delay_seconds())
+            )
+            if delay == 0:
+                return not self.stopping.is_set()
+            if await self.pause(delay):
+                return False
+        return False
 
     async def start_job(self, offering, job_input, attempts):
         """The SDK confirms START before invoking this session's inference call."""

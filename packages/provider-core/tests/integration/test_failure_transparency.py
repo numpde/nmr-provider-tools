@@ -244,6 +244,7 @@ class FailureTransparencyTests(unittest.IsolatedAsyncioTestCase):
             condition_recovery=ConditionRecovery(1, 0.01, JobService.retry_notice, JobService.recovery_notice),
             on_hello_accepted=None,
             new_hello_retry_policy=no_hello_retries,
+            pre_start_delay_seconds=None,
             new_api=api.new_api,
             new_delivery=lambda: delivery,
             stopping=stopping,

@@ -16,7 +16,7 @@ from provider_core.execution import ConditionRecovery, ObservationRecovery
 from tests.fakes.attempts import observation, progress_response, start_response
 from tests.fakes.job_input import response
 from provider_core.job_service import JobOffering, JobService, JobServicePolicy, HostFailurePolicy
-from provider_core.ownership import LiveAttemptLimits
+from provider_core.ownership import LiveAttemptLimits, LiveCapacityFull
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.api import Transport, api, reply as api_reply
 from tests.fakes.checkpoint_execution import RecordingDelivery, CausalDelivery
@@ -34,6 +34,217 @@ class ResidentWorker:
 
 
 class JobServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pre_start_delay_rechecks_stop_host_and_capacity(self):
+        for changed in ("stop", "host", "capacity"):
+            with self.subTest(changed=changed):
+                stopping = asyncio.Event()
+                waiting, release = asyncio.Event(), asyncio.Event()
+                delay = [0.0]
+                service, _ = self.service(
+                    session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping,
+                    pre_start_delay_seconds=lambda: delay[0],
+                )
+                offering = service.offerings[0]
+                original_jobs = service.api.jobs
+
+                async def jobs(**query):
+                    result = await original_jobs(**query)
+                    delay[0] = 5.0
+                    return result
+
+                service.api.jobs = AsyncMock(side_effect=jobs)
+                start_job = AsyncMock()
+                service.start_job = start_job
+                pause_count = 0
+
+                async def pause(_seconds):
+                    nonlocal pause_count
+                    pause_count += 1
+                    if pause_count == 1:
+                        waiting.set()
+                        await release.wait()
+                        return stopping.is_set()
+                    stopping.set()
+                    return True
+
+                service.pause = pause
+                capacity_checks = []
+
+                def require_capacity(**_kwargs):
+                    capacity_checks.append(True)
+                    if changed == "capacity":
+                        raise LiveCapacityFull("fixture capacity changed during readiness wait")
+
+                service.claims.require_capacity = require_capacity
+                if changed == "capacity":
+                    service.claims.live_owners = lambda: (object(),)
+
+                task = asyncio.create_task(service._discover(None))
+                try:
+                    await asyncio.wait_for(waiting.wait(), 2)
+                    delay[0] = 0.0
+                    if changed == "stop":
+                        stopping.set()
+                    elif changed == "host":
+                        service.unavailable_hosts[offering.host] = RuntimeError("worker withdrew")
+                    release.set()
+                    await asyncio.wait_for(task, 2)
+                    start_job.assert_not_awaited()
+                    if changed in ("stop", "host"):
+                        self.assertEqual([], capacity_checks)
+                    else:
+                        self.assertEqual([True], capacity_checks)
+                finally:
+                    release.set()
+                    stopping.set()
+                    await asyncio.gather(task, return_exceptions=True)
+
+    async def test_pre_start_delay_failure_preserves_cause_and_service_owners(self):
+        stopping = asyncio.Event()
+        cause = RuntimeError("consumer readiness source failed")
+        reads = 0
+
+        def delay():
+            nonlocal reads
+            reads += 1
+            if reads == 1:
+                return 0.0
+            raise cause
+
+        service, _ = self.service(
+            session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping,
+            pre_start_delay_seconds=delay,
+        )
+        original_jobs = service.api.jobs
+
+        async def jobs(**query):
+            return await original_jobs(**query)
+
+        service.api.jobs = AsyncMock(side_effect=jobs)
+        start_job = AsyncMock()
+        service.start_job = start_job
+        with self.assertRaises(BaseException) as caught:
+            await service.serve()
+
+        def leaves(error):
+            if isinstance(error, BaseExceptionGroup):
+                return tuple(leaf for child in error.exceptions for leaf in leaves(child))
+            return (error,)
+
+        self.assertTrue(any(leaf is cause for leaf in leaves(caught.exception)))
+        start_job.assert_not_awaited()
+        self.assertEqual((), service.claims.live_owners())
+        self.assertIsNone(service.api.pending_owner)
+        self.assertTrue(service.api.retirement_confirmed)
+        self.assertTrue(service.publisher.retirement_confirmed)
+        self.assertTrue(service.shutdown_ready)
+
+    async def test_pre_start_delay_stops_before_discovery(self):
+        stopping = asyncio.Event()
+        entered = asyncio.Event()
+        service, _ = self.service(
+            session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping,
+            pre_start_delay_seconds=lambda: 600.0,
+        )
+        service.api.jobs = AsyncMock(side_effect=AssertionError("cooldown must precede feed discovery"))
+
+        async def wait_for_stop(_seconds):
+            entered.set()
+            await stopping.wait()
+            return True
+
+        service.pause = wait_for_stop
+        task = asyncio.create_task(service._discover(None))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            stopping.set()
+            await asyncio.wait_for(task, 2)
+            service.api.jobs.assert_not_awaited()
+        finally:
+            stopping.set()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_next_job_starts_after_shared_consumer_cooldown(self):
+        loop = asyncio.get_running_loop()
+        stopping = asyncio.Event()
+        fixture = JobApi()
+        fixture.jobs = {
+            "job:first": ("nmr_predict", b"first"),
+            "job:second": ("nmr_predict", b"second"),
+        }
+        first_delivered = asyncio.Event()
+        second_started = asyncio.Event()
+        cooldown_seen = asyncio.Event()
+        cooldown_until = [0.0]
+
+        class Starts(list):
+            def __init__(self):
+                super().__init__()
+                self.times = []
+
+            def append(self, job_ref):
+                super().append(job_ref)
+                self.times.append(loop.time())
+                if job_ref == "job:second":
+                    second_started.set()
+
+        fixture.started = Starts()
+
+        class Delivery(RecordingDelivery):
+            async def submit(self, item):
+                accepted = await super().submit(item)
+                if item.job_ref == "job:first":
+                    cooldown_until[0] = loop.time() + 0.15
+                    first_delivered.set()
+                else:
+                    stopping.set()
+                return accepted
+
+        delivery = Delivery()
+
+        def pre_start_delay_seconds():
+            remaining = max(0.0, cooldown_until[0] - loop.time())
+            if remaining > 0:
+                cooldown_seen.set()
+            return remaining
+
+        service = JobService(
+            provider_ref="provider:example",
+            offerings=(JobOffering(
+                AnalysisOffering("nmr_predict", "Test science"), ResidentWorker(),
+                "test-provider", "one", LiveSession,
+            ),),
+            host_failure_policy=HostFailurePolicy.STOP,
+            limits=LiveAttemptLimits(1, 131072, 131072),
+            display_name="Test provider",
+            description="A serial service with a shared consumer cooldown",
+            policy=JobServicePolicy(0.01, 10, 0.01, 0.02, 1),
+            new_api=fixture.new_api,
+            new_delivery=lambda: delivery,
+            stopping=stopping,
+            execution_stopping=stopping,
+            allowed_job_states=frozenset({"open"}),
+            delivery_retry_initial_seconds=0.01,
+            delivery_retry_max_seconds=0.02,
+            observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            on_hello_accepted=None,
+            new_hello_retry_policy=no_hello_retries,
+            pre_start_delay_seconds=pre_start_delay_seconds,
+        )
+        task = asyncio.create_task(service.serve())
+        try:
+            await asyncio.wait_for(first_delivered.wait(), 2)
+            await asyncio.wait_for(cooldown_seen.wait(), 1)
+            self.assertEqual(["job:first"], fixture.started)
+            await asyncio.wait_for(second_started.wait(), 2)
+            self.assertGreaterEqual(fixture.started.times[1], cooldown_until[0])
+            await asyncio.wait_for(task, 3)
+            self.assertEqual(["job:first", "job:second"], fixture.started)
+        finally:
+            stopping.set()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo(self):
         stopping = asyncio.Event()
         service, _ = self.service(session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping,
@@ -55,7 +266,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         for private in ("PRIVATE-SOURCE-DETAIL", "PRIVATE-BODY", "UNLABELLED-CONFIGURED-SECRET"):
             self.assertNotIn(private, reported.output[0])
 
-    def service(self, *, session, delivery, stopping, diagnostic_secrets=(), **policies):
+    def service(self, *, session, delivery, stopping, diagnostic_secrets=(), pre_start_delay_seconds=None, **policies):
         jobs_page = page()
         jobs_page['next_cursor'] = None
         discovery = Transport(api_reply(json.dumps(jobs_page).encode()))
@@ -92,6 +303,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             new_delivery=lambda: delivery,
             stopping=stopping,
             diagnostic_secrets=diagnostic_secrets,
+            pre_start_delay_seconds=pre_start_delay_seconds,
             **(dict(
                 execution_stopping=stopping,
                 allowed_job_states=frozenset({'open'}),
@@ -493,6 +705,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
             on_hello_accepted=None,
             new_hello_retry_policy=no_hello_retries,
+            pre_start_delay_seconds=None,
             new_api=fixture.new_api,
             new_delivery=new_delivery,
             stopping=stopping,

@@ -213,6 +213,7 @@ class NativeBatchTests(unittest.IsolatedAsyncioTestCase):
             condition_recovery=ConditionRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
             on_hello_accepted=None,
             new_hello_retry_policy=no_hello_retries,
+            pre_start_delay_seconds=None,
             new_api=fixture.new_api,
             new_delivery=new_delivery,
             stopping=stopping,
