@@ -7,6 +7,15 @@ printing=false
 if [[ $# -gt 0 && $1 == --print ]]; then printing=true; shift; fi
 if [[ $# != 1 ]]; then printf '%s\n' 'Supply one provider-core target from make help.' >&2; exit 2; fi
 action=$1
+release_package=provider-core
+if [[ ${PACKAGE_INPUT_ORIGIN-undefined} != undefined ]]; then
+    [[ $PACKAGE_INPUT_ORIGIN == 'command line' && -v PACKAGE_INPUT ]] || { printf '%s\n' 'Supply PACKAGE on the Make command line.' >&2; exit 2; }
+    release_package=$PACKAGE_INPUT
+fi
+case $release_package in provider-core) ;; nmr-diagnostics)
+    [[ $action == build || $action == package ]] || { printf '%s\n' 'PACKAGE=nmr-diagnostics selects release build or qualification.' >&2; exit 2; } ;;
+    *) printf '%s\n' 'PACKAGE must be provider-core or nmr-diagnostics.' >&2; exit 2 ;;
+esac
 test_workers=${TEST_WORKERS_INPUT-1}
 case "$test_workers" in 1|2|3|4) ;; *) printf '%s\n' 'TEST_WORKERS must be 1 through 4.' >&2; exit 2 ;; esac
 case "$action" in download|check|unit|native|contract|integration|integration/delivery|fuzz|build|package) ;;
@@ -171,6 +180,15 @@ case "$action" in
             --mount "type=bind,src=$root/requirements/provider-core-build.lock,dst=/workspace/requirements/provider-core-build.lock,readonly"
             --entrypoint python3 "$tool_image" -B -m operations.release.qualify --artifacts /artifacts --revision "$revision")
         budget=untimed
+        if [[ $release_package == nmr-diagnostics ]]; then
+            arguments=("${worker[@]}" --network none --init --tmpfs /runtime:rw,nosuid,nodev,exec,size=256m,mode=1777
+                --mount "type=bind,src=$artifacts,dst=/artifacts,readonly"
+                --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly"
+                --mount "type=bind,src=$root/packages/nmr-diagnostics,dst=/package,readonly"
+                --mount "type=bind,src=$root/operations,dst=/workspace/operations,readonly"
+                --entrypoint python3 "$tool_image" -B -m sdk_build.diagnostics_release qualify
+                --pool /wheelhouse --source /package --build-lock /core-build.lock --output /artifacts --revision "$revision")
+        fi
         ;;
     build)
         if "$printing"; then printf '%s\n' 'Package build captures clean committed HEAD before dispatch; use make package/build WHEELHOUSE=... .'; exit; fi
@@ -224,10 +242,12 @@ fi
 if [[ $action == package ]]; then
     mkdir -- "$operation_directory/source"
     operation_call 'committed qualification source capture' 30 stdio git -C "$root" -c tar.umask=0022 archive --format=tar \
-        --output="$operation_directory/source.tar" "$revision" tools packages/provider-core/sdk_build packages/acquisition packages/type-requirements host operations containers requirements tests/acquisition_network
+        --output="$operation_directory/source.tar" "$revision" tools packages/provider-core/sdk_build packages/nmr-diagnostics packages/acquisition packages/type-requirements host operations containers requirements tests/acquisition_network
     tar --same-permissions -xf "$operation_directory/source.tar" -C "$operation_directory/source"
     for index in "${!arguments[@]}"; do
         case "${arguments[index]}" in
+            "type=bind,src=$root/packages/nmr-diagnostics,dst=/package,readonly")
+                arguments[index]="type=bind,src=$operation_directory/source/packages/nmr-diagnostics,dst=/package,readonly" ;;
             "type=bind,src=$root/requirements/provider-core-build.lock,dst=/workspace/requirements/provider-core-build.lock,readonly")
                 arguments[index]="type=bind,src=$operation_directory/source/requirements/provider-core-build.lock,dst=/workspace/requirements/provider-core-build.lock,readonly" ;;
             "type=bind,src=$root/requirements/installer-release.json,dst=/workspace/requirements/installer-release.json,readonly")
@@ -260,7 +280,7 @@ fi
 if [[ $action == build ]]; then
     mkdir -- "$operation_directory/source"
     operation_call 'committed core source capture' 30 stdio git -C "$root" -c tar.umask=0022 archive --format=tar \
-        --output="$operation_directory/source.tar" "$revision" packages/provider-core packages/acquisition packages/type-requirements requirements tools host operations containers
+        --output="$operation_directory/source.tar" "$revision" packages/provider-core packages/nmr-diagnostics packages/acquisition packages/type-requirements requirements tools host operations containers
     tar --same-permissions -xf "$operation_directory/source.tar" -C "$operation_directory/source"
     # Keep build programs outside the package tree recorded in the release inventory
     mv -- "$operation_directory/source/packages/provider-core/sdk_build" "$operation_directory/sdk_build"
@@ -284,5 +304,22 @@ if [[ $action == build ]]; then
         --source /package --runtime-lock /requirements/provider-core.lock --build-lock /requirements/provider-core-build.lock
         --output /output --revision "$revision")
     budget=900
+    if [[ $release_package == nmr-diagnostics ]]; then
+        # Use the same captured source, offline backend and operation lifecycle;
+        # the dependency-free contract has no API/native/acquisition closure.
+        for index in "${!arguments[@]}"; do
+            case ${arguments[index]} in
+                "type=bind,src=$operation_directory/source/packages/provider-core,dst=/package,readonly")
+                    arguments[index]="type=bind,src=$operation_directory/source/packages/nmr-diagnostics,dst=/package,readonly" ;;
+                sdk_build.core_environment) arguments[index]=sdk_build.diagnostics_release ;;
+                release) arguments[index]=build ;;
+            esac
+        done
+        # The common builder deliberately has no runtime dependency lock.
+        for index in "${!arguments[@]}"; do
+            if [[ ${arguments[index]} == --runtime-lock ]]; then unset 'arguments[index]' 'arguments[index+1]'; break; fi
+        done
+        arguments=("${arguments[@]}")
+    fi
 fi
 operation_run "$budget" "${arguments[@]}"

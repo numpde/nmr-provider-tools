@@ -450,15 +450,16 @@ def normalize_sdist(path):
         normalized_path.replace(path)
 
 
-def package_listing(wheel, version):
+def package_listing(wheel, version, *, distribution="provider_core", tag=None):
     """Derive one release's discovery page and sidecar from its exact wheel."""
 
-    metadata_member = f"provider_core-{version}.dist-info/METADATA"  # machine-string: Read the versioned wheel's standard metadata member
+    metadata_member = f"{distribution}-{version}.dist-info/METADATA"  # machine-string: Read the versioned wheel's standard metadata member
 
     with zipfile.ZipFile(wheel) as archive:
         metadata = archive.read(metadata_member)
 
-    wheel_url = f"https://github.com/numpde/nmr-provider-tools/releases/download/v{version}/{wheel.name}"  # machine-string: The listing names the immutable GitHub release wheel URL
+    release_tag = f"v{version}" if tag is None else tag
+    wheel_url = f"https://github.com/numpde/nmr-provider-tools/releases/download/{release_tag}/{wheel.name}"  # machine-string: The listing names the immutable GitHub release wheel URL
     wheel_hash = digest(wheel)
     metadata_hash = hashlib.sha256(metadata).hexdigest()
     link = f'<a href="{wheel_url}#sha256={wheel_hash}" data-core-metadata="sha256={metadata_hash}">{wheel.name}</a>'  # machine-string: Package clients parse the wheel URL and both hashes from this HTML link

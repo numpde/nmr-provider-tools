@@ -192,9 +192,9 @@ def qualify_acquisition_bundle(bundle, scratch, expected_source_files):
     )
 
 
-def unpack_source(archive, destination, version):
+def unpack_source(archive, destination, version, *, distribution="provider_core"):
     """Admit the complete tar inventory before creating any extracted file."""
-    expected_source_root = f"provider_core-{version}"  # machine-string: Source archive admission requires this exact distribution root directory
+    expected_source_root = f"{distribution}-{version}"  # machine-string: Source archive admission requires this exact distribution root directory
 
     with tarfile.open(archive, "r:gz") as source_archive:
         members = source_archive.getmembers()

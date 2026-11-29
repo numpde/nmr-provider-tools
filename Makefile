@@ -246,6 +246,13 @@ override BODY_SHA256_INPUT := $(value BODY_SHA256)
 export BODY_SHA256_INPUT
 endif
 
+unexport PACKAGE PACKAGE_INPUT PACKAGE_INPUT_ORIGIN
+override export PACKAGE_INPUT_ORIGIN := $(origin PACKAGE)
+ifeq ($(origin PACKAGE),command line)
+override PACKAGE_INPUT := $(value PACKAGE)
+export PACKAGE_INPUT
+endif
+
 unexport TAG
 unexport TAG_INPUT
 unexport TAG_INPUT_ORIGIN
@@ -280,7 +287,8 @@ help:
 	  'Make scripts validate inputs; no release destination, Docker engine or deployment is guessed.' \
 	  '' \
 	  'Inputs (pass on the Make command line; DOCKER_CONTEXT and WHEELHOUSE can prompt at a terminal):' \
-	  '  TAG=vX.Y.Z                 Must match the committed provider-core version and release note.' \
+	  '  PACKAGE=provider-core|nmr-diagnostics   Release distribution; default provider-core.' \
+	  '  TAG=vX.Y.Z                 SDK tag; diagnostics uses nmr-diagnostics-vX.Y.Z.' \
 	  '  DOCKER_CONTEXT=<context>   Local Unix-socket Docker engine; no default.' \
 	  '  WHEELHOUSE=<cache-dir>     Shared dependency cache, separate from release OUTPUT.' \
 	  '  OUTPUT=<absolute-dir>      An existing, empty, canonical directory owned by you, mode 0700.' \

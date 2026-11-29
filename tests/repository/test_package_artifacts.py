@@ -31,12 +31,77 @@ from operations.release.qualify import (
 )
 
 from sdk_build.core_environment import behavioral_install_lock, build_source_wheel, normalize_sdist, package_listing, release
+from sdk_build.diagnostics_release import qualify as qualify_diagnostics
+from sdk_build.diagnostics_release import installed_tests as diagnostics_installed_tests
+from sdk_build.core_environment import source_inventory
 from tools.wheelhouse import digest
 from tools.artifact_metadata import metadata_mismatch
 from tests.repository.quality.sources import ROOT, source_files
 
 
 class PackageArtifactTests(unittest.TestCase):
+    def test_common_installer_binds_exact_local_bytes_without_scanning_the_public_listing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            wheel = root / "nmr_diagnostics-0.1.0-py3-none-any.whl"
+            wheel.write_bytes(b"admitted wheel")
+            (root / "nmr_diagnostics-0.1.0-simple.html").write_text('<a href="https://must-not-fetch.example/wheel.whl">wheel</a>')
+            with patch("sdk_build.diagnostics_release.create_environment", return_value=root / "python"), patch("sdk_build.diagnostics_release.subprocess.run") as run:
+                diagnostics_installed_tests(wheel, root, root)
+            requirement = (root / "install.lock").read_text()
+            self.assertIn(wheel.as_uri(), requirement)
+            self.assertIn("--hash=sha256:" + digest(wheel), requirement)
+            install = run.call_args_list[0].args[0]
+            self.assertIn("--no-index", install)
+            self.assertIn("--require-hashes", install)
+            self.assertNotIn("--find-links", install)
+
+    def test_common_qualification_rejects_changed_source_assets_and_extra_files_before_execution(self):
+        for damage in ("source", "artifact", "extra"):
+            with self.subTest(damage=damage), tempfile.TemporaryDirectory() as temporary:
+                root = pathlib.Path(temporary)
+                source = root / "source"
+                source.mkdir()
+                (source / "pyproject.toml").write_text('[project]\nname="nmr-diagnostics"\nversion="0.1.0"\ndependencies=[]\n')
+                output = root / "artifacts"
+                output.mkdir()
+                prefix = "nmr_diagnostics-0.1.0"
+                wheel = output / (prefix + "-py3-none-any.whl")
+                with zipfile.ZipFile(wheel, "w") as archive:
+                    archive.writestr(prefix + ".dist-info/METADATA", b"Name: nmr-diagnostics\nVersion: 0.1.0\n")
+                metadata, listing = package_listing(wheel, "0.1.0", distribution="nmr_diagnostics", tag="nmr-diagnostics-v0.1.0")
+                (output / (wheel.name + ".metadata")).write_bytes(metadata)
+                (output / (prefix + "-simple.html")).write_bytes(listing)
+                (output / (prefix + ".tar.gz")).write_bytes(b"must not be extracted")
+                record = output / (prefix + "-release.json")
+                build_lock = root / "build.lock"
+                build_lock.write_text("qualified build lock")
+                record.write_text(json.dumps({"source_revision": "1" * 40, "build_lock_sha256": digest(build_lock), "source_files": source_inventory(source),
+                    "files": {path.name: digest(path) for path in output.iterdir()}}))
+                manifest = {path.name: digest(path) for path in output.iterdir()}
+                (output / (prefix + "-sha256.json")).write_text(json.dumps(manifest))
+                if damage == "source":
+                    (source / "changed.py").write_text("private = True\n")
+                elif damage == "artifact":
+                    wheel.write_bytes(b"substituted wheel")
+                else:
+                    (output / "unqualified.txt").write_text("extra asset")
+                with patch("sdk_build.diagnostics_release.unpack_source") as extract, self.assertRaises(ValueError):
+                    qualify_diagnostics(source, output, root / "pool", build_lock, "1" * 40)
+                extract.assert_not_called()
+
+    def test_common_listing_uses_the_namespaced_release_and_its_own_metadata(self):
+        wheel = self.root / "nmr_diagnostics-0.1.0-py3-none-any.whl"
+        metadata = b"Metadata-Version: 2.3\nName: nmr-diagnostics\nVersion: 0.1.0\n"
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("nmr_diagnostics-0.1.0.dist-info/METADATA", metadata)
+        sidecar, listing = package_listing(wheel, "0.1.0", distribution="nmr_diagnostics", tag="nmr-diagnostics-v0.1.0")
+        self.assertEqual(metadata, sidecar)
+        self.assertIn(b"/download/nmr-diagnostics-v0.1.0/", listing)
+        self.assertIn(digest(wheel).encode(), listing)
+        self.assertIn(hashlib.sha256(metadata).hexdigest().encode(), listing)
+        self.assertNotIn(b"provider_core", listing)
+
     def test_prerelease_candidate_cannot_prepare_a_stable_release(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = pathlib.Path(temporary)
@@ -688,6 +753,8 @@ class PackageArtifactTests(unittest.TestCase):
         self.assertEqual(
             [
                 ("core_environment.py", "_build_candidate"),
+                ("diagnostics_release.py", "build"),
+                ("diagnostics_release.py", "qualify"),
                 ("provider_core_tests.py", "_build_and_install_project")
             ],
             sorted(shared_callers),

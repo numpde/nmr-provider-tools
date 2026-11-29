@@ -7,10 +7,20 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd -- "$root"
 [[ $# == 1 && $1 =~ ^(prepare|release)$ ]] || exit 2
 action=$1
-[[ -v TAG_INPUT_ORIGIN && $TAG_INPUT_ORIGIN == 'command line' && -v TAG_INPUT && $TAG_INPUT =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-    || { printf '%s\n' 'Supply TAG=vX.Y.Z on the Make command line.' >&2; exit 2; }
+package=provider-core
+if [[ ${PACKAGE_INPUT_ORIGIN-undefined} != undefined ]]; then
+    [[ $PACKAGE_INPUT_ORIGIN == 'command line' && -v PACKAGE_INPUT ]] || { printf '%s\n' 'Supply PACKAGE on the Make command line.' >&2; exit 2; }
+    package=$PACKAGE_INPUT
+fi
+case $package in
+    provider-core) tag_prefix=v; distribution=provider_core ;;
+    nmr-diagnostics) tag_prefix=nmr-diagnostics-v; distribution=nmr_diagnostics ;;
+    *) printf '%s\n' 'PACKAGE must be provider-core or nmr-diagnostics.' >&2; exit 2 ;;
+esac
+[[ -v TAG_INPUT_ORIGIN && $TAG_INPUT_ORIGIN == 'command line' && -v TAG_INPUT && $TAG_INPUT =~ ^${tag_prefix}(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+    || { printf 'Supply TAG=%sX.Y.Z on the Make command line.\n' "$tag_prefix" >&2; exit 2; }
 tag=$TAG_INPUT
-version=${tag#v}
+version=${tag#"$tag_prefix"}
 source "$root/host/tools/inference_native.sh"
 inference_diagnostic=''
 inference_retirement_confirmed=true
@@ -105,16 +115,17 @@ shopt -s nullglob
 notes=("$root"/notes/*_release_"$tag".md)
 [[ ${#notes[@]} == 1 && -f ${notes[0]} && ! -L ${notes[0]} ]] \
     || fail 'Write exactly one authored notes/NNN_release_vX.Y.Z.md for this tag before committing the release source.'
-wheel=provider_core-$version-py3-none-any.whl
-sdist=provider_core-$version.tar.gz
+wheel=$distribution-$version-py3-none-any.whl
+sdist=$distribution-$version.tar.gz
 lock=provider_core-$version-install.lock
 native_lock=provider_core-$version-native-install.lock
-record=provider_core-$version-release.json
-manifest=provider_core-$version-sha256.json
+record=$distribution-$version-release.json
+manifest=$distribution-$version-sha256.json
 acquisition=acquisition-owner-$version.tar.gz
 metadata=$wheel.metadata
-listing=provider_core-$version-simple.html
-names=("$wheel" "$metadata" "$listing" "$sdist" "$lock" "$native_lock" "$acquisition" "$record" "$manifest")
+listing=$distribution-$version-simple.html
+names=("$wheel" "$metadata" "$listing" "$sdist" "$record" "$manifest")
+if [[ $package == provider-core ]]; then names+=("$lock" "$native_lock" "$acquisition"); fi
 
 if [[ $action == prepare ]]; then
     if [[ ! -v OUTPUT_INPUT_ORIGIN || $OUTPUT_INPUT_ORIGIN != 'command line' || ! -v OUTPUT_INPUT || -z $OUTPUT_INPUT ]]; then
@@ -186,7 +197,9 @@ verify_qualified_artifacts() {
     local -A qualified=()
     while read -r marker checksum name extra; do
         [[ $marker == QUALIFIED_SHA256 ]] || continue
-        case "$name" in "$wheel"|"$metadata"|"$listing"|"$sdist"|"$lock"|"$native_lock"|"$acquisition"|"$record"|"$manifest") ;; *) fail 'Qualification returned an unexpected artifact name.' ;; esac
+        allowed=false
+        for expected in "${names[@]}"; do if [[ $name == "$expected" ]]; then allowed=true; break; fi; done
+        "$allowed" || fail 'Qualification returned an unexpected artifact name.'
         [[ -z $extra && $checksum =~ ^[0-9a-f]{64}$ && ! -v qualified["$name"] ]] \
             || fail 'Qualification returned a malformed or duplicate artifact receipt.'
         qualified["$name"]=$checksum
@@ -230,11 +243,11 @@ esac
 if git show-ref --verify --quiet "refs/tags/$tag"; then
     [[ $(git rev-parse "$tag^{}") == "$commit" ]] || fail 'The existing local tag identifies another source commit.'
 else
-    git tag -a "$tag" "$commit" -m "Release provider-core $version"
+    git tag -a "$tag" "$commit" -m "Release $package $version"
 fi
 require_unchanged_source
 native 'release tag push' 120 bash "$github_publication" push-tag "$push_url" "refs/tags/$tag:refs/tags/$tag"
-native 'draft release creation' 120 bash "$github_publication" create-draft "$repository" "$tag" "provider-core $version" \
+native 'draft release creation' 120 bash "$github_publication" create-draft "$repository" "$tag" "$package $version" \
     "$scratch/release-notes.md" "$scratch/assets/"* "$scratch/release-build.log" "$scratch/release-test.log"
 native 'uploaded draft acquisition' 120 bash "$github_publication" download-draft "$repository" "$tag" "$scratch/downloaded"
 downloaded=("$scratch/downloaded/"*)
@@ -254,14 +267,14 @@ printf 'Published %s\n' "$(github_release_url "$repository" "$tag")"
 # Source qualification is finished. The subsequent index commit pins these published bytes.
 update_listing() (
     mkdir -p -- "$root/simple" || exit
-    temporary=$(mktemp "$root/simple/.provider-core.XXXXXXXX") || exit
+    temporary=$(mktemp "$root/simple/.$package.XXXXXXXX") || exit
     trap 'rm -f -- "$temporary"' EXIT
     cp -- "$scratch/assets/$listing" "$temporary" &&
         chmod 644 "$temporary" &&
-        mv -T -- "$temporary" "$root/simple/provider-core.html"
+        mv -T -- "$temporary" "$root/simple/$package.html"
 )
 if ! update_listing; then
-    printf 'The release is public, but updating simple/provider-core.html failed. Copy %s/artifacts/%s there, then commit and push the listing. Do not repeat release publication.\n' "$publication_inputs" "$listing" >&2
+    printf 'The release is public, but updating simple/%s.html failed. Copy %s/artifacts/%s there, then commit and push the listing. Do not repeat release publication.\n' "$package" "$publication_inputs" "$listing" >&2
     exit 2
 fi
-printf '%s\n' 'Generated simple/provider-core.html from the published wheel. Commit and push this file, then pin that commit in the raw package-page URL.'
+printf 'Generated simple/%s.html from the published wheel. Commit and push this file, then pin that commit in the raw package-page URL.\n' "$package"

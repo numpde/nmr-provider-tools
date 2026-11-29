@@ -20,6 +20,46 @@ import pathlib
 
 
 class PublicationTests(unittest.TestCase):
+    def test_diagnostics_release_uses_its_namespaced_tag_and_exact_closed_assets(self):
+        self.note.unlink()
+        self.note = self.root / "notes/006_release_nmr-diagnostics-v0.1.0.md"
+        self.note.write_text("# Shared diagnostics\n\nFirst stable producer contract.\n")
+        shutil.copyfile(self.note, self.inputs / "release-notes.md")
+        artifacts = self.inputs / "artifacts"
+        for path in artifacts.iterdir():
+            path.unlink()
+        contents = {
+            "nmr_diagnostics-0.1.0-py3-none-any.whl": b"common wheel",
+            "nmr_diagnostics-0.1.0-py3-none-any.whl.metadata": b"common metadata",
+            "nmr_diagnostics-0.1.0-simple.html": b"common index",
+            "nmr_diagnostics-0.1.0.tar.gz": b"common source",
+            "nmr_diagnostics-0.1.0-release.json": json.dumps({"source_revision": "0" * 39 + "1"}).encode(),
+            "nmr_diagnostics-0.1.0-sha256.json": b"{}",
+        }
+        for name, content in contents.items():
+            (artifacts / name).write_bytes(content)
+        (self.inputs / "release-test.log").write_text("".join(
+            f"QUALIFIED_SHA256 {hashlib.sha256(content).hexdigest()} {name}\n" for name, content in contents.items()
+        ))
+        result = self.run_publisher("publish", "release", environment={
+            "PACKAGE_INPUT_ORIGIN": "command line", "PACKAGE_INPUT": "nmr-diagnostics", "TAG_INPUT": "nmr-diagnostics-v0.1.0",
+        })
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(b"common index", (self.root / "simple/nmr-diagnostics.html").read_bytes())
+        self.assertFalse((self.root / "simple/provider-core.html").exists())
+        calls = self.trace.read_text()
+        self.assertIn("nmr-diagnostics-v0.1.0", calls)
+        self.assertIn("--draft", calls)
+        self.assertNotIn("provider_core-", calls)
+
+    def test_diagnostics_cannot_publish_with_an_sdk_tag_or_ambient_package_selection(self):
+        for selection in ({"PACKAGE_INPUT_ORIGIN": "command line", "PACKAGE_INPUT": "nmr-diagnostics"},
+                          {"PACKAGE_INPUT_ORIGIN": "environment", "PACKAGE_INPUT": "nmr-diagnostics"}):
+            with self.subTest(selection=selection):
+                result = self.run_publisher("publish", "release", environment=selection)
+                self.assertEqual(2, result.returncode)
+                self.assertFalse(self.trace.exists())
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
 
