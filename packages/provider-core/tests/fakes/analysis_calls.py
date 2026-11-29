@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
 import os
 import time
 import sys
@@ -19,7 +18,7 @@ from provider_core.contribution_errors import CallRejected
 from provider_core.hosting import StartDeadlineExpired
 from provider_core.payload import JsonDataclassCodec
 from provider_core.scientific import Analysis, Contribution, operation
-from provider_core.upload_file import UploadFileReadFailed, UploadFileSet, VerifiedUploadFile, read_upload_file
+from provider_core.upload_file import UploadFileReadFailed, UploadFileSet, read_upload_file
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -85,19 +84,12 @@ class AnalysisCallScience(Contribution):
         return Result(value=value.value + self.calls, process_id=os.getpid())
 
     @operation()
-    def uncertain_upload_close(self, *, value: Input) -> Result:
+    def uncertain_upload_close(self, *, files: UploadFileSet) -> Result:
         import provider_core.upload_file as upload_file
 
-        source = self.root / "uncertain-source" / "member.jdx"
-        source_bytes = source.read_bytes()
-        receipt = VerifiedUploadFile(
-            job_ref="test-job",
-            upload_ref="test-upload",
-            byte_length=len(source_bytes),
-            content_hash="sha256:" + hashlib.sha256(source_bytes).hexdigest(),
-            name=source.name,
-        )
-        directory_fd = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY)
+        receipt, = files.receipts
+        source = Path(files.directory, receipt.name)
+        directory_fd = os.open(files.directory, os.O_RDONLY | os.O_DIRECTORY)
         original_close = os.close
         source_identity = os.stat(source)
 
@@ -108,8 +100,6 @@ class AnalysisCallScience(Contribution):
                 return original_close(descriptor)
 
             if (descriptor_stat.st_dev, descriptor_stat.st_ino) == (source_identity.st_dev, source_identity.st_ino):
-                (self.root / "reader_pid").write_text(str(os.getpid()), encoding="ascii")
-
                 raise OSError("Injected close uncertainty for the verified source descriptor")
 
             return original_close(descriptor)
@@ -117,14 +107,14 @@ class AnalysisCallScience(Contribution):
         upload_file.os.close = fail_source_close
 
         try:
-            read_upload_file(receipt, directory_fd=directory_fd, maximum_bytes=4096)
+            read_upload_file(receipt, directory_fd=directory_fd, maximum_bytes=files.maximum_total_bytes)
         except UploadFileReadFailed:
             raise
         finally:
             upload_file.os.close = original_close
             original_close(directory_fd)
 
-        return Result(value=value.value, process_id=os.getpid())
+        return Result(value=1, process_id=os.getpid())
 
 
 class AnalysisCallSession(Analysis[AnalysisCallScience]):
@@ -149,10 +139,13 @@ def construct(*, startup):
 
 
 class AnalysisCallsTestCase(unittest.IsolatedAsyncioTestCase):
+    source_cache = False
+
     async def asyncSetUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory(prefix="analysis-calls-")))
         worker = Path(__file__).parent.parent / "fakes/scientific_process_worker.py"
         runner = RunningSupervisor(
+            source_cache=self.source_cache,
             operation_seconds=None,
             role="analysis-calls",
             worker_argv=(sys.executable, "-I", "-B", str(worker)),

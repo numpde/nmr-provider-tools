@@ -3,43 +3,45 @@ import asyncio
 from dataclasses import replace
 import os
 from pathlib import Path
+import signal
 import stat
-import ssl
-from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import AsyncMock, patch
 
 from provider_core.api_errors import ApiFailure
 from provider_core.payload import JsonDataclassCodec
+from provider_core.process_host import ProcessSourceFileWriter
 from provider_core.upload_file import UploadFailed, UploadFileReadFailed, UploadFileSet, UploadInputRejected
 from provider_core.upload_workspace import UploadWorkspace, UploadWorkspaceExpired
+from tests.fakes.analysis_calls import AnalysisCallsTestCase
 from provider_core.validation.upstream.nmr.v1.upload_response import UploadSet
-from tests.fakes.acquisition import API, file_sources, store_headers
-from provider_core.uploads import JobUploads
-from provider_core.transport import HttpTransport
+from tests.fakes.acquisition import file_sources, store_headers
 from tests.fakes.transport import Client, Stream
 from tests.fakes.uploads import UPLOAD_REF
 
 
-class FileSetCacheTests(unittest.IsolatedAsyncioTestCase):
+class FileSetCacheTests(AnalysisCallsTestCase):
+    source_cache = True
+
     async def asyncSetUp(self):
-        self.temporary = TemporaryDirectory()
-        self.directory = Path(self.temporary.name, 'sources')
+        await super().asyncSetUp()
 
         self.uploads, self.api, self.store, self.client = file_sources()
         self.api.retire = AsyncMock()
 
+        self.calls = self.open_calls()
         self.workspace = UploadWorkspace(
-            self.directory, uploads=self.uploads, expires_at=asyncio.get_running_loop().time() + 10,
-            retirement_seconds=0.2, file_retirement_seconds=0.05, retire_readers=AsyncMock(),
+            self.calls.source_workspace(expires_at=time.monotonic() + 60),
+            uploads=self.uploads, retirement_seconds=10, retire_readers=self.calls.close,
         )
 
-        self.workspace.open()
+        await self.workspace.open()
+        self.directory = Path(self.workspace.directory)
         await self.workspace.inspect()
 
     async def asyncTearDown(self):
         await self.workspace.retire()
-        self.temporary.cleanup()
 
     async def acquire(self):
         client = Client(Stream([b'geometry']), headers=store_headers(b'geometry'))
@@ -57,7 +59,7 @@ class FileSetCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_completed_transfer_retains_receipt_when_expiry_refuses_its_delivery(self):
         completed = []
-        acquire = self.uploads.acquire_file
+        acquire = self.uploads._acquire_to
         require_lifetime = self.workspace._require_lifetime
 
         async def record_completion(*args, **kwargs):
@@ -73,7 +75,7 @@ class FileSetCacheTests(unittest.IsolatedAsyncioTestCase):
 
             require_lifetime()
 
-        with patch.object(self.uploads, 'acquire_file', side_effect=record_completion), \
+        with patch.object(self.uploads, '_acquire_to', side_effect=record_completion), \
              patch.object(self.workspace, '_require_lifetime', side_effect=expire_after_verified_handoff):
             with self.assertRaises(UploadWorkspaceExpired):
                 await self.acquire()
@@ -86,6 +88,57 @@ class FileSetCacheTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(UploadWorkspaceExpired):
             self.workspace.selection()
+
+    async def test_native_finish_retains_receipt_before_transfer_budget_refuses_delivery(self):
+        finish = ProcessSourceFileWriter.finish
+
+        async def expire_at_finish(writer, *, on_finished):
+            def receive(receipt):
+                on_finished(receipt)
+                self.uploads._deadline = time.monotonic() - 1
+
+            return await finish(writer, on_finished=receive)
+
+        with patch.object(ProcessSourceFileWriter, 'finish', expire_at_finish):
+            with self.assertRaises(UploadFailed):
+                await self.acquire()
+
+        receipt = self.workspace.receipts[UPLOAD_REF]
+        self.assertEqual(receipt.byte_length, 8)
+        self.assertEqual(self.uploads.received_bytes, 8)
+        self.assertEqual((self.directory / receipt.name).read_bytes(), b'geometry')
+        self.assertFalse(self.uploads._transfer_owner.file_cleanup_pending)
+        await self.workspace.retire()
+        self.assertFalse(self.directory.exists())
+
+    async def test_cancelled_finish_retains_late_native_receipt_without_aborting_it(self):
+        finish = ProcessSourceFileWriter.finish
+        entered = asyncio.Event()
+
+        async def stop_before_finish(writer, *, on_finished):
+            os.kill(self.host.process_id, signal.SIGSTOP)
+            entered.set()
+            return await finish(writer, on_finished=on_finished)
+
+        with patch.object(ProcessSourceFileWriter, 'finish', stop_before_finish):
+            acquiring = asyncio.create_task(self.acquire())
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                self.assertTrue(self.workspace._source.pending)
+                acquiring.cancel()
+                await asyncio.sleep(0)
+            finally:
+                os.kill(self.host.process_id, signal.SIGCONT)
+            with self.assertRaises(asyncio.CancelledError):
+                await acquiring
+
+        receipt = self.workspace.receipts[UPLOAD_REF]
+        self.assertEqual(receipt.byte_length, 8)
+        self.assertEqual(self.uploads.received_bytes, 8)
+        self.assertEqual((self.directory / receipt.name).read_bytes(), b'geometry')
+        self.assertFalse(self.uploads._transfer_owner.file_cleanup_pending)
+        await self.workspace.retire()
+        self.assertFalse(self.directory.exists())
 
     async def test_metadata_change_invalidates_exact_selection_and_requires_new_transfer(self):
         original = await self.acquire()
@@ -185,34 +238,22 @@ class FileSetCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_foreign_workspace_descriptor_is_operational_and_never_admitted(self):
         await self.acquire()
-        api = API(self.api.member, replace(self.api.grant, job_ref='job:other'))
+        selected = self.workspace.selection()
+        await self.workspace.retire()
+
+        next_calls = self.open_calls()
+        uploads, api, _store, _client = file_sources()
         api.retire = AsyncMock()
-        store = HttpTransport(trust=ssl.create_default_context(), exchange_seconds=1, retirement_seconds=0.05)
-
-        uploads = JobUploads('job:other', api=api, store=store, store_origin='https://store.example',
-                             limits=self.uploads.limits)
-
         other = UploadWorkspace(
-            Path(self.temporary.name, 'other'), uploads=uploads,
-            expires_at=asyncio.get_running_loop().time() + 10,
-            retirement_seconds=0.2, file_retirement_seconds=0.05, retire_readers=AsyncMock(),
+            next_calls.source_workspace(expires_at=time.monotonic() + 60),
+            uploads=uploads, retirement_seconds=10, retire_readers=next_calls.close,
         )
-
-        other.open()
+        await other.open()
+        await other.inspect()
 
         try:
-            await other.inspect()
-            client = Client(Stream([b'geometry']), headers=store_headers(b'geometry'))
-
-            with patch('provider_core.adapters.httpcore.httpcore.AsyncConnectionPool', return_value=client):
-                await other.acquire(UPLOAD_REF)
-
-            selected = other.selection()
-
-            self.assertEqual(selected.read()[UPLOAD_REF].data, b'geometry')
-
             with self.assertRaises(UploadFailed) as caught:
-                self.workspace.require_available(selection=selected)
+                other.require_available(selection=selected)
 
             self.assertNotIsInstance(caught.exception, UploadInputRejected)
         finally:
@@ -238,7 +279,7 @@ class FileSetCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_refuses_a_symlink_directory_without_following_it(self):
         await self.acquire()
-        link = Path(self.temporary.name, 'symlink')
+        link = self.root / 'symlink'
 
         link.symlink_to(self.directory, target_is_directory=True)
 

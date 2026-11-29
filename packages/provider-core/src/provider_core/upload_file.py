@@ -117,6 +117,12 @@ class UploadFileSet:
 
             receipts[receipt.upload_ref] = receipt
 
+        from provider_core.source_cache import current_reader_owner
+
+        owner = current_reader_owner()
+        if owner is not None:
+            return owner.read(self, receipts)
+
         try:
             descriptor = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         except OSError as cause:
@@ -125,19 +131,22 @@ class UploadFileSet:
         read_failure = None
 
         try:
-            return read_upload_files(
-                receipts,
-                job_ref=self.job_ref,
-                directory_fd=descriptor,
-                maximum_bytes=self.maximum_bytes,
-                maximum_total_bytes=self.maximum_total_bytes,
-            )
+            return self._read_from(descriptor, receipts)
         except BaseException as cause:
             read_failure = cause
 
             raise
         finally:
             _close_read_descriptor(descriptor, read_failure)
+
+    def _read_from(self, descriptor, receipts):
+        return read_upload_files(
+            receipts,
+            job_ref=self.job_ref,
+            directory_fd=descriptor,
+            maximum_bytes=self.maximum_bytes,
+            maximum_total_bytes=self.maximum_total_bytes,
+        )
 
 
 def read_upload_files(receipts, *, job_ref, directory_fd, maximum_bytes, maximum_total_bytes):

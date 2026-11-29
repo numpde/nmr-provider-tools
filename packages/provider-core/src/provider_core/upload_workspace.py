@@ -5,9 +5,7 @@ from provider_core.container_guard import require_container
 require_container()
 
 import asyncio
-import os
 from pathlib import Path
-import shutil
 from time import monotonic
 from types import MappingProxyType
 from typing import LiteralString
@@ -46,7 +44,11 @@ class UploadWorkspace:
     satisfy this contract. Call require_available after the last await before
     dispatching a source reader; cached paths are not fresh admission authority.
 
-    Call open in a running event loop. Join wait_closed or retire through the
+    Await open in a running event loop. The supplied ProcessSourceWorkspace
+    keeps all disk descriptors in the native child, with an independent runner
+    enforcing its fixed expiry if this provider stops. These local timers only
+    schedule graceful retirement; they do not own the hard removal deadline.
+    Join wait_closed or retire through the
     enclosing lifetime. A cleanup failure or missed deadline is retained and
     raised, never treated as successful deletion. Files remain owned when
     quiescence is uncertain; the enclosing process supervisor must settle them.
@@ -55,32 +57,21 @@ class UploadWorkspace:
     acquire for files.
     """
 
-    def __init__(self, directory, *, uploads, expires_at, retirement_seconds, file_retirement_seconds, retire_readers):
+    def __init__(self, source_workspace, *, uploads, retirement_seconds, retire_readers):
         require_positive_number(retirement_seconds)
-        require_positive_number(file_retirement_seconds)
-        require_positive_number(expires_at)
-
-        if file_retirement_seconds > retirement_seconds:
-            raise ValueError("File cleanup allowance cannot exceed the workspace teardown reserve")
-
-        self._directory = Path(directory).absolute()
+        self._source = source_workspace
         self.uploads = uploads
-        self._expires_at = expires_at
         self._retirement_seconds = retirement_seconds
-        self._file_retirement_seconds = file_retirement_seconds
         self._retire_readers = retire_readers
-        self._directory_fd = None
         self._created = False
         self._retiring = False
         self._expired = False
         self._retired = False
-        self._close_failure = None
         self._receipts = {}
         self._receipt_members = {}
         self._operation = asyncio.Lock()
         self._source_operation = None
         self._retirement = None
-        self._filesystem_cleanup = None
         self._expiry_timer = None
         self._deadline_timer = None
         self._closed = None
@@ -89,13 +80,16 @@ class UploadWorkspace:
     def expires_at(self):
         """The removal deadline fixed by construction; no renewal is supported."""
 
-        return self._expires_at
+        return self._source.expires_at
 
     @property
     def directory(self):
         """Stable location for provenance; require_available owns reader admission."""
 
-        return self._directory
+        if self._source.directory is None:
+            raise UploadFailed("Source directory is unavailable before its native workspace opens")
+
+        return Path(self._source.directory)
 
     @property
     def receipts(self):
@@ -179,28 +173,30 @@ class UploadWorkspace:
             if not (current == selection):
                 raise UploadInputRejected(OperatorNote("The verified source selection changed before reader dispatch"))
 
-    def open(self):
-        """Create exclusively and arm the fixed lifetime before any acquisition."""
+    async def open(self):
+        """Register native custody before acquisition; retain partial opening."""
+        async with self._operation:
+            if self._closed is not None or self._retiring:
+                raise UploadFailed("Cannot open a source workspace more than once")
 
-        if self._created or self._retiring:
-            raise UploadFailed("Cannot open a source workspace more than once")
+            loop = asyncio.get_running_loop()
+            remaining = self.expires_at - monotonic()
 
-        loop = asyncio.get_running_loop()
-        remaining = self.expires_at - monotonic()
+            if remaining <= self._retirement_seconds:
+                raise UploadWorkspaceExpired("Source lifetime leaves no work interval before the retirement reserve")
 
-        if remaining <= self._retirement_seconds:
-            raise UploadWorkspaceExpired("Source lifetime leaves no work interval before the retirement reserve")
-
-        self._directory.mkdir(mode=0o700)
-        self._created = True
-
-        self._directory_fd = os.open(
-            self._directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
-        )
-
-        self._closed = loop.create_future()
-        self._expiry_timer = loop.call_later(remaining - self._retirement_seconds, self._begin_expiry)
-        self._deadline_timer = loop.call_later(remaining, self._deadline_passed)
+            self._closed = loop.create_future()
+            self._expiry_timer = loop.call_later(remaining - self._retirement_seconds, self._begin_expiry)
+            self._deadline_timer = loop.call_later(remaining, self._deadline_passed)
+            self._source_operation = asyncio.create_task(self._source.open())
+            try:
+                await self._source_operation
+                self._created = True
+                self.require_available()
+            finally:
+                # The native client retains any unresolved opening request;
+                # retirement joins it or requires original worker retirement.
+                self._source_operation = None
 
     def _begin_expiry(self):
         if self._retired or self._expired:
@@ -245,21 +241,16 @@ class UploadWorkspace:
             if self._receipt_members.get(upload_ref) == selected:
                 return self._receipts[upload_ref]
 
-            async def acquire_file():
-                receipt = await self.uploads.acquire_file(
-                    upload_ref,
-                    directory_fd=self._directory_fd,
-                    retirement_seconds=self._file_retirement_seconds,
-                )
-
-                # Retain the verified handoff before this owned task completes;
-                # caller cancellation or the post-await expiry guard may refuse
-                # delivery while these transfer facts still belong here.
+            def retain_receipt(receipt):
+                # This handoff runs inside the original native finish task,
+                # even when its caller was cancelled or exhausted its budget.
                 self._receipts[receipt.upload_ref] = receipt
-
                 self._receipt_members[receipt.upload_ref] = selected
 
-                return receipt
+            async def acquire_file():
+                return await self.uploads._acquire_to(
+                    upload_ref, workspace=self._source, on_verified=retain_receipt,
+                )
 
             try:
                 return await self._run_source_operation(acquire_file)
@@ -365,33 +356,21 @@ class UploadWorkspace:
             if self._retired:
                 return
 
-            if self._filesystem_cleanup is None:
-                failures = []
+            failures = []
 
-                for operation in (lambda: self._retire_readers(deadline=deadline), self.uploads.retire):
-                    try:
-                        await operation()
-                    except (Exception, BaseExceptionGroup) as cause:
-                        failures.append(cause)
+            for operation in (lambda: self._retire_readers(deadline=deadline), self.uploads.retire):
+                try:
+                    await operation()
+                except (Exception, BaseExceptionGroup) as cause:
+                    failures.append(cause)
 
-                if failures:
-                    raise BaseExceptionGroup("Source workspace retained because retirement is unconfirmed", failures)
+            if failures:
+                raise BaseExceptionGroup("Source workspace retained because retirement is unconfirmed", failures)
 
-                self._start_filesystem_cleanup()
-            elif self._filesystem_cleanup.done():
-                if self._filesystem_cleanup.cancelled():
-                    raise UploadFailed("Source removal was interrupted; retire the enclosing process before external cleanup")
-
-                if self._filesystem_cleanup.exception() is not None:
-                    if self._close_failure is not None:
-                        raise BaseExceptionGroup("Source directory closure remains unconfirmed", [self._close_failure])
-
-                    self._start_filesystem_cleanup()
-
-            # Closing or unlinking can stall in the OS. Keep that original
-            # operation alive across timeout/cancellation; never start a second
-            # removal while it can still act on this directory.
-            await asyncio.shield(self._filesystem_cleanup)
+            # Native custody outlives this process. Close confirms either the
+            # worker's removal ACK or original runner scratch retirement; a
+            # cancelled observer never abandons or repeats its pending request.
+            await self._source.close()
 
             self._retired = True
 
@@ -407,23 +386,3 @@ class UploadWorkspace:
                     ))
                 else:
                     self._closed.set_result(None)
-
-    def _start_filesystem_cleanup(self):
-        self._filesystem_cleanup = asyncio.create_task(asyncio.to_thread(self._remove_files))
-
-    def _remove_files(self):
-        if self._directory_fd is not None:
-            descriptor, self._directory_fd = self._directory_fd, None
-
-            try:
-                os.close(descriptor)
-            except OSError as cause:
-                self._close_failure = UploadFailed(
-                    "Source directory closure is unconfirmed; retire the enclosing process before cleanup",
-                    cause=cause,
-                )
-
-                raise self._close_failure from None
-
-        if self._created:
-            shutil.rmtree(self._directory)

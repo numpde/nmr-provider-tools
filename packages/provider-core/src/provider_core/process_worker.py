@@ -30,6 +30,7 @@ from provider_core.hosting import (
 )
 from provider_core.process_wire import RemoteScienceError, frame, receive_async
 from provider_core.scientific import Contribution
+from provider_core.source_cache import SourceCache
 from provider_core.type_requirements import require_subclass, require_type
 
 
@@ -48,12 +49,17 @@ def _installed_member(member_location: str):
 
 
 class _Worker:
-    def __init__(self):
+    def __init__(self, *, source_cache=None):
         self.host = None
         self.hosted = None
         self.ready = False
         self.analysis = None
         self.operations = {}
+        self.source_cache = source_cache
+        self.source_analysis = None
+
+        if self.source_cache is not None:
+            self.source_cache.install_reader()
 
     async def start(self, message: Mapping) -> dict:
         require_type(self.host, type(None), error_factory=RuntimeError)
@@ -89,7 +95,95 @@ class _Worker:
             "allocation": hosted.allocation,
             "binding_revision": hosted.description.binding_revision,
             "process_id": os.getpid(),
+            "source_cache_available": self.source_cache is not None,
         }
+
+    def _source_context(self, message):
+        if self.source_cache is None:
+            raise RuntimeError("This worker was not started with source-cache support")
+
+        if message["action"] == "source_close":
+            if set(message) != {"action", "analysis", "workspace"}:
+                raise ValueError("Source workspace close has an unexpected request shape")
+
+            if self.analysis is not None or self.source_analysis != message["analysis"] or message["workspace"] != self.source_cache.workspace:
+                raise RuntimeError("Source workspace closes only after its matching analysis is forgotten")
+
+            return None
+
+        if message["action"] == "source_abort" and self.analysis is None:
+            if self.source_analysis != message.get("analysis") or message.get("workspace") != self.source_cache.workspace:
+                raise RuntimeError("Source file cleanup must identify its original forgotten analysis")
+            return None
+
+        analysis = self._analysis(message.get("analysis"))
+
+        if self.source_analysis is not None and self.source_analysis != analysis.identity:
+            raise RuntimeError("Source workspace belongs to another analysis")
+
+        return analysis
+
+    def _source_command(self, message):
+        action = message["action"]
+        analysis = self._source_context(message)
+        cache = self.source_cache
+
+        if action == "source_close":
+            cache.close()
+            self.source_analysis = None
+
+            return None
+
+        if action == "source_abort":
+            if set(message) != {"action", "analysis", "workspace", "name"}:
+                raise ValueError("Source file abort has an unexpected request shape")
+            if self.source_analysis != message["analysis"] or message["workspace"] != cache.workspace:
+                raise RuntimeError("Source file cleanup must identify its original workspace")
+            cache.abort(name=message["name"])
+            return None
+
+        if analysis is None:
+            raise RuntimeError("Source operation requires its active analysis")
+
+        if action == "source_open":
+            if set(message) != {"action", "analysis", "expires_at"}:
+                raise ValueError("Source workspace open has an unexpected request shape")
+
+            opened = cache.open(expires_at=message["expires_at"])
+            self.source_analysis = analysis.identity
+
+            return {
+                "workspace": opened["workspace"],
+                "directory": opened["directory"],
+                "expires_at": opened["expires_at"],
+            }
+
+        if self.source_analysis != analysis.identity or message.get("workspace") != cache.workspace:
+            raise RuntimeError("Source operation does not identify the active analysis workspace")
+
+        if action == "source_create":
+            if set(message) != {"action", "analysis", "workspace", "expected_bytes", "expected_hash"}:
+                raise ValueError("Source file creation has an unexpected request shape")
+
+            name = cache.create_file(expected_bytes=message["expected_bytes"], expected_hash=message["expected_hash"])
+
+            return {"name": name}
+
+        if action == "source_write":
+            if set(message) != {"action", "analysis", "workspace", "name", "chunk"}:
+                raise ValueError("Source chunk write has an unexpected request shape")
+
+            written = cache.write(name=message["name"], chunk=message["chunk"])
+
+            return {"written": written}
+
+        if action == "source_finish":
+            if set(message) != {"action", "analysis", "workspace", "name"}:
+                raise ValueError("Source file finish has an unexpected request shape")
+
+            return cache.finish(name=message["name"])
+
+        raise ValueError(f"{reprlib.repr(action)=} should name a supported source operation")
 
     def _analysis(self, analysis_id):
         if not (self.analysis is not None):
@@ -154,6 +248,13 @@ class _Worker:
             if not (self.analysis is None):
                 raise CapacityUnavailable(f"Analysis {self.analysis.identity=} still occupies the scientific allocation")
 
+            if self.source_cache is not None and (
+                self.source_analysis is not None or
+                self.source_cache.workspace is not None or
+                self.source_cache.control_failure is not None
+            ):
+                raise CapacityUnavailable("Close the previous source workspace before opening another analysis")
+
             self.analysis = self.host._open_analysis(
                 analysis_id=message["analysis"],
                 allocations=frozenset({self.hosted.allocation}),
@@ -161,6 +262,9 @@ class _Worker:
             )
 
             return self.analysis.reservation(allocation=self.hosted.allocation)
+
+        if action.startswith("source_"):
+            return self._source_command(message)
 
         if action == "submit":
             invocation = message["invocation"]
@@ -238,10 +342,10 @@ class _Worker:
         return await settle_cleanup(control=self.host.retire())
 
 
-async def _serve(science_socket: socket.socket) -> None:
+async def _serve(science_socket: socket.socket, *, source_cache=None) -> None:
     science_socket.setblocking(False)
 
-    worker = _Worker()
+    worker = _Worker(source_cache=source_cache)
 
     try:
         while True:
@@ -288,6 +392,7 @@ def main(argv=None):
     parser.add_argument("--session-fd", required=True, type=int)
     parser.add_argument("--lease-fd", required=True, type=int)
     parser.add_argument("--operation", required=True)
+    parser.add_argument("--source-cache-fd", type=int)
     args = parser.parse_args(argv)
 
     # The native runner passes its lifetime lease. Keep that descriptor open
@@ -296,8 +401,17 @@ def main(argv=None):
     os.set_inheritable(args.lease_fd, False)
 
     science_socket = socket.socket(fileno=args.session_fd)
+    source_control = None
 
-    asyncio.run(_serve(science_socket))
+    if args.source_cache_fd is not None:
+        os.set_inheritable(args.source_cache_fd, False)
+        source_control = socket.socket(fileno=args.source_cache_fd)
+
+    try:
+        asyncio.run(_serve(science_socket, source_cache=None if source_control is None else SourceCache(source_control)))
+    finally:
+        if source_control is not None:
+            source_control.close()
 
 
 if __name__ == "__main__":

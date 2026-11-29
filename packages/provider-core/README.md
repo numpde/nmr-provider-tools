@@ -1040,17 +1040,35 @@ which lasts until the next source operation.
 `UploadRecoveryExhausted` identifies a retryable outage whose bounded recovery
 ended after its original resources retired; its cause retains the current outage.
 
-`provider_core.upload_workspace.UploadWorkspace` owns acquired files under a
-fixed, caller-selected `expires_at` deadline on the monotonic clock. Supply a
-fresh directory under a caller-private parent, `retirement_seconds` reserved
-for complete teardown, a separate `file_retirement_seconds` for the original
-staged-file I/O owner, and an async `retire_readers(*, deadline)` operation.
-The file allowance must fit within the aggregate reserve; it is not recursively
-set to the aggregate budget when choosing that reserve.
-The removal deadline never moves when a source is read or acquired. `open()`
-refuses a deadline that leaves no work interval before the retirement reserve.
-Call `open()`, `await workspace.inspect()`, and `await workspace.acquire(ref)`;
-do not bypass this owner with direct concurrent `JobUploads` operations.
+`provider_core.upload_workspace.UploadWorkspace` acquires files into the native
+worker under a fixed, caller-selected monotonic `expires_at`. Start that worker's
+runner with `--source-cache`, then obtain its original analysis's source owner
+with `calls.source_workspace(expires_at=...)`. Pass that owner to
+`UploadWorkspace`, together with `uploads`, the aggregate `retirement_seconds`
+reserve and `retire_readers=calls.close`. Await `workspace.open()` before
+`workspace.inspect()` or `workspace.acquire(ref)`. Opening refuses a deadline
+that leaves no work interval before the reserve. Reading or acquiring a source
+never extends its removal deadline. Do not bypass this owner with concurrent
+direct `JobUploads` operations.
+
+Acquisition credentials stay in provider request objects; source RPCs carry
+bounded file chunks over the original scientific channel, not API or store
+credentials. Workers still inherit the runner's environment, so deployments
+must keep provider credentials out of that environment. File descriptors remain in the native worker;
+the provider neither creates a source directory nor holds an open source file.
+The independent runner registers the deadline before file creation and reserves
+its own TERM, KILL and scratch-cleanup allowances before that deadline. It can
+stop readers and remove the workspace while the provider is stopped or dead.
+Graceful retirement must leave enough time for the reader, API/store and original
+file operations to settle before this native cutoff.
+
+Source custody currently requires the qualified Linux x86-64 profile. Before
+starting the contribution, the runner installs a process-creation restriction:
+threads sharing the worker's file-descriptor table remain available, while fork,
+spawn and independent child processes are refused. This prevents a descendant
+from retaining a source descriptor after a warm workspace close. Contributions
+must still join their reader threads before acknowledging analysis cleanup.
+The process-creation restriction is enabled only with `--source-cache`.
 
 `JobUploads.observed_membership` retains the last admitted Job-specific API
 observation, separately from the inspected membership required for a fresh grant.
@@ -1065,8 +1083,10 @@ Historical `receipts` remain available; they do not select current reader input.
 valid acquired files. Its tuple of receipts and original immutable Upload limits
 supply the native reader's per-file and aggregate snapshot caps. The descriptor
 owns no clock, acquisition or read admission. In the supervised worker,
-`files.read()` returns the existing `VerifiedUpload` snapshots through
-`read_upload_files`, owning and closing the directory descriptor there.
+`files.read()` checks the active native workspace grant and returns the existing
+`VerifiedUpload` snapshots through `read_upload_files`, using the native owner's
+held directory descriptor. A descriptor for another or closed workspace cannot
+authorize a read there.
 
 After the last await before source-dependent dispatch, combine execution
 permission with `workspace.require_available(selection=files)`. This checks both
@@ -1078,9 +1098,12 @@ and paths remain facts; they never authorize a later source read on their own.
 The SDK closes admission and starts teardown **before** expiry, reserving
 `retirement_seconds` to cancel and join its active source operation, stop readers,
 retire API/store and file I/O, close the directory descriptor, and remove the
-workspace. Filesystem close/removal run off the event loop as one retained
-operation; timing out its observer never abandons it or starts a competing
-delete. `retire_readers` must seal scientific dispatch and stop, kill and reap
+workspace. Native file requests retain their original reply task when an
+observer is cancelled; uncertain writes are never replayed. A warm close
+requires the original analysis to be forgotten and its writers settled. The
+runner clears the lease only after removal is acknowledged. If the worker
+stalls, the runner kills and reaps it before removing its scratch.
+`retire_readers` must seal scientific dispatch and stop, kill and reap
 admitted readers within its supplied absolute deadline. Merely timing out an
 analysis waiter cannot establish that a worker released its open files.
 
@@ -1110,6 +1133,14 @@ The enclosing supervisor must settle failed cleanup. Later cleanup can be joined
 again, but cannot turn a missed deadline into a successful expiry observation.
 An uncertain descriptor close requires enclosing-process retirement before
 external cleanup. An existing directory is never adopted or deleted.
+
+The independent deadline requires the runner and operating system to keep
+running. It does not promise timed deletion while the host is powered off or
+after the runner itself is killed. Deployments must put source-bearing runner
+scratch on storage whose lifecycle matches that failure domain and arrange
+cleanup before readmission. The runner refuses a nonempty scratch root after
+restart; it neither adopts an old lease nor reuses a monotonic deadline across
+reboot. Provider-crash qualification does not establish these deployment gates.
 
 Scientific workers can call `provider_core.upload_file.read_upload_files` with a
 receipt dictionary, expected `job_ref`, borrowed `directory_fd`, `maximum_bytes`

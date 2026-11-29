@@ -12,18 +12,18 @@ from tests.fakes.uploads import UPLOAD_REF
 
 
 class AnalysisFileSetTests(AnalysisCallsTestCase):
+    source_cache = True
+
     async def acquire_workspace(self, calls):
         uploads, api, _store, client = file_sources()
         api.retire = AsyncMock()
         workspace = UploadWorkspace(
-            self.root / "verified-sources",
+            calls.source_workspace(expires_at=time.monotonic() + 60),
             uploads=uploads,
-            expires_at=time.monotonic() + 60,
             retirement_seconds=10,
-            file_retirement_seconds=1,
             retire_readers=calls.close,
         )
-        workspace.open()
+        await workspace.open()
         self.addAsyncCleanup(workspace.retire)
         await workspace.inspect()
 

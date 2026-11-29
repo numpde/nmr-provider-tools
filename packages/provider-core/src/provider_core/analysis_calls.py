@@ -90,6 +90,13 @@ class AnalysisCalls:
         self._retirement: asyncio.Task[CleanupObservation] | None = None
         self._worker_retirement: asyncio.Task[CleanupObservation] | None = None
 
+    def source_workspace(self, *, expires_at: float):
+        """Retain native source custody under this original analysis."""
+        if self._closed:
+            raise AdmissionRejected(NotAdmitted(AdmissionCode.CLOSED, "AnalysisCalls is closed"))
+
+        return self.host.source_workspace(analysis=self._analysis, expires_at=expires_at)
+
     @property
     def last_failure(self) -> BaseException | None:
         """Return the latest original error, including one whose waiter canceled."""

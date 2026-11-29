@@ -3,24 +3,58 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import signal
 import threading
 import time
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from provider_core.contribution_errors import CallRejected
 from provider_core.process_wire import RemoteScienceError
 from provider_core.upload_workspace import UploadWorkspace
+from provider_core.upload_file import VerifiedUploadFile
 from provider_core.hosting import AdmissionCode, DispatchState, ResultConsumption, StartDeadlineExpired
 from provider_core.scientific_call import AdmissionRejected
+from tests.fakes.uploads import UPLOAD_REF
 from tests.fakes.analysis_calls import AnalysisCallsTestCase, AnalysisCallScience, Input, Result
 from tests.fakes.scientific_process import witness_events
 
 
 class AnalysisCallsTests(AnalysisCallsTestCase):
+    source_cache = True
+
+    async def acquire_source_workspace(self, calls):
+        # These native-only cases qualify cleanup, not API grant or HTTP policy.
+        # Use the real installed file writer; API acquisition has its own lane.
+        body = b"verified scientific source"
+        digest = "sha256:" + hashlib.sha256(body).hexdigest()
+        membership = SimpleNamespace(members=(SimpleNamespace(upload_ref=UPLOAD_REF),))
+
+        async def acquire(upload_ref, *, workspace, on_verified):
+            writer = workspace.incoming_file(expected_bytes=len(body), expected_hash=digest)
+            await writer.create()
+            await writer.write(body)
+            receipt = await writer.finish()
+            verified = VerifiedUploadFile("job:example", upload_ref, len(body), digest, receipt["name"])
+            on_verified(verified)
+            return verified
+
+        uploads = SimpleNamespace(
+            job_ref="job:example", observed_membership=membership,
+            limits=SimpleNamespace(per_source_bytes=4096, total_bytes=4096),
+            inspect=AsyncMock(return_value=membership), _acquire_to=acquire, retire=AsyncMock(),
+        )
+        workspace = UploadWorkspace(
+            calls.source_workspace(expires_at=time.monotonic() + 60),
+            uploads=uploads, retirement_seconds=10, retire_readers=calls.close,
+        )
+        await workspace.open()
+        await workspace.inspect()
+        await workspace.acquire(UPLOAD_REF)
+        return workspace, uploads
 
     async def test_backend_closed_refusal_does_not_authorize_another_submission(self):
         calls = self.open_calls()
@@ -229,28 +263,13 @@ class AnalysisCallsTests(AnalysisCallsTestCase):
         with self.assertRaises(CallRejected) as raised:
             await calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=-1))
 
-        directory = self.root / "rejected-input-sources"
-        uploads = SimpleNamespace(retire=AsyncMock())
-
-        async def retire_readers(*, deadline):
-            await calls.close(deadline=deadline)
-
-        workspace = UploadWorkspace(
-            directory,
-            uploads=uploads,
-            expires_at=time.monotonic() + 60,
-            retirement_seconds=10,
-            file_retirement_seconds=1,
-            retire_readers=retire_readers,
-        )
-        workspace.open()
-        (directory / "member.jdx").write_bytes(b"private input")
-
+        workspace, api = await self.acquire_source_workspace(calls)
+        directory = workspace.directory
         await workspace.retire()
 
         self.assertFalse(directory.exists())
         self.assertIs(raised.exception, calls.last_failure)
-        uploads.retire.assert_awaited_once()
+        api.retire.assert_awaited_once()
 
     async def test_settled_workspace_deletes_sources_after_result_codec_failure(self):
         calls = self.open_calls()
@@ -258,68 +277,37 @@ class AnalysisCallsTests(AnalysisCallsTestCase):
         with self.assertRaises(CallRejected) as raised:
             await calls.invoke(method=AnalysisCallScience.codec_rejection, scientific_input=Input(value=1))
 
-        directory = self.root / "codec-failure-sources"
-        uploads = SimpleNamespace(retire=AsyncMock())
-
-        async def retire_readers(*, deadline):
-            await calls.close(deadline=deadline)
-
-        workspace = UploadWorkspace(
-            directory,
-            uploads=uploads,
-            expires_at=time.monotonic() + 60,
-            retirement_seconds=10,
-            file_retirement_seconds=1,
-            retire_readers=retire_readers,
-        )
-        workspace.open()
-        (directory / "member.jdx").write_bytes(b"private input")
-
+        workspace, api = await self.acquire_source_workspace(calls)
+        directory = workspace.directory
         await workspace.retire()
 
         self.assertFalse(directory.exists())
         self.assertIs(raised.exception, calls.last_failure)
-        uploads.retire.assert_awaited_once()
+        api.retire.assert_awaited_once()
 
     async def test_uncertain_upload_close_retires_process_before_workspace_unlinks(self):
         calls = self.open_calls()
-        directory = self.root / "uncertain-source"
-        uploads = SimpleNamespace()
-
-        async def retire_readers(*, deadline):
-            await calls.close(deadline=deadline)
-
-        async def retire_uploads():
-            pid = int((self.root / "reader_pid").read_text(encoding="ascii"))
-
-            with self.assertRaises(ProcessLookupError):
-                os.kill(pid, 0)
-
-            self.assertTrue(directory.exists())
-
-        uploads.retire = retire_uploads
-        workspace = UploadWorkspace(
-            directory,
-            uploads=uploads,
-            expires_at=time.monotonic() + 60,
-            retirement_seconds=10,
-            file_retirement_seconds=1,
-            retire_readers=retire_readers,
-        )
-        workspace.open()
-        (directory / "member.jdx").write_bytes(b"verified scientific source")
+        workspace, _api = await self.acquire_source_workspace(calls)
+        files = workspace.selection((UPLOAD_REF,))
+        directory = workspace.directory
+        worker_pid = self.host.process_id
 
         with self.assertRaises(RemoteScienceError) as raised:
             await calls.invoke(
                 method=AnalysisCallScience.uncertain_upload_close,
-                scientific_input=Input(value=1),
+                scientific_input=files,
+                require_execution=lambda: workspace.require_available(selection=files),
             )
 
         self.assertEqual("provider_core.upload_file.UploadFileReadFailed", raised.exception.remote_type)
         self.assertIs(raised.exception, calls.last_failure)
+        self.assertTrue(directory.exists())
+        os.kill(worker_pid, 0)
 
         await workspace.retire()
 
+        with self.assertRaises(ProcessLookupError):
+            os.kill(worker_pid, 0)
         self.assertTrue(self.host.retired)
         self.assertTrue(self.session.retirement.scratch_released)
         self.assertFalse(directory.exists())

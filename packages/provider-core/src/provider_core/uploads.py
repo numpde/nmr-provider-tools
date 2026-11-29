@@ -17,6 +17,7 @@ import reprlib
 import secrets
 import stat
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, fields
@@ -464,29 +465,7 @@ class UploadTransfer:
 
             try:
                 await pending_upload_file.create(self._remaining_seconds())
-                grant_wait_seconds = self._remaining_seconds()
-                deadline = asyncio.timeout(grant_wait_seconds)
-
-                try:
-                    async with deadline:
-                        grant = await grant_factory()
-                except TimeoutError as failure:
-                    if not deadline.expired():
-                        raise
-
-                    prior = self.last_failure
-
-                    if prior is None:
-                        raise UploadFailed(
-                            f"The read grant did not arrive within {grant_wait_seconds=}",
-                            cause=failure,
-                        ) from None
-
-                    raise UploadFailed(
-                        f"The read grant did not arrive within {grant_wait_seconds=}",
-                        cause=prior,
-                        interruption=failure,
-                    ) from None
+                grant = await self._read_grant(grant_factory)
 
                 downloaded_file = await self._transfer(grant, output_fd=pending_upload_file.fd)
 
@@ -505,33 +484,107 @@ class UploadTransfer:
 
                 return verified_upload_file
             except BaseException as failure:
+                await self._fail_file_acquisition(failure)
+
+    async def _acquire_to(self, grant_factory, *, workspace, on_verified: Callable[[VerifiedUploadFile], None]):
+        """Transfer into the native workspace without a provider-held file fd.
+
+        The admitted grant fixes the native writer's expected size and hash.
+        Unlike local acquire_file, no local descriptor must be created before
+        grant issuance. The original writer is retained before its create RPC;
+        a failed or unobserved request never authorizes a replacement write.
+        on_verified is the workspace's synchronous receipt handoff, not a policy
+        observer. It runs in the original finish task before caller delivery.
+        """
+        async with self._operation():
+            try:
+                grant = await self._read_grant(grant_factory)
+                writer = workspace.incoming_file(
+                    expected_bytes=grant.byte_length,
+                    expected_hash=grant.content_hash,
+                )
+                self._pending_upload_file = writer
+                verified = None
+
+                def retain_verified(receipt):
+                    nonlocal verified
+                    verified = VerifiedUploadFile(
+                        self.job_ref, grant.upload_ref, grant.byte_length, grant.content_hash, receipt["name"],
+                    )
+                    on_verified(verified)
+
+                async with asyncio.timeout(self._remaining_seconds()):
+                    await writer.create()
+                    response = await self._transfer(grant, writer=writer)
+
+                    if response.byte_length != grant.byte_length or response.content_hash != grant.content_hash:
+                        raise UploadFailed("Streamed response does not match its admitted Upload length and hash")
+
+                    await writer.finish(on_finished=retain_verified)
+                    # Native finish transfers the closed file back to its workspace.
+                    # A later caller-budget refusal cannot turn that receipt into an
+                    # unfinished writer or send a second abort for the same file.
+                    self._pending_upload_file = None
+                self._remaining_seconds()
+                return verified
+            except BaseException as failure:
+                await self._fail_file_acquisition(failure)
+
+    async def _fail_file_acquisition(self, failure):
+        if isinstance(failure, asyncio.CancelledError):
+            self._interrupted = True
+
+        self._retain_file_failure(failure)
+
+        if self._store.retirement_confirmed and self._pending_upload_file is not None:
+            try:
+                await self._abort_file()
+            except asyncio.CancelledError as interruption:
+                self._interrupted = True
+
                 if isinstance(failure, asyncio.CancelledError):
-                    self._interrupted = True
+                    self._link_file_interruption(failure)
+                    raise failure  # noqa: B904 -- Preserve the original cancellation and its owned cause; this later cancellation remains its context.
 
-                self._retain_file_failure(failure)
+                self._link_file_interruption(interruption)
+                raise
+            except UploadFailed as cleanup:
+                self._retain_file_cleanup(cleanup)
 
-                if self._store.retirement_confirmed:
-                    try:
-                        await self._abort_file()
-                    except asyncio.CancelledError as interruption:
-                        self._interrupted = True
+        if isinstance(failure, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
+            if isinstance(failure, asyncio.CancelledError):
+                self._link_file_interruption(failure)
 
-                        if isinstance(failure, asyncio.CancelledError):
-                            self._link_file_interruption(failure)
-                            raise failure  # noqa: B904 -- Preserve the original cancellation and its owned cause; this later cancellation remains its context.
+            raise failure
 
-                        self._link_file_interruption(interruption)
-                        raise
-                    except UploadFailed as cleanup:
-                        self._retain_file_cleanup(cleanup)
+        raise self.last_failure from None
 
-                if isinstance(failure, (asyncio.CancelledError, KeyboardInterrupt, SystemExit)):
-                    if isinstance(failure, asyncio.CancelledError):
-                        self._link_file_interruption(failure)
+    async def _read_grant(self, grant_factory):
+        grant_wait_seconds = self._remaining_seconds()
+        deadline = asyncio.timeout(grant_wait_seconds)
 
-                    raise
+        try:
+            async with deadline:
+                grant = await grant_factory()
+        except TimeoutError as failure:
+            if not deadline.expired():
+                raise
 
-                raise self.last_failure from None
+            prior = self.last_failure
+
+            if prior is None:
+                raise UploadFailed(
+                    f"The read grant did not arrive within {grant_wait_seconds=}",
+                    cause=failure,
+                ) from None
+
+            raise UploadFailed(
+                f"The read grant did not arrive within {grant_wait_seconds=}",
+                cause=prior,
+                interruption=failure,
+            ) from None
+
+        return grant
 
     def _retain_file_failure(self, failure):
         if isinstance(failure, UploadFailed):
@@ -567,14 +620,28 @@ class UploadTransfer:
 
         # A pending wait supplies no new filesystem result. Keep the concrete
         # cleanup cause already retained, without accumulating polling history.
-        if (not self.last_failure.cleanup_failures) or (self._pending_upload_file.pending is None):
+        if (not self.last_failure.cleanup_failures) or (not isinstance(self._pending_upload_file, _UploadFile)) or (self._pending_upload_file.pending is None):
             self.last_failure.cleanup_failures = (failure,)
 
-        if self._pending_upload_file.close_uncertain and (self._pending_upload_file.pending is None):
+        if isinstance(self._pending_upload_file, _UploadFile) and self._pending_upload_file.close_uncertain and (self._pending_upload_file.pending is None):
             self._pending_upload_file.shutdown()
 
     async def _abort_file(self):
         pending_upload_file = self._pending_upload_file
+
+        if not isinstance(pending_upload_file, _UploadFile):
+            try:
+                if pending_upload_file.pending:
+                    await pending_upload_file.settle()
+                # A late finish already handed its verified receipt to the
+                # workspace. That closed file is no longer an abortable writer.
+                if pending_upload_file.receipt is None:
+                    await pending_upload_file.abort()
+            except Exception as cause:
+                raise UploadFailed("Native file retirement remains unconfirmed", cause=cause) from None
+            self._pending_upload_file = None
+            return
+
         deadline = time.monotonic() + pending_upload_file.retirement_seconds
 
         def remaining():
@@ -632,7 +699,7 @@ class UploadTransfer:
                 cause=self.last_failure,
             )
 
-        if self._pending_upload_file.close_uncertain and (self._pending_upload_file.pending is None):
+        if isinstance(self._pending_upload_file, _UploadFile) and self._pending_upload_file.close_uncertain and (self._pending_upload_file.pending is None):
             raise UploadFailed(
                 f"{self._pending_upload_file.close_uncertain=} requires process retirement",
                 cause=self.last_failure
@@ -651,7 +718,7 @@ class UploadTransfer:
             self._retain_file_cleanup(failure)
 
             raise UploadFailed(
-                f"{self._pending_upload_file.name=} in {self._pending_upload_file.directory_fd=} still needs cleanup",
+                "The original Upload file still needs confirmed cleanup",
                 cause=self.last_failure
             ) from None
         finally:
@@ -683,7 +750,7 @@ class UploadTransfer:
 
         return download_request(expected_download_url, capability=grant.capability)
 
-    async def _transfer(self, grant, *, output_fd=None):
+    async def _transfer(self, grant, *, output_fd=None, writer=None):
         download_http_request = self._download_request(grant)
 
         self._before_request()
@@ -701,7 +768,16 @@ class UploadTransfer:
 
         try:
             async with deadline:
-                if output_fd is None:
+                if writer is not None:
+                    response = await self._store.exchange_to(
+                        download_http_request,
+                        writer=writer,
+                        maximum_bytes=grant.byte_length,
+                        account_bytes=self._account_bytes,
+                        owner=self._exchange_owner,
+                        before_body=admit,
+                    )
+                elif output_fd is None:
                     response = await self._store.exchange(
                         download_http_request,
                         maximum_bytes=grant.byte_length,
@@ -1257,6 +1333,18 @@ class JobUploads:
                     lambda: self._grant(selected),
                     directory_fd=directory_fd,
                     retirement_seconds=retirement_seconds,
+                )
+
+            return await self._recover_source(acquire, selected=selected, store_owner=self)
+
+    async def _acquire_to(self, upload_ref, *, workspace, on_verified: Callable[[VerifiedUploadFile], None]):
+        """Acquire into the original supervised workspace with existing grant policy."""
+        async with self._operation():
+            selected = self._select(upload_ref)
+
+            async def acquire():
+                return await self._transfer_owner._acquire_to(
+                    lambda: self._grant(selected), workspace=workspace, on_verified=on_verified,
                 )
 
             return await self._recover_source(acquire, selected=selected, store_owner=self)

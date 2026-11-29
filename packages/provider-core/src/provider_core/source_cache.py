@@ -27,6 +27,15 @@ from provider_core.type_requirements import require_type
 from provider_core.upload_file import UploadFileReadFailed
 
 
+# The installed scientific worker has one native cache owner for its lifetime.
+# Local readers outside that managed worker retain their explicit fd/path API.
+_reader_owner = None
+
+
+def current_reader_owner():
+    return _reader_owner
+
+
 @dataclass(frozen=True, slots=True)
 class _WorkspaceLease:
     identity: str
@@ -228,9 +237,9 @@ class _IncomingFile:
 class SourceCache:
     """Own native file operations, called serially by the process worker.
 
-    Methods run outside the scientific event loop. The runner can terminate
-    this entire process if an OS operation stalls; no provider thread retains
-    the file descriptor. The worker must settle its analysis before close().
+    File commands run serially in the native worker. The separate runner can
+    terminate this entire process if an OS operation stalls; no provider thread
+    retains the file descriptor. The worker must settle its analysis before close().
     """
 
     def __init__(self, control: socket.socket):
@@ -241,6 +250,23 @@ class SourceCache:
         self.expires_at = None
         self.incoming = None
         self.control_failure = None
+
+    def install_reader(self):
+        """Bind this process's verified-file reads before starting any science."""
+        global _reader_owner
+        if _reader_owner is not None:
+            raise RuntimeError("A native source reader owner is already installed")
+        _reader_owner = self
+
+    def read(self, files, receipts):
+        """Read only this active workspace through its original held directory."""
+        if self.control_failure is not None:
+            raise UploadFileReadFailed("Native source workspace control is unresolved", cause=self.control_failure)
+        if self.directory_fd is None or self.expires_at is None or time.monotonic() >= self.expires_at:
+            raise UploadFileReadFailed("Native source workspace is not available for reading")
+        if files.directory != self.directory:
+            raise UploadFileReadFailed("Verified file selection belongs to another native workspace")
+        return files._read_from(self.directory_fd, receipts)
 
     def _exchange(self, message, *, deadline):
         if self.control_failure is not None:
