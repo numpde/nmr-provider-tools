@@ -92,7 +92,8 @@ class AnalysisCalls:
 
     def source_workspace(self, *, expires_at: float):
         """Retain native source custody under this original analysis."""
-        if self._closed:
+
+        if not (self._closed is False):
             raise AdmissionRejected(NotAdmitted(AdmissionCode.CLOSED, "AnalysisCalls is closed"))
 
         return self.host.source_workspace(analysis=self._analysis, expires_at=expires_at)

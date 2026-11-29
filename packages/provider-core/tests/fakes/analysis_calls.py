@@ -52,7 +52,7 @@ class AnalysisCallScience(Contribution):
     @operation()
     def read_sources(self, *, files: UploadFileSet) -> ReadResult:
         (self.root / "source-read-started").touch()
-        source, = files.read().values()
+        (source,) = files.read().values()
         return ReadResult(data=source.data.decode("ascii"), content_hash=source.content_hash)
 
     @operation()
@@ -87,23 +87,28 @@ class AnalysisCallScience(Contribution):
     def uncertain_upload_close(self, *, files: UploadFileSet) -> Result:
         import provider_core.upload_file as upload_file
 
-        receipt, = files.receipts
-        source = Path(files.directory, receipt.name)
+        (receipt,) = files.receipts
         directory_fd = os.open(files.directory, os.O_RDONLY | os.O_DIRECTORY)
+        original_open = os.open
         original_close = os.close
-        source_identity = os.stat(source)
+        source_descriptor = None
+
+        def observe_source_open(source_basename, *args, **kwargs):
+            nonlocal source_descriptor
+            opened_descriptor = original_open(source_basename, *args, **kwargs)
+
+            if (source_basename == receipt.name) and (kwargs.get("dir_fd") == directory_fd):
+                source_descriptor = opened_descriptor
+
+            return opened_descriptor
 
         def fail_source_close(descriptor):
-            try:
-                descriptor_stat = os.fstat(descriptor)
-            except OSError:
-                return original_close(descriptor)
-
-            if (descriptor_stat.st_dev, descriptor_stat.st_ino) == (source_identity.st_dev, source_identity.st_ino):
-                raise OSError("Injected close uncertainty for the verified source descriptor")
+            if descriptor == source_descriptor:
+                raise OSError(f"Injected close uncertainty for {descriptor=}")
 
             return original_close(descriptor)
 
+        upload_file.os.open = observe_source_open
         upload_file.os.close = fail_source_close
 
         try:
@@ -111,6 +116,7 @@ class AnalysisCallScience(Contribution):
         except UploadFileReadFailed:
             raise
         finally:
+            upload_file.os.open = original_open
             upload_file.os.close = original_close
             original_close(directory_fd)
 

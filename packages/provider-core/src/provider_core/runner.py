@@ -136,13 +136,16 @@ def _restrict_source_worker():
     source readers must still join their owned threads before warm cache close.
     See https://docs.kernel.org/userspace-api/seccomp_filter.html .
     """
+
     # Linux x86-64 seccomp_data: arch at 4, syscall number at 0, args[0] at 16.
     # Deny alternate syscall ABIs; clone3 cannot inspect pointer-backed flags,
     # so ENOSYS requests libc's ordinary clone fallback for pthread creation.
     deny = 0x00050000 | errno.EPERM
+
     unavailable = 0x00050000 | errno.ENOSYS
     allow = 0x7fff0000
     thread_with_shared_files = 0x00010000 | 0x00000400  # CLONE_THREAD | CLONE_FILES
+
     instructions = (
         (0x20, 0, 0, 4),
         (0x15, 1, 0, 0xc000003e),  # AUDIT_ARCH_X86_64
@@ -164,15 +167,18 @@ def _restrict_source_worker():
         (0x06, 0, 0, deny),
         (0x06, 0, 0, allow),
     )
+
     filters = (_SourceFilterInstruction * len(instructions))(*(_SourceFilterInstruction(*item) for item in instructions))
     program = _SourceFilterProgram(len(filters), filters)
     libc = ctypes.CDLL(None, use_errno=True)
     prctl = libc.prctl
     prctl.restype = ctypes.c_int
     prctl.argtypes = (ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong)
-    if prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+
+    if not (prctl(38, 1, 0, 0, 0) == 0):  # PR_SET_NO_NEW_PRIVS
         raise OSError(ctypes.get_errno(), "Cannot prevent source-worker privilege changes")
-    if prctl(22, 2, ctypes.addressof(program), 0, 0) != 0:  # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+
+    if not (prctl(22, 2, ctypes.addressof(program), 0, 0) == 0):  # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
         raise OSError(ctypes.get_errno(), "Cannot restrict source-worker process creation")
 
 
@@ -185,15 +191,16 @@ def _enable_child_subreaper():
 
     # The runner is a dedicated process owner. Restrict later waitpid calls to
     # each worker's process group so this does not consume unrelated children.
-    if prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+    if not (prctl(36, 1, 0, 0, 0) == 0):  # PR_SET_CHILD_SUBREAPER
         cause = OSError(ctypes.get_errno(), "prctl(PR_SET_CHILD_SUBREAPER) failed")
+
         raise RetirementUnconfirmed("Runner cannot adopt native worker descendants.") from cause
 
 
 def _reap_group_children(process_group):
     while True:
         try:
-            child, _status = os.waitpid(-process_group, os.WNOHANG)
+            (child, _status) = os.waitpid(-process_group, os.WNOHANG)
         except ChildProcessError:
             return
         except InterruptedError:
@@ -216,6 +223,7 @@ def _wait_group(worker, deadline):
         try:
             os.killpg(process_group, 0)
         except ProcessLookupError:
+            # ESRCH confirms the process group has disappeared.
             return True
 
         remaining = deadline - time.monotonic()
@@ -230,6 +238,7 @@ def _signal_group(process_group, signum):
     try:
         os.killpg(process_group, signum)
     except ProcessLookupError:
+        # The group is already absent; repeating the signal has no effect.
         pass
 
 
@@ -237,14 +246,16 @@ def _terminate(worker, terminate_seconds, kill_seconds):
     # Workers start a new session, so their ordinary fork/exec descendants keep
     # this process group. Deliberately detached descendants are unsupported.
     process_group = worker.pid
+
     term_deadline = time.monotonic() + terminate_seconds
     kill_deadline = term_deadline + kill_seconds
+
     _signal_group(process_group, signal.SIGTERM)
 
     if not _wait_group(worker, term_deadline):
         _signal_group(process_group, signal.SIGKILL)
 
-        if not _wait_group(worker, kill_deadline):
+        if not (_wait_group(worker, kill_deadline)):
             raise RetirementUnconfirmed(
                 "Native child group did not exit after TERM/KILL; replacement remains blocked."
             )
@@ -311,6 +322,7 @@ def _watch(worker, control, shutdown, deadline, status, source_owner=None):
                             # accepting source requests and let native exit or
                             # the existing deadline settle the child.
                             events.unregister(source_owner.control.fileno())
+
                             source_owner.control.close()
                         else:
                             source_owner.ready(source_events, now=now)
@@ -327,7 +339,7 @@ def _remove_scratch(parent, name, deadline):
 
     cleanup_observed_at = time.monotonic()
 
-    if cleanup_observed_at >= deadline:
+    if not (cleanup_observed_at < deadline):
         raise TimeoutError(f"{cleanup_observed_at=} should precede {deadline=} while removing {reprlib.repr(name)=}")
 
     observed = os.stat(name, dir_fd=parent, follow_symlinks=False)
@@ -381,8 +393,9 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
         child_descriptors = (child.fileno(), lease)
 
         if options.source_cache:
-            source_control, source_child = socket.socketpair()
+            (source_control, source_child) = socket.socketpair()
             source_directory_fd = os.open(operation, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=scratch_fd)
+
             source_owner = WorkspaceSupervisor(
                 source_control,
                 directory_fd=source_directory_fd,
@@ -390,9 +403,11 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
                 retirement_seconds=options.terminate_seconds + options.kill_seconds + options.cleanup_seconds,
                 exchange_seconds=options.startup_seconds,
             )
+
             child_arguments += ("--source-cache-fd", str(source_child.fileno()))
             child_descriptors += (source_child.fileno(),)
 
+        # silent-defaults: allow-contract -- The filter applies only to the explicit source-custody profile.
         worker = subprocess.Popen(
             child_arguments,
             start_new_session=True,
@@ -561,8 +576,10 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
 
 def serve(options, argv, shutdown):
     """Own the stable endpoint/lease until shutdown; accept only serial operations."""
-    if options.source_cache and os.uname().machine != "x86_64":
+
+    if not ((not options.source_cache) or (os.uname().machine == 'x86_64')):
         raise RetirementUnconfirmed("Native source custody currently requires the qualified Linux x86-64 worker profile")
+
     _enable_child_subreaper()
     parent = _private_directory(options.socket.parent)
     scratch_fd = None
@@ -669,6 +686,7 @@ def main(arguments=None):
     parser.add_argument("--socket", type=pathlib.Path, required=True)
     parser.add_argument("--scratch", type=pathlib.Path, required=True)
     parser.add_argument("--status-directory", type=pathlib.Path, required=True)
+
     parser.add_argument(
         "--source-cache",
         action="store_true",

@@ -496,6 +496,7 @@ class UploadTransfer:
         on_verified is the workspace's synchronous receipt handoff, not a policy
         observer. It runs in the original finish task before caller delivery.
         """
+
         async with self._operation():
             try:
                 grant = await self._read_grant(grant_factory)
@@ -508,19 +509,27 @@ class UploadTransfer:
 
                 def retain_verified(receipt):
                     nonlocal verified
+
                     verified = VerifiedUploadFile(
-                        self.job_ref, grant.upload_ref, grant.byte_length, grant.content_hash, receipt["name"],
+                        self.job_ref,
+                        grant.upload_ref,
+                        grant.byte_length,
+                        grant.content_hash,
+                        receipt["name"],
                     )
+
                     on_verified(verified)
 
                 async with asyncio.timeout(self._remaining_seconds()):
                     await writer.create()
                     response = await self._transfer(grant, writer=writer)
 
-                    if response.byte_length != grant.byte_length or response.content_hash != grant.content_hash:
+                    # repo-check: allow-literal-guard-error -- Observed sizes and hashes identify private Upload contents and are not echoed in this refusal.
+                    if not ((response.byte_length == grant.byte_length) and (response.content_hash == grant.content_hash)):
                         raise UploadFailed("Streamed response does not match its admitted Upload length and hash")
 
                     await writer.finish(on_finished=retain_verified)
+
                     # Native finish transfers the closed file back to its workspace.
                     # A later caller-budget refusal cannot turn that receipt into an
                     # unfinished writer or send a second abort for the same file.
@@ -536,7 +545,7 @@ class UploadTransfer:
 
         self._retain_file_failure(failure)
 
-        if self._store.retirement_confirmed and self._pending_upload_file is not None:
+        if (self._store.retirement_confirmed) and (self._pending_upload_file is not None):
             try:
                 await self._abort_file()
             except asyncio.CancelledError as interruption:
@@ -572,7 +581,7 @@ class UploadTransfer:
 
             prior = self.last_failure
 
-            if prior is None:
+            if not (prior is not None):
                 raise UploadFailed(
                     f"The read grant did not arrive within {grant_wait_seconds=}",
                     cause=failure,
@@ -623,7 +632,11 @@ class UploadTransfer:
         if (not self.last_failure.cleanup_failures) or (not isinstance(self._pending_upload_file, _UploadFile)) or (self._pending_upload_file.pending is None):
             self.last_failure.cleanup_failures = (failure,)
 
-        if isinstance(self._pending_upload_file, _UploadFile) and self._pending_upload_file.close_uncertain and (self._pending_upload_file.pending is None):
+        if (
+            isinstance(self._pending_upload_file, _UploadFile) and
+            self._pending_upload_file.close_uncertain and
+            (self._pending_upload_file.pending is None)
+        ):
             self._pending_upload_file.shutdown()
 
     async def _abort_file(self):
@@ -1337,14 +1350,23 @@ class JobUploads:
 
             return await self._recover_source(acquire, selected=selected, store_owner=self)
 
-    async def _acquire_to(self, upload_ref, *, workspace, on_verified: Callable[[VerifiedUploadFile], None]):
+    async def _acquire_to(
+        self,
+        upload_ref,
+        *,
+        workspace,
+        on_verified: Callable[[VerifiedUploadFile], None],
+    ):
         """Acquire into the original supervised workspace with existing grant policy."""
+
         async with self._operation():
             selected = self._select(upload_ref)
 
             async def acquire():
                 return await self._transfer_owner._acquire_to(
-                    lambda: self._grant(selected), workspace=workspace, on_verified=on_verified,
+                    lambda: self._grant(selected),
+                    workspace=workspace,
+                    on_verified=on_verified,
                 )
 
             return await self._recover_source(acquire, selected=selected, store_owner=self)

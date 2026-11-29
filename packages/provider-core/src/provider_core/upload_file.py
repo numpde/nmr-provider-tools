@@ -120,6 +120,7 @@ class UploadFileSet:
         from provider_core.source_cache import current_reader_owner
 
         owner = current_reader_owner()
+
         if owner is not None:
             return owner.read(self, receipts)
 

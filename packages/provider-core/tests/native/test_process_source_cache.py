@@ -18,16 +18,38 @@ class ProcessSourceCacheTests(AnalysisCallsTestCase):
 
     source_cache = True
 
-    def source_workspace(self, calls, *, expires_in=20):
+    def source_workspace(self, calls, *, expires_in):
         return calls.source_workspace(expires_at=time.monotonic() + expires_in)
 
     async def close_calls(self, calls):
         observation = await calls.close(deadline=time.monotonic() + self.host.reader_retirement_seconds)
+
         self.assertTrue(observation.settled)
+
+    async def test_unopened_workspace_close_preserves_the_original_analysis_and_warm_host(self):
+        calls = self.open_calls()
+        workspace = self.source_workspace(calls, expires_in=20)
+        worker_pid = self.host.process_id
+
+        await workspace.close()
+        await workspace.close()
+        self.assertTrue(workspace.closed)
+        self.assertIsNone(workspace.directory)
+        self.assertNotIn(workspace, self.host.source_workspaces)
+
+        with self.assertRaises(RuntimeError):
+            await workspace.open()
+
+        calculation = await calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
+
+        self.assertEqual(3, calculation.value)
+        self.assertEqual(worker_pid, calculation.process_id)
+        await self.close_calls(calls)
 
     async def test_actual_worker_upload_file_set_reads_then_retires_the_native_workspace(self):
         calls = self.open_calls()
-        workspace = self.source_workspace(calls)
+        workspace = self.source_workspace(calls, expires_in=20)
+
         self.assertIsNone(workspace.directory)
         await workspace.open()
         self.assertIsNotNone(workspace.directory)
@@ -35,28 +57,42 @@ class ProcessSourceCacheTests(AnalysisCallsTestCase):
         payload = b"verified native source bytes"
         content_hash = "sha256:" + hashlib.sha256(payload).hexdigest()
         writer = workspace.incoming_file(expected_bytes=len(payload), expected_hash=content_hash)
+
         await writer.create()
         await writer.validate()
 
-        parent_fds = []
+        source_identities = {
+            (observed.st_dev, observed.st_ino)
+            for observed in (Path(workspace.directory).stat(), (Path(workspace.directory) / writer.name).stat())
+        }
+        parent_fds = set()
+
         for descriptor in os.listdir("/proc/self/fd"):
             try:
-                parent_fds.append(os.readlink(f"/proc/self/fd/{descriptor}"))
+                observed = os.stat(f"/proc/self/fd/{descriptor}")
             except FileNotFoundError:
                 continue
-        self.assertFalse(any(Path(path).name == Path(workspace.directory).name for path in parent_fds))
 
-        child_fds = []
+            parent_fds.add((observed.st_dev, observed.st_ino))
+
+        self.assertFalse(source_identities & parent_fds)
+
+        child_fds = set()
+
         for descriptor in os.listdir(f"/proc/{self.host.process_id}/fd"):
             try:
-                child_fds.append(os.readlink(f"/proc/{self.host.process_id}/fd/{descriptor}"))
+                observed = os.stat(f"/proc/{self.host.process_id}/fd/{descriptor}")
             except FileNotFoundError:
                 continue
-        self.assertTrue(any(Path(path).name == Path(workspace.directory).name for path in child_fds))
+
+            child_fds.add((observed.st_dev, observed.st_ino))
+
+        self.assertTrue(source_identities.issubset(child_fds))
 
         await writer.write(payload[:11])
         await writer.write(payload[11:])
         receipt = await writer.finish()
+
         self.assertEqual(len(payload), receipt["byte_length"])
         self.assertEqual(content_hash, receipt["content_hash"])
 
@@ -75,10 +111,13 @@ class ProcessSourceCacheTests(AnalysisCallsTestCase):
             maximum_bytes=len(payload),
             maximum_total_bytes=len(payload),
         )
-        result = await calls.invoke(method=AnalysisCallScience.read_sources, scientific_input=files)
-        self.assertEqual(ReadResult(data=payload.decode("ascii"), content_hash=content_hash), result)
+
+        read_result = await calls.invoke(method=AnalysisCallScience.read_sources, scientific_input=files)
+
+        self.assertEqual(ReadResult(data=payload.decode("ascii"), content_hash=content_hash), read_result)
 
         source_path = Path(workspace.directory) / receipt["name"]
+
         self.assertEqual(payload, source_path.read_bytes())
         await self.close_calls(calls)
         await workspace.close()
@@ -86,21 +125,25 @@ class ProcessSourceCacheTests(AnalysisCallsTestCase):
         self.assertFalse(Path(workspace.directory).exists())
 
         next_calls = self.open_calls()
-        result = await next_calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
-        self.assertEqual(3, result.value)
+        calculation_result = await next_calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
+
+        self.assertEqual(3, calculation_result.value)
         await self.close_calls(next_calls)
 
     async def test_cancelled_open_and_create_are_joined_before_forgotten_analysis_abort(self):
         calls = self.open_calls()
-        workspace = self.source_workspace(calls)
+        workspace = self.source_workspace(calls, expires_in=20)
+
         os.kill(self.host.process_id, signal.SIGSTOP)
         opened = asyncio.create_task(workspace.open())
 
         try:
             await asyncio.wait_for(self._wait_pending(workspace), timeout=5)
             opened.cancel()
+
             with self.assertRaises(asyncio.CancelledError):
                 await opened
+
             self.assertTrue(workspace.pending)
         finally:
             os.kill(self.host.process_id, signal.SIGCONT)
@@ -110,18 +153,22 @@ class ProcessSourceCacheTests(AnalysisCallsTestCase):
         self.assertIsNotNone(workspace.directory)
 
         payload = b"partial source"
+
         writer = workspace.incoming_file(
             expected_bytes=len(payload),
             expected_hash="sha256:" + hashlib.sha256(payload).hexdigest(),
         )
+
         os.kill(self.host.process_id, signal.SIGSTOP)
         creating = asyncio.create_task(writer.create())
 
         try:
             await asyncio.wait_for(self._wait_pending(writer), timeout=5)
             creating.cancel()
+
             with self.assertRaises(asyncio.CancelledError):
                 await creating
+
             self.assertTrue(writer.pending)
         finally:
             os.kill(self.host.process_id, signal.SIGCONT)
@@ -139,20 +186,25 @@ class ProcessSourceCacheTests(AnalysisCallsTestCase):
     async def test_runner_scratch_receipt_settles_pending_writer_without_remote_abort(self):
         calls = self.open_calls()
         workspace = self.source_workspace(calls, expires_in=8)
+
         await workspace.open()
         payload = b"unacknowledged chunk"
+
         writer = workspace.incoming_file(
             expected_bytes=len(payload),
             expected_hash="sha256:" + hashlib.sha256(payload).hexdigest(),
         )
+
         await writer.create()
         os.kill(self.host.process_id, signal.SIGSTOP)
         writing = asyncio.create_task(writer.write(payload))
 
         await asyncio.wait_for(self._wait_pending(writer), timeout=5)
         writing.cancel()
+
         with self.assertRaises(asyncio.CancelledError):
             await writing
+
         self.assertTrue(writer.pending)
 
         # The host's original retirement must kill this stopped process.
@@ -166,16 +218,21 @@ class ProcessSourceCacheTests(AnalysisCallsTestCase):
 
     async def test_two_settlement_observers_cannot_forget_a_later_native_write(self):
         calls = self.open_calls()
-        workspace = self.source_workspace(calls)
+        workspace = self.source_workspace(calls, expires_in=20)
+
         await workspace.open()
         writer = workspace.incoming_file(expected_bytes=2, expected_hash="sha256:" + hashlib.sha256(b"ab").hexdigest())
+
         await writer.create()
         os.kill(self.host.process_id, signal.SIGSTOP)
         writing = asyncio.create_task(writer.write(b"a"))
+
         await self._wait_pending(writer)
         writing.cancel()
+
         with self.assertRaises(asyncio.CancelledError):
             await writing
+
         second_started = asyncio.Event()
 
         async def first_observer():
@@ -186,8 +243,10 @@ class ProcessSourceCacheTests(AnalysisCallsTestCase):
 
         first = asyncio.create_task(first_observer())
         second = asyncio.create_task(writer.settle())
+
         await asyncio.sleep(0)
         os.kill(self.host.process_id, signal.SIGCONT)
+
         try:
             await asyncio.wait_for(second_started.wait(), 3)
             await second
@@ -196,7 +255,9 @@ class ProcessSourceCacheTests(AnalysisCallsTestCase):
         finally:
             os.kill(self.host.process_id, signal.SIGCONT)
             await first
+
         receipt = await writer.finish()
+
         self.assertEqual(receipt["content_hash"], "sha256:" + hashlib.sha256(b"ab").hexdigest())
         await self.close_calls(calls)
         await workspace.close()
@@ -206,6 +267,7 @@ class ProcessSourceCacheTests(AnalysisCallsTestCase):
         for _ in range(500):
             if owner.pending:
                 return
+
             await asyncio.sleep(0.01)
 
         raise AssertionError("The original source RPC was not retained as pending")

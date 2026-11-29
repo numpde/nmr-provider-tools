@@ -152,13 +152,13 @@ class ProcessSourceWorkspace:
         require_type(analysis, _ProcessAnalysis)
         require_positive_number(expires_at)
 
-        if analysis.host is not host or host.active_analysis is not analysis:
+        if not ((analysis.host is host) and (host.active_analysis is analysis)):
             raise ValueError("Source workspace requires this host's active analysis")
 
-        if analysis.closed:
+        if not (analysis.closed is False):
             raise CapacityUnavailable("Source workspace requires an open analysis")
 
-        if not host.source_cache_available:
+        if not (host.source_cache_available):
             raise CapacityUnavailable("The installed worker was not started with source-cache support")
 
         self.host = host
@@ -171,6 +171,7 @@ class ProcessSourceWorkspace:
         self.uncertain = False
         self.closed = False
         self.failure = None
+
         host.source_workspaces.add(self)
 
     @property
@@ -192,15 +193,15 @@ class ProcessSourceWorkspace:
         return self._directory
 
     async def _request(self, message, *, accept=None, on_success=None):
-        if self.uncertain or self.has_pending:
+        if not ((self.uncertain is False) and (self.has_pending is False)):
             raise RemoteScienceError("Source operation is unresolved; do not repeat it")
 
         if message["action"] == "source_close":
-            if not (self.analysis.closed and self.analysis.forgotten and self.host.active_analysis is None):
+            if not (self.analysis.closed and self.analysis.forgotten and (self.host.active_analysis is None)):
                 raise CapacityUnavailable("Source workspace closes only after its analysis is forgotten")
-        elif message["action"] == "source_abort" and self.analysis.closed and self.analysis.forgotten and self.host.active_analysis is None:
+        elif (message["action"] == "source_abort") and self.analysis.closed and self.analysis.forgotten and (self.host.active_analysis is None):
             pass  # Original-file cleanup remains available after reader retirement.
-        elif self.analysis.closed or self.host.active_analysis is not self.analysis:
+        elif not ((self.analysis.closed is False) and (self.host.active_analysis is self.analysis)):
             raise CapacityUnavailable("Source operation requires its original open analysis")
 
         remaining = self.expires_at - time.monotonic()
@@ -214,7 +215,7 @@ class ProcessSourceWorkspace:
             try:
                 result = await self.host._exchange_async(message, seconds=remaining, accept=accept)
 
-                if on_success is not None and not self.closed:
+                if (on_success is not None) and (not self.closed):
                     on_success(result)
             except BaseException as cause:
                 self.failure = cause
@@ -225,6 +226,7 @@ class ProcessSourceWorkspace:
 
         task = _start_owned_task(exchange_and_retain)
         self._pending_task = task
+
         task.add_done_callback(self._retain_task_failure)
 
         try:
@@ -234,7 +236,9 @@ class ProcessSourceWorkspace:
         except BaseException:
             if self._pending_task is task:
                 self._pending_task = None
+
             self.uncertain = True
+
             raise
         else:
             if self._pending_task is task:
@@ -246,7 +250,7 @@ class ProcessSourceWorkspace:
         if not task.cancelled():
             failure = task.exception()
 
-            if failure is not None and self.failure is None:
+            if (failure is not None) and (self.failure is None):
                 self.failure = failure
 
     async def settle(self):
@@ -262,6 +266,7 @@ class ProcessSourceWorkspace:
         except BaseException:
             if self._pending_task is task:
                 self._pending_task = None
+
             self.uncertain = True
 
             if self.scratch_released:
@@ -275,18 +280,18 @@ class ProcessSourceWorkspace:
             return result
 
     async def open(self):
-        if self.workspace is not None or self.closed:
+        if not ((self.workspace is None) and (self.closed is False)):
             raise RuntimeError("Source workspace open is a single operation")
 
         def accepted(value):
-            if set(value) != {"workspace", "directory", "expires_at"}:
+            if not (set(value) == {'workspace', 'directory', 'expires_at'}):
                 raise ValueError("Source workspace grant has an unexpected shape")
 
             require_type(value["workspace"], str, error_factory=ValueError)
             require_type(value["directory"], str, error_factory=ValueError)
             require_positive_number(value["expires_at"])
 
-            if value["expires_at"] != self.expires_at:
+            if not (value['expires_at'] == self.expires_at):
                 raise ValueError("Source workspace grant changed the requested expiry")
 
             return value
@@ -311,13 +316,13 @@ class ProcessSourceWorkspace:
         require_type(expected_bytes, int)
         require_type(expected_hash, str)
 
-        if expected_bytes < 0:
+        if not (expected_bytes >= 0):
             raise ValueError(f"Source file length must be nonnegative; {expected_bytes=}")
 
-        if self.workspace is None or self.closed or self.uncertain:
+        if not ((self.workspace is not None) and (self.closed is False) and (self.uncertain is False)):
             raise RuntimeError("An open, resolved source workspace is required")
 
-        if self.incoming is not None:
+        if not (self.incoming is None):
             raise CapacityUnavailable("The source workspace already owns an unfinished file")
 
         incoming = ProcessSourceFileWriter(self, expected_bytes=expected_bytes, expected_hash=expected_hash)
@@ -337,18 +342,29 @@ class ProcessSourceWorkspace:
         if self.scratch_released:
             self.closed = True
             self.incoming = None
+
             self.host.source_workspaces.discard(self)
 
             return
 
-        if self.workspace is None or self.incoming is not None or self.uncertain:
+        if (self.workspace is None) and (self.incoming is None) and (not self.uncertain):
+            # No native grant exists and any attempted open has settled above.
+            # Release the local registration when admission stopped before open.
+            self.closed = True
+
+            self.host.source_workspaces.discard(self)
+
+            return
+
+        if not ((self.workspace is not None) and (self.incoming is None) and (self.uncertain is False)):
             raise RemoteScienceError("Source workspace cannot be closed after uncertain or unfinished work")
 
-        if not (self.analysis.closed and self.analysis.forgotten and self.host.active_analysis is None):
+        if not (self.analysis.closed and self.analysis.forgotten and (self.host.active_analysis is None)):
             raise CapacityUnavailable("Close the source workspace after the original analysis is forgotten")
 
         def retain_closed(_):
             self.closed = True
+
             self.host.source_workspaces.remove(self)
 
         await self._request(
@@ -382,6 +398,7 @@ class ProcessSourceFileWriter:
 
         if self.workspace.scratch_released:
             self.finished = True
+
             self.workspace.incoming = None
 
             return None
@@ -389,11 +406,11 @@ class ProcessSourceFileWriter:
         return result
 
     async def create(self):
-        if self.name is not None or self.finished:
+        if not ((self.name is None) and (self.finished is False)):
             raise RuntimeError("Source file creation is a single operation")
 
         def accepted(value):
-            if set(value) != {"name"}:
+            if not (set(value) == {'name'}):
                 raise ValueError("Source file creation receipt has an unexpected shape")
 
             require_type(value["name"], str, error_factory=ValueError)
@@ -419,27 +436,31 @@ class ProcessSourceFileWriter:
 
     async def validate(self):
         """Admit this original created writer before any store request starts."""
-        if self.pending:
+
+        if not (self.pending is False):
             raise RemoteScienceError("The original source request must settle before another file operation")
-        if self.name is None or self.finished or self.workspace.closed or self.workspace.uncertain:
+
+        if not ((self.name is not None) and (self.finished is False) and (self.workspace.closed is False) and (self.workspace.uncertain is False)):
             raise RemoteScienceError("The native source writer is not available for a store response")
-        if self.workspace.analysis.closed or self.workspace.host.active_analysis is not self.workspace.analysis:
+
+        if not ((self.workspace.analysis.closed is False) and (self.workspace.host.active_analysis is self.workspace.analysis)):
             raise CapacityUnavailable("The native source writer requires its original open analysis")
-        if time.monotonic() >= self.workspace.expires_at:
+
+        if not (time.monotonic() < self.workspace.expires_at):
             raise TimeoutError("Native source lifetime expired before the store request")
 
     async def write(self, chunk):
         await self.validate()
         require_type(chunk, bytes)
 
-        if not 0 < len(chunk) <= 65536:
+        if not (0 < len(chunk) <= 65536):
             raise ValueError(f"Source chunk must contain 1 through 65536 bytes; {len(chunk)=}")
 
-        if self.name is None or self.finished:
+        if not ((self.name is not None) and (self.finished is False)):
             raise RuntimeError("Source file must be created and unfinished before writing")
 
         def accepted(value):
-            if value != {"written": len(chunk)}:
+            if not (value == {'written': len(chunk)}):
                 raise ValueError("Source worker did not acknowledge the exact chunk length")
 
             return value
@@ -457,18 +478,19 @@ class ProcessSourceFileWriter:
 
     async def finish(self, *, on_finished=None):
         await self.validate()
-        if self.name is None or self.finished:
+
+        if not ((self.name is not None) and (self.finished is False)):
             raise RuntimeError("Source file must be created and unfinished before finishing")
 
         def accepted(value):
-            if set(value) != {"name", "byte_length", "content_hash"}:
+            if not (set(value) == {'name', 'byte_length', 'content_hash'}):
                 raise ValueError("Source file receipt has an unexpected shape")
 
             require_type(value["name"], str, error_factory=ValueError)
             require_type(value["byte_length"], int, error_factory=ValueError)
             require_type(value["content_hash"], str, error_factory=ValueError)
 
-            if value["name"] != self.name or value["byte_length"] != self.expected_bytes or value["content_hash"] != self.expected_hash:
+            if not ((value['name'] == self.name) and (value['byte_length'] == self.expected_bytes) and (value['content_hash'] == self.expected_hash)):
                 raise ValueError("Source file receipt differs from its admitted identity")
 
             return value
@@ -476,7 +498,9 @@ class ProcessSourceFileWriter:
         def retain_receipt(receipt):
             self.receipt = receipt
             self.finished = True
+
             self.workspace.incoming = None
+
             if on_finished is not None:
                 on_finished(receipt)
 
@@ -497,21 +521,23 @@ class ProcessSourceFileWriter:
 
         if self.workspace.scratch_released:
             self.finished = True
+
             self.workspace.incoming = None
 
             return
 
         if self.finished:
-            if self.receipt is not None:
+            if not (self.receipt is None):
                 raise UploadFileReadFailed("A finished source file cannot be aborted")
 
             return
 
-        if self.name is None or self.finished:
+        if not ((self.name is not None) and (self.finished is False)):
             raise RuntimeError("Only an unfinished created source file can be aborted")
 
         def retain_abort(_):
             self.finished = True
+
             self.workspace.incoming = None
 
         await self.workspace._request(
@@ -1404,7 +1430,8 @@ class ProcessExecutionHost:
 
         require_running_loop(self.loop)
 
-        if self.source_workspaces:
+        # repo-check: allow-literal-guard-error -- One retained workspace blocks another; its private identifiers add no permission to replace it.
+        if not (len(self.source_workspaces) == 0):
             raise CapacityUnavailable("This worker already retains a source workspace")
 
         return ProcessSourceWorkspace(self, analysis, expires_at=expires_at)

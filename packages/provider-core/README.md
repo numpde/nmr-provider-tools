@@ -1019,7 +1019,7 @@ Pydantic validation and shared diagnostic dependencies for scientific workers. F
 
 The shared diagnostics dependency is published in the same GitHub repository.
 Include its immutable discovery page when resolving the SDK outside PyPI:
-`https://raw.githubusercontent.com/numpde/nmr-provider-tools/91c52cdf1f6e449bc774bec4fa3d19ebeb599455/simple/nmr-diagnostics.html`.
+`https://raw.githubusercontent.com/numpde/nmr-provider-tools/874d4448df97ed47ae5a86864eb088948709628f/simple/nmr-diagnostics.html`.
 Use the matching wheel hashes in the release locks; installing from a sibling
 checkout does not qualify the released package.
 

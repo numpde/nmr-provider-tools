@@ -27,7 +27,7 @@ class FileSetCacheTests(AnalysisCallsTestCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
 
-        self.uploads, self.api, self.store, self.client = file_sources()
+        (self.uploads, self.api, self.store, self.client) = file_sources()
         self.api.retire = AsyncMock()
 
         self.calls = self.open_calls()
@@ -182,7 +182,7 @@ class FileSetCacheTests(AnalysisCallsTestCase):
         self.api.member = replace(self.api.member, description='changed')
 
         await self.workspace.inspect()
-        failure = ApiFailure('issue Upload read grant', 'fixture unavailable')
+        failure = ApiFailure('issue Upload read grant', reason='fixture unavailable')
         self.api.grant = failure
 
         with self.assertRaises(UploadFailed) as caught:
@@ -242,7 +242,7 @@ class FileSetCacheTests(AnalysisCallsTestCase):
         await self.workspace.retire()
 
         next_calls = self.open_calls()
-        uploads, api, _store, _client = file_sources()
+        (uploads, api, _store, _client) = file_sources()
         api.retire = AsyncMock()
         other = UploadWorkspace(
             next_calls.source_workspace(expires_at=time.monotonic() + 60),
@@ -294,7 +294,7 @@ class FileSetCacheTests(AnalysisCallsTestCase):
         failure = OSError('fixture close did not retire the directory descriptor')
 
         def close(descriptor):
-            if not (stat.S_ISDIR(os.fstat(descriptor).st_mode)):
+            if not stat.S_ISDIR(os.fstat(descriptor).st_mode):
                 original_close(descriptor)
                 return
 
@@ -306,8 +306,8 @@ class FileSetCacheTests(AnalysisCallsTestCase):
                 with self.assertRaises(UploadFileReadFailed) as caught:
                     files.read()
 
-            self.assertEqual(len(held), 1)
-            self.assertEqual(len(caught.exception.cleanup_failures), 1)
+            self.assertEqual(1, len(held))
+            self.assertEqual(1, len(caught.exception.cleanup_failures))
             self.assertIs(caught.exception.cleanup_failures[0].cause, failure)
             os.fstat(held[0])  # Real descriptor remains live; no false close proof.
         finally:

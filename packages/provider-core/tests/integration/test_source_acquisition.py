@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 
 from provider_core.transport import HttpTransport
 from provider_core.uploads import JobUploads
-from provider_core.upload_workspace import UploadWorkspace
+from provider_core.upload_workspace import UploadWorkspace, UploadWorkspaceExpired
 from tests.fakes.acquisition import sources, store_headers
 from tests.fakes.analysis_calls import AnalysisCallsTestCase, AnalysisCallScience, Input
 from tests.fakes.runner import RunningSupervisor
@@ -152,9 +152,36 @@ _STOPPED_PROVIDER = textwrap.dedent(r"""
 class NativeSourceAcquisitionTests(AnalysisCallsTestCase):
     source_cache = True
 
+    async def test_reserve_refusal_retires_an_unopened_source_without_a_cleanup_failure(self):
+        uploads, api, store = sources()
+        api.retire = AsyncMock()
+        store.retire = AsyncMock()
+        calls = self.open_calls()
+        source = calls.source_workspace(expires_at=time.monotonic() + 30)
+        workspace = UploadWorkspace(source, uploads=uploads, retirement_seconds=60, retire_readers=calls.close)
+
+        with self.assertRaises(UploadWorkspaceExpired):
+            await workspace.open()
+
+        await workspace.retire()
+        self.assertTrue(source.closed)
+        self.assertIsNone(source.directory)
+        self.assertNotIn(source, self.host.source_workspaces)
+        self.assertFalse(self.host.retiring)
+        following = self.open_calls()
+
+        try:
+            result = await following.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
+
+            self.assertEqual(3, result.value)
+        finally:
+            await following.close(deadline=time.monotonic() + self.host.reader_retirement_seconds)
+
     async def test_tls_acquisition_uses_native_file_custody_and_keeps_the_model_warm(self):
         body = b'geometry'
-        headers = tuple((key, value) for key, value in store_headers(body) if key != b'content-length')
+        # repo-check: allow-tuple-generator -- TlsPeer consumes immutable HTTP header pairs without the store-supplied Content-Length.
+        headers = tuple((key, header_value) for key, header_value in store_headers(body) if key != b'content-length')
+
         async with TlsPeer('success', response_body=body, response_headers=headers) as peer:
             store = HttpTransport(trust=peer.trust, exchange_seconds=2, retirement_seconds=0.2)
             original, api, _ = sources(store=store)
@@ -164,42 +191,76 @@ class NativeSourceAcquisitionTests(AnalysisCallsTestCase):
             calls = self.open_calls()
             source = calls.source_workspace(expires_at=asyncio.get_running_loop().time() + 30)
             workspace = UploadWorkspace(source, uploads=uploads, retirement_seconds=10, retire_readers=calls.close)
+
             self.addAsyncCleanup(workspace.retire)
             await workspace.open()
             await workspace.inspect()
             receipt = await workspace.acquire(UPLOAD_REF)
             selected = workspace.selection()
+
             self.assertEqual(receipt.byte_length, len(body))
             self.assertEqual(uploads.received_bytes, len(body))
+
+            source_identities = {
+                (observed.st_dev, observed.st_ino)
+                for observed in (workspace.directory.stat(), (workspace.directory / receipt.name).stat())
+            }
+
             for name in os.listdir('/proc/self/fd'):
                 try:
-                    target = os.readlink('/proc/self/fd/' + name)
+                    observed = os.stat('/proc/self/fd/' + name)
                 except FileNotFoundError:
                     continue
-                self.assertNotIn(str(workspace.directory), target)
-            result = await calls.invoke(
+
+                self.assertNotIn((observed.st_dev, observed.st_ino), source_identities)
+
+            read_result = await calls.invoke(
                 method=AnalysisCallScience.read_sources,
                 scientific_input=selected,
                 require_execution=lambda: workspace.require_available(selection=selected),
             )
-            self.assertEqual(result.data, body.decode())
-            self.assertEqual(result.content_hash, receipt.content_hash)
+
+            self.assertEqual(body.decode(), read_result.data)
+            self.assertEqual(receipt.content_hash, read_result.content_hash)
             worker_pid = self.host.process_id
+
             await workspace.retire()
             self.assertFalse(workspace.directory.exists())
             self.assertTrue(source.closed)
             self.assertFalse(self.host.retiring)
             self.assertEqual(len(peer.requests), 1)
             following = self.open_calls()
+
             try:
-                result = await following.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
-                self.assertEqual(result.process_id, worker_pid)
+                calculation_result = await following.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
+
+                self.assertEqual(worker_pid, calculation_result.process_id)
             finally:
                 await following.close(deadline=asyncio.get_running_loop().time() + 5)
 
 
 class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_runner_removes_real_tls_cache_while_provider_is_stopped(self):
+    async def start_provider(self, runner, peer):
+        lock = (runner.endpoint / ".owner-session.lock").stat()
+
+        return await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            _STOPPED_PROVIDER,
+            str(Path(__file__).parents[2]),
+            str(runner.socket_path),
+            str(lock.st_dev),
+            str(lock.st_ino),
+            peer.origin,
+            str(Path(peer.scratch.name) / "cert.pem"),
+            "10",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+    async def test_runner_removes_real_tls_cache_after_provider_is_killed(self):
         worker = Path(__file__).parents[1] / "fakes/scientific_process_worker.py"
         runner = RunningSupervisor(
             operation_seconds=None,
@@ -207,28 +268,73 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
             worker_argv=(sys.executable, "-I", "-B", str(worker)),
             source_cache=True,
         )
-        self.addCleanup(runner.close)
-        lock = (runner.endpoint / ".owner-session.lock").stat()
 
-        headers = tuple((key, value) for key, value in store_headers(b"geometry") if key != b"content-length")
+        self.addCleanup(runner.close)
+
+        # repo-check: allow-tuple-generator -- TlsPeer supplies the exact immutable header pairs without duplicating Content-Length.
+        headers = tuple((key, header_value) for key, header_value in store_headers(b"geometry") if key != b"content-length")
 
         async with TlsPeer("success", response_body=b"geometry", response_headers=headers) as peer:
-            provider = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-I",
-                "-B",
-                "-c",
-                _STOPPED_PROVIDER,
-                str(Path(__file__).parents[2]),
-                str(runner.socket_path),
-                str(lock.st_dev),
-                str(lock.st_ino),
-                peer.origin,
-                str(Path(peer.scratch.name) / "cert.pem"),
-                "10",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
+            provider = await self.start_provider(runner, peer)
+            child_pidfd = None
+
+            try:
+                ready_line = await asyncio.wait_for(provider.stdout.readline(), timeout=8)
+
+                if not ready_line:
+                    stderr = await provider.stderr.read()
+
+                    self.fail(f"Provider exited before TLS acquisition: {stderr.decode('utf-8', errors='replace')}")
+
+                ready = json.loads(ready_line)
+                directory = Path(ready["directory"]).resolve(strict=True)
+                source_path = directory / ready["name"]
+
+                self.assertEqual(b"geometry", source_path.read_bytes())
+                child_pidfd = os.pidfd_open(ready["native_pid"])
+                provider.kill()
+                await asyncio.wait_for(provider.communicate(), timeout=5)
+                self.assertEqual(-signal.SIGKILL, provider.returncode)
+
+                while directory.exists() and (time.monotonic() < ready["expires_at"]):
+                    await asyncio.sleep(0.01)
+
+                self.assertFalse(source_path.exists())
+                self.assertFalse(directory.exists())
+                self.assertLess(time.monotonic(), ready["expires_at"])
+
+                with self.assertRaises(ProcessLookupError):
+                    signal.pidfd_send_signal(child_pidfd, 0)
+
+                self.assertTrue(peer.server.is_serving())
+                self.assertIsNone(runner.supervisor_process.poll())
+                self.assertEqual(1, len(peer.requests))
+            finally:
+                if child_pidfd is not None:
+                    os.close(child_pidfd)
+
+                if provider.returncode is None:
+                    provider.kill()
+                    await asyncio.wait_for(provider.communicate(), timeout=5)
+
+    async def test_runner_removes_real_tls_cache_while_provider_is_stopped(self):
+        worker = Path(__file__).parents[1] / "fakes/scientific_process_worker.py"
+
+        runner = RunningSupervisor(
+            operation_seconds=None,
+            role="stopped-provider-expiry",
+            worker_argv=(sys.executable, "-I", "-B", str(worker)),
+            source_cache=True,
+        )
+
+        self.addCleanup(runner.close)
+
+        # repo-check: allow-tuple-generator -- TlsPeer consumes immutable HTTP header pairs without the store-supplied Content-Length.
+        headers = tuple((key, header_value) for key, header_value in store_headers(b"geometry") if key != b"content-length")
+
+        async with TlsPeer("success", response_body=b"geometry", response_headers=headers) as peer:
+            provider = await self.start_provider(runner, peer)
+
             child_pidfd = None
             provider_stopped = False
 
@@ -237,23 +343,29 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
 
                 if not ready_line:
                     stderr = await provider.stderr.read()
+
                     self.fail(f"Provider exited before TLS acquisition: {stderr.decode('utf-8', errors='replace')}")
 
                 ready = json.loads(ready_line)
-                directory = Path(ready["directory"])
+                directory = Path(ready["directory"]).resolve(strict=True)
                 source_path = directory / ready["name"]
+
                 self.assertTrue(directory.is_dir())
                 self.assertEqual(ready["byte_length"], len(b"geometry"))
                 await asyncio.wait_for(peer.received.wait(), timeout=2)
                 child_pidfd = os.pidfd_open(ready["native_pid"])
+                source_identities = {
+                    (observed.st_dev, observed.st_ino)
+                    for observed in (directory.stat(), source_path.stat())
+                }
 
                 for descriptor in os.listdir(f"/proc/{provider.pid}/fd"):
                     try:
-                        target = os.readlink(f"/proc/{provider.pid}/fd/{descriptor}")
+                        observed = os.stat(f"/proc/{provider.pid}/fd/{descriptor}")
                     except FileNotFoundError:
                         continue
 
-                    self.assertNotIn(str(directory), target)
+                    self.assertNotIn((observed.st_dev, observed.st_ino), source_identities)
 
                 provider.send_signal(signal.SIGSTOP)
                 provider_stopped = True
@@ -270,14 +382,16 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.fail("provider process did not enter SIGSTOP state")
 
-                while source_path.exists() and time.monotonic() < ready["expires_at"]:
+                while (source_path.exists() and (time.monotonic() < ready["expires_at"])):
                     await asyncio.sleep(0.01)
 
                 self.assertFalse(source_path.exists())
                 self.assertFalse(directory.exists())
                 self.assertLess(time.monotonic(), ready["expires_at"])
+
                 with self.assertRaises(ProcessLookupError):
                     signal.pidfd_send_signal(child_pidfd, 0)
+
                 self.assertIsNone(provider.returncode)
                 self.assertIsNone(runner.supervisor_process.poll())
                 self.assertEqual(1, len(peer.requests))
@@ -289,6 +403,7 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
 
                 status = Path(f"/proc/{provider.pid}/status").read_text(encoding="ascii")
                 state = next(line for line in status.splitlines() if line.startswith("State:"))
+
                 self.assertIn(state.split()[1], ("T", "t"))
                 self.assertTrue(peer.server.is_serving())
                 self.assertIsNone(runner.supervisor_process.poll())
@@ -298,9 +413,11 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
 
                 if not observed_line:
                     stderr = await provider.stderr.read()
+
                     self.fail(f"Provider exited without expiry evidence: {stderr.decode('utf-8', errors='replace')}")
 
                 observed = json.loads(observed_line)
+
                 self.assertEqual("UploadWorkspaceExpiryFailed", observed["failure_type"])
                 self.assertEqual("TimeoutError", observed["cause_type"])
                 self.assertIn("missed its fixed deadline", observed["cause_text"])
@@ -311,14 +428,15 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(ready["content_hash"], observed["receipt_hash"])
                 await asyncio.wait_for(provider.wait(), timeout=8)
                 stderr = await provider.stderr.read()
+
                 self.assertEqual(0, provider.returncode, stderr.decode("utf-8", errors="replace"))
             finally:
                 if child_pidfd is not None:
                     os.close(child_pidfd)
 
-                if provider_stopped and provider.returncode is None:
+                if (provider_stopped and (provider.returncode is None)):
                     provider.send_signal(signal.SIGCONT)
 
-                if provider.returncode is None:
+                if (provider.returncode is None):
                     provider.kill()
                     await asyncio.wait_for(provider.communicate(), timeout=5)

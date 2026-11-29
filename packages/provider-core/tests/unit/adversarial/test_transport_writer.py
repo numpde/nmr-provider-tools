@@ -32,8 +32,10 @@ class RetainedWriter:
         async def original_write():
             self.entered.set()
             await self.release.wait()
-            if self.failure is not None:
+
+            if not (self.failure is None):
                 raise self.failure
+
             self.chunks.append(chunk)
 
         self.task = asyncio.create_task(original_write())
@@ -52,6 +54,7 @@ class StreamedWriterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_streaming_bounds_each_write_and_keeps_original_response_facts(self):
         release = asyncio.Event()
+
         release.set()
         writer = RetainedWriter(release=release)
         chunks = [b"a" * 100003, b"", b"bc", b"d" * 80001]
@@ -68,16 +71,17 @@ class StreamedWriterTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertTrue(writer.validated)
-        self.assertTrue(all(type(chunk) is bytes and 0 < len(chunk) <= 65536 for chunk in writer.chunks))
-        self.assertEqual(b"".join(writer.chunks), b"".join(chunks))
-        self.assertEqual(response.byte_length, sum(map(len, chunks)))
-        self.assertEqual(response.content_hash, "sha256:" + hashlib.sha256(b"".join(chunks)).hexdigest())
-        self.assertEqual(charged, list(map(len, chunks)))
+        self.assertTrue(all(((type(chunk) is bytes) and (0 < len(chunk) <= 65536)) for chunk in writer.chunks))
+        self.assertEqual(b"".join(chunks), b"".join(writer.chunks))
+        self.assertEqual(sum(map(len, chunks)), response.byte_length)
+        self.assertEqual("sha256:" + hashlib.sha256(b"".join(chunks)).hexdigest(), response.content_hash)
+        self.assertEqual(list(map(len, chunks)), charged)
         self.assertTrue(transport.retirement_confirmed)
         self.assertTrue(client.closed and client.stream.closed)
 
     async def test_byte_limit_accounts_but_never_writes_the_refused_chunk(self):
         release = asyncio.Event()
+
         release.set()
         writer = RetainedWriter(release=release)
         client = Client(Stream([b"abc", b"de"]))
@@ -88,11 +92,13 @@ class StreamedWriterTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ExchangeFailed):
                 await transport.exchange_to(
                     httpx.Request("GET", "https://store.example/input"),
-                    writer=writer, maximum_bytes=4, account_bytes=charged.append,
+                    writer=writer,
+                    maximum_bytes=4,
+                    account_bytes=charged.append,
                 )
 
-        self.assertEqual(charged, [3, 2])
-        self.assertEqual(writer.chunks, [b"abc"])
+        self.assertEqual([3, 2], charged)
+        self.assertEqual([b"abc"], writer.chunks)
         self.assertTrue(transport.retirement_confirmed)
 
     async def test_cancelled_exchange_keeps_original_write_and_late_failure(self):
@@ -105,6 +111,7 @@ class StreamedWriterTests(unittest.IsolatedAsyncioTestCase):
             async def __aiter__(self):
                 for chunk in self.chunks:
                     received.append(chunk)
+
                     yield chunk
 
         client = Client(ObservedStream([b"first", b"must not be fetched"]))
@@ -112,21 +119,29 @@ class StreamedWriterTests(unittest.IsolatedAsyncioTestCase):
         owner = object()
 
         with patch("provider_core.adapters.httpcore.httpcore.AsyncConnectionPool", return_value=client):
-            task = asyncio.create_task(transport.exchange_to(
-                httpx.Request("GET", "https://store.example/input"),
-                writer=writer, maximum_bytes=100, owner=owner,
-            ))
+            task = asyncio.create_task(
+                transport.exchange_to(
+                    httpx.Request("GET", "https://store.example/input"),
+                    writer=writer,
+                    maximum_bytes=100,
+                    owner=owner,
+                )
+            )
+
             try:
                 await asyncio.wait_for(writer.entered.wait(), 1)
                 task.cancel()
+
                 with self.assertRaises(asyncio.CancelledError):
                     await task
+
                 self.assertFalse(transport.retirement_confirmed)
                 self.assertIs(transport.pending_owner, owner)
                 self.assertTrue(writer.pending)
                 self.assertFalse(writer.task.cancelled())
-                self.assertEqual(received, [b"first"])
+                self.assertEqual([b"first"], received)
                 self.assertTrue(client.closed and client.stream.closed)
+
                 with self.assertRaises(ExchangeFailed):
                     await transport.exchange(httpx.Request("GET", "https://store.example/input"), maximum_bytes=1)
             finally:

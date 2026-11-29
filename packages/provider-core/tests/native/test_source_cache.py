@@ -1,6 +1,7 @@
 """The native owner expires cached bytes while its API owner is stopped."""
 
 import json
+from contextlib import suppress
 import os
 import pathlib
 import select
@@ -154,33 +155,38 @@ class SourceCacheOwnerTests(unittest.TestCase):
             worker_argv=(sys.executable, '-B', '-c', WORKER),
             source_cache=True,
         )
+
         self.addCleanup(runner.close)
+
         return runner
 
     def test_stopped_provider_cannot_keep_native_source_file_alive(self):
         runner = self.supervisor()
         lease = (runner.endpoint / '.owner-session.lock').stat()
+
         provider = subprocess.Popen(
             [sys.executable, '-B', '-c', PROVIDER, str(runner.socket_path), str(lease.st_dev), str(lease.st_ino)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
+
         stopped = False
 
         try:
             opened = json.loads(provider.stdout.readline())
-            path = pathlib.Path(opened['directory']) / opened['name']
-            self.assertEqual(b'private-source-bytes', path.read_bytes())
-            self.assertFalse(any(opened['workspace'] in value for value in opened['provider_fds']))
+            source_file_path = pathlib.Path(opened['directory']) / opened['name']
+
+            self.assertEqual(b'private-source-bytes', source_file_path.read_bytes())
+            self.assertFalse(any((opened['workspace'] in descriptor_target) for descriptor_target in opened['provider_fds']))
             child_pidfd = os.pidfd_open(opened['pid'])
 
             try:
                 os.kill(provider.pid, signal.SIGSTOP)
                 stopped = True
 
-                while path.exists() and time.monotonic() < opened['expires_at']:
+                while (source_file_path.exists() and (time.monotonic() < opened['expires_at'])):
                     time.sleep(0.01)
 
-                self.assertFalse(path.exists())
+                self.assertFalse(source_file_path.exists())
                 self.assertLess(time.monotonic(), opened['expires_at'])
 
                 with self.assertRaises(ProcessLookupError):
@@ -190,6 +196,7 @@ class SourceCacheOwnerTests(unittest.TestCase):
                 os.kill(provider.pid, signal.SIGCONT)
                 stopped = False
                 stdout, stderr = provider.communicate(b'x', timeout=5)
+
                 self.assertEqual(0, provider.returncode, stderr.decode())
                 self.assertEqual({'reason': 'source_deadline', 'scratch_released': True}, json.loads(stdout))
                 self.assertEqual([], list(runner.scratch.iterdir()))
@@ -224,52 +231,68 @@ s = socket.socket(fileno=a.session_fd)
 s.sendall(json.dumps({'descendant': child, 'path': os.path.abspath('source')}).encode() + b'\n')
 while True: time.sleep(1)
 """
+
         runner = RunningSupervisor(operation_seconds=None, worker_argv=(sys.executable, '-B', '-c', worker))
+
         self.addCleanup(runner.close)
         session = runner.session(startup_seconds=5, retirement_seconds=5)
+
         self.addCleanup(session.close)
         session.connect()
+
         with session.science.makefile('rb') as stream:
             opened = json.loads(stream.readline())
+
         descriptor = os.pidfd_open(opened['descendant'])
+
         try:
             self.assertTrue(pathlib.Path(opened['path']).exists())
             session.retire()
             self.assertTrue(session.retirement.scratch_released)
+
             with self.assertRaises(ProcessLookupError):
                 signal.pidfd_send_signal(descriptor, 0)
+
             self.assertFalse(pathlib.Path(opened['path']).exists())
         finally:
-            try:
+            with suppress(ProcessLookupError):
                 signal.pidfd_send_signal(descriptor, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+
             os.close(descriptor)
 
     def test_cache_profile_allows_threads_and_refuses_process_creation(self):
         runner = self.supervisor()
         session = runner.session(startup_seconds=5, retirement_seconds=5)
+
         self.addCleanup(session.close)
         session.connect()
+
         with session.science.makefile('rwb', buffering=0) as stream:
             pids = []
+
             for _ in range(2):
                 stream.write(b'policy\n')
-                reply = stream.readline()
-                if not reply:
+                policy_reply = stream.readline()
+
+                if not policy_reply:
                     session.retire()
                     runner.close()
                     self.fail(runner.diagnostic.decode(errors="replace"))
-                opened = json.loads(reply)
+
+                opened = json.loads(policy_reply)
+
                 pids.append(opened['pid'])
                 self.assertFalse(pathlib.Path(opened['directory']).exists())
+
             self.assertEqual(pids[0], pids[1])
+
         session.retire()
         self.assertTrue(session.retirement.scratch_released)
 
     def test_successful_workspace_removal_keeps_the_same_native_child(self):
         runner = self.supervisor()
         session = runner.session(startup_seconds=5, retirement_seconds=5)
+
         self.addCleanup(session.close)
         session.connect()
         session.science.settimeout(5)
@@ -281,6 +304,7 @@ while True: time.sleep(1)
             for _ in range(2):
                 stream.write(b'warm\n')
                 opened = json.loads(stream.readline())
+
                 self.assertFalse(pathlib.Path(opened['directory']).exists())
                 observed.append(opened)
 
@@ -297,6 +321,7 @@ while True: time.sleep(1)
     def test_partial_write_cannot_issue_a_receipt_or_accept_a_replayed_chunk(self):
         runner = self.supervisor()
         session = runner.session(startup_seconds=5, retirement_seconds=5)
+
         self.addCleanup(session.close)
         session.connect()
         session.science.settimeout(5)
@@ -305,9 +330,11 @@ while True: time.sleep(1)
         try:
             stream.write(b'partial\n')
             failed = json.loads(stream.readline())
+
             self.assertFalse(pathlib.Path(failed['directory']).exists())
             stream.write(b'warm\n')
             following = json.loads(stream.readline())
+
             self.assertEqual(failed['pid'], following['pid'])
         finally:
             stream.close()
@@ -317,6 +344,7 @@ while True: time.sleep(1)
     def test_invalid_open_receipt_keeps_the_original_runner_deadline(self):
         runner = self.supervisor()
         session = runner.session(startup_seconds=5, retirement_seconds=5)
+
         self.addCleanup(session.close)
         session.connect()
         session.science.settimeout(5)
@@ -325,6 +353,7 @@ while True: time.sleep(1)
         try:
             stream.write(b'bad-open\n')
             observed = json.loads(stream.readline())
+
             self.assertTrue(observed['unresolved'])
             session.observe_retirement()
             self.assertEqual('source_deadline', session.retirement.reason)
@@ -354,12 +383,16 @@ while True: time.sleep(1)
 class SourceCacheControlTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
+
         self.addCleanup(self.temporary.cleanup)
         self.directory_fd = os.open(self.temporary.name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+
         self.addCleanup(os.close, self.directory_fd)
         self.parent, self.child = socket.socketpair()
+
         self.addCleanup(self.parent.close)
         self.addCleanup(self.child.close)
+
         self.owner = WorkspaceSupervisor(
             self.parent,
             directory_fd=self.directory_fd,
@@ -370,14 +403,17 @@ class SourceCacheControlTests(unittest.TestCase):
 
     def open_workspace(self):
         expires_at = time.monotonic() + 10
+
         send_document(self.child, {'kind': 'workspace_open', 'expires_at': expires_at}, deadline=expires_at)
         self.owner.ready(select.EPOLLIN, now=time.monotonic())
         self.owner.ready(select.EPOLLOUT, now=time.monotonic())
+
         return receive_document(self.child, deadline=expires_at)
 
     def test_partial_control_frame_cannot_block_the_runner_indefinitely(self):
         self.child.sendall(b'\x00\x00')
         now = time.monotonic()
+
         self.owner.ready(select.EPOLLIN, now=now)
 
         with self.assertRaises(LifecycleRejected):
@@ -388,6 +424,7 @@ class SourceCacheControlTests(unittest.TestCase):
     def test_active_workspace_cannot_be_replaced_with_a_later_deadline(self):
         opened = self.open_workspace()
         original_cutoff = self.owner.next_deadline
+
         send_document(self.child, {'kind': 'workspace_open', 'expires_at': opened['expires_at'] + 1000}, deadline=opened['expires_at'])
 
         with self.assertRaises(LifecycleRejected):
@@ -399,6 +436,7 @@ class SourceCacheControlTests(unittest.TestCase):
     def test_removal_receipt_at_cutoff_cannot_preserve_a_warm_child(self):
         opened = self.open_workspace()
         cutoff = self.owner.next_deadline
+
         os.rmdir(opened['directory'])
         send_document(self.child, {'kind': 'workspace_closed', 'workspace': opened['workspace']}, deadline=opened['expires_at'])
 
