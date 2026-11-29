@@ -6,10 +6,14 @@ require_container()
 
 import argparse
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
+from sdk_build.provider_core_acquire import dependency_artifacts, acquire_artifact, verify_artifact
+from tools.adapters.pip_install import hashed_requirement
+from tools.wheelhouse import requirements
 
 
 def projects(source):
@@ -37,6 +41,20 @@ def refresh(source, output, wheelhouse=None):
     """Stage every requirements lock before the host publishes any of them."""
     with tempfile.TemporaryDirectory(prefix="sdk-lock-intent-") as temporary:
         work = pathlib.Path(temporary)
+        artifacts = dependency_artifacts(source / "packages/provider-core/pyproject.toml")
+        captured = work / "sources"
+        captured.mkdir()
+        bindings = work / "sources.in"
+        for artifact in artifacts:
+            cached = None if wheelhouse is None else wheelhouse / artifact["name"]
+            if cached is not None and cached.is_file():
+                shutil.copyfile(cached, captured / artifact["name"])
+                verify_artifact(captured, artifact)
+            else:
+                acquire_artifact(captured, artifact)
+        bindings.write_text("".join(
+            artifact["distribution"] + " @ " + (captured / artifact["name"]).as_uri() + "\n" for artifact in artifacts
+        ))
 
         for (role, content) in projects(source).items():
             project = work / (role + ".in")
@@ -56,6 +74,9 @@ def refresh(source, output, wheelhouse=None):
                     "--default-index",
                     "https://pypi.org/simple",
                     *([] if wheelhouse is None else ["--find-links", str(wheelhouse)]),
+                    *([] if role != "provider-core-runtime" or not artifacts else ["--constraint", str(bindings), *[
+                        argument for artifact in artifacts for argument in ("--no-emit-package", artifact["distribution"])
+                    ]]),
                     "--generate-hashes",
                     "--no-header",
                     "--no-annotate",
@@ -64,6 +85,17 @@ def refresh(source, output, wheelhouse=None):
                 ],
                 check=True,
             )
+            lock = output / (role + ".lock")
+            if role == "provider-core-runtime":
+                # UV resolves the exact admitted wheel's dependency graph but
+                # omits hashes for flat/local sources. These pins come from the
+                # reviewed artifact identities whose bytes were verified above.
+                with lock.open("a") as target:
+                    if artifacts:
+                        target.write("\n# First-party pins use the verified public artifact identities below.\n")
+                    for artifact in artifacts:
+                        target.write("\n" + hashed_requirement(artifact["distribution"], artifact["version"], artifact["sha256"]))
+            requirements(lock)
 
 
 def main():

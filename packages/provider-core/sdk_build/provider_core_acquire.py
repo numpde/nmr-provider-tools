@@ -5,6 +5,7 @@ from tools.container_guard import require_container
 require_container()
 
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,41 @@ from tools.adapters.http_download import https_download_opener
 from tools.adapters.pip_install import pip_command
 from tools.artifacts import require_download_proxy
 from tools.wheelhouse import digest, pool_lock, publish_file, select_wheels
+
+
+def dependency_artifacts(project_file):
+    """Read first-party content identities shared by refresh and acquisition.
+
+    A project without this optional table uses PyPI alone. Each artifact must
+    satisfy an exact direct dependency; it cannot override dependency intent.
+    Public origins and SHA256 remain explicit instead of trusting cache names.
+    """
+    project = tomllib.loads(project_file.read_text())
+    if "tool" not in project or "provider-core" not in project["tool"]:
+        return ()
+    artifacts = project["tool"]["provider-core"]["dependency-artifacts"]
+    if type(artifacts) is not list:
+        raise TypeError("SDK dependency-artifacts must be an authored list")
+    selected = []
+    names = set()
+    for artifact in artifacts:
+        if type(artifact) is not dict or set(artifact) != {"distribution", "version", "url", "sha256"} or not all(type(value) is str for value in artifact.values()):
+            raise TypeError("SDK dependency artifacts require distribution, version, public URL and SHA256")
+        distribution, version = artifact["distribution"], artifact["version"]
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", distribution) or distribution in names:
+            raise ValueError("SDK dependency artifact must have one unique canonical distribution name")
+        if distribution + "==" + version not in project["project"]["dependencies"]:
+            raise ValueError("SDK dependency artifact must satisfy an exact direct dependency")
+        parsed = urllib.parse.urlsplit(artifact["url"])
+        filename = distribution.replace("-", "_") + "-" + version + "-py3-none-any.whl"
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.fragment or parsed.query
+            or pathlib.PurePosixPath(parsed.path).name != filename or any(char.isspace() for char in artifact["url"])):
+            raise ValueError("SDK dependency artifact must name its exact public HTTPS universal wheel")
+        if not re.fullmatch(r"[0-9a-f]{64}", artifact["sha256"]):
+            raise ValueError("SDK dependency artifact must declare a SHA256 digest")
+        selected.append(artifact | {"name": filename})
+        names.add(distribution)
+    return tuple(selected)
 
 
 def bootstrap_wheels(lock):
@@ -125,7 +161,9 @@ def check_environments(pool, locks, bootstrap):
             verify_artifact(pool, artifact)
 
 
-def acquire_environments(pool, locks, bootstrap):
+def acquire_environments(pool, locks, bootstrap, *, artifacts=()):
+    for artifact in artifacts:
+        acquire_artifact(pool, artifact)
     for lock in locks:
         acquire_requirements(pool, lock)
 
@@ -147,7 +185,7 @@ def main():
         check_environments(pool, locks, bootstrap)
         print("complete")
     else:
-        acquire_environments(pool, locks, bootstrap)
+        acquire_environments(pool, locks, bootstrap, artifacts=dependency_artifacts(pathlib.Path("/sdk-project.toml")))
 
 
 if __name__ == "__main__":

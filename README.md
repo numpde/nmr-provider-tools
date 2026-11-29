@@ -4,9 +4,10 @@ The code here helps NMR providers talk to the API, deliver results and deploy. E
 
 Get `provider_core` and its lock file from [GitHub Releases](https://github.com/numpde/nmr-provider-tools/releases). The [package docs](packages/provider-core/README.md) explain how to use it.
 
-The unpublished diagnostics candidates require Python 3.14 and the exact
-`nmr-diagnostics` dependency in their issued locks. Their qualification record
-is in [the diagnostic call-site note](notes/120_diagnostic_call_sites.html).
+The diagnostic runtime requires Python 3.14 and the exact `nmr-diagnostics`
+dependency in its issued locks. The shared contract is published separately;
+the [SDK documentation](packages/provider-core/README.md#diagnostics) explains
+source-bound output and the current API limits.
 Published delivery declarations below still select their existing releases;
 candidate qualification does not update a running deployment.
 
@@ -104,6 +105,9 @@ workflow is separate from downloading an existing bootstrap source release.
 
 `publish/prepare` writes a reviewed, versioned release bundle into an explicit
 `OUTPUT` directory; `WHEELHOUSE` is the separate shared dependency cache.
+The default distribution is provider-core. The dependency-free contract uses
+`PACKAGE=nmr-diagnostics TAG=nmr-diagnostics-vX.Y.Z` with the same preparation,
+verified publication and package-specific index update.
 Create a new, empty, caller-owned mode-`0700` directory before invoking:
 
 ```sh

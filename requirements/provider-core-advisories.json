@@ -1,22 +1,44 @@
 {
-  "checked_at": "2026-10-26T09:33:19.306132+00:00",
-  "scope": "Exact-version PyPI advisory metadata; not a complete security audit",
+  "bootstrap_packages": [
+    {
+      "name": "python-socks",
+      "url": "https://pypi.org/pypi/python-socks/3.2.2/json",
+      "version": "3.2.2",
+      "vulnerabilities": []
+    }
+  ],
+  "checked_at": "2026-11-29T09:22:37.648181+00:00",
+  "first_party": {
+    "nmr-diagnostics": {
+      "sha256": "8509b5c53faaeb9548b54f6c3986eba1341d6e7aa2aab41ae0ddb3dbdca8b52a",
+      "source": "Verified public nmr-diagnostics-v0.1.0 release and qualified runtime/source bytes",
+      "version": "0.1.0"
+    }
+  },
   "inputs_sha256": {
-    "requirements/provider-core.in": "f38a2d07788bd61d3e9b61c88f37198d6dbd01eab4459538f4d459a930fb7d63",
-    "requirements/provider-core.lock": "5b0b10480d7dc637fd29594ad6ead900409d0e521b8886d3118c9f9879f7b037",
-    "requirements/provider-core-build.lock": "17f3611344005a7c2d54982a79bded4f2b4fb9013511f8f9f4edb432745c1514"
+    "packages/provider-core/pyproject.toml": "502f2d6886b9f12183a0fe80a1717576f48ce886b4b8dcd25888615d6ea18976",
+    "packages/provider-core/tests/requirements.lock": "e90a9f0955456e1232a79bfa062a9348d304b06029cdac19cc81416a50337c4b",
+    "requirements/acquisition-bootstrap.pylock.toml": "848d6dbf02eb40e0e9c15a24747e29c9754c5d64bca697f816b088644bb3b898",
+    "requirements/provider-core-build.lock": "4e4766720da295f38a793116b343baf3e048353b74f8927739807c57740b3410",
+    "requirements/provider-core.lock": "73a921121ed57ac9672eb0b30312a09f0b6666d5cd2bf159104163c8f1865125"
   },
   "packages": [
     {
+      "name": "annotated-types",
+      "url": "https://pypi.org/pypi/annotated-types/0.8.0/json",
+      "version": "0.8.0",
+      "vulnerabilities": []
+    },
+    {
       "name": "anyio",
-      "url": "https://pypi.org/pypi/anyio/4.15.1/json",
-      "version": "4.15.1",
+      "url": "https://pypi.org/pypi/anyio/4.16.0/json",
+      "version": "4.16.0",
       "vulnerabilities": []
     },
     {
       "name": "certifi",
-      "url": "https://pypi.org/pypi/certifi/2026.10.23/json",
-      "version": "2026.10.23",
+      "url": "https://pypi.org/pypi/certifi/2026.11.20/json",
+      "version": "2026.11.20",
       "vulnerabilities": []
     },
     {
@@ -56,6 +78,12 @@
       "vulnerabilities": []
     },
     {
+      "name": "hypothesis",
+      "url": "https://pypi.org/pypi/hypothesis/6.150.0/json",
+      "version": "6.150.0",
+      "vulnerabilities": []
+    },
+    {
       "name": "idna",
       "url": "https://pypi.org/pypi/idna/3.20/json",
       "version": "3.20",
@@ -63,14 +91,20 @@
     },
     {
       "name": "pycparser",
-      "url": "https://pypi.org/pypi/pycparser/3.11/json",
-      "version": "3.11",
+      "url": "https://pypi.org/pypi/pycparser/3.12/json",
+      "version": "3.12",
       "vulnerabilities": []
     },
     {
-      "name": "typing-extensions",
-      "url": "https://pypi.org/pypi/typing-extensions/4.16.0/json",
-      "version": "4.16.0",
+      "name": "pydantic",
+      "url": "https://pypi.org/pypi/pydantic/2.14.3/json",
+      "version": "2.14.3",
+      "vulnerabilities": []
+    },
+    {
+      "name": "pydantic_core",
+      "url": "https://pypi.org/pypi/pydantic-core/2.50.4/json",
+      "version": "2.50.4",
       "vulnerabilities": []
     },
     {
@@ -80,10 +114,33 @@
       "vulnerabilities": []
     },
     {
+      "name": "sortedcontainers",
+      "url": "https://pypi.org/pypi/sortedcontainers/2.4.0/json",
+      "version": "2.4.0",
+      "vulnerabilities": []
+    },
+    {
       "name": "tomli-w",
-      "version": "1.2.0",
       "url": "https://pypi.org/pypi/tomli-w/1.2.0/json",
+      "version": "1.2.0",
+      "vulnerabilities": []
+    },
+    {
+      "name": "typing-extensions",
+      "url": "https://pypi.org/pypi/typing-extensions/4.16.0/json",
+      "version": "4.16.0",
+      "vulnerabilities": []
+    },
+    {
+      "name": "typing-inspection",
+      "url": "https://pypi.org/pypi/typing-inspection/0.4.5/json",
+      "version": "0.4.5",
       "vulnerabilities": []
     }
-  ]
+  ],
+  "scope": "Exact-version official PyPI advisory metadata for third-party runtime/build/test dependencies; not a complete security audit",
+  "tool_scope": {
+    "GHSA-vjvj-3m3f-fgmm": "Requires attacker-controlled install/build with uv; that execution path is absent here. The first-party wheel is SHA-verified before metadata resolution.",
+    "uv": "Used only for binary metadata resolution, not installation or source builds; runtime and build environments are installed by the pinned pip owner."
+  }
 }

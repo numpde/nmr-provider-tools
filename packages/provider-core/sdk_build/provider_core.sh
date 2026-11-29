@@ -80,6 +80,9 @@ worker+=(
     --mount "type=bind,src=$root/requirements/provider-core-build.lock,dst=/core-build.lock,readonly"
     --mount "type=bind,src=$root/packages/provider-core/tests/requirements.lock,dst=/core-test.lock,readonly"
     --mount "type=bind,src=$root/requirements/acquisition-bootstrap.pylock.toml,dst=/acquisition-bootstrap.pylock.toml,readonly")
+if [[ $action == download || $action == check ]]; then
+    worker+=(--mount "type=bind,src=$root/packages/provider-core/pyproject.toml,dst=/sdk-project.toml,readonly")
+fi
 if [[ $action == download ]]; then
     if ! "$printing"; then mkdir -p -- "$wheelhouse_directory"; fi
     network=(bash "$root/operations/docker/docker.sh")
@@ -95,8 +98,11 @@ if [[ $action == download ]]; then
         cp -- "$root/requirements/provider-core-build.lock" "$operation_directory/locks/core-build.lock"
         cp -- "$root/packages/provider-core/tests/requirements.lock" "$operation_directory/locks/core-test.lock"
         cp -- "$root/requirements/acquisition-bootstrap.pylock.toml" "$operation_directory/locks/acquisition-bootstrap.pylock.toml"
+        cp -- "$root/packages/provider-core/pyproject.toml" "$operation_directory/locks/sdk-project.toml"
         for index in "${!worker[@]}"; do
             case ${worker[index]} in
+                "type=bind,src=$root/packages/provider-core/pyproject.toml,dst=/sdk-project.toml,readonly")
+                    worker[index]="type=bind,src=$operation_directory/locks/sdk-project.toml,dst=/sdk-project.toml,readonly" ;;
                 "type=bind,src=$root/requirements/provider-core.lock,dst=/core-runtime.lock,readonly")
                     worker[index]="type=bind,src=$operation_directory/locks/core-runtime.lock,dst=/core-runtime.lock,readonly" ;;
                 "type=bind,src=$root/requirements/provider-core-build.lock,dst=/core-build.lock,readonly")

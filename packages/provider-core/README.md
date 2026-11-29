@@ -7,6 +7,7 @@ inference, offerings, model configuration and their execution policy.
 ## Contents
 
 - [Scientific contributions](#scientific-contributions)
+- [Diagnostics](#diagnostics)
 - [Scientific process hosting](#scientific-process-hosting)
 - [Type requirements](#type-requirements)
 - [Scientific input tools](#scientific-input-tools)
@@ -20,6 +21,45 @@ inference, offerings, model configuration and their execution policy.
 - [Package and qualification](#package-and-qualification)
 - [Source history](#source-history)
 
+
+## Diagnostics
+
+SDK 0.8 requires Python 3.14 and `nmr-diagnostics==0.1.0`. Use named debug
+interpolations for dynamic facts, preserving the original error at each boundary:
+
+```python
+from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, sensitivity
+
+class SpectrumReadError(DiagnosticError, ValueError):
+    pass
+
+with sensitivity(Sensitivity.INPUT, independent=True):
+    location = Sensitive(path, level=Sensitivity.OPERATOR)
+    raise SpectrumReadError(t"{expected_points=} but {got_points=}; {location=}")
+```
+
+Enter an independent scope for each actual source read or batch entry; helpers
+inherit it. Sensitivity classifies facts, and does not authorize disclosure.
+The SDK binds the captured occurrence to its acknowledged Attempt or admitted
+source before projecting useful input facts to the API/model and operational
+facts to the operator. Captured causes keep their own origins; unknown native
+prose stays withheld. Default exception text withholds dynamic values, and secret
+values are never rendered.
+
+Pass the original error or retained snapshot to `AnalysisFailure(error=...)`.
+For a local classified correction, use `ToolRejected(original_error)`. A
+transported snapshot alone does not authorize its input facts: use
+`UploadFeedback.reject(upload_ref=..., diagnostic=...)` for source-backed
+corrections, so current Upload membership is checked before disclosure.
+Do not copy `str(error)` into another message or make a provider-local serializer.
+Standard Python logging does not process templates or sensitivity; the SDK owns
+its diagnostic output boundaries.
+
+Terminal API text and operator output share the captured occurrence reference.
+The current API accepts a bounded failure message, not the full structured
+graph. Structured API persistence and readback remain separate work. Failure
+to write diagnostics does not replace a known scientific outcome or authorize
+another calculation.
 
 ## Scientific contributions
 
@@ -671,8 +711,10 @@ accepting another Job. This operation does not terminate hung cleanup.
 
 ## Crashes and recovery
 
-Return `AnalysisFailure(code=ApplicationCode.INVALID_INPUT, message=message,
-evidence=evidence)` with a member of a producer-owned `ErrorCode` enum. The SDK
+Return `AnalysisFailure(code=ApplicationCode.INVALID_INPUT, message="Input was rejected",
+error=original_error)` with a member of a producer-owned `ErrorCode` enum. The
+short message is code-owned literal prose; the original error supplies its
+classified details and causes. The SDK
 rejects raw strings, including an enum's `.value`, at outcome construction and
 converts the selected code to text only when encoding the API failure request.
 Different providers can declare different vocabularies without changing the SDK.
@@ -933,6 +975,12 @@ two installation locks and qualification evidence. The full `install.lock` inclu
 API dependencies; `native-install.lock` installs that same SDK wheel and its
 Pydantic validation and shared diagnostic dependencies for scientific workers. For ordinary dependency declarations, request
 `provider-core[api]` when using API or delivery modules.
+
+The shared diagnostics dependency is published in the same GitHub repository.
+Include its immutable discovery page when resolving the SDK outside PyPI:
+`https://raw.githubusercontent.com/numpde/nmr-provider-tools/91c52cdf1f6e449bc774bec4fa3d19ebeb599455/simple/nmr-diagnostics.html`.
+Use the matching wheel hashes in the release locks; installing from a sibling
+checkout does not qualify the released package.
 
 Native lifecycle helpers and `provider_core.upload_file` use only the standard
 library. Scientific readers can verify immutable file snapshots there without

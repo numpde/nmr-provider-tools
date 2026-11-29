@@ -11,6 +11,8 @@ import unittest
 from unittest.mock import patch
 
 from sdk_build import refresh_locks
+from tools.wheelhouse import digest
+from tools.adapters.pip_install import hashed_requirement
 
 
 class ProviderCoreRefreshTests(unittest.TestCase):
@@ -48,6 +50,38 @@ class ProviderCoreRefreshTests(unittest.TestCase):
         self.assertEqual(["backend==2"], projects["provider-core-build"])
         self.assertEqual(["hypothesis==6.150.0"], projects["provider-core-test"])
 
+    def test_verified_first_party_source_binds_the_graph_and_generates_a_portable_hash_pin(self):
+        project = self.package / "pyproject.toml"
+        wheel = self.pool / "model-4-py3-none-any.whl"
+        wheel.write_bytes(b"verified source fixture")
+        project.write_text(project.read_text() + '\n[[tool.provider-core.dependency-artifacts]]\n'
+            'distribution="model"\nversion="4"\nurl="https://publisher.example/model-4-py3-none-any.whl"\nsha256="' + digest(wheel) + '"\n')
+        bound_sources = []
+        def resolve(command, **options):
+            if "--constraint" in command:
+                bound_sources.append(pathlib.Path(command[command.index("--constraint") + 1]).read_text())
+            pathlib.Path(command[command.index("--output-file") + 1]).write_text(hashed_requirement("transport", "5", "1" * 64))
+        with patch.object(refresh_locks.subprocess, "run", side_effect=resolve) as resolver:
+            refresh_locks.refresh(self.root, self.output, self.pool)
+        commands = [invocation.args[0] for invocation in resolver.call_args_list]
+        self.assertIn("--no-emit-package", commands[0])
+        self.assertNotIn("--constraint", commands[1])
+        self.assertNotIn("--constraint", commands[2])
+        self.assertIn("model @ file:", bound_sources[0])
+        generated = (self.output / "provider-core-runtime.lock").read_text()
+        self.assertIn(hashed_requirement("model", "4", digest(wheel)), generated)
+        self.assertNotIn("file:", generated)
+        wheel.write_bytes(b"untrusted cache replacement")
+        with self.assertRaises(ValueError), patch.object(refresh_locks.subprocess, "run") as resolver:
+            refresh_locks.refresh(self.root, self.output, self.pool)
+        resolver.assert_not_called()
+
+    def test_unhashed_resolver_output_is_rejected_before_publication(self):
+        def resolve(command, **options):
+            pathlib.Path(command[command.index("--output-file") + 1]).write_text("unhashed==1\n")
+        with patch.object(refresh_locks.subprocess, "run", side_effect=resolve), self.assertRaises(ValueError):
+            refresh_locks.refresh(self.root, self.output)
+
     def test_existing_locks_do_not_control_refresh(self):
         for lock in (self.requirements / "provider-core.lock", self.package / "tests/requirements.lock"):
             lock.write_text("obsolete-or-invalid-pins")
@@ -66,7 +100,7 @@ class ProviderCoreRefreshTests(unittest.TestCase):
             destination = pathlib.Path(command[command.index("--output-file") + 1])
 
             self.assertEqual(self.output, destination.parent)
-            destination.write_text("complete hashed lock")
+            destination.write_text(hashed_requirement("fixture", "1", "1" * 64))
 
         with patch.object(refresh_locks.subprocess, "run", side_effect=resolve) as resolver:
             refresh_locks.refresh(self.root, self.output)
@@ -83,7 +117,9 @@ class ProviderCoreRefreshTests(unittest.TestCase):
         self.assertEqual([], list(self.output.iterdir()))
 
     def test_selected_private_wheel_pool_reaches_every_resolver_role(self):
-        with patch.object(refresh_locks.subprocess, "run") as resolver:
+        def resolve(command, **options):
+            pathlib.Path(command[command.index("--output-file") + 1]).write_text(hashed_requirement("fixture", "1", "1" * 64))
+        with patch.object(refresh_locks.subprocess, "run", side_effect=resolve) as resolver:
             refresh_locks.refresh(self.root, self.output, self.pool)
 
         self.assertEqual(3, resolver.call_count)

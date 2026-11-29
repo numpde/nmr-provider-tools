@@ -18,6 +18,24 @@ from tools.adapters.pip_install import hashed_requirement
 
 
 class ProviderCoreAcquisitionTests(unittest.TestCase):
+    def test_first_party_artifacts_bind_direct_dependencies_to_public_bytes(self):
+        project = self.root / "pyproject.toml"
+        def declaration(url):
+            return ('[project]\ndependencies=["sample==1.0"]\n[[tool.provider-core.dependency-artifacts]]\n'
+                'distribution="sample"\nversion="1.0"\nurl="' + url + '"\nsha256="' + digest(self.wheel) + '"\n')
+        for rejected in ("file:///pool/private.whl", "http://index.example/sample-1.0-py3-none-any.whl", "https://user:password@index.example/sample-1.0-py3-none-any.whl", "https://index.example/sample-1.0-py3-none-any.whl?secret=opaque"):
+            with self.subTest(rejected=rejected):
+                project.write_text(declaration(rejected))
+                with self.assertRaises(ValueError):
+                    provider_core_acquire.dependency_artifacts(project)
+        project.write_text(declaration("https://index.example/" + self.wheel.name))
+        (artifact,) = provider_core_acquire.dependency_artifacts(project)
+        self.assertEqual(self.wheel.name, artifact["name"])
+        self.assertEqual(digest(self.wheel), artifact["sha256"])
+        project.write_text(project.read_text().replace('dependencies=["sample==1.0"]', 'dependencies=["sample==2.0"]'))
+        with self.assertRaises(ValueError):
+            provider_core_acquire.dependency_artifacts(project)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
