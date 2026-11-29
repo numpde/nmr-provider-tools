@@ -1,12 +1,15 @@
 """Signed API reads traverse actual TLS before exact Job bytes are admitted."""
 
 import asyncio
+import json
 import unittest
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from provider_core.api import ProviderAPI
 from provider_core.api_errors import ApiFailure
+from provider_core.diagnostics import failure_evidence
+from provider_core.response_json import ResponseRejected
 from provider_core.adapters.nmr.v1.signing import SigningIdentity
 from provider_core.transport import HttpTransport
 from tests.fakes.api_tls import api_tls_peer
@@ -34,7 +37,11 @@ class ApiInputIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         with self.assertRaises(ApiFailure) as caught:
                             await api.job_input(facts(), analysis_kind_ref="nmr_prediction")
 
-                        self.assertIn("job_ref", str(caught.exception))
+                        self.assertIsInstance(caught.exception.cause, ResponseRejected)
+                        evidence = json.dumps(failure_evidence(caught.exception, secrets=()))
+                        self.assertIn("job_ref", evidence)
+                        self.assertNotIn("job:foreign", evidence)
+                        self.assertNotIn("job:example", evidence)
 
                     await asyncio.wait_for(peer.closed.wait(), 1)
                     self.assertEqual(len(peer.requests), 1)

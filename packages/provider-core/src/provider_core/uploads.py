@@ -133,7 +133,7 @@ def require_store_origin(store_origin):
     try:
         store_url = httpx.URL(store_origin)
     except httpx.InvalidURL as cause:
-        raise ValueError(str(cause)) from cause
+        raise ValueError("Upload store origin is not a valid HTTPS URL") from cause
 
     expected_scheme = "https"
 
@@ -668,7 +668,7 @@ class UploadTransfer:
         try:
             require_read_grant(grant, job_ref=self.job_ref)
         except ResponseRejected as failure:
-            raise UploadFailed(str(failure), cause=failure) from None
+            raise UploadFailed("Upload read grant was rejected", cause=failure) from None
 
         expected_download_url = download_target(self._origin, grant.upload_ref)
 
@@ -736,9 +736,7 @@ class UploadTransfer:
         except ExchangeFailed as cause:
             self._store_outcome = cause
 
-            reason = str(cause.primary) if isinstance(cause.primary, UploadFailed) else str(cause)
-
-            raise UploadFailed(reason, cause=cause) from None
+            raise UploadFailed("Upload store exchange failed", cause=cause) from None
 
 
 class JobUploads:

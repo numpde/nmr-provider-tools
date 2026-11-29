@@ -476,7 +476,7 @@ class ProviderAPI:
             try:
                 return read_hello(response.body, provider_ref=provider_ref)
             except ResponseRejected as cause:
-                raise self._remember_failure(ApiFailure(operation, str(cause), response=response, cause=cause)) from None
+                raise self._remember_failure(ApiFailure(operation, "API response document was rejected", response=response, cause=cause)) from None
         except (ApiFailure, asyncio.CancelledError):
             # This effect differs from Attempt replay and grant issuance.
             # Keep their flags unchanged while preserving Hello's uncertainty safely.
@@ -516,7 +516,7 @@ class ProviderAPI:
                 limit=limit,
             )
         except ResponseRejected as cause:
-            raise self._remember_failure(ApiFailure("list Jobs", str(cause), response=response, cause=cause)) from None
+            raise self._remember_failure(ApiFailure("list Jobs", "API response document was rejected", response=response, cause=cause)) from None
 
     async def execution_attempts(self, *, state, limit, cursor, owner=None):
         """Read one provider-wide inventory page; composition owns reconciliation."""
@@ -536,7 +536,7 @@ class ProviderAPI:
             return read_attempt_inventory(response.body, limit=limit)
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("list in-progress Attempts", str(cause), response=response, cause=cause)
+                ApiFailure("list in-progress Attempts", "API response document was rejected", response=response, cause=cause)
             ) from None
 
     async def job_input(self, feed, *, analysis_kind_ref, owner=None):
@@ -564,7 +564,7 @@ class ProviderAPI:
         try:
             return verify_job_input(response.body, feed=feed)
         except JobInputRejected as cause:
-            raise self._remember_failure(ApiFailure("read Job input", str(cause), response=response, cause=cause)) from None
+            raise self._remember_failure(ApiFailure("read Job input", "API response document was rejected", response=response, cause=cause)) from None
 
     async def uploads(self, job_ref):
         """Observe current membership once; no historical or cached authority."""
@@ -583,7 +583,7 @@ class ProviderAPI:
             return read_membership(response.body, job_ref=job_ref)
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("read Job Upload membership", str(cause), response=response, cause=cause)
+                ApiFailure("read Job Upload membership", "API response document was rejected", response=response, cause=cause)
             ) from None
 
     async def read_grant(self, job_ref, upload_ref):
@@ -611,7 +611,7 @@ class ProviderAPI:
             return read_grant(response.body, job_ref=job_ref, upload_ref=upload_ref)
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("issue Upload read grant", str(cause), response=response, cause=cause),
+                ApiFailure("issue Upload read grant", "API response document was rejected", response=response, cause=cause),
                 issuance=True
             ) from None
 
@@ -639,7 +639,7 @@ class ProviderAPI:
             return read_attempt(response.body, execution_attempt_ref=execution_attempt_ref, job_ref=job_ref)
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("read Execution Attempt", str(cause), response=response, cause=cause)
+                ApiFailure("read Execution Attempt", "API response document was rejected", response=response, cause=cause)
             ) from None
 
     async def start_attempt(self, body, *, job_ref, analysis_kind_ref, provider_ref, owner=None):
@@ -670,7 +670,7 @@ class ProviderAPI:
             return read_start(response.body, job_ref=job_ref, analysis_kind_ref=analysis_kind_ref, provider_ref=provider_ref)
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("start Execution Attempt", str(cause), response=response, cause=cause),
+                ApiFailure("start Execution Attempt", "API response document was rejected", response=response, cause=cause),
                 attempt_mutation=True
             ) from None
 
@@ -705,7 +705,7 @@ class ProviderAPI:
             )
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("report Attempt progress", str(cause), response=response, cause=cause),
+                ApiFailure("report Attempt progress", "API response document was rejected", response=response, cause=cause),
                 attempt_mutation=True
             ) from None
 
@@ -739,7 +739,7 @@ class ProviderAPI:
             )
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("complete Execution Attempt", str(cause), response=response, cause=cause),
+                ApiFailure("complete Execution Attempt", "API response document was rejected", response=response, cause=cause),
                 attempt_mutation=True
             ) from None
 
@@ -773,7 +773,7 @@ class ProviderAPI:
             )
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("publish Attempt failure", str(cause), response=response, cause=cause),
+                ApiFailure("publish Attempt failure", "API response document was rejected", response=response, cause=cause),
                 attempt_mutation=True
             ) from None
 
@@ -844,7 +844,7 @@ class ProviderAPI:
             raise
         except ExchangeFailed as cause:
             raise self._remember_failure(
-                ApiFailure(operation, str(cause), cause=cause),
+                ApiFailure(operation, "API HTTPS exchange failed", cause=cause),
                 issuance=issuance,
                 attempt_mutation=attempt_mutation,
                 request_method=method,
