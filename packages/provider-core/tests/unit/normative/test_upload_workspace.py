@@ -6,6 +6,7 @@ import threading
 import sys
 import json
 import time
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -35,7 +36,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
         with TemporaryDirectory() as parent:
             directory = Path(parent, "sources")
-            workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=uploads, retirement_seconds=0.02,
+            workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=uploads, retirement_seconds=0.02, file_retirement_seconds=0.02,
                                         retire_readers=AsyncMock())
             workspace.open()
             with patch("provider_core.uploads.os.fchmod", side_effect=held_chmod):
@@ -88,7 +89,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
             uploads = SimpleNamespace(acquire_file=acquire, retire=AsyncMock())
             readers = AsyncMock()
-            workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=uploads, retirement_seconds=1,
+            workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=uploads, retirement_seconds=1, file_retirement_seconds=1,
                                         retire_readers=readers)
             workspace.open()
             acquisition = asyncio.create_task(workspace.acquire(UPLOAD_REF))
@@ -110,7 +111,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         api.retire = AsyncMock()
         with TemporaryDirectory() as parent:
             directory = Path(parent, "sources")
-            workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=uploads, retirement_seconds=1,
+            workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=uploads, retirement_seconds=1, file_retirement_seconds=1,
                                         retire_readers=AsyncMock())
             workspace.open()
             with patch.object(store, "retire", new=AsyncMock(side_effect=RuntimeError("I/O remains active"))):
@@ -138,7 +139,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     os.close(descriptor)
 
-            workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=uploads, retirement_seconds=1,
+            workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=uploads, retirement_seconds=1, file_retirement_seconds=1,
                                         retire_readers=retire_readers)
             workspace.open()
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
@@ -160,7 +161,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             directory = Path(parent, "sources")
             readers = AsyncMock(side_effect=[RuntimeError("reader still running"), None])
             uploads = SimpleNamespace(retire=AsyncMock())
-            workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=uploads, retirement_seconds=1,
+            workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=uploads, retirement_seconds=1, file_retirement_seconds=1,
                                         retire_readers=readers)
             workspace.open()
             Path(directory, "retained").write_bytes(b"input")
@@ -176,7 +177,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             directory = Path(parent, "sources")
             readers = AsyncMock(side_effect=asyncio.CancelledError())
             workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=SimpleNamespace(retire=AsyncMock()),
-                                        retirement_seconds=1, retire_readers=readers)
+                                        retirement_seconds=1, file_retirement_seconds=1, retire_readers=readers)
             workspace.open()
             with self.assertRaises(asyncio.CancelledError):
                 await workspace.retire()
@@ -190,7 +191,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             directory.mkdir()
             Path(directory, "retained").write_bytes(b"input")
             workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=SimpleNamespace(retire=AsyncMock()),
-                                        retirement_seconds=1, retire_readers=AsyncMock())
+                                        retirement_seconds=1, file_retirement_seconds=1, retire_readers=AsyncMock())
             with self.assertRaises(FileExistsError):
                 workspace.open()
             await workspace.retire()
@@ -200,7 +201,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory() as parent:
             directory = Path(parent, "sources")
             workspace = UploadWorkspace(directory, expires_at=asyncio.get_running_loop().time() + 10, uploads=SimpleNamespace(retire=AsyncMock()),
-                                        retirement_seconds=1, retire_readers=AsyncMock())
+                                        retirement_seconds=1, file_retirement_seconds=1, retire_readers=AsyncMock())
             workspace.open()
             close = os.close
 
@@ -224,7 +225,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             directory = Path(parent, "sources")
             deadline = asyncio.get_running_loop().time() + 1
             workspace = UploadWorkspace(directory, uploads=uploads, expires_at=deadline,
-                                        retirement_seconds=0.75, retire_readers=AsyncMock())
+                                        retirement_seconds=0.75, file_retirement_seconds=0.75, retire_readers=AsyncMock())
             workspace.open()
             with patch("provider_core.adapters.httpcore.httpcore.AsyncConnectionPool", return_value=client):
                 receipt = await workspace.acquire(UPLOAD_REF)
@@ -263,7 +264,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             uploads = SimpleNamespace(acquire_file=acquire, retire=retire_uploads)
             workspace = UploadWorkspace(directory, uploads=uploads,
                 expires_at=asyncio.get_running_loop().time() + 1,
-                retirement_seconds=0.75, retire_readers=AsyncMock())
+                retirement_seconds=0.75, file_retirement_seconds=0.75, retire_readers=AsyncMock())
             workspace.open()
             acquisition = asyncio.create_task(workspace.acquire(UPLOAD_REF))
             await entered.wait()
@@ -286,7 +287,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertLess(asyncio.get_running_loop().time(), deadline)
 
             workspace = UploadWorkspace(directory, uploads=SimpleNamespace(retire=AsyncMock()),
-                expires_at=deadline, retirement_seconds=1, retire_readers=retire_readers)
+                expires_at=deadline, retirement_seconds=1, file_retirement_seconds=1, retire_readers=retire_readers)
             workspace.open()
             source = directory / "source"
             source.write_bytes(b"private source")
@@ -317,7 +318,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
             workspace = UploadWorkspace(directory, uploads=SimpleNamespace(retire=AsyncMock()),
                 expires_at=asyncio.get_running_loop().time() + 0.3,
-                retirement_seconds=0.2, retire_readers=retire_readers)
+                retirement_seconds=0.2, file_retirement_seconds=0.2, retire_readers=retire_readers)
             workspace.open()
             (directory / "source").write_bytes(b"private source")
             await entered.wait()
@@ -341,7 +342,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             directory = Path(parent, "sources")
             workspace = UploadWorkspace(directory, uploads=SimpleNamespace(retire=AsyncMock()),
                 expires_at=asyncio.get_running_loop().time() + 1,
-                retirement_seconds=0.8, retire_readers=readers)
+                retirement_seconds=0.8, file_retirement_seconds=0.8, retire_readers=readers)
             workspace.open()
             with self.assertRaises(UploadWorkspaceExpiryFailed) as failure:
                 await asyncio.wait_for(workspace.wait_closed(), 2)
@@ -362,7 +363,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             directory = Path(parent, "sources")
             workspace = UploadWorkspace(directory, uploads=SimpleNamespace(retire=AsyncMock()),
                 expires_at=asyncio.get_running_loop().time() + 1,
-                retirement_seconds=0.8, retire_readers=AsyncMock())
+                retirement_seconds=0.8, file_retirement_seconds=0.8, retire_readers=AsyncMock())
             workspace.open()
             observer = asyncio.create_task(workspace.wait_closed())
             await asyncio.sleep(0)
@@ -388,7 +389,7 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             directory = Path(parent, "sources")
             workspace = UploadWorkspace(directory, uploads=SimpleNamespace(retire=AsyncMock()),
                 expires_at=asyncio.get_running_loop().time() + 1,
-                retirement_seconds=0.8, retire_readers=retire_readers)
+                retirement_seconds=0.8, file_retirement_seconds=0.8, retire_readers=retire_readers)
             workspace.open()
             with self.assertRaises(UploadWorkspaceExpiryFailed):
                 await workspace.wait_closed()
@@ -414,10 +415,12 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
             workspace = UploadWorkspace(directory, uploads=SimpleNamespace(retire=AsyncMock()),
                 expires_at=asyncio.get_running_loop().time() + 0.15,
-                retirement_seconds=0.1, retire_readers=retire_readers)
+                retirement_seconds=0.1, file_retirement_seconds=0.1, retire_readers=retire_readers)
             workspace.open()
             with self.assertRaises(UploadWorkspaceExpiryFailed):
                 await workspace.wait_closed()
+            with self.assertRaises(UploadWorkspaceExpiryFailed):
+                await workspace.retire()
             self.assertFalse(directory.exists())
 
     async def test_deadline_without_a_teardown_reserve_refuses_before_creating_files(self):
@@ -425,7 +428,48 @@ class UploadWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             directory = Path(parent, "sources")
             workspace = UploadWorkspace(directory, uploads=SimpleNamespace(retire=AsyncMock()),
                 expires_at=asyncio.get_running_loop().time() + 0.1,
-                retirement_seconds=0.2, retire_readers=AsyncMock())
+                retirement_seconds=0.2, file_retirement_seconds=0.2, retire_readers=AsyncMock())
             with self.assertRaises(UploadWorkspaceExpired):
                 workspace.open()
+            self.assertFalse(directory.exists())
+
+    async def test_blocked_removal_cannot_block_expiry_or_start_a_second_destructive_operation(self):
+        entered = asyncio.Event()
+        release, started = threading.Event(), threading.Event()
+        loop = asyncio.get_running_loop()
+        remove = shutil.rmtree
+
+        def held_removal(directory):
+            if started.is_set():
+                raise RuntimeError("A second deletion raced the original pending operation")
+            started.set()
+            loop.call_soon_threadsafe(entered.set)
+            if not release.wait(timeout=3):
+                raise TimeoutError("Fixture deletion did not resume")
+            remove(directory)
+
+        with TemporaryDirectory() as parent:
+            directory = Path(parent, "sources")
+            workspace = UploadWorkspace(directory, uploads=SimpleNamespace(retire=AsyncMock()),
+                expires_at=loop.time() + 0.3,
+                retirement_seconds=0.2, file_retirement_seconds=0.2, retire_readers=AsyncMock())
+            workspace.open()
+            (directory / "source").write_bytes(b"private input")
+            retry = None
+            with patch("provider_core.upload_workspace.shutil.rmtree", side_effect=held_removal):
+                try:
+                    await asyncio.wait_for(entered.wait(), 1)
+                    with self.assertRaises(UploadWorkspaceExpiryFailed):
+                        await asyncio.wait_for(workspace.wait_closed(), 0.8)
+                    self.assertTrue(directory.exists())
+                    retry = asyncio.create_task(workspace.retire())
+                    await asyncio.sleep(0.01)
+                    self.assertFalse(retry.done())
+                finally:
+                    release.set()
+                    with self.assertRaises(UploadWorkspaceExpiryFailed):
+                        await workspace.retire()
+                    if retry is not None:
+                        with self.assertRaises(UploadWorkspaceExpiryFailed):
+                            await retry
             self.assertFalse(directory.exists())

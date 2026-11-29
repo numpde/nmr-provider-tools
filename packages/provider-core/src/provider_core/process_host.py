@@ -23,6 +23,7 @@ from uuid import uuid4
 from provider_core._embedded_support import EMBEDDED_CAPABILITIES, _CleanupState, _require_supported_binding
 from provider_core.async_runner_session import AsyncRunnerSession, await_original
 from provider_core.contribution import ResourceRequirement
+
 from provider_core.hosting import (
     _require_positive_capacity,
     AcceptanceState,
@@ -46,6 +47,7 @@ from provider_core.hosting import (
     _start_owned_task,
     settle_cleanup,
 )
+
 from provider_core.process_wire import MAX_PAYLOAD_BYTES, RemoteScienceError, decoded_error_evidence, frame, receive
 from provider_core.runner_session import OriginalWorkerExit, RunnerSession, RunnerStartupStopped, RunnerStartupUnavailable
 from provider_core.scientific import Contribution, HostedContribution
@@ -203,6 +205,7 @@ class _ProcessOperation:
         self.analysis = analysis
         self.invocation = invocation
         self.acknowledged = acknowledged
+
         self.reference = OperationRef(
             host=analysis.host.identity,
             analysis=analysis.identity,
@@ -332,6 +335,7 @@ class _ProcessOperation:
                 # callback increments its revision. Accept those facts, while
                 # retaining identical remote failures as their original owners.
                 previous_failures = self.remote_observation.failures
+
                 failures = []
 
                 for (index, failure) in enumerate(observed.failures):
@@ -492,6 +496,7 @@ class _ProcessOperation:
 
             before = (*self.analysis.host.exchanges, *self._pending(), *self._barriers())
             self.released_result = result
+
             self.release = _ProcessCleanup(
                 self.analysis.host,
                 lambda: self._release_remote(result),
@@ -532,6 +537,7 @@ class _ProcessAnalysis:
     def __init__(self, host):
         self.host = host
         self.identity = uuid4().hex
+
         self.reservation_ref = ReservationRef(
             host=host.identity,
             analysis=self.identity,
@@ -645,6 +651,7 @@ class _ProcessAnalysis:
 
         if self.cleanup is None:
             self.closed = True
+
             seconds = min(
                 (operation.invocation.policy.cleanup_overdue_flag_seconds for operation in self.operations.values()),
                 default=self.host.retirement_seconds,
@@ -751,6 +758,7 @@ class ProcessExecutionHost:
         self.active_analysis = None
         self.retirement = None
         self.retiring = False
+        self._reader_stop_requested = False
         self.retired = False
         self.draining = False
         self.scientific_retirement = None
@@ -797,6 +805,7 @@ class ProcessExecutionHost:
         # Compile and validate before connecting: a control connection can
         # acquire a worker even if its greeting or scientific reply is lost.
         contribution_path = self._member_path(contribution_type)
+
         declaration = HostedContribution(
             contribution=None,
             contribution_type=contribution_type,
@@ -858,6 +867,7 @@ class ProcessExecutionHost:
 
         ready = await self._exchange_async(message, seconds=max(0, deadline - time.monotonic()), accept=accept)
         allocation = ready["allocation"]
+
         hosted = HostedContribution(
             contribution=None,
             contribution_type=declaration.contribution_type,
@@ -1018,10 +1028,85 @@ class ProcessExecutionHost:
         if self.retirement is None:
             # Graceful scientific shutdown can exit before native stop is needed
             self.session.mark_interruption()
+
             self.retiring = True
             self.retirement = _ProcessCleanup(self, self._shutdown, seconds=self.retirement_seconds)
 
         return self.retirement
+
+    @property
+    def reader_retirement_seconds(self):
+        """Scientific grace plus this session's aggregate native allowance.
+
+        The runner's configured TERM/KILL/reap/scratch envelope must fit its
+        native session allowance. A shorter caller deadline cannot enlarge it
+        or turn a timeout into evidence that the worker stopped.
+        """
+
+        return self.retirement_seconds + self.session.retirement_seconds
+
+    async def retire_readers(self, *, analysis, deadline):
+        """Seal one owned analysis, retaining the warm worker when it settles.
+
+        Reserve the native allowance before the absolute monotonic deadline.
+        If graceful analysis close cannot settle, stop the original worker and
+        join its original retirement. Historical failures remain on the cleanup
+        controls for the enclosing host reporter; only settled resource facts
+        authorize a return here. No work is resubmitted or replayed.
+        """
+        require_running_loop(self.loop)
+        require_positive_number(deadline)
+        require_type(analysis, _ProcessAnalysis)
+
+        if analysis.host is not self:
+            raise ValueError("Cannot retire readers belonging to another scientific host")
+
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Scientific reader retirement has no remaining deadline allowance")
+
+        cleanup = analysis.close()
+
+        grace_deadline = min(
+            time.monotonic() + self.retirement_seconds,
+            deadline - self.session.retirement_seconds,
+        )
+
+        try:
+            async with asyncio.timeout_at(grace_deadline):
+                await asyncio.shield(cleanup.task)
+        except TimeoutError:
+            # The original close remains owned. Only the actual checkpoint
+            # below, or a reaped native worker, can authorize file deletion.
+            pass
+
+        observation = await cleanup.observe(after=None, wait_seconds=0)
+
+        if not observation.settled:
+            self._reader_stop_requested = True
+
+            retirement = self.retire()
+
+            # Do not spend another scientific grace on fallback. The native
+            # owner already retains stop failures and must still be joined.
+            self.native.request_stop()
+
+            async with asyncio.timeout_at(deadline):
+                await asyncio.shield(retirement.task)
+
+            observation = await retirement.observe(after=None, wait_seconds=0)
+
+            if not observation.settled:
+                causes = [failure.cause for failure in observation.failures]
+
+                if causes:
+                    raise BaseExceptionGroup("Scientific reader retirement remains unconfirmed", causes)
+
+                raise RuntimeError("Scientific reader retirement returned without a settled resource checkpoint")
+
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Scientific readers were not confirmed retired before their deadline")
+
+        return observation
 
     async def observe_exit(self, *, wait_seconds: float) -> OriginalWorkerExit | None:
         """Observe loss of this original worker without retiring a healthy host.
@@ -1059,7 +1144,10 @@ class ProcessExecutionHost:
         # handoffs and contribution cleanup. An expired wait never cancels the
         # original action. Native stop/join has the runner session's separate,
         # original aggregate allowance; it is never renewed after stop.
-        science_deadline = time.monotonic() + self.retirement_seconds
+        science_deadline = time.monotonic()
+
+        if not self._reader_stop_requested:
+            science_deadline += self.retirement_seconds
 
         async def close_science():
             try:
@@ -1080,6 +1168,7 @@ class ProcessExecutionHost:
                     record(failure.phase, failure.cause)
 
             await _join_originals(tuple(task for task in self.cleanups if task is not self.retirement.task))
+
             observed = await self._exchange_async(
                 {"action": "retire"},
                 seconds=max(0, science_deadline - time.monotonic()),
@@ -1121,6 +1210,7 @@ class ProcessExecutionHost:
                     record("channel_stop", cause)
 
         setup = self.native.setup
+
         no_worker = (
             (setup is None) or
             ((not self.session.control_connected) and isinstance(self.native.setup_failure, (RunnerStartupStopped, RunnerStartupUnavailable)))
@@ -1172,6 +1262,9 @@ class ProcessExecutionHost:
                         continue
 
                     record("native_retirement", cause)
+
+        if self.native.stop_failure is not None:
+            record("native_stop", self.native.stop_failure)
 
         if self.native.exit_failure is not None:
             record("native_exit_observation", self.native.exit_failure)

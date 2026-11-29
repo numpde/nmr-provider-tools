@@ -1002,7 +1002,10 @@ ended after its original resources retired; its cause retains the current outage
 `provider_core.upload_workspace.UploadWorkspace` owns acquired files under a
 fixed, caller-selected `expires_at` deadline on the monotonic clock. Supply a
 fresh directory under a caller-private parent, `retirement_seconds` reserved
-for complete teardown, and an async `retire_readers(*, deadline)` operation.
+for complete teardown, a separate `file_retirement_seconds` for the original
+staged-file I/O owner, and an async `retire_readers(*, deadline)` operation.
+The file allowance must fit within the aggregate reserve; it is not recursively
+set to the aggregate budget when choosing that reserve.
 The removal deadline never moves when a source is read or acquired. `open()`
 refuses a deadline that leaves no work interval before the retirement reserve.
 Call `open()`, `await workspace.inspect()`, and `await workspace.acquire(ref)`;
@@ -1011,7 +1014,9 @@ do not bypass this owner with direct concurrent `JobUploads` operations.
 The SDK closes admission and starts teardown **before** expiry, reserving
 `retirement_seconds` to cancel and join its active source operation, stop readers,
 retire API/store and file I/O, close the directory descriptor, and remove the
-workspace. `retire_readers` must seal scientific dispatch and stop, kill and reap
+workspace. Filesystem close/removal run off the event loop as one retained
+operation; timing out its observer never abandons it or starts a competing
+delete. `retire_readers` must seal scientific dispatch and stop, kill and reap
 admitted readers within its supplied absolute deadline. Merely timing out an
 analysis waiter cannot establish that a worker released its open files.
 
@@ -1027,6 +1032,16 @@ acquisitions occur. Cancelling an observer leaves cleanup owned by the workspace
 Only confirmed reader/I/O quiescence and removal count as success. A reader,
 filesystem or deadline failure raises `UploadWorkspaceExpiryFailed` with the
 original cause; retained files are **not** reported as successfully expired.
+For `ProcessExecutionHost`, the shared `retire_readers(analysis=..., deadline=...)`
+operation seals the exact owned analysis, preserving the warm worker if its
+cleanup settles. Otherwise it immediately stops and joins the original native
+worker, with time reserved for the supervisor's TERM/KILL/reap/scratch envelope.
+It returns only a settled checkpoint. Historical failures stay on the original
+analysis/host controls for the enclosing host reporter, independently of whether
+readers are now dead. `reader_retirement_seconds` exposes the configured science
+and native allowances for composition; it does not override the runner's actual
+termination configuration or establish death when a wait times out.
+
 The enclosing supervisor must settle failed cleanup. Later cleanup can be joined
 again, but cannot turn a missed deadline into a successful expiry observation.
 An uncertain descriptor close requires enclosing-process retirement before

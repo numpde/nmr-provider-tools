@@ -55,7 +55,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         self.enterContext(patch.dict(os.environ, {"SCIENTIFIC_PROCESS_UNRELATED": "parent-only"}))
 
-    def make_runner(self):
+    def make_runner(self, *, ignore_term=False):
         worker = Path(__file__).parent.parent / "fakes/scientific_process_worker.py"
 
         runner = RunningSupervisor(
@@ -65,6 +65,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
             environment={
                 "PROVIDER_CORE_IN_CONTAINER": os.environ["PROVIDER_CORE_IN_CONTAINER"],
                 "SCIENTIFIC_PROCESS_ALLOWED": "explicit-science-grant",
+                "SCIENTIFIC_PROCESS_IGNORE_TERM": "1" if ignore_term else "0",
             },
         )
 
@@ -73,8 +74,8 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         return runner
 
     # silent-defaults: allow-contract -- Ordinary proofs use five seconds; specific lifetime witnesses shorten the scientific or native allowance
-    def make_host(self, *, scientific_retirement_seconds=5, native_retirement_seconds=5, startup_not_after=None):
-        runner = self.make_runner()
+    def make_host(self, *, scientific_retirement_seconds=5, native_retirement_seconds=5, startup_not_after=None, ignore_term=False):
+        runner = self.make_runner(ignore_term=ignore_term)
         session = runner.session(startup_seconds=5, retirement_seconds=native_retirement_seconds, startup_not_after=startup_not_after)
 
         host = ProcessExecutionHost(
@@ -880,6 +881,51 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=(), second=cleanup.failures)
         self.assertEqual(first=0, second=session.retirement.returncode)
         self.assert_native_retirement(host, runner, session)
+
+    async def test_reader_retirement_keeps_a_quiescent_warm_worker_usable(self):
+        host, runner, session = self.make_host()
+        hosted = await self.start(host, scenario="healthy")
+        analysis = host.open_analysis(allocations=frozenset({hosted.allocation}))
+        original_pid = host.process_id
+        observation = await host.retire_readers(
+            analysis=analysis, deadline=time.monotonic() + host.reader_retirement_seconds,
+        )
+        self.assertTrue(observation.settled)
+        self.assertFalse(host.retiring)
+        prediction = await self.managed_call(host=host, hosted=hosted)(scientific_input=Number(value=20))
+        self.assertEqual(original_pid, prediction.process_id)
+        self.assertEqual(21, prediction.value)
+        self.assertEqual(1, self.counts()["initialized"])
+
+    async def test_reader_deadline_kills_and_reaps_a_term_ignoring_active_worker(self):
+        host, runner, session = self.make_host(scientific_retirement_seconds=30, native_retirement_seconds=5, ignore_term=True)
+        hosted = await self.start(host, scenario="active-kill")
+        self.addCleanup((self.root / "release-calculation").touch)
+        analysis = host.open_analysis(allocations=frozenset({hosted.allocation}))
+        original = analysis.submit(self.invocation(hosted, analysis))
+        await asyncio.to_thread(wait_for_event, self.root, "calculation_started")
+        deadline = time.monotonic() + 6
+        retired = await host.retire_readers(analysis=analysis, deadline=deadline)
+        self.assertTrue(retired.settled)
+        self.assertLess(time.monotonic(), deadline)
+        self.assertEqual(-signal.SIGKILL, session.retirement.returncode)
+        self.assert_native_retirement(host, runner, session)
+        self.assertTrue(host.retirement.failures)
+        self.assertEqual(0, self.counts()["effect"])
+        self.assertFalse((self.root / "effect").exists())
+        state = await original.observe(after=None, wait_seconds=0)
+        self.assertTrue(state.finished)
+        self.assertIsNone(state.outcome)
+        self.assertIsNone(state.result)
+        self.assertIs(ResourceState.RELEASED, state.resources)
+        receipt = session.retirement
+        control = host.retirement
+        native_deadline = host.native.retirement_deadline
+        again = await host.retire_readers(analysis=analysis, deadline=time.monotonic() + 6)
+        self.assertTrue(again.settled)
+        self.assertIs(control, host.retirement)
+        self.assertIs(receipt, session.retirement)
+        self.assertEqual(native_deadline, host.native.retirement_deadline)
 
 
 if __name__ == "__main__":

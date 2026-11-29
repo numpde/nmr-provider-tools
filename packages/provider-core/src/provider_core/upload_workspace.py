@@ -55,13 +55,19 @@ class UploadWorkspace:
     acquire for files.
     """
 
-    def __init__(self, directory, *, uploads, expires_at, retirement_seconds, retire_readers):
+    def __init__(self, directory, *, uploads, expires_at, retirement_seconds, file_retirement_seconds, retire_readers):
         require_positive_number(retirement_seconds)
+        require_positive_number(file_retirement_seconds)
         require_positive_number(expires_at)
+
+        if file_retirement_seconds > retirement_seconds:
+            raise ValueError("File cleanup allowance cannot exceed the workspace teardown reserve")
+
         self._directory = Path(directory).absolute()
         self.uploads = uploads
         self._expires_at = expires_at
         self._retirement_seconds = retirement_seconds
+        self._file_retirement_seconds = file_retirement_seconds
         self._retire_readers = retire_readers
         self._directory_fd = None
         self._created = False
@@ -73,6 +79,7 @@ class UploadWorkspace:
         self._operation = asyncio.Lock()
         self._source_operation = None
         self._retirement = None
+        self._filesystem_cleanup = None
         self._expiry_timer = None
         self._deadline_timer = None
         self._closed = None
@@ -162,7 +169,7 @@ class UploadWorkspace:
         async with self._operation:
             receipt = await self._run_source_operation(lambda: self.uploads.acquire_file(
                 upload_ref, directory_fd=self._directory_fd,
-                retirement_seconds=min(self._retirement_seconds, self.expires_at - monotonic()),
+                retirement_seconds=self._file_retirement_seconds,
             ))
 
             self._receipts[receipt.upload_ref] = receipt
@@ -266,35 +273,33 @@ class UploadWorkspace:
             if self._retired:
                 return
 
-            failures = []
+            if self._filesystem_cleanup is None:
+                failures = []
 
-            for operation in (lambda: self._retire_readers(deadline=deadline), self.uploads.retire):
-                try:
-                    await operation()
-                except (Exception, BaseExceptionGroup) as cause:
-                    failures.append(cause)
+                for operation in (lambda: self._retire_readers(deadline=deadline), self.uploads.retire):
+                    try:
+                        await operation()
+                    except (Exception, BaseExceptionGroup) as cause:
+                        failures.append(cause)
 
-            if self._close_failure is not None:
-                failures.append(self._close_failure)
+                if failures:
+                    raise BaseExceptionGroup("Source workspace retained because retirement is unconfirmed", failures)
 
-            if failures:
-                raise BaseExceptionGroup("Source workspace retained because retirement is unconfirmed", failures)
+                self._start_filesystem_cleanup()
+            elif self._filesystem_cleanup.done():
+                if self._filesystem_cleanup.cancelled():
+                    raise UploadFailed("Source removal was interrupted; retire the enclosing process before external cleanup")
 
-            if self._directory_fd is not None:
-                descriptor, self._directory_fd = self._directory_fd, None
+                if self._filesystem_cleanup.exception() is not None:
+                    if self._close_failure is not None:
+                        raise BaseExceptionGroup("Source directory closure remains unconfirmed", [self._close_failure])
 
-                try:
-                    os.close(descriptor)
-                except OSError as cause:
-                    self._close_failure = UploadFailed(
-                        "Source directory closure is unconfirmed; retire the enclosing process before cleanup",
-                        cause=cause,
-                    )
+                    self._start_filesystem_cleanup()
 
-                    raise self._close_failure from None
-
-            if self._created:
-                shutil.rmtree(self._directory)
+            # Closing or unlinking can stall in the OS. Keep that original
+            # operation alive across timeout/cancellation; never start a second
+            # removal while it can still act on this directory.
+            await asyncio.shield(self._filesystem_cleanup)
 
             self._retired = True
 
@@ -310,3 +315,23 @@ class UploadWorkspace:
                     ))
                 else:
                     self._closed.set_result(None)
+
+    def _start_filesystem_cleanup(self):
+        self._filesystem_cleanup = asyncio.create_task(asyncio.to_thread(self._remove_files))
+
+    def _remove_files(self):
+        if self._directory_fd is not None:
+            descriptor, self._directory_fd = self._directory_fd, None
+
+            try:
+                os.close(descriptor)
+            except OSError as cause:
+                self._close_failure = UploadFailed(
+                    "Source directory closure is unconfirmed; retire the enclosing process before cleanup",
+                    cause=cause,
+                )
+
+                raise self._close_failure from None
+
+        if self._created:
+            shutil.rmtree(self._directory)
