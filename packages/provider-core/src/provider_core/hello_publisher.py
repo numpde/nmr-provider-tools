@@ -10,9 +10,11 @@ from provider_core.container_guard import require_container
 require_container()
 
 import asyncio
+from dataclasses import dataclass
 from time import monotonic
 
 from provider_core.api_errors import ApiFailure
+from provider_core.failure_collection import FailureCollector
 from provider_core.tools import require_positive_number
 
 
@@ -166,3 +168,31 @@ class HelloPublisher:
             return False
 
         return True
+
+
+@dataclass(frozen=True, slots=True)
+class HelloService:
+    """Keep standalone publication in the ordinary provider lifetime envelope.
+
+    The original publisher owns every exchange and its withdrawal duty. This
+    adapter supplies the service entrypoint without inventing a scientific host.
+    """
+
+    publisher: HelloPublisher
+    refresh_seconds: float
+    poll_seconds: float
+
+    def __post_init__(self):
+        require_positive_number(self.refresh_seconds)
+        require_positive_number(self.poll_seconds)
+
+    async def serve(self):
+        failures = FailureCollector(message="Hello service and retirement failed")
+        with failures.capture():
+            await self.publisher.run(refresh_seconds=self.refresh_seconds, poll_seconds=self.poll_seconds)
+        self.publisher.stopping.set()
+        with failures.capture():
+            await self.publisher.withdraw()
+        with failures.capture():
+            await self.publisher.retire()
+        failures.raise_if_any()
