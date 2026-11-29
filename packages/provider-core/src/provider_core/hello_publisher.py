@@ -188,11 +188,16 @@ class HelloService:
 
     async def serve(self):
         failures = FailureCollector(message="Hello service and retirement failed")
+
         with failures.capture():
             await self.publisher.run(refresh_seconds=self.refresh_seconds, poll_seconds=self.poll_seconds)
+
         self.publisher.stopping.set()
+
         with failures.capture():
             await self.publisher.withdraw()
+
         with failures.capture():
             await self.publisher.retire()
+
         failures.raise_if_any()

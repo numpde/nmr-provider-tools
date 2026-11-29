@@ -119,7 +119,8 @@ class UploadWorkspace:
             }
 
         self._receipt_members = {
-            ref: member for ref, member in self._receipt_members.items()
+            ref: member
+            for (ref, member) in self._receipt_members.items()
             if members.get(ref) == member
         }
 
@@ -139,14 +140,14 @@ class UploadWorkspace:
         self._sync_receipts()
         selected = tuple(self._receipt_members) if refs is None else tuple(dict.fromkeys(refs))
 
-        if not all((ref in self._receipt_members for ref in selected)):
-            # repo-check: allow-literal-guard-error -- The unavailable Upload reference is private source metadata and is not rendered.
+        # repo-check: allow-literal-guard-error -- The unavailable Upload reference is private source metadata and is not rendered.
+        if not all(((ref in self._receipt_members) for ref in selected)):
             raise UploadInputRejected(OperatorNote("Selected Upload has no current verified source receipt"))
 
-        # repo-check: allow-tuple-generator -- The wire DTO requires an immutable receipt tuple, built in selection order without an intermediate mutable list.
         return UploadFileSet(
             self.uploads.job_ref,
             str(self.directory),
+            # repo-check: allow-tuple-generator -- The wire DTO requires an immutable receipt tuple in selection order.
             tuple(self._receipts[ref] for ref in selected),
             self.uploads.limits.per_source_bytes,
             self.uploads.limits.total_bytes,
@@ -163,19 +164,19 @@ class UploadWorkspace:
         """Check lifetime and optional exact selection after the last await before dispatch."""
         self._require_lifetime()
 
+        # repo-check: allow-literal-guard-error -- The fixed message names the workspace state without disclosing its source binding.
         if not (self._created and (not self._retiring)):
-            # repo-check: allow-literal-guard-error -- The fixed message names the workspace state without disclosing its source binding.
             raise UploadFailed("Source work requires an open workspace")
 
         if selection is not None:
+            # repo-check: allow-literal-guard-error -- Workspace paths and Job identifiers are private source metadata.
             if not ((selection.job_ref == self.uploads.job_ref) and (selection.directory == str(self.directory))):
-                # repo-check: allow-literal-guard-error -- Workspace paths and Job identifiers are private source metadata.
                 raise UploadFailed(OperatorNote("Reader selection belongs to another source workspace"))
 
             current = self._selected_file_set(receipt.upload_ref for receipt in selection.receipts)
 
+            # repo-check: allow-literal-guard-error -- Selection identity is private; this refusal does not echo refs or paths.
             if not (current == selection):
-                # repo-check: allow-literal-guard-error -- Selection identity is private; this refusal does not echo refs or paths.
                 raise UploadInputRejected(OperatorNote("The verified source selection changed before reader dispatch"))
 
     def open(self):
@@ -235,8 +236,8 @@ class UploadWorkspace:
             self.require_available()
             members = self._sync_receipts()
 
+            # repo-check: allow-literal-guard-error -- The absent Upload ref is private source metadata and must not be echoed.
             if not (upload_ref in members):
-                # repo-check: allow-literal-guard-error -- The absent Upload ref is private source metadata and must not be echoed.
                 raise UploadInputRejected(OperatorNote("Select an Upload from this workspace's observed membership"))
 
             selected = members[upload_ref]
@@ -246,7 +247,8 @@ class UploadWorkspace:
 
             async def acquire_file():
                 receipt = await self.uploads.acquire_file(
-                    upload_ref, directory_fd=self._directory_fd,
+                    upload_ref,
+                    directory_fd=self._directory_fd,
                     retirement_seconds=self._file_retirement_seconds,
                 )
 

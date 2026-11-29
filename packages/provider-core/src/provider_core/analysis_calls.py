@@ -13,6 +13,7 @@ from typing import cast
 
 from provider_core.contribution import CallBinding, NoInput, ref
 from provider_core.contribution_errors import CallRejected
+
 from provider_core.hosting import (
     AdmissionCode,
     CleanupObservation,
@@ -24,6 +25,7 @@ from provider_core.hosting import (
     StartDeadlineExpired,
     _start_owned_task,
 )
+
 from provider_core.process_host import ProcessExecutionHost
 from provider_core.scientific import HostedContribution
 from provider_core.scientific_call import AdmissionRejected
@@ -44,6 +46,7 @@ class _Call:
 
     def released_successfully(self) -> bool:
         """Use the exact call and release owners to authorize the next call."""
+
         if (self.task is None) or (not self.task.done()) or self.task.cancelled():
             return False
 
@@ -75,10 +78,12 @@ class AnalysisCalls:
         self.host = host
         self.contribution = contribution
         self.operation_policy = operation_policy
+
         self._analysis = host.open_analysis(
             allocations=frozenset({contribution.allocation}),
             retain_results=False,
         )
+
         self._serial = asyncio.Lock()
         self._closed = False
         self._last: _Call | None = None
@@ -128,14 +133,15 @@ class AnalysisCalls:
         start_not_after: float | None = None,
     ) -> OutputT:
         """Run one call; reuse requires no submission or an observed recoverable outcome."""
+
+        # repo-check: allow-literal-guard-error -- A closed analysis cannot admit another scientific call
         if not (self._closed is False):
-            # repo-check: allow-literal-guard-error -- A closed analysis cannot admit another scientific call
             raise AdmissionRejected(NotAdmitted(AdmissionCode.CLOSED, "AnalysisCalls is closed"))
 
         binding = self.contribution.call(method=method)
 
+        # repo-check: allow-literal-guard-error -- State-port methods are outside this helper's stateless-call contract
         if (binding.description.state_inputs != ()) or (binding.description.state_outputs != ()):
-            # repo-check: allow-literal-guard-error -- State-port methods are outside this helper's stateless-call contract
             raise ValueError("AnalysisCalls does not admit methods with state ports")
 
         invocation = Invocation(
@@ -152,15 +158,17 @@ class AnalysisCalls:
 
         await self._serial.acquire()
         task_started = False
+
         try:
+            # repo-check: allow-literal-guard-error -- A closed analysis cannot admit another scientific call
             if not (self._closed is False):
-                # repo-check: allow-literal-guard-error -- A closed analysis cannot admit another scientific call
                 raise AdmissionRejected(NotAdmitted(AdmissionCode.CLOSED, "AnalysisCalls is closed"))
 
             previous = self._last
 
-            if (previous is not None) and not (
-                (previous.released_successfully()) or (self._permits_next_call(previous))
+            if (
+                (previous is not None) and
+                (not ((previous.released_successfully()) or (self._permits_next_call(previous))))
             ):
                 failure = self.last_failure
 
@@ -169,15 +177,18 @@ class AnalysisCalls:
                     # original failure. Only then can a confirmed rejection
                     # authorize a corrected call.
                     previous.failure_reported = True
+
                     raise failure
 
                 # repo-check: allow-literal-guard-error -- Neither retained result release nor a confirmed input rejection permits another call
                 raise RuntimeError("The prior scientific call did not establish a released result or input rejection")
 
             call = _Call(invocation=invocation, binding=binding)
+
             task = _start_owned_task(
                 lambda: self._run_call(call=call, require_execution=require_execution),
             )
+
             call.task = task
             task_started = True
             self._last = call
@@ -188,6 +199,7 @@ class AnalysisCalls:
                 raise
             except BaseException:
                 call.failure_reported = True
+
                 raise
             finally:
                 if task.done():
@@ -205,22 +217,23 @@ class AnalysisCalls:
         call: _Call,
         require_execution: Callable[[], None] | None,
     ) -> OutputT:
+        # repo-check: allow-literal-guard-error -- Closing seals queued work before its final submission guard
         if not (self._closed is False):
-            # repo-check: allow-literal-guard-error -- Closing seals queued work before its final submission guard
             raise AdmissionRejected(NotAdmitted(AdmissionCode.CLOSED, "AnalysisCalls closed before scientific submission"))
 
         if require_execution is not None:
             require_execution()
 
         # No await may separate the final capability check from admission.
+        # repo-check: allow-literal-guard-error -- Closing seals queued work before its final submission guard
         if not (self._closed is False):
-            # repo-check: allow-literal-guard-error -- Closing seals queued work before its final submission guard
             raise AdmissionRejected(NotAdmitted(AdmissionCode.CLOSED, "AnalysisCalls closed before scientific submission"))
 
         # Keep the invocation but create its submit owner only after the
         # last synchronous admission guard. Its absence is evidence that this
         # original task could not have submitted work.
         submission = Submission(analysis_executor=self._analysis, invocation=call.invocation)
+
         call.submission = submission
         admission = submission.submit()
 
@@ -238,6 +251,7 @@ class AnalysisCalls:
 
         consumption = ResultConsumption(operation=admission, result=result, receive=decode)
         call.consumption = consumption
+
         await consumption.consume()
 
         return decoded[0]
@@ -268,7 +282,7 @@ class AnalysisCalls:
             return False
 
         return any(
-            (observed.phase == "calculation") and (observed.cause is failure)
+            ((observed.phase == "calculation") and (observed.cause is failure))
             for observed in call.observation.failures
         )
 
@@ -278,7 +292,7 @@ class AnalysisCalls:
             return False
 
         return any(
-            (failure.phase == "calculation") and (not isinstance(failure.cause, CallRejected))
+            ((failure.phase == "calculation") and (not isinstance(failure.cause, CallRejected)))
             for failure in call.observation.failures
         )
 
@@ -330,7 +344,8 @@ class AnalysisCalls:
 
                     if not task.cancelled():
                         raise
-                # silent-defaults: allow-exception-outcome -- The original task retains call errors; only a settled reader-retirement receipt permits source-file removal.
+                # The original task retains call errors; only a settled
+                # reader-retirement receipt permits source-file removal.
                 except BaseException:
                     pass
 

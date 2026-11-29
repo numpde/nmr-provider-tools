@@ -111,8 +111,8 @@ class UploadFileSet:
         for receipt in self.receipts:
             require_type(receipt, VerifiedUploadFile, error_factory=UploadFileReadFailed)
 
+            # repo-check: allow-literal-guard-error -- Upload references are private identifiers; keep this fixed duplicate-ref refusal from echoing them.
             if not (receipt.upload_ref not in receipts):
-                # repo-check: allow-literal-guard-error -- Upload references are private identifiers; keep this fixed duplicate-ref refusal from echoing them.
                 raise UploadFileReadFailed("A verified file set cannot contain duplicate Upload receipts")
 
             receipts[receipt.upload_ref] = receipt
@@ -126,8 +126,11 @@ class UploadFileSet:
 
         try:
             return read_upload_files(
-                receipts, job_ref=self.job_ref, directory_fd=descriptor,
-                maximum_bytes=self.maximum_bytes, maximum_total_bytes=self.maximum_total_bytes,
+                receipts,
+                job_ref=self.job_ref,
+                directory_fd=descriptor,
+                maximum_bytes=self.maximum_bytes,
+                maximum_total_bytes=self.maximum_total_bytes,
             )
         except BaseException as cause:
             read_failure = cause

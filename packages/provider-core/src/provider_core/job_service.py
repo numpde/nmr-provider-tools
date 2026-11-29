@@ -26,10 +26,16 @@ from provider_core.attempt_shutdown import drain_attempts
 from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy
 from provider_core.diagnostics import failure_evidence, failure_evidence_json
 from provider_core.diagnostic_reporting import admit_diagnostic
+
 from provider_core.execution import (
-    ConditionRecovery, ExecutionFailed, ObservationRecovery, require_condition_recovery,
-    require_execution_settings, require_observation_recovery,
+    ConditionRecovery,
+    ExecutionFailed,
+    ObservationRecovery,
+    require_condition_recovery,
+    require_execution_settings,
+    require_observation_recovery,
 )
+
 from provider_core.delivery_worker import require_delivery_retry_settings
 from provider_core.failure_collection import FailureCollector
 from provider_core.hello_publisher import HelloPublisher
@@ -165,15 +171,19 @@ class JobService:
         only after that API's original exchange retires. A fail-fast callback
         raises the received failure rather than returning a delay.
         """
+
         if not callable(new_hello_retry_policy):
             raise TypeError("Hello retry policy requires a factory bound to its actual API")
+
         require_type(execution_stopping, asyncio.Event)
         self.execution_stopping = execution_stopping
+
         require_execution_settings(
             allowed_job_states=allowed_job_states,
             poll_seconds=policy.observation_seconds,
             task_settle_seconds=policy.settle_seconds,
         )
+
         require_delivery_retry_settings(delivery_retry_initial_seconds, delivery_retry_max_seconds)
         require_observation_recovery(observation_recovery)
         require_condition_recovery(condition_recovery)
@@ -188,8 +198,10 @@ class JobService:
             raise ValueError(f"Cannot configure preparation concurrency: {maximum_preparations=} must be positive")
 
         self.diagnostic_secrets = tuple(diagnostic_secrets)
-        if pre_start_delay_seconds is not None and not callable(pre_start_delay_seconds):
+
+        if (pre_start_delay_seconds is not None) and (not callable(pre_start_delay_seconds)):
             raise TypeError("pre_start_delay_seconds must be callable or None")
+
         self.pre_start_delay_seconds = pre_start_delay_seconds
         self.preparations = asyncio.Semaphore(maximum_preparations)
         self.offerings = tuple(offerings)
@@ -210,6 +222,7 @@ class JobService:
 
         hello_api = new_api()
         hello_retry_policy = new_hello_retry_policy(hello_api)
+
         if not callable(hello_retry_policy):
             raise TypeError("Hello retry policy factory must return an explicit retry or fail-fast callback")
         self.publisher = HelloPublisher(
@@ -373,6 +386,7 @@ class JobService:
                         # admission facts before constructing or starting a controller.
                         if not await self._wait_for_pre_start_admission():
                             return
+
                         if offering.host in self.unavailable_hosts:
                             break
                         try:
@@ -398,16 +412,21 @@ class JobService:
 
     async def _wait_for_pre_start_admission(self):
         """Wait out a consumer-owned cooldown while SDK owns timing and stop."""
+
         while not self.stopping.is_set():
+            # silent-defaults: allow-contract -- An explicit None means no consumer cooldown is configured; no caller policy value is inferred.
             delay = (
                 0.0
                 if self.pre_start_delay_seconds is None
                 else require_nonnegative_number(self.pre_start_delay_seconds())
             )
+
             if delay == 0:
                 return not self.stopping.is_set()
+
             if await self.pause(delay):
                 return False
+
         return False
 
     async def start_job(self, offering, job_input, attempts):

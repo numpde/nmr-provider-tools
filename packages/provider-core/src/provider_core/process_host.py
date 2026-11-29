@@ -1049,12 +1049,14 @@ class ProcessExecutionHost:
             raise TimeoutError("Worker retirement has no remaining deadline allowance")
 
         self._reader_stop_requested = True
+
         retirement = self.retire()
 
         if self.native is not None:
             try:
                 self.native.request_stop()
-            # silent-defaults: allow-exception-outcome -- AsyncRunnerSession retains its stop failure; this host joins that same cleanup owner.
+            # AsyncRunnerSession retains its stop failure; this host joins
+            # that same cleanup owner below.
             except BaseException:
                 pass
 

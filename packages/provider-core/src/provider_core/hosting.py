@@ -457,6 +457,7 @@ class Observation:
     @property
     def start_deadline_expired(self) -> bool:
         """Whether execution finished before calculation because its start window elapsed."""
+
         if (not self.finished) or (len(self.failures) != 1):
             return False
 
