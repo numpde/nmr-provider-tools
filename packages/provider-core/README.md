@@ -459,6 +459,33 @@ requests stop and waits for cleanup; an overdue cleanup flag does not abandon
 running science. Calls with live state ports still need an explicitly shared
 analysis and the lower-level interfaces below.
 
+For several typed calls that share one process analysis, use
+`provider_core.analysis_calls.AnalysisCalls(host=host, contribution=hosted,
+operation_policy=policy)`. Each `invoke(method=..., scientific_input=...)`
+releases its result before admitting the next call. The analysis retains its
+scientific state between calls; methods with explicit state ports are refused.
+The enclosing resource scope still owns the host and loaded contribution.
+
+`require_execution=` runs synchronously after waiting for serial call capacity,
+immediately before submission. For file input, combine the Attempt permission
+check with `workspace.require_available(selection=files)` there. Encoding happens
+before queueing, so the submitted request is the original captured payload.
+Cancellation stops only the caller's wait; the original call remains owned and
+cannot be replayed. A confirmed scientific input rejection permits a corrected
+call; result-decoding or uncertain execution failures do not.
+
+`start_not_after=` uses the backend's monotonic clock. The public
+`last_call_start_deadline_expired` fact distinguishes a confirmed refusal before
+science from a calculation or transport failure with the same exception type.
+It does not establish resource release. `close(deadline=...)` seals admission and
+retires readers before joining an unfinished call, escalating through the
+existing native host owner when necessary. Its settled cleanup observation can
+authorize workspace deletion even when `last_failure` retains a historical call
+error. After cleanup, `unreported_failure` exposes an original late error whose
+caller stopped waiting; the enclosing Attempt must retain it for reporting.
+Already delivered errors are absent from that view. Keep the host scope open
+through this cleanup.
+
 For a provider-authored sequence whose observers can stop waiting, retain the
 whole coroutine with `provider_core.scientific_invocation.open_invocation`:
 
@@ -1413,12 +1440,28 @@ returns the existing HelloPublisher retry callback bound to its actual API.
 Authorize refresh with that API's `can_refresh_hello(failure)` after transport
 retirement; fail-fast callbacks raise the received failure. A factory returning
 `None` is rejected rather than silently changing the publication policy.
+`on_hello_accepted` forwards the publisher's actual acceptance receipt to the
+same caller-owned policy, for example to reset its retry delay; pass `None` when
+no acceptance callback is needed.
+
+`pre_start_delay_seconds` supplies a current finite, nonnegative cooldown, or
+`None` disables this gate. The SDK waits before discovery and rechecks the delay
+for the retained selected Job before START. It owns the stop-aware wait and
+rechecks host availability and capacity afterward. The callback supplies facts,
+not another polling loop; no Attempt work deadline starts during this wait.
 
 `stopping` closes service admission; `execution_stopping` controls scientific
 permission for already admitted Attempts. Pass the same event for cooperative
 science stopping, preserving the previous service behavior. Pass distinct events
 when admission stop must let active science drain. Controllers, result handoff
 and resource retirement remain SDK-owned under either policy.
+
+For publication without scientific execution, pass
+`HelloService(publisher, refresh_seconds, poll_seconds)` from
+`provider_core.hello_publisher` to the same `serve_provider` lifetime envelope.
+It runs the original publisher, withdraws accepted or uncertain availability,
+then retires that publisher's transport. Independent publication and cleanup
+failures remain visible and keep provider exclusion held.
 
 The caller validates deployment configuration, chooses its model-load policy,
 and finishes model startup before entering this service. Keep its host contexts
