@@ -171,14 +171,15 @@ class UploadAcquisitionTests(unittest.IsolatedAsyncioTestCase):
         from provider_core.diagnostics import failure_evidence
 
         projected = json.dumps(failure_evidence(failure, secrets=()))
-        self.assertIn("does not match the configured store target", projected)
+        self.assertTrue(failure.reason)
+        self.assertIn(failure.reason, projected)
         self.assertNotIn("PRIVATE-URL-CAPABILITY", projected)
         self.assertNotIn("private-bearer", projected)
         from provider_core.diagnostic_reporting import admit_diagnostic
 
         captured, _ = admit_diagnostic(failure)
         operator = json.dumps(failure_evidence(captured, secrets=()))
-        self.assertIn("does not match the configured store target", operator)
+        self.assertIn(failure.reason, operator)
         self.assertNotIn("PRIVATE-URL-CAPABILITY", operator)
 
     async def test_failed_download_bytes_are_charged_and_not_refunded(self):

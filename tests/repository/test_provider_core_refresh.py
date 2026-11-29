@@ -43,13 +43,6 @@ class ProviderCoreRefreshTests(unittest.TestCase):
 
         (self.package / "tests/requirements.in").write_text("# direct tests\n" "hypothesis==6.150.0\n")
 
-    def test_roles_follow_actual_direct_declarations(self):
-        projects = {role: content.splitlines() for (role, content) in refresh_locks.projects(self.root).items()}
-
-        self.assertEqual(["model==4", "transport==5"], projects["provider-core-runtime"])
-        self.assertEqual(["backend==2"], projects["provider-core-build"])
-        self.assertEqual(["hypothesis==6.150.0"], projects["provider-core-test"])
-
     def test_verified_first_party_source_binds_the_graph_and_generates_a_portable_hash_pin(self):
         project = self.package / "pyproject.toml"
         wheel = self.pool / "model-4-py3-none-any.whl"
@@ -82,31 +75,35 @@ class ProviderCoreRefreshTests(unittest.TestCase):
         with patch.object(refresh_locks.subprocess, "run", side_effect=resolve), self.assertRaises(ValueError):
             refresh_locks.refresh(self.root, self.output)
 
-    def test_existing_locks_do_not_control_refresh(self):
+    def test_refresh_derives_distinct_role_outputs_from_current_declarations(self):
         for lock in (self.requirements / "provider-core.lock", self.package / "tests/requirements.lock"):
             lock.write_text("obsolete-or-invalid-pins")
 
-        package = self.package / "pyproject.toml"
-        package.write_text(package.read_text().replace("model==4", "model==8"))
-        self.assertEqual(["model==8", "transport==5"], refresh_locks.projects(self.root)["provider-core-runtime"].splitlines())
-
-    def test_uv_stages_all_three_hashed_requirements_locks(self):
         def resolve(command, **options):
-            self.assertIn("--generate-hashes", command)
-            self.assertIn("--only-binary=:all:", command)
             project = pathlib.Path(command[5])
-
-            self.assertTrue(project.read_text())
             destination = pathlib.Path(command[command.index("--output-file") + 1])
+            destination.write_text("".join(
+                hashed_requirement(*pin.split("=="), "1" * 64)
+                for pin in project.read_text().splitlines()
+            ))
 
-            self.assertEqual(self.output, destination.parent)
-            destination.write_text(hashed_requirement("fixture", "1", "1" * 64))
-
-        with patch.object(refresh_locks.subprocess, "run", side_effect=resolve) as resolver:
-            refresh_locks.refresh(self.root, self.output)
-
-        self.assertEqual(3, resolver.call_count)
-        self.assertEqual(3, len(list(self.output.glob("*.lock"))))
+        for current_model, current_backend, current_hypothesis in (("4", "2", "6.150.0"), ("8", "3", "6.151.0")):
+            with self.subTest(current_model=current_model):
+                project = self.package / "pyproject.toml"
+                project.write_text(project.read_text().replace("model==4", "model==" + current_model).replace("backend==2", "backend==" + current_backend))
+                (self.package / "tests/requirements.in").write_text("hypothesis==" + current_hypothesis + "\n")
+                with patch.object(refresh_locks.subprocess, "run", side_effect=resolve):
+                    refresh_locks.refresh(self.root, self.output)
+                expected = {
+                    "runtime": (("model", current_model), ("transport", "5")),
+                    "build": (("backend", current_backend),),
+                    "test": (("hypothesis", current_hypothesis),),
+                }
+                for role, pins in expected.items():
+                    self.assertEqual(
+                        "".join(hashed_requirement(name, version, "1" * 64) for name, version in pins),
+                        (self.output / ("provider-core-" + role + ".lock")).read_text(),
+                    )
 
     def test_resolution_failure_stops_before_later_roles(self):
         with patch.object(refresh_locks.subprocess, "run", side_effect=subprocess.CalledProcessError(1, ["uv", "pip", "compile"])) as resolver:

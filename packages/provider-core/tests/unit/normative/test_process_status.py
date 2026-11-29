@@ -21,9 +21,12 @@ class ProcessStatusTests(unittest.TestCase):
             with patch("sys.argv", ["status", str(root / "status.json"), "delivery"]), redirect_stderr(output), self.assertRaises(SystemExit) as raised:
                 main()
             self.assertEqual(1, raised.exception.code)
-            self.assertIn("Process readiness not confirmed", output.getvalue())
-            self.assertIn("ValueError", output.getvalue())
-            self.assertIn("read_status", output.getvalue())
+            diagnostic = json.loads(output.getvalue()[output.getvalue().index("{"):])
+            self.assertEqual("ValueError", diagnostic["exception_type"])
+            self.assertTrue(diagnostic["frames"])
+            for frame in diagnostic["frames"]:
+                self.assertTrue(frame["file"])
+                self.assertGreater(frame["line"], 0)
             self.assertNotIn("PRIVATE-STATUS-ROLE", output.getvalue())
 
     def test_operator_detail_ages_advance_and_writes_are_throttled(self):

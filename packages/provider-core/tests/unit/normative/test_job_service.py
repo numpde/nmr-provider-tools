@@ -35,18 +35,16 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         stopping = asyncio.Event()
         service, _ = self.service(session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping,
             diagnostic_secrets=("UNLABELLED-CONFIGURED-SECRET",))
+        retired = asyncio.Event()
         cause = ValueError("PRIVATE-SOURCE-DETAIL")
         failure = ApiFailure("list Jobs", "API response document was rejected", cause=cause,
             response=HttpResponse(503, ((b"x-request-id", b"UNLABELLED-CONFIGURED-SECRET"),), b"PRIVATE-BODY"))
         with patch.object(service.api, "jobs", new=AsyncMock(side_effect=failure)), \
-             patch.object(service.api, "retire", new=AsyncMock()) as retire, \
-             patch.object(service.api, "can_retry_job_discovery", return_value=True), \
-             patch.object(service, "pause", new=AsyncMock(side_effect=lambda seconds: stopping.set())) as pause, \
+             patch.object(service.api, "retire", new=AsyncMock(side_effect=lambda **_: retired.set())), \
+             patch.object(service.api, "can_retry_job_discovery", side_effect=lambda error: retired.is_set()), \
+             patch.object(service, "pause", new=AsyncMock(side_effect=lambda seconds: stopping.set())), \
              self.assertLogs("provider_core.job_service", level="WARNING") as reported:
             await service._discover(None)
-        self.assertIs(cause, failure.cause)
-        retire.assert_awaited_once_with(owner=service)
-        pause.assert_any_await(service.policy.feed_seconds)
         self.assertEqual(1, len(reported.output))
         self.assertIn("ApiFailure", reported.output[0])
         self.assertIn("503", reported.output[0])

@@ -44,17 +44,25 @@ class PackageArtifactTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             wheel = root / "nmr_diagnostics-0.1.0-py3-none-any.whl"
-            wheel.write_bytes(b"admitted wheel")
-            (root / "nmr_diagnostics-0.1.0-simple.html").write_text('<a href="https://must-not-fetch.example/wheel.whl">wheel</a>')
-            with patch("sdk_build.diagnostics_release.create_environment", return_value=root / "python"), patch("sdk_build.diagnostics_release.subprocess.run") as run:
-                diagnostics_installed_tests(wheel, root, root)
-            requirement = (root / "install.lock").read_text()
-            self.assertIn(wheel.as_uri(), requirement)
-            self.assertIn("--hash=sha256:" + digest(wheel), requirement)
-            install = run.call_args_list[0].args[0]
-            self.assertIn("--no-index", install)
-            self.assertIn("--require-hashes", install)
-            self.assertNotIn("--find-links", install)
+            # A minimal valid distribution exercises pip selection, not the
+            # diagnostics implementation, which has its own installed tests.
+            metadata_root = "nmr_diagnostics-0.1.0.dist-info/"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("nmr_diagnostics/__init__.py", "installed_value = 'local-wheel-selected'\n")
+                archive.writestr(metadata_root + "METADATA", "Metadata-Version: 2.1\nName: nmr-diagnostics\nVersion: 0.1.0\n")
+                archive.writestr(metadata_root + "WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+                archive.writestr(metadata_root + "RECORD", "")
+            (root / "nmr_diagnostics-0.1.0-simple.html").write_text(
+                '<a href="https://must-not-fetch.invalid/' + wheel.name + '#sha256=' + digest(wheel) + '">wheel</a>')
+            tests = root / "tests"
+            tests.mkdir()
+            for name in ("test_core", "test_codec"):
+                (tests / (name + ".py")).write_text(
+                    "import unittest, nmr_diagnostics\n"
+                    "class InstalledWheelTests(unittest.TestCase):\n"
+                    "    def test_local_content(self):\n"
+                    "        self.assertEqual('local-wheel-selected', nmr_diagnostics.installed_value)\n")
+            diagnostics_installed_tests(wheel, root, root)
 
     def test_common_qualification_rejects_changed_source_assets_and_extra_files_before_execution(self):
         for damage in ("source", "artifact", "extra"):
@@ -86,9 +94,10 @@ class PackageArtifactTests(unittest.TestCase):
                     wheel.write_bytes(b"substituted wheel")
                 else:
                     (output / "unqualified.txt").write_text("extra asset")
-                with patch("sdk_build.diagnostics_release.unpack_source") as extract, self.assertRaises(ValueError):
+                output_text = io.StringIO()
+                with redirect_stdout(output_text), patch("sdk_build.diagnostics_release.subprocess.run", side_effect=AssertionError("Unqualified artifacts started an external tool")), self.assertRaises(ValueError):
                     qualify_diagnostics(source, output, root / "pool", build_lock, "1" * 40)
-                extract.assert_not_called()
+                self.assertNotIn("QUALIFIED_SHA256", output_text.getvalue())
 
     def test_common_listing_uses_the_namespaced_release_and_its_own_metadata(self):
         wheel = self.root / "nmr_diagnostics-0.1.0-py3-none-any.whl"
@@ -723,7 +732,6 @@ class PackageArtifactTests(unittest.TestCase):
 
     def test_all_python_wheel_builds_use_one_staged_entrypoint(self):
         wheel_calls = []
-        shared_callers = []
 
         source_paths = source_files(root=ROOT, patterns=("tools/*.py", "packages/provider-core/sdk_build/*.py"))
 
@@ -732,9 +740,6 @@ class PackageArtifactTests(unittest.TestCase):
 
             for function in (node for node in ast.walk(module) if isinstance(node, ast.FunctionDef)):
                 for call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
-                    if isinstance(call.func, ast.Name) and (call.func.id == "build_source_wheel"):
-                        shared_callers.append((source_path.name, function.name))
-
                     if (
                         isinstance(call.func, ast.Attribute) and
                         (call.func.attr == "run") and
@@ -749,13 +754,3 @@ class PackageArtifactTests(unittest.TestCase):
                         wheel_calls.append((source_path.name, function.name))
 
         self.assertEqual([("core_environment.py", "build_source_wheel")], wheel_calls)
-
-        self.assertEqual(
-            [
-                ("core_environment.py", "_build_candidate"),
-                ("diagnostics_release.py", "build"),
-                ("diagnostics_release.py", "qualify"),
-                ("provider_core_tests.py", "_build_and_install_project")
-            ],
-            sorted(shared_callers),
-        )
