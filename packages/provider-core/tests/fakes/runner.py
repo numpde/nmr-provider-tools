@@ -69,7 +69,7 @@ class RunningSupervisor:
     """Own one disposable supervisor and its private filesystem grant."""
 
     # silent-defaults: allow-contract -- The ordinary supervisor is bounded and inherits its environment; callers explicitly select owner-session lifetime or a restricted environment.
-    def __init__(self, *, operation_seconds=5, role="fixture", worker_argv=None, environment=None):
+    def __init__(self, *, operation_seconds=5, role="fixture", worker_argv=None, environment=None, source_cache=False):
         self.role = role
         self.environment = environment
         self._closed = False
@@ -111,6 +111,7 @@ class RunningSupervisor:
             "1",
             "--cleanup-seconds",
             "1",
+            *(["--source-cache"] if source_cache else []),
             "--",
             *(worker_argv or [sys.executable, "-c", WORKER])
         ]

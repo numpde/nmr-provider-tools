@@ -344,7 +344,7 @@ class RunnerSession:
 
         require_type(retirement_message["scratch_released"], bool, error_factory=LifecycleRejected)
 
-        if not (retirement_message["reason"] in (expected_reasons := ("exited", "owner_lost", "deadline", "shutdown"))):
+        if not (retirement_message["reason"] in (expected_reasons := ("exited", "owner_lost", "deadline", "source_deadline", "shutdown"))):
             raise LifecycleRejected(f"{retirement_message['reason']=} should be one of {expected_reasons=}")
 
         return Retirement(retirement_message["returncode"], retirement_message["scratch_released"], retirement_message["reason"])

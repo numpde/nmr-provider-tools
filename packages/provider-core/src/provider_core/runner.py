@@ -28,6 +28,7 @@ import pathlib
 from provider_core.runner_protocol import RetirementUnconfirmed, send_document, send_greeting
 from provider_core.tools import require_positive_number
 from provider_core.process_status import ProcessStatus
+from provider_core.source_cache import WorkspaceSupervisor
 
 # Use a fixed diagnostic role for the reusable session owner.
 # repo-check: allow-module-constant
@@ -133,7 +134,7 @@ def _terminate(worker, terminate_seconds, kill_seconds):
         raise RetirementUnconfirmed("Native child did not exit after TERM/KILL; replacement remains blocked.") from cause
 
 
-def _watch(worker, control, shutdown, deadline, status):
+def _watch(worker, control, shutdown, deadline, status, source_owner=None):
     pidfd = os.pidfd_open(worker.pid)
 
     try:
@@ -142,9 +143,23 @@ def _watch(worker, control, shutdown, deadline, status):
             events.register(control.fileno(), select.EPOLLRDHUP | select.EPOLLHUP | select.EPOLLERR)
             events.register(shutdown, select.EPOLLIN)
 
+            if source_owner is not None:
+                events.register(source_owner.control.fileno(), source_owner.events)
+
             while True:
                 status.refresh("working")
                 wait = 5
+
+                if source_owner is not None:
+                    now = time.monotonic()
+
+                    if source_owner.expired(now):
+                        return "source_deadline"
+
+                    source_owner.check_exchange(now)
+
+                    if source_owner.next_deadline is not None:
+                        wait = min(wait, max(0, source_owner.next_deadline - now))
 
                 if deadline is not None:
                     wait = min(wait, max(0, deadline - time.monotonic()))
@@ -161,6 +176,27 @@ def _watch(worker, control, shutdown, deadline, status):
 
                 if control.fileno() in observed:
                     return "owner_lost"
+
+                if source_owner is not None:
+                    now = time.monotonic()
+
+                    if source_owner.expired(now):
+                        return "source_deadline"
+
+                    source_owner.check_exchange(now)
+                    source_events = observed.get(source_owner.control.fileno())
+
+                    if source_events is not None:
+                        if source_events & (select.EPOLLRDHUP | select.EPOLLHUP):
+                            # Kernel FD closure can precede the child's pidfd
+                            # notification. Keep its original expiry, but stop
+                            # accepting source requests and let native exit or
+                            # the existing deadline settle the child.
+                            events.unregister(source_owner.control.fileno())
+                            source_owner.control.close()
+                        else:
+                            source_owner.ready(source_events, now=now)
+                            events.modify(source_owner.control.fileno(), source_owner.events)
 
                 if (deadline is not None) and (time.monotonic() >= deadline):
                     return "deadline"
@@ -199,6 +235,8 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
     operation = uuid.uuid4().hex
     worker = None
     science = child = None
+    source_control = source_child = source_owner = None
+    source_directory_fd = None
     created = False
     greeting_delivered = False
     shutdown_requested = False
@@ -221,10 +259,25 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
         work = f"/proc/{os.getpid()}/fd/{scratch_fd}/{operation}"  # machine-string: subprocess cwd and TMPDIR use this exact held-root proc-fd path.
 
         environment = os.environ | {"TMPDIR": str(work)}
+        child_arguments = (*argv, "--session-fd", str(child.fileno()), "--lease-fd", str(lease), "--operation", operation)
+        child_descriptors = (child.fileno(), lease)
+
+        if options.source_cache:
+            source_control, source_child = socket.socketpair()
+            source_directory_fd = os.open(operation, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=scratch_fd)
+            source_owner = WorkspaceSupervisor(
+                source_control,
+                directory_fd=source_directory_fd,
+                directory=work,
+                retirement_seconds=options.terminate_seconds + options.kill_seconds + options.cleanup_seconds,
+                exchange_seconds=options.startup_seconds,
+            )
+            child_arguments += ("--source-cache-fd", str(source_child.fileno()))
+            child_descriptors += (source_child.fileno(),)
 
         worker = subprocess.Popen(
-            (*argv, "--session-fd", str(child.fileno()), "--lease-fd", str(lease), "--operation", operation),
-            pass_fds=(child.fileno(), lease),
+            child_arguments,
+            pass_fds=child_descriptors,
             close_fds=True,
             cwd=work,
             env=environment,
@@ -232,6 +285,9 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
         )
 
         child.close()
+
+        if source_child is not None:
+            source_child.close()
 
         LOGGER.info(
             "event=child_started operation=%s pid=%d",  # machine-string: operator event consumers parse these stable event and key=value fields.
@@ -255,7 +311,7 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
         greeting_delivered = True
 
         science.close()
-        event = _watch(worker, control, shutdown, operation_deadline, status)
+        event = _watch(worker, control, shutdown, operation_deadline, status, source_owner)
         shutdown_requested = event == "shutdown"
         if event == "exited":
             # Report the reaped original before scratch cleanup can fail or stall
@@ -373,6 +429,15 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
         if child is not None:
             child.close()
 
+        if source_control is not None:
+            source_control.close()
+
+        if source_child is not None:
+            source_child.close()
+
+        if source_directory_fd is not None:
+            os.close(source_directory_fd)
+
 
 def serve(options, argv, shutdown):
     """Own the stable endpoint/lease until shutdown; accept only serial operations."""
@@ -481,6 +546,11 @@ def main(arguments=None):
     parser.add_argument("--socket", type=pathlib.Path, required=True)
     parser.add_argument("--scratch", type=pathlib.Path, required=True)
     parser.add_argument("--status-directory", type=pathlib.Path, required=True)
+    parser.add_argument(
+        "--source-cache",
+        action="store_true",
+        help="Grant the installed worker runner-supervised source workspaces with fixed expiry.",
+    )
     lifetime = parser.add_mutually_exclusive_group(required=True)
 
     lifetime.add_argument("--operation-seconds", type=float)
