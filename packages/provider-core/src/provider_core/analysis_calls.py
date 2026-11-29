@@ -11,27 +11,32 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
-from provider_core.contribution import CallBinding, NoInput
+from provider_core.contribution import CallBinding, NoInput, ref
 from provider_core.contribution_errors import CallRejected
 from provider_core.hosting import (
+    AdmissionCode,
     CleanupObservation,
+    Invocation,
     NotAdmitted,
     Observation,
     OperationPolicy,
     ResultConsumption,
+    StartDeadlineExpired,
     _start_owned_task,
 )
 from provider_core.process_host import ProcessExecutionHost
 from provider_core.scientific import HostedContribution
 from provider_core.scientific_call import AdmissionRejected
+from provider_core.state_slots import state_references
 from provider_core.submission import Submission
 from provider_core.type_requirements import require_type
 
 
 @dataclass(slots=True)
 class _Call:
-    submission: Submission
+    invocation: Invocation
     binding: CallBinding
+    submission: Submission | None = None
     task: asyncio.Task | None = None
     observation: Observation | None = None
     consumption: ResultConsumption | None = None
@@ -90,43 +95,72 @@ class AnalysisCalls:
 
         return call.task.exception()
 
+    @property
+    def unreported_failure(self) -> BaseException | None:
+        """Return a completed call error only if its waiter never received it."""
+        call = self._last
+
+        if (call is None) or call.failure_reported or (call.task is None) or (not call.task.done()) or call.task.cancelled():
+            return None
+
+        return call.task.exception()
+
+    @property
+    def last_call_start_deadline_expired(self) -> bool:
+        """Whether the original backend confirms calculation missed its start window."""
+        call = self._last
+
+        if (call is None) or (call.submission is None) or (call.task is None) or (not call.task.done()) or call.task.cancelled():
+            return False
+
+        if not isinstance(call.task.exception(), StartDeadlineExpired):
+            return False
+
+        return (call.observation is None) or (call.observation.start_deadline_expired)
+
+    # silent-defaults: allow-contract -- NoInput explicitly represents an absent payload; the call codec decides whether absence is valid.
     async def invoke[InputT, OutputT](
         self,
         *,
         method: Callable[..., OutputT],
         scientific_input: InputT | NoInput = NoInput(),
         require_execution: Callable[[], None] | None = None,
+        start_not_after: float | None = None,
     ) -> OutputT:
-        """Run one call; only an observed calculation rejection permits correction."""
-        if self._closed:
-            raise RuntimeError("AnalysisCalls is closed")
+        """Run one call; reuse requires no submission or an observed recoverable outcome."""
+        if not (self._closed is False):
+            # repo-check: allow-literal-guard-error -- A closed analysis cannot admit another scientific call
+            raise AdmissionRejected(NotAdmitted(AdmissionCode.CLOSED, "AnalysisCalls is closed"))
 
         binding = self.contribution.call(method=method)
 
         if (binding.description.state_inputs != ()) or (binding.description.state_outputs != ()):
+            # repo-check: allow-literal-guard-error -- State-port methods are outside this helper's stateless-call contract
             raise ValueError("AnalysisCalls does not admit methods with state ports")
 
-        submission = Submission.from_call(
-            analysis_executor=self._analysis,
-            call_binding=binding,
-            scientific_input=scientific_input,
-            states={},
-            reservation_ref=self._analysis.reservation(allocation=self.contribution.allocation),
-            operation_policy=self.operation_policy,
+        invocation = Invocation(
+            target=ref(call=binding),
+            payload=binding.encode_input(value=scientific_input),
+            states=state_references(states={}),
+            reservation=self._analysis.reservation(allocation=self.contribution.allocation),
+            policy=self.operation_policy,
+            start_not_after=start_not_after,
         )
 
         # Cancellation while queued has no scientific effect and must not leave
         # a detached task that can submit later.
+
         await self._serial.acquire()
         task_started = False
         try:
-            if self._closed:
-                raise RuntimeError("AnalysisCalls is closed")
+            if not (self._closed is False):
+                # repo-check: allow-literal-guard-error -- A closed analysis cannot admit another scientific call
+                raise AdmissionRejected(NotAdmitted(AdmissionCode.CLOSED, "AnalysisCalls is closed"))
 
             previous = self._last
 
             if (previous is not None) and not (
-                previous.released_successfully() or self._permits_correction(previous)
+                (previous.released_successfully()) or (self._permits_next_call(previous))
             ):
                 failure = self.last_failure
 
@@ -137,9 +171,10 @@ class AnalysisCalls:
                     previous.failure_reported = True
                     raise failure
 
+                # repo-check: allow-literal-guard-error -- Neither retained result release nor a confirmed input rejection permits another call
                 raise RuntimeError("The prior scientific call did not establish a released result or input rejection")
 
-            call = _Call(submission=submission, binding=binding)
+            call = _Call(invocation=invocation, binding=binding)
             task = _start_owned_task(
                 lambda: self._run_call(call=call, require_execution=require_execution),
             )
@@ -170,18 +205,23 @@ class AnalysisCalls:
         call: _Call,
         require_execution: Callable[[], None] | None,
     ) -> OutputT:
-        submission = call.submission
-
-        if self._closed:
-            raise RuntimeError("AnalysisCalls closed before scientific submission")
+        if not (self._closed is False):
+            # repo-check: allow-literal-guard-error -- Closing seals queued work before its final submission guard
+            raise AdmissionRejected(NotAdmitted(AdmissionCode.CLOSED, "AnalysisCalls closed before scientific submission"))
 
         if require_execution is not None:
             require_execution()
 
         # No await may separate the final capability check from admission.
-        if self._closed:
-            raise RuntimeError("AnalysisCalls closed before scientific submission")
+        if not (self._closed is False):
+            # repo-check: allow-literal-guard-error -- Closing seals queued work before its final submission guard
+            raise AdmissionRejected(NotAdmitted(AdmissionCode.CLOSED, "AnalysisCalls closed before scientific submission"))
 
+        # Keep the invocation but create its submit owner only after the
+        # last synchronous admission guard. Its absence is evidence that this
+        # original task could not have submitted work.
+        submission = Submission(analysis_executor=self._analysis, invocation=call.invocation)
+        call.submission = submission
         admission = submission.submit()
 
         if isinstance(admission, NotAdmitted):
@@ -202,20 +242,32 @@ class AnalysisCalls:
         return decoded[0]
 
     @staticmethod
-    def _permits_correction(call: _Call) -> bool:
-        if (call.task is None) or (not call.task.done()) or call.task.cancelled() or (call.observation is None):
+    def _permits_next_call(call: _Call) -> bool:
+        if (call.task is None) or (not call.task.done()) or call.task.cancelled():
             return False
 
         failure = call.task.exception()
 
-        if not isinstance(failure, CallRejected):
-            return False
-
         if not call.failure_reported:
             return False
 
+        if call.submission is None:
+            return True
+
+        if isinstance(failure, StartDeadlineExpired):
+            if call.observation is None:
+                # The backend reports this exact outcome only when it confirms
+                # that the original invocation did not start. A missing
+                # Submission.operation alone is not evidence of that.
+                return True
+
+            return call.observation.start_deadline_expired
+
+        if (call.observation is None) or (not isinstance(failure, CallRejected)):
+            return False
+
         return any(
-            observed.phase == "calculation" and observed.cause is failure
+            (observed.phase == "calculation") and (observed.cause is failure)
             for observed in call.observation.failures
         )
 
@@ -225,7 +277,7 @@ class AnalysisCalls:
             return False
 
         return any(
-            failure.phase == "calculation" and not isinstance(failure.cause, CallRejected)
+            (failure.phase == "calculation") and (not isinstance(failure.cause, CallRejected))
             for failure in call.observation.failures
         )
 
@@ -277,16 +329,14 @@ class AnalysisCalls:
 
                     if not task.cancelled():
                         raise
+                # silent-defaults: allow-exception-outcome -- The original task retains call errors; only a settled reader-retirement receipt permits source-file removal.
                 except BaseException:
-                    # Call errors remain on the original task and are available
-                    # through last_failure; only the retirement receipt decides
-                    # whether the workspace may remove its source files.
                     pass
 
         # A calculation may finish with a source-reader error while graceful
         # analysis closure is already in progress. Do not return its settled
         # warm-worker receipt as proof that an uncertain worker-local fd closed.
-        if self._requires_worker_retirement(self._last) and not self.host.retired:
+        if (self._requires_worker_retirement(self._last)) and (not self.host.retired):
             worker_retirement = self._start_worker_retirement(deadline=deadline)
             observation = await asyncio.shield(worker_retirement)
 

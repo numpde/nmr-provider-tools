@@ -16,8 +16,9 @@ from provider_core.hosting import OperationPolicy
 from provider_core.process_host import ProcessExecutionHost
 from tests.fakes.runner import RunningSupervisor
 from provider_core.contribution_errors import CallRejected
+from provider_core.hosting import StartDeadlineExpired
 from provider_core.payload import JsonDataclassCodec
-from provider_core.scientific import Contribution, operation
+from provider_core.scientific import Analysis, Contribution, operation
 from provider_core.upload_file import UploadFileReadFailed, UploadFileSet, VerifiedUploadFile, read_upload_file
 
 
@@ -71,6 +72,12 @@ class AnalysisCallScience(Contribution):
 
         return Result(value=value.value + self.calls, process_id=os.getpid())
 
+    @operation()
+    def expire_during_calculation(self, *, value: Input) -> Result:
+        self.calls += 1
+        (self.root / "calls").write_text(str(self.calls), encoding="ascii")
+        raise StartDeadlineExpired("Raised from calculation after the operation started")
+
     @operation(result_codec=RejectingResultCodec(format="test.rejecting-result.v1", value_type=Result))
     def codec_rejection(self, *, value: Input) -> Result:
         self.calls += 1
@@ -120,6 +127,23 @@ class AnalysisCallScience(Contribution):
         return Result(value=value.value, process_id=os.getpid())
 
 
+class AnalysisCallSession(Analysis[AnalysisCallScience]):
+    def initialize(self) -> None:
+        root = self.contribution.root
+        hold = root / "hold-analysis-initialization"
+
+        if hold.exists():
+            (root / "analysis-initialization-started").touch()
+
+            while not (root / "release-analysis-initialization").exists():
+                time.sleep(0.01)
+
+            hold.unlink()
+
+
+AnalysisCallScience.analysis_type = AnalysisCallSession
+
+
 def construct(*, startup):
     return AnalysisCallScience(startup=startup)
 
@@ -162,7 +186,7 @@ class AnalysisCallsTestCase(unittest.IsolatedAsyncioTestCase):
             startup={
                 "root": str(self.root),
                 "witness_directory": str(self.root),
-                "scenario": "analysis-calls",
+                "scenario": ("lost-reply" if self._testMethodName == "test_lost_submit_reply_never_replays_an_effect" else "analysis-calls"),
             },
             requirements=frozenset(),
         )

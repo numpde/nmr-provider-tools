@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -13,11 +14,160 @@ from unittest.mock import AsyncMock, patch
 from provider_core.contribution_errors import CallRejected
 from provider_core.process_wire import RemoteScienceError
 from provider_core.upload_workspace import UploadWorkspace
-from provider_core.hosting import ResultConsumption
+from provider_core.hosting import AdmissionCode, DispatchState, ResultConsumption, StartDeadlineExpired
+from provider_core.scientific_call import AdmissionRejected
 from tests.fakes.analysis_calls import AnalysisCallsTestCase, AnalysisCallScience, Input, Result
+from tests.fakes.scientific_process import witness_events
 
 
 class AnalysisCallsTests(AnalysisCallsTestCase):
+
+    async def test_callback_deadline_error_does_not_authorize_handoff_but_allows_a_fresh_call(self):
+        calls = self.open_calls()
+
+        def refuse_selection():
+            raise StartDeadlineExpired("The caller refused dispatch before the backend received it")
+
+        with self.assertRaises(StartDeadlineExpired):
+            await calls.invoke(
+                method=AnalysisCallScience.calculate,
+                scientific_input=Input(value=2),
+                require_execution=refuse_selection,
+            )
+
+        self.assertIsNone(calls._last.submission)
+        self.assertFalse(calls.last_call_start_deadline_expired)
+        self.assertIsNone(calls.unreported_failure)
+        self.assertFalse((self.root / "calls").exists())
+
+        result = await calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
+
+        self.assertEqual(Result(value=3, process_id=self.host.process_id), result)
+        self.assertEqual("1", (self.root / "calls").read_text(encoding="ascii"))
+        await calls.close(deadline=time.monotonic() + self.host.reader_retirement_seconds)
+
+    async def test_direct_start_deadline_refusal_allows_a_later_call(self):
+        calls = self.open_calls()
+        loop = asyncio.get_running_loop()
+
+        with self.assertRaises(StartDeadlineExpired) as raised:
+            await calls.invoke(
+                method=AnalysisCallScience.calculate,
+                scientific_input=Input(value=2),
+                start_not_after=loop.time() - 1,
+            )
+
+        self.assertTrue(calls.last_call_start_deadline_expired)
+        self.assertIs(raised.exception, calls.last_failure)
+        self.assertIsNone(calls._last.observation)
+        self.assertFalse((self.root / "calls").exists())
+
+        result = await calls.invoke(
+            method=AnalysisCallScience.calculate,
+            scientific_input=Input(value=2),
+            start_not_after=loop.time() + 5,
+        )
+
+        self.assertEqual(Result(value=3, process_id=self.host.process_id), result)
+        self.assertEqual("1", (self.root / "calls").read_text(encoding="ascii"))
+        await calls.close(deadline=time.monotonic() + self.host.reader_retirement_seconds)
+
+    async def test_deadline_during_analysis_initialization_is_confirmed_unstarted(self):
+        calls = self.open_calls()
+        (self.root / "hold-analysis-initialization").touch()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 0.5
+        invocation = asyncio.create_task(
+            calls.invoke(
+                method=AnalysisCallScience.calculate,
+                scientific_input=Input(value=2),
+                start_not_after=deadline,
+            )
+        )
+
+        started = self.root / "analysis-initialization-started"
+        for _ in range(500):
+            if started.exists():
+                break
+            if invocation.done():
+                await invocation
+            await asyncio.sleep(0.01)
+
+        try:
+            self.assertTrue(started.exists(), f"{started=} was not created")
+            await asyncio.sleep(max(0, deadline - loop.time()) + 0.01)
+        finally:
+            # Never leave the test worker blocked if an assertion fails.
+            (self.root / "release-analysis-initialization").touch()
+
+        with self.assertRaises(StartDeadlineExpired) as raised:
+            await asyncio.wait_for(invocation, timeout=5)
+
+        observation = calls._last.observation
+        self.assertIsNotNone(observation)
+        self.assertTrue(observation.finished)
+        self.assertIs(DispatchState.STARTED, observation.dispatch)
+        self.assertIsInstance(observation.failures[0].cause, StartDeadlineExpired)
+        self.assertTrue(calls.last_call_start_deadline_expired)
+        self.assertIs(raised.exception, calls.last_failure)
+        self.assertFalse((self.root / "calls").exists())
+
+        result = await calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
+
+        self.assertEqual(Result(value=3, process_id=self.host.process_id), result)
+        self.assertEqual("1", (self.root / "calls").read_text(encoding="ascii"))
+        retirement = await calls.close(deadline=time.monotonic() + self.host.reader_retirement_seconds)
+        self.assertTrue(retirement.settled)
+
+    async def test_calculation_raising_start_deadline_does_not_authorize_handoff(self):
+        calls = self.open_calls()
+
+        with self.assertRaises(StartDeadlineExpired) as raised:
+            await calls.invoke(
+                method=AnalysisCallScience.expire_during_calculation,
+                scientific_input=Input(value=2),
+                start_not_after=asyncio.get_running_loop().time() + 5,
+            )
+
+        self.assertFalse(calls.last_call_start_deadline_expired)
+        self.assertIs(raised.exception, calls.last_failure)
+        with self.assertRaises(StartDeadlineExpired) as repeated:
+            await calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=3))
+
+        self.assertIs(raised.exception, repeated.exception)
+        self.assertEqual("1", (self.root / "calls").read_text(encoding="ascii"))
+        retirement = await calls.close(deadline=time.monotonic() + self.host.reader_retirement_seconds)
+        self.assertTrue(retirement.settled)
+        self.assertIsNone(calls.unreported_failure)
+
+    async def test_lost_submit_reply_never_replays_an_effect(self):
+        calls = self.open_calls()
+        # submit() performs a synchronous framed exchange. Release the test
+        # worker from another thread after it has observed the completed effect.
+        release = self.root / "release-reply"
+        timer = threading.Timer(0.25, release.touch)
+        timer.start()
+        try:
+            with self.assertRaises(RemoteScienceError) as raised:
+                await calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
+        finally:
+            timer.join(timeout=5)
+
+        self.assertTrue(release.exists())
+        self.assertIsNotNone(calls._last.submission)
+        self.assertIsNotNone(calls._last.submission.operation)
+        events = [event["event"] for event in witness_events(self.root)]
+        self.assertIn("reply_waiting", events)
+        self.assertIn("reply_dropped", events)
+        self.assertLess(events.index("reply_waiting"), events.index("reply_dropped"))
+        self.assertIs(raised.exception, calls.last_failure)
+        self.assertEqual("1", (self.root / "calls").read_text(encoding="ascii"))
+        with self.assertRaises(RemoteScienceError) as repeated:
+            await calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=2))
+
+        self.assertIs(raised.exception, repeated.exception)
+        self.assertEqual("1", (self.root / "calls").read_text(encoding="ascii"))
+        await calls.close(deadline=time.monotonic() + self.host.reader_retirement_seconds)
     async def test_success_releases_exact_results_and_reuses_one_analysis(self):
         calls = self.open_calls()
 
@@ -163,6 +313,7 @@ class AnalysisCallsTests(AnalysisCallsTestCase):
         observation = await calls.close(deadline=time.monotonic() + self.host.reader_retirement_seconds)
         self.assertTrue(observation.settled)
         self.assertIs(raised.exception, calls.last_failure)
+        self.assertIsNone(calls.unreported_failure)
 
     async def test_analysis_close_disposes_a_decoded_result_before_release_request(self):
         calls = self.open_calls()
@@ -221,6 +372,11 @@ class AnalysisCallsTests(AnalysisCallsTestCase):
             await asyncio.sleep(0.01)
 
         self.assertTrue(started.exists(), f"{started=} was not created; {call.done()=}")
+        queued = asyncio.create_task(
+            calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=5)),
+        )
+        await asyncio.sleep(0)
+        self.assertFalse(queued.done())
         call.cancel()
 
         with self.assertRaises(asyncio.CancelledError):
@@ -229,6 +385,11 @@ class AnalysisCallsTests(AnalysisCallsTestCase):
         deadline = time.monotonic() + 8
         observation = await calls.close(deadline=deadline)
 
+        with self.assertRaises(AdmissionRejected) as refused:
+            await queued
+
+        self.assertIs(AdmissionCode.CLOSED, refused.exception.refusal.code)
+
         self.assertTrue(observation.settled)
         self.assertLess(time.monotonic(), deadline)
         self.assertTrue(self.host.retired)
@@ -236,10 +397,12 @@ class AnalysisCallsTests(AnalysisCallsTestCase):
         self.assertEqual(-signal.SIGKILL, self.session.retirement.returncode)
         self.assertFalse((self.root / "effect").exists())
         self.assertIsNotNone(calls.last_failure)
+        self.assertIs(calls.last_failure, calls.unreported_failure)
 
-        with self.assertRaisesRegex(RuntimeError, "closed"):
+        with self.assertRaises(AdmissionRejected) as closed:
             await calls.invoke(method=AnalysisCallScience.calculate, scientific_input=Input(value=5))
 
+        self.assertIs(AdmissionCode.CLOSED, closed.exception.refusal.code)
         self.assertEqual("1", (self.root / "calls").read_text(encoding="ascii"))
 
 

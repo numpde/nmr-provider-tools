@@ -136,15 +136,6 @@ class PreparationTool[PreparedT]:
 
             return await self._complete()
 
-    @staticmethod
-    def _start_expired(*, operation_observation: Observation) -> bool:
-        if (not operation_observation.finished) or (len(operation_observation.failures) != 1):
-            return False
-
-        (failure,) = operation_observation.failures
-
-        return (failure.phase == "start") and isinstance(failure.cause, StartDeadlineExpired)
-
     async def _submit_proposal(self, *, name: str, arguments: dict, not_after: float) -> ToolFinished:
         if not (self.prepared_state_handle is None):
             raise RuntimeError(f"{self.prepared_state_handle=} should be unset before proposing new input")
@@ -158,7 +149,7 @@ class PreparationTool[PreparedT]:
             if not (
                 previous_operation_observation.finished and
                 ((previous_operation_observation.outcome is Outcome.REJECTED) or
-                 self._start_expired(operation_observation=previous_operation_observation))
+                 previous_operation_observation.start_deadline_expired)
             ):
                 raise RuntimeError(
                     f"{previous_operation_observation.finished=}, {previous_operation_observation.outcome=}, "
@@ -208,7 +199,7 @@ class PreparationTool[PreparedT]:
         if self.preparation_report_ref is None:
             operation_observation = await self.preparation_submission.wait()
 
-            if self._start_expired(operation_observation=operation_observation):
+            if operation_observation.start_deadline_expired:
                 # Loading has settled and the backend confirms science never started.
                 raise ModelWindowExpired() from operation_observation.failures[0].cause
 

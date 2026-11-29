@@ -1045,7 +1045,7 @@ class ProcessExecutionHost:
         require_running_loop(self.loop)
         require_positive_number(deadline)
 
-        if time.monotonic() >= deadline:
+        if not (time.monotonic() < deadline):
             raise TimeoutError("Worker retirement has no remaining deadline allowance")
 
         self._reader_stop_requested = True
@@ -1054,9 +1054,8 @@ class ProcessExecutionHost:
         if self.native is not None:
             try:
                 self.native.request_stop()
+            # silent-defaults: allow-exception-outcome -- AsyncRunnerSession retains its stop failure; this host joins that same cleanup owner.
             except BaseException:
-                # AsyncRunnerSession retains its original stop failure, and
-                # this host cleanup reports that same owner after joining it.
                 pass
 
         async with asyncio.timeout_at(deadline):
@@ -1064,15 +1063,16 @@ class ProcessExecutionHost:
 
         observation = await retirement.observe(after=None, wait_seconds=0)
 
-        if not observation.settled:
+        if not (observation.settled):
             causes = [failure.cause for failure in observation.failures]
 
-            if causes:
-                raise BaseExceptionGroup("Worker retirement remains unconfirmed", causes)
+            if not (causes):
+                raise RuntimeError("Worker retirement returned without a settled resource checkpoint")
 
-            raise RuntimeError("Worker retirement returned without a settled resource checkpoint")
+            # repo-check: allow-literal-guard-error -- The retained native cleanup failures provide the group's evidence
+            raise BaseExceptionGroup("Worker retirement remains unconfirmed", causes)
 
-        if time.monotonic() >= deadline:
+        if not (time.monotonic() < deadline):
             raise TimeoutError("Worker retirement was not confirmed before its deadline")
 
         return observation
