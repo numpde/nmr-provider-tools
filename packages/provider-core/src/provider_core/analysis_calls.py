@@ -224,6 +224,7 @@ class AnalysisCalls:
         call.submission = submission
         admission = submission.submit()
 
+        # repo-check: retain-type-guard -- Dispatch the original submission outcome; a type-rejection helper would lose the owned non-admission refusal.
         if isinstance(admission, NotAdmitted):
             raise AdmissionRejected(admission)
 

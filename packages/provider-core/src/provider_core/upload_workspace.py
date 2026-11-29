@@ -110,6 +110,7 @@ class UploadWorkspace:
         return self.uploads.observed_membership
 
     def _sync_receipts(self):
+        # Without an observed membership, no receipt has a current source binding.
         members = {}
 
         if self.membership is not None:
