@@ -13,3 +13,7 @@ class BindingDefinitionRejected(ValueRejected):
 
 class RouteProjectionRejected(ValueRejected):
     """A safe refusal of an explicit image, identity, path or storage grant."""
+
+
+class SourceCapacityRejected(ValueRejected):
+    """The selected worker cannot accommodate its declared source allowances."""

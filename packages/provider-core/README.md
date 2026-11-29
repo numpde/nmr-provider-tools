@@ -1148,6 +1148,30 @@ Use the same source-runner storage arrangement across container deployments:
   Paths, capacity, process limits and scientific assets are deployment settings;
   expiry, reader retirement and source removal remain SDK responsibilities.
 
+Before stopping a provider or changing its deployment, call
+`provider_core.deployment_capacity.require_source_capacity(service,
+scratch_path=..., retained_bytes=..., staging_bytes=..., working_bytes=...)`
+with the normalized Compose service for its source reader. Derive the scratch
+path from the actual runner recipe, retained bytes from the selected provider's
+upload configuration, and staging bytes from the selected native reader's parser
+policy. Supply an explicit allowance for other files sharing that mount. Do not
+substitute host-source defaults for facts from the selected images.
+The module runs inside a container. Host deployment tools invoke it in a short
+read-only, network-disabled probe using the selected image and pass the
+configuration facts over stdin; they do not import the SDK on the host or grant
+the probe credentials, source files or the engine socket.
+
+The check requires a writable tmpfs covering that path and rejects a more
+specific or nested mount. The three allowances must fit both its explicit size
+and the container's finite memory limit. It accepts normalized
+Compose byte counts and Linux tmpfs K/M/G suffixes; host-dependent percentage
+sizes and inherited `volumes_from` mounts cannot establish this budget.
+This is a consistency check, not a reservation or prediction of peak memory.
+It does not prove that every decoder expansion or model fits, and it does not
+sum tmpfs caps as though they were allocations, or enforce the working allowance
+as a separate quota. Filesystem exhaustion and memory pressure remain operational
+failures.
+
 If the provider stops, the independent runner still enforces expiry. If the
 runner itself dies, replace its container so that its temporary filesystem is
 discarded before new work starts. Restarting only the runner process does not
