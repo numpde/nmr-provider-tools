@@ -20,10 +20,10 @@ import secrets
 from provider_core.adapters.nmr.v1.attempt_request import start_body
 from provider_core.analysis import AnalysisOutcomeUnresolved, AnalysisSession
 from provider_core.api_errors import ApiFailure
-from provider_core.attempt_record import RecoveryScope, StartPending
+from provider_core.attempt_record import MAX_EVIDENCE_BYTES, RecoveryScope, StartPending
 from provider_core.attempt_shutdown import drain_attempts
 from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy
-from provider_core.diagnostics import failure_evidence
+from provider_core.diagnostics import failure_evidence, failure_evidence_json
 from provider_core.diagnostic_reporting import admit_diagnostic
 from provider_core.execution import ConditionRecovery, ExecutionFailed, ObservationRecovery
 from provider_core.failure_collection import FailureCollector
@@ -40,12 +40,14 @@ from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 log = logging.getLogger(__name__)
 
 
-async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service):
+async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service, diagnostic_secrets):
     """Keep provider exclusion through service settlement and resource retirement.
 
     resources yields the provider's started resources; new_service receives them
     and the stopping event. Resource entry owns partial-startup cleanup. Signals
     request admission stop; they do not cancel resource startup or prove cleanup.
+    Startup failures use the shared bounded operator projection, with supplied
+    diagnostic_secrets and no Job INPUT grant. The original error propagates.
     Any failure retains exclusion until process exit, as unconfirmed retirement
     must not permit another provider to acquire the same work.
     """
@@ -54,10 +56,24 @@ async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service):
     with termination_signals(stopping.set):
         lifetime.open()
 
-        async with resources as started:
-            service = new_service(started, stopping=stopping)
+        service = None
 
-            await service.serve()
+        try:
+            async with resources as started:
+                service = new_service(started, stopping=stopping)
+
+                await service.serve()
+        except BaseException as original:
+            if (service is None) and not isinstance(original, asyncio.CancelledError):
+                try:
+                    diagnostic = failure_evidence_json(original, secrets=diagnostic_secrets, maximum_bytes=MAX_EVIDENCE_BYTES)
+
+                    # diagnostic-flow: allow-eager-diagnostic-log-serialization -- This operator sink emits the bounded credential-redacted projection without a Job INPUT grant; proof=packages/provider-core/tests/unit/normative/test_provider_service.py::ProviderServiceTests.test_startup_operator_report_keeps_remote_facts_without_job_or_credential_grants
+                    log.error("Provider startup failed; diagnostic=%s", diagnostic.decode("utf-8"))
+                except Exception as reporting:
+                    raise BaseExceptionGroup("Provider startup and diagnostic output failed", [original, reporting]) from None
+
+            raise
 
         lifetime.close()
 
@@ -230,9 +246,11 @@ class JobService:
 
     def report_failure(self, cause):
         """Report retained causes; drain_attempts also retains any reporting failure."""
+
         # todo: Review endpoint diagnostic disclosure and log retention; redaction
         # removes supplied secrets and credential fields, not every private value.
         diagnostic = failure_evidence(cause, secrets=self.diagnostic_secrets)
+
         # diagnostic-flow: allow-eager-diagnostic-log-serialization -- This operator sink encodes the already bounded and secret-redacted evidence graph; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_shutdown_report_preserves_redacted_original_failure_graph
         log.error(f"Provider operation failed; diagnostic={json.dumps(diagnostic, ensure_ascii=True)}")
 
@@ -276,8 +294,10 @@ class JobService:
 
                     captured, _ = admit_diagnostic(error)
                     diagnostic = failure_evidence(captured, secrets=self.diagnostic_secrets)
+
                     # diagnostic-flow: allow-eager-diagnostic-log-serialization -- Project once at the operator sink after removing foreign prose and configured secrets; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo
                     log.warning("Job discovery will retry; diagnostic=%s", json.dumps(diagnostic, ensure_ascii=True))
+
                     seconds = self.policy.feed_seconds
 
                     if error.retry_after_seconds is not None:

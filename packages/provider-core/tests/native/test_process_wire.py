@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from provider_core.contribution import CallRef
 from provider_core.contribution_errors import CallRejected, ScientificRejection
+
 from provider_core.hosting import (
     AcceptanceState,
     DispatchState,
@@ -26,6 +27,7 @@ from provider_core.hosting import (
     ResultState,
     StartDeadlineExpired,
 )
+
 from provider_core.process_wire import (
     MAX_DIAGNOSTIC_CHARACTERS,
     MAX_EXCEPTION_NOTES,
@@ -51,42 +53,166 @@ def roundtrip(sdk_value):
 
 class ProcessWireTests(unittest.TestCase):
 
+    def test_classified_failure_keeps_occurrence_facts_and_never_duplicates_foreign_prose(self):
+        from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, render, sensitivity, snapshot
+        from provider_core.diagnostic_reporting import admit_diagnostic
+
+        class SpectrumRejected(DiagnosticError, ValueError):
+            pass
+
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            expected_points, got_points = 128, 127
+            location = Sensitive("/private/operator/source", Sensitivity.OPERATOR)
+            secret = Sensitive("WIRE-SECRET-CANARY", Sensitivity.SECRET)
+
+            try:
+                raise OSError(5, "WIRE-FOREIGN-PROSE-CANARY")
+            except OSError as cause:
+                try:
+                    raise SpectrumRejected(t"{expected_points=} but {got_points=}; {location=}; {secret=}") from cause
+                except SpectrumRejected as failure:
+                    original = snapshot(failure)
+                    encoded = frame(failure)
+
+        self.assertNotIn(b"WIRE-SECRET-CANARY", encoded)
+        self.assertNotIn(b"WIRE-FOREIGN-PROSE-CANARY", encoded)
+        received = decode_frame(encoded[4:])
+
+        self.assertIs(type(received), ValueError)
+        self.assertIs(type(received.__cause__), OSError)
+        retained = decoded_error_evidence(received).diagnostic
+
+        self.assertEqual(original.occurrence, retained.occurrence)
+        self.assertEqual(original.origin, retained.origin)
+        self.assertTrue(retained.locations)
+        admitted, _ = admit_diagnostic(received)
+
+        self.assertEqual(original.occurrence, admitted.occurrence)
+        operator = render(admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.OPERATOR}))
+
+        self.assertIn("/private/operator/source", operator)
+        self.assertNotIn("expected_points=128", operator)
+        scientific = render(admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}), origins=frozenset({admitted.origin}))
+
+        self.assertIn("expected_points=128", scientific)
+        self.assertIn("got_points=127", scientific)
+        forwarded, _ = admit_diagnostic(roundtrip(received))
+
+        self.assertEqual(original.occurrence, forwarded.occurrence)
+        self.assertEqual(retained.locations, forwarded.locations)
+        from provider_core.conversation_errors import ToolRejected
+        rejection = ToolRejected(received)
+
+        self.assertEqual(frozenset(), rejection.input_origins)
+        self.assertNotIn("expected_points=128", render(rejection.error, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}), origins=rejection.input_origins))
+
+    def test_nested_classified_builtin_families_and_control_codes_survive(self):
+        from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, snapshot
+        from provider_core.diagnostic_reporting import admit_diagnostic
+
+        class MissingReceipt(DiagnosticError, FileNotFoundError):
+            pass
+
+        class StartupRefused(DiagnosticError, RuntimeError):
+            pass
+
+        location = Sensitive("/operator/missing-receipt", Sensitivity.OPERATOR)
+
+        try:
+            raise MissingReceipt(t"Cannot open {location=}.")
+        except MissingReceipt as original:
+            inner_ref = snapshot(original).occurrence
+
+            try:
+                raise StartupRefused("Cannot initialize the scientific worker.") from original
+            except StartupRefused as outer:
+                outer_ref = snapshot(outer).occurrence
+
+                received = roundtrip(ExceptionGroup("independent control outcomes", [
+                    outer, CallRejected(code="select_source", message="Select a source."), StartDeadlineExpired("Admission expired."),
+                ]))
+
+        self.assertIs(type(received.exceptions[0]), RuntimeError)
+        self.assertIs(type(received.exceptions[0].__cause__), FileNotFoundError)
+        captured, _ = admit_diagnostic(received.exceptions[0])
+        inner, _ = admit_diagnostic(received.exceptions[0].__cause__)
+
+        self.assertEqual(outer_ref, captured.occurrence)
+        self.assertEqual(inner_ref, inner.occurrence)
+        self.assertIs(type(received.exceptions[1]), CallRejected)
+        self.assertEqual("select_source", received.exceptions[1].code)
+        self.assertIs(type(received.exceptions[2]), StartDeadlineExpired)
+
+    def test_classified_wire_payload_refuses_malformed_oversized_and_conflicting_snapshots(self):
+        from nmr_diagnostics import DiagnosticError
+
+        try:
+            raise DiagnosticError("Inner condition.")
+        except DiagnosticError as cause:
+            try:
+                raise DiagnosticError("Outer condition.") from cause
+            except DiagnosticError as error:
+                original = json.loads(frame(error)[4:])
+
+        for invalid in (12, "{}", "x" * (MAX_PAYLOAD_BYTES + 1)):
+            with self.subTest(invalid_type=type(invalid)):
+                damaged = dict(original, diagnostic=invalid)
+
+                with self.assertRaises(ValueError):
+                    decode_frame(json.dumps(damaged).encode())
+
+        original["cause"]["diagnostic"] = original["diagnostic"]
+
+        with self.assertRaises(ValueError):
+            decode_frame(json.dumps(original).encode())
+
     def test_private_notes_survive_wire_with_causes_and_independent_cleanup(self):
         cause = ValueError("geometry did not converge")
         failed = RuntimeError("later geometry failed")
         failed.__cause__ = cause
+
         failed.add_note('failed_geometry=2; completed_request_sha256=["abc123"]; artifact_id=report-1; token=private-token')
         cleanup = OSError("cleanup failed")
         received = decode_frame(frame(ExceptionGroup("work and cleanup", [failed, cleanup]))[4:])
         evidence = decoded_error_evidence(received.exceptions[0])
+
         self.assertEqual(first="builtins.RuntimeError", second=evidence.original_type)
         self.assertEqual(first="builtins.ValueError", second=evidence.cause.original_type)
         self.assertIn(member="completed_request_sha256", container=evidence.notes[0])
         forwarded = decode_frame(frame(received)[4:])
+
         self.assertEqual(first=evidence.notes, second=decoded_error_evidence(forwarded.exceptions[0]).notes)
         self.assertFalse(expr=evidence.notes_omitted)
         self.assertEqual(first=2, second=len(received.exceptions))
 
     def test_aggregate_note_budget_keeps_failure_frame_encodable(self):
         failures = [RuntimeError("scientific failure") for _ in range(MAX_FAILURE_NODES - 1)]
+
         for failure in failures:
             for _ in range(MAX_EXCEPTION_NOTES):
                 failure.add_note("\U00010400" * MAX_DIAGNOSTIC_CHARACTERS)
+
         encoded = frame(ExceptionGroup("independent failures", failures))
+
         self.assertLessEqual(a=len(encoded) - 4, b=MAX_FRAME_BYTES)
         decoded = decode_frame(encoded[4:])
         notes = [decoded_error_evidence(failure) for failure in decoded.exceptions]
+
         self.assertLessEqual(a=sum(len(note) for evidence in notes for note in evidence.notes), b=MAX_FAILURE_NOTE_CHARACTERS)
         self.assertTrue(expr=any(evidence.notes_omitted for evidence in notes))
         self.assertEqual(first=len(failures), second=len(decoded.exceptions))
 
     def test_note_limits_mark_omission_without_retaining_secret_prefixes(self):
         failed = ValueError("calculation failed")
+
         failed.add_note("secret-prefix" + "x" * MAX_DIAGNOSTIC_CHARACTERS)
+
         for index in range(MAX_EXCEPTION_NOTES + 2):
             failed.add_note(f"completed index={index}")
+
         received = decode_frame(frame(failed)[4:])
         evidence = decoded_error_evidence(received)
+
         self.assertTrue(expr=evidence.notes_omitted)
         self.assertLessEqual(a=len(evidence.notes), b=MAX_EXCEPTION_NOTES)
         self.assertNotIn(member="secret-prefix", container="".join(evidence.notes))
@@ -122,6 +248,7 @@ class ProcessWireTests(unittest.TestCase):
         for retryable in (False, True):
             with self.subTest(retryable=retryable):
                 received = roundtrip(Failure("calculation", ModelCallFailed("Model call failed"), retryable=retryable))
+
                 self.assertIs(expr1=type(received.cause), expr2=RemoteScienceError)
                 self.assertIs(expr1=received.retryable, expr2=retryable)
                 self.assertEqual(first=received.phase, second="calculation")
@@ -146,6 +273,7 @@ class ProcessWireTests(unittest.TestCase):
 
     def test_scientific_rejection_retains_the_correctable_outcome(self):
         operation = OperationRef("host", "analysis", "operation")
+
         observation = Observation(
             operation=operation,
             target=CallRef("binding", "sha256:" + ("a" * 64), "prepare"),
@@ -262,6 +390,7 @@ class ProcessWireTests(unittest.TestCase):
         def child_spectrum_calculation():
             _private_payload = {"sample": "child-local-payload-canary"}
             _live_model = object()
+
             raise ValueError("Distinctive child spectrum failure")
 
         try:
@@ -290,6 +419,7 @@ class ProcessWireTests(unittest.TestCase):
 
         self.assertIs(expr1=ValueError, expr2=type(received))
         self.assertEqual(first="Distinctive child spectrum failure", second=str(received))
+
         self.assertEqual(
             first=(expected_location["file"], expected_location["function"], expected_location["line"]),
             second=evidence.frames[-1],
@@ -379,6 +509,7 @@ class ProcessWireTests(unittest.TestCase):
             invalid_frames.append([{**valid_location, "line": value}])
 
         invalid_evidence = [{**wire_failure, "frames": frames} for frames in invalid_frames]
+
         invalid_evidence.extend({**wire_failure, "frames_omitted": value} for value in (None, 0, 1, "false", [], {}))
 
         for missing_field in ("frames", "frames_omitted"):
@@ -426,6 +557,7 @@ class ProcessWireTests(unittest.TestCase):
                 "Independent failure " * MAX_DIAGNOSTIC_CHARACTERS,
                 [failure] + [OSError("Cleanup failed") for _ in range(MAX_FAILURE_NODES)],
             )
+
             failure.__cause__ = RuntimeError("Group cause " * MAX_DIAGNOSTIC_CHARACTERS)
 
         received = roundtrip(failure)
@@ -436,6 +568,7 @@ class ProcessWireTests(unittest.TestCase):
             evidence = pending.pop()
             count += 1
             omissions += evidence.frames_omitted
+
             pending.extend(evidence.causes)
 
             for cause in (evidence.cause, evidence.context):
@@ -490,19 +623,23 @@ class ProcessWireTests(unittest.TestCase):
 
     def test_oversized_traceback_note_keeps_its_complete_structured_locations(self):
         wire_failure = json.loads(frame(RuntimeError("Child failure"))[4:])
+
         locations = [
             {"file": "f" * MAX_TRACEBACK_LOCATION_CHARACTERS, "function": "calculate_spectrum", "line": line}
             for line in (11, 22, 33, 44)
         ]
+
         wire_failure["frames"] = locations
         received = decode_frame(json.dumps(wire_failure).encode("ascii"))
         evidence = decoded_error_evidence(received)
 
         self.assertIn(member="Diagnostic text omitted", container="\n".join(received.__notes__))
+
         self.assertEqual(
             first=tuple((location["file"], location["function"], location["line"]) for location in locations),
             second=evidence.frames,
         )
+
         self.assertFalse(expr=evidence.frames_omitted)
 
     def test_cyclic_and_large_failures_leave_bounded_explicit_diagnostics(self):

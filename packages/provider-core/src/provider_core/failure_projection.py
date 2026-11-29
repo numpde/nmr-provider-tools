@@ -34,11 +34,15 @@ def _owner(value):
 
     if (type(module_name) is not str) or (type(class_name) is not str):
         return None
+
     module = sys.modules.get(module_name)
+
     if type(module) is not ModuleType:
         return None
+
     if ModuleType.__getattribute__(module, "__dict__").get(class_name) is not kind:
         return None
+
     return module_name + "." + class_name
 
 
@@ -57,6 +61,12 @@ def owned_relationships(error):
     redact and bound this protected graph; ordinary Python chaining is not copied.
     """
     kind = _owner(error)
+
+    from provider_core.process_wire import decoded_error_evidence
+    remote = decoded_error_evidence(error)
+
+    if (remote is not None) and (remote.diagnostic is not None):
+        yield ("retained process diagnostic", remote.diagnostic)
 
     if kind == "provider_core.interpreter.InterpretationFailed":
         for (visit, cause) in error.failures:
@@ -324,6 +334,7 @@ def owned_details(error, *, include_message=True):
     if kind in ("provider_core.upload_file.UploadFailed", "provider_core.upload_file.UploadInputRejected", "provider_core.uploads.UploadRecoveryExhausted",
                 "provider_core.upload_workspace.UploadWorkspaceExpired", "provider_core.upload_workspace.UploadWorkspaceExpiryFailed"):
         details["grant_issued"] = error.grant_issued
+
         if type(error.reason) is OperatorNote:
             # Only explicitly reviewed literal context, never an arbitrary
             # grant URL or the old unclassified reason string, survives capture.

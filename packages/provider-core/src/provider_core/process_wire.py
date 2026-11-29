@@ -24,8 +24,11 @@ import socket
 import struct
 import time
 
+from nmr_diagnostics import DiagnosticCodec, DiagnosticError, DiagnosticSnapshot, Sensitivity, render
+
 from provider_core.contribution import CallRef, ProgressEvent, ResourceRequirement
 from provider_core.contribution_errors import CallRejected, ScientificRejection
+
 from provider_core.hosting import (
     AcceptanceState,
     AdmissionCode,
@@ -47,13 +50,16 @@ from provider_core.hosting import (
     StateRef,
     StateResult,
 )
+
 from provider_core.tools import duplicate_json_fields, require_finite_number
 from provider_core.type_requirements import require_type
 
 
 MAX_FRAME_BYTES = 8 * 1024 * 1024
+
 # Leave room for base64 expansion, SDK records and bounded failure evidence.
 MAX_PAYLOAD_BYTES = 2 * 1024 * 1024
+
 MAX_FAILURE_NODES = 32
 MAX_FAILURE_DEPTH = 8
 MAX_EXCEPTION_NOTES = 8
@@ -68,6 +74,7 @@ class RemoteScienceError(RuntimeError):
     """Foreign failure evidence; this exception alone grants no retry permission."""
 
 
+# diagnostic-flow: allow-parallel-diagnostic-message -- The private control record retains its registered exception family; classified display and facts derive from the attached snapshot; proof=packages/provider-core/tests/native/test_process_wire.py::ProcessWireTests.test_classified_failure_keeps_occurrence_facts_and_never_duplicates_foreign_prose
 @dataclass(frozen=True, slots=True)
 class _DecodedErrorEvidence:
     kind: str
@@ -81,6 +88,7 @@ class _DecodedErrorEvidence:
     causes: tuple[_DecodedErrorEvidence, ...]
     cause: _DecodedErrorEvidence | None
     context: _DecodedErrorEvidence | None
+    diagnostic: DiagnosticSnapshot | None
 
 
 _RECORDS = {
@@ -128,6 +136,7 @@ _ERRORS = {
         RuntimeError,
         TimeoutError,
         PermissionError,
+        FileNotFoundError,
     )
 }
 
@@ -171,6 +180,7 @@ def exception_notes(failure: BaseException) -> tuple[tuple[str, ...], bool]:
     display; an overlong note is omitted whole to avoid retaining a secret prefix.
     """
     decoded = decoded_error_evidence(failure)
+
     if decoded is not None:
         return (decoded.notes, decoded.notes_omitted)
 
@@ -222,8 +232,9 @@ def _pack_traceback(failure: BaseException) -> dict:
     return {"frames": list(frames), "frames_omitted": frames_omitted}
 
 
-def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list[int], remaining_note_characters: list[int]) -> dict:
-    original_type = f"{type(failure).__module__}.{type(failure).__qualname__}"  # machine-string: The wire original_type field and reconstructed remote_type retain a dotted Python type identity
+def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list[int], remaining_note_characters: list[int], protected_graph: bool) -> dict:
+    retained = decoded_error_evidence(failure)
+    original_type = retained.original_type if retained is not None else f"{type(failure).__module__}.{type(failure).__qualname__}"  # machine-string: The wire original_type field and reconstructed remote_type retain a dotted Python type identity
     original_type = _diagnostic_text(original_type)
     limited = (id(failure) in seen) or (len(seen) >= MAX_FAILURE_DEPTH) or (remaining[0] == 0)
 
@@ -251,7 +262,31 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
     elif isinstance(failure, BaseExceptionGroup):
         name = "group"
 
-    if isinstance(failure, (CallRejected, BaseExceptionGroup)):
+    from provider_core.payload import PayloadRejected
+    diagnostic = None
+
+    if (isinstance(failure, DiagnosticError) or (type(failure) is PayloadRejected) or ((retained is not None) and (retained.diagnostic is not None))) and (not protected_graph):
+        from provider_core.diagnostic_reporting import admit_diagnostic
+        diagnostic, evidence = admit_diagnostic(failure)
+
+    attach_diagnostic = (diagnostic is not None) and (not protected_graph)
+    protected_graph = protected_graph or (diagnostic is not None)
+
+    if isinstance(failure, DiagnosticError) and (name == "remote"):
+        # Preserve only registered builtin control families, not arbitrary
+        # provider exception classes. The snapshot retains the original type.
+        for family in type(failure).__mro__:
+            if (family.__module__ == "builtins") and (family in _ERRORS.values()):
+                name = family.__name__
+
+                break
+
+    if protected_graph:
+        # The snapshot is authoritative. Duplicating native args/notes beside
+        # it would undo classification and re-open withheld foreign text.
+        message = (render(diagnostic, allowed=frozenset({Sensitivity.PUBLIC}), origins=frozenset())
+                   if diagnostic is not None else type(failure).__name__)
+    elif isinstance(failure, (CallRejected, BaseExceptionGroup)):
         message = failure.message
     else:
         try:
@@ -261,6 +296,11 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
             message = f"Failure text unavailable: {type(cause)=} raised by __str__"
 
     (notes, notes_omitted) = exception_notes(failure)
+
+    if protected_graph:
+        notes_omitted = notes_omitted or bool(notes)
+        notes = ()
+
     retained_notes = []
 
     for note in notes:
@@ -279,6 +319,9 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
         **_pack_traceback(failure),
     }
 
+    if attach_diagnostic:
+        error_fields["diagnostic"] = evidence.content.decode("ascii")
+
     if isinstance(failure, CallRejected):
         error_fields["code"] = failure.code.value if isinstance(failure.code, Enum) else failure.code
 
@@ -286,7 +329,7 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
         causes = []
 
         for child in failure.exceptions:
-            causes.append(_pack_error(child, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters))
+            causes.append(_pack_error(child, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph))
 
             if remaining[0] == 0:
                 if len(causes) < len(failure.exceptions):
@@ -307,9 +350,9 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
         error_fields["causes"] = causes
 
     if failure.__cause__ is not None:
-        error_fields["cause"] = _pack_error(failure.__cause__, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters)
+        error_fields["cause"] = _pack_error(failure.__cause__, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph)
     elif (failure.__context__ is not None) and (not failure.__suppress_context__):
-        error_fields["context"] = _pack_error(failure.__context__, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters)
+        error_fields["context"] = _pack_error(failure.__context__, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph)
 
     return error_fields
 
@@ -337,7 +380,7 @@ def pack(sdk_value: object) -> object:
         return {"enum": enum_name, "value": sdk_value.value}
 
     if isinstance(sdk_value, BaseException):
-        return _pack_error(sdk_value, seen=frozenset(), remaining=[MAX_FAILURE_NODES], remaining_note_characters=[MAX_FAILURE_NOTE_CHARACTERS])
+        return _pack_error(sdk_value, seen=frozenset(), remaining=[MAX_FAILURE_NODES], remaining_note_characters=[MAX_FAILURE_NOTE_CHARACTERS], protected_graph=False)
 
     if is_dataclass(sdk_value) and not isinstance(sdk_value, type):
         record_name = type(sdk_value).__name__
@@ -421,12 +464,12 @@ def unpack(wire_value: object) -> object:
 
     if "error" in wire_value:
         # The sender can append explicit limit markers beyond its retained-node budget.
-        return _unpack_error(wire_value, depth=0, remaining_failure_nodes=[2 * MAX_FAILURE_NODES], remaining_note_characters=[MAX_FAILURE_NOTE_CHARACTERS])
+        return _unpack_error(wire_value, depth=0, remaining_failure_nodes=[2 * MAX_FAILURE_NODES], remaining_note_characters=[MAX_FAILURE_NOTE_CHARACTERS], inherited_diagnostic=None)
 
     raise ValueError(f"{reprlib.repr(set(wire_value))=} should identify a scientific process record")
 
 
-def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: list[int], remaining_note_characters: list[int]) -> BaseException:
+def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: list[int], remaining_note_characters: list[int], inherited_diagnostic: DiagnosticSnapshot | None) -> BaseException:
     if not (depth <= MAX_FAILURE_DEPTH):
         raise ValueError(f"{depth=} should not exceed {MAX_FAILURE_DEPTH=}")
 
@@ -450,15 +493,24 @@ def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: li
 
     if not (
         (required_error_fields <= error_fields.keys()) and
-        (error_fields.keys() <= (required_error_fields | {"cause", "context"}))
+        (error_fields.keys() <= (required_error_fields | {"cause", "context", "diagnostic"}))
     ):
         missing_error_fields = required_error_fields - error_fields.keys()
-        unexpected_error_fields = error_fields.keys() - (required_error_fields | {"cause", "context"})
+        unexpected_error_fields = error_fields.keys() - (required_error_fields | {"cause", "context", "diagnostic"})
 
         raise ValueError(f"{missing_error_fields=} and {reprlib.repr(unexpected_error_fields)=} should be empty")
 
     if not (("cause" not in error_fields) or ("context" not in error_fields)):
         raise ValueError(f"{set(error_fields) & {'cause', 'context'}=} should contain at most one causal link")
+
+    diagnostic = inherited_diagnostic
+
+    if "diagnostic" in error_fields:
+        if inherited_diagnostic is not None:
+            raise ValueError("A nested diagnostic cannot replace its enclosing snapshot")
+
+        require_type(error_fields["diagnostic"], str, error_factory=ValueError)
+        diagnostic = DiagnosticCodec().decode(error_fields["diagnostic"].encode("utf-8"))
 
     require_type(error_fields["message"], str, error_factory=ValueError)
     require_type(error_fields["original_type"], str, error_factory=ValueError)
@@ -469,6 +521,7 @@ def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: li
 
     notes = error_fields["notes"]
     notes_omitted = error_fields["notes_omitted"]
+
     require_type(notes, list, error_factory=ValueError)
     require_type(notes_omitted, bool, error_factory=ValueError)
 
@@ -477,10 +530,12 @@ def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: li
 
     for note in notes:
         require_type(note, str, error_factory=ValueError)
+
         if not (len(note) <= MAX_DIAGNOSTIC_CHARACTERS):
             raise ValueError(f"{len(note)=} should not exceed {MAX_DIAGNOSTIC_CHARACTERS=}")
 
     remaining_note_characters[0] -= sum(len(note) for note in notes)
+
     if not (remaining_note_characters[0] >= 0):
         raise ValueError(f"Failure notes exceed {MAX_FAILURE_NOTE_CHARACTERS=} across the causal graph")
 
@@ -527,8 +582,10 @@ def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: li
 
         # repo-check: allow-tuple-generator -- Retain reconstructed child failures for both the exception group and its immutable evidence
         group_failures = tuple(
-            _unpack_error(cause, depth=depth + 1, remaining_failure_nodes=remaining_failure_nodes, remaining_note_characters=remaining_note_characters)
-            for cause in error_fields["causes"]
+            _unpack_error(cause, depth=depth + 1, remaining_failure_nodes=remaining_failure_nodes,
+                          remaining_note_characters=remaining_note_characters,
+                          inherited_diagnostic=diagnostic.children[index] if (diagnostic is not None) and (index < len(diagnostic.children)) else None)
+            for index, cause in enumerate(error_fields["causes"])
         )
 
         failure = BaseExceptionGroup(error_fields["message"], group_failures)
@@ -553,14 +610,15 @@ def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: li
 
         for location in reversed(frames):
             (file, function, line) = (location["file"], location["function"], location["line"])
+
             note_lines.append(f"  {file = !a}, {line = }, {function = !a}")
 
         failure.add_note(_diagnostic_text("\n".join(note_lines)))
 
     if "cause" in error_fields:
-        failure.__cause__ = _unpack_error(error_fields["cause"], depth=depth + 1, remaining_failure_nodes=remaining_failure_nodes, remaining_note_characters=remaining_note_characters)
+        failure.__cause__ = _unpack_error(error_fields["cause"], depth=depth + 1, remaining_failure_nodes=remaining_failure_nodes, remaining_note_characters=remaining_note_characters, inherited_diagnostic=None if diagnostic is None else diagnostic.cause)
     elif "context" in error_fields:
-        failure.__context__ = _unpack_error(error_fields["context"], depth=depth + 1, remaining_failure_nodes=remaining_failure_nodes, remaining_note_characters=remaining_note_characters)
+        failure.__context__ = _unpack_error(error_fields["context"], depth=depth + 1, remaining_failure_nodes=remaining_failure_nodes, remaining_note_characters=remaining_note_characters, inherited_diagnostic=None if diagnostic is None else diagnostic.context)
 
     failure._process_error_evidence = _DecodedErrorEvidence(
         kind=error_kind,
@@ -574,6 +632,7 @@ def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: li
         causes=tuple(child._process_error_evidence for child in group_failures),
         cause=failure.__cause__._process_error_evidence if failure.__cause__ is not None else None,
         context=failure.__context__._process_error_evidence if failure.__context__ is not None else None,
+        diagnostic=diagnostic,
     )
 
     return failure

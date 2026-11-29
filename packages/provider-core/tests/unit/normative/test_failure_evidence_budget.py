@@ -4,6 +4,7 @@ import json
 import unittest
 
 from provider_core.attempt_record import MAX_EVIDENCE_BYTES, ProtectedEvidence
+from provider_core.contribution_errors import CallRejected
 from provider_core.diagnostics import DiagnosticOutputRefused, failure_evidence, failure_evidence_json
 from provider_core.payload import PayloadRejected
 from provider_core.process_wire import MAX_DIAGNOSTIC_CHARACTERS, MAX_FAILURE_NODES, MAX_TRACEBACK_FRAMES, MAX_TRACEBACK_LOCATION_CHARACTERS, decode_frame, frame
@@ -85,8 +86,8 @@ class FailureEvidenceBudgetTests(unittest.TestCase):
 
         self.assertEqual(json.loads(content), expected)
 
-    def test_wire_surrogates_and_rejection_code_remain_representable(self):
-        failure = PayloadRejected("\ud800" * MAX_DIAGNOSTIC_CHARACTERS, code=PayloadRejected.Code.INVALID_VALUE)
+    def test_legacy_wire_surrogates_and_rejection_code_remain_representable(self):
+        failure = CallRejected(message="\ud800" * MAX_DIAGNOSTIC_CHARACTERS, code=PayloadRejected.Code.INVALID_VALUE)
         received = decode_frame(frame(failure)[4:])
         content = failure_evidence_json({"failure": received}, secrets=(), maximum_bytes=700)
         projected = json.loads(content)["failure"]

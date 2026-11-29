@@ -13,7 +13,7 @@ require_container()
 import json
 import reprlib
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import auto
 from functools import cache
 
@@ -26,6 +26,7 @@ from typing import (
 )
 
 from pydantic import ValidationError
+from nmr_diagnostics import DiagnosticSnapshot, Sensitivity, render, sensitivity, snapshot
 
 from provider_core._json_schema import _adapter, dataclass_json_schema
 from provider_core.diagnostic_text import redact_credential_fields
@@ -46,6 +47,27 @@ class PayloadRejected(CallRejected):
         require_instance(code, self.Code)
 
         super().__init__(code=code, message=message)
+
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            payload_rejection = message
+            self._diagnostic = replace(DiagnosticSnapshot.from_message(t"{payload_rejection=}"), error_type=type(self).__name__)
+
+        self._captured_diagnostic = None
+        self.args = (render(self._diagnostic, allowed=frozenset({Sensitivity.PUBLIC})),)
+
+    def retained_diagnostic(self) -> DiagnosticSnapshot:
+        """Freeze codec evidence once, after Python attaches its native cause."""
+
+        if self._captured_diagnostic is None:
+            native = snapshot(self)
+
+            self._captured_diagnostic = replace(
+                self._diagnostic, cause=native.cause, context=native.context,
+                children=native.children, notes=native.notes, locations=native.locations,
+                omitted=self._diagnostic.omitted or native.omitted,
+            )
+
+        return self._captured_diagnostic
 
 
 @runtime_checkable

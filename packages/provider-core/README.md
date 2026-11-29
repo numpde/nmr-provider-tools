@@ -591,7 +591,10 @@ as errors. Field validation failures use
 `PayloadRejected.Code.INVALID_VALUE`, with Pydantic's JSON diagnostics as the
 message and the original exception as the cause. The SDK does not translate
 Pydantic's individual error types. That JSON message omits input values and context;
-locations can include submitted mapping keys.
+locations can include submitted mapping keys. `PayloadRejected` retains that
+explanation as INPUT evidence. API failures and tool corrections reuse its
+original diagnostic and cause; an operator view without a Job grant withholds
+those field paths.
 
 ```python
 from provider_core.preparation_tool import PreparationTool
@@ -737,7 +740,7 @@ root with `ProviderLifetime`; a container-private directory cannot exclude a
 second container.
 
 `provider_core.job_service.serve_provider(lifetime=..., resources=...,
-new_service=...)` owns the standard supervisor scope. Supply an async resource
+new_service=..., diagnostic_secrets=...)` owns the standard supervisor scope. Supply an async resource
 context that starts the required model and batch owners, and a factory taking
 those started resources and the `stopping` event to construct the service.
 The runner installs termination handlers, acquires exclusion before resource
@@ -1466,3 +1469,20 @@ selection and public outcome mapping. Scripted examples can construct settings
 from endpoint factories plus explicit policy instead of HTTP configuration.
 `services` exposes shared retry availability; these state-only services need no
 shutdown call. `diagnostic_secrets` is solely for diagnostic redaction.
+
+Classified native startup and call failures cross the scientific channel through
+`DiagnosticCodec` alongside the existing control families and codes. The SDK
+retains one captured snapshot per structured error subtree; `admit_diagnostic`
+on a decoded error returns that original occurrence and deferred facts. Approved
+PUBLIC text derives from that same snapshot for ordinary exception display.
+Foreign cause prose and SECRET values are not duplicated in the structured
+branch's legacy text fields. Unclassified legacy errors retain their existing
+private protocol; their text does not acquire a Job/source grant.
+
+`serve_provider` requires `diagnostic_secrets` before entering resources. It
+reports resource-entry and factory failures through the bounded operator
+projection before a `JobService` exists, then propagates the original failure
+while retaining exclusion. Pass the same configured secret source to the
+service factory's `JobService`. Startup operator output grants no INPUT view.
+Transported errors passed to `ToolRejected` also gain no INPUT permission;
+source-backed corrections still require `UploadFeedback` admission.

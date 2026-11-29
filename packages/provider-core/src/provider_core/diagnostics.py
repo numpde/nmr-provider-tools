@@ -47,8 +47,8 @@ def describe_core_failure(error, text, diagnostic_window):
         return {"message": str(error)}
 
     if type(error) is PayloadRejected:
-        # The codec excludes values, Pydantic context and documentation URLs.
-        return {"message": error.message, "code": error.code.value}
+        # Field paths can contain submitted keys; the snapshot owns their INPUT policy.
+        return {"diagnostic": error.retained_diagnostic(), "code": error.code.value}
 
     return core_owned_details(error)
 
@@ -122,7 +122,9 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
 
         from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitivity, render
 
-        if isinstance(current, DiagnosticError):
+        remote = decoded_error_evidence(current) if isinstance(current, BaseException) else None
+
+        if isinstance(current, DiagnosticError) or ((remote is not None) and (remote.diagnostic is not None)):
             from provider_core.diagnostic_reporting import admit_diagnostic
 
             current, _ = admit_diagnostic(current)
@@ -132,7 +134,9 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
             # Job/source grant. Retained correction snapshots have no native
             # traceback attributes and must not be fed to the old walker.
             admitted = current.redacted(redact, drop_external_text=True)
+
             origins = frozenset() if current.origin is None else frozenset({current.origin})
+
             return {
                 "diagnostic_ref": current.occurrence,
                 "exception_type": current.error_type,
@@ -202,6 +206,7 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
             # todo: Review scientific note schemas; redact credentials before
             # display, but never treat note text as outcome or retry authority.
             evidence["notes"] = [diagnostic_text(text(note, 2048)) for note in notes]
+
         if notes_omitted:
             evidence["notes_omitted"] = True
 

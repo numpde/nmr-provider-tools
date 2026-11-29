@@ -40,9 +40,11 @@ from tests.fakes.attempts import ATTEMPT_REF, observation
 class CoreFailureProjectionTests(unittest.TestCase):
     def test_reviewed_owner_message_is_separate_from_unreviewed_cause_text(self):
         error = ApiFailure("read Job input", "API response document was rejected", cause=ValueError("PRIVATE-CAUSE-TEXT"))
+
         self.assertIn("API response document was rejected", owned_details(error)["message"])
         self.assertNotIn("message", owned_details(error, include_message=False))
         protected = json.dumps(failure_evidence(error, secrets=()))
+
         self.assertIn("API response document was rejected", protected)
         self.assertIn("ValueError", protected)
         self.assertNotIn("PRIVATE-CAUSE-TEXT", protected)
@@ -61,12 +63,14 @@ class CoreFailureProjectionTests(unittest.TestCase):
 
         Foreign.__name__ = "ApiFailure"
         error = Foreign("PRIVATE")
+
         self.assertEqual({}, owned_details(error))
         self.assertEqual((), tuple(owned_relationships(error)))
 
     def test_native_os_failure_keeps_errno_without_source_arguments_on_the_wire(self):
         captured, evidence = admit_diagnostic(OSError(5, "PRIVATE_ERROR", "/PRIVATE_PATH"))
         projected = failure_evidence(captured, secrets=())
+
         self.assertIn("errno", projected["message"])
         self.assertIn("5", projected["message"])
         self.assertNotIn(b"PRIVATE", evidence.content)
@@ -84,6 +88,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
                     projected = failure_evidence(error, secrets=())
                 else:
                     self.fail("Malformed response was admitted")
+
                 self.assertIn(expected, projected["message"])
                 self.assertNotIn("PRIVATE_", json.dumps(projected))
 
@@ -95,6 +100,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
                 projected = failure_evidence(error, secrets=())
             else:
                 self.fail("Text response bytes were admitted")
+
         self.assertIn("source unavailable", projected["message"])
         self.assertIn("str", projected["message"])
         self.assertIn("bytes", projected["message"])
@@ -106,14 +112,18 @@ class CoreFailureProjectionTests(unittest.TestCase):
             configured_secret = "opaque-configured-secret"
             source_detail = Sensitive("private-input", Sensitivity.INPUT)
             captured = DiagnosticSnapshot.from_message(t"{permitted_count=}; {configured_secret=}; {source_detail=}")
+
         failure = RuntimeError("PRIVATE_NATIVE")
+
         projected = failure_evidence(
             failure,
             secrets=(configured_secret,),
             describe_owner=lambda error, text, window: {"worker": captured},
         )
+
         self.assertEqual(captured.occurrence, projected["worker"]["diagnostic_ref"])
         self.assertIn("permitted_count=57", projected["worker"]["message"])
+
         for private in (configured_secret, "private-input", "PRIVATE_NATIVE"):
             self.assertNotIn(private, json.dumps(projected))
 
@@ -122,6 +132,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
             read_document(b'{"PRIVATE_FIELD":1,"PRIVATE_FIELD":2}', 128)
         except ResponseRejected as error:
             projected = failure_evidence(error, secrets=())
+
             self.assertNotIn("PRIVATE_FIELD", str(error))
         else:
             self.fail("Duplicate response fields were admitted")
@@ -134,6 +145,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
             read_document(b"private-input-\xff", 128)
         except ResponseRejected as error:
             projected = failure_evidence(error, secrets=())
+
             self.assertIsInstance(error.__cause__, UnicodeDecodeError)
         else:
             self.fail("Invalid response encoding was admitted")
@@ -158,10 +170,12 @@ class CoreFailureProjectionTests(unittest.TestCase):
         self.assertIn("unfinished", evidence["message"])
         self.assertIn("without replaying", evidence["message"])
 
-    def test_local_payload_rejection_retains_reason_and_redacts_credentials(self):
+    def test_local_payload_rejection_keeps_identity_without_an_input_grant(self):
         error = PayloadRejected("Missing formula; token=private-token", code=PayloadRejected.Code.INVALID_VALUE)
         projected = failure_evidence(error, secrets=())
-        self.assertIn("Missing formula", projected["message"])
+
+        self.assertEqual(error.retained_diagnostic().occurrence, projected["diagnostic"]["diagnostic_ref"])
+        self.assertNotIn("Missing formula", projected["diagnostic"]["message"])
         self.assertEqual(error.code.value, projected["code"])
         self.assertNotIn("private-token", json.dumps(projected))
 
@@ -180,6 +194,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
     def test_foreign_unicode_constructor_text_is_not_operator_evidence(self):
         for error in (UnicodeDecodeError("PRIVATE-CODEC", b"private", 1, 3, "PRIVATE-REASON"), UnicodeEncodeError("PRIVATE-CODEC", "private", 1, 3, "PRIVATE-REASON")):
             projected = failure_evidence(error, secrets=())
+
             self.assertEqual(1, projected["start"])
             self.assertEqual(3, projected["end"])
             self.assertNotIn("PRIVATE", json.dumps(projected))
@@ -195,6 +210,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
 
         self.assertIsInstance(caught.exception.cause, ResponseRejected)
         captured, evidence = admit_diagnostic(caught.exception)
+
         self.assertTrue(any(child.error_type == "ResponseRejected" for child in captured.children))
         self.assertNotIn(b"PRIVATE", evidence.content)
 
@@ -205,6 +221,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
         def child_spectrum_calculation():
             _local_payload = "unserialized-scientific-payload"
             _live_model = object()
+
             raise child_error_type("Spectrum convergence failed with " + secret)
 
         filename = "/science/child-" + secret + ".py"
@@ -266,6 +283,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
                 raise AssertionError("Foreign exception text was rendered")
 
         failure = LookupError("Decoder-owned spectrum failure")
+
         failure.add_note('completed_request_sha256=["abc123"]; artifact_id=report-1; token=private-token')
         received = decode_frame(frame(failure)[4:])
         received.remote_type = "FORGED_REMOTE_TYPE"
@@ -300,10 +318,12 @@ class CoreFailureProjectionTests(unittest.TestCase):
         wire_failure = json.loads(frame(RuntimeError("Child failure"))[4:])
         wire_failure["original_type"] = "t" * 120 + secret + "ChildFailure"
         wire_failure["message"] = "Spectrum failed: " + "m" * 1000 + secret + " trailing explanation"
+
         wire_failure["frames"] = [
             {"file": "f" * 120 + secret + ".py", "function": "g" * 120 + secret, "line": 12}
             for _ in range(MAX_TRACEBACK_FRAMES)
         ]
+
         wire_failure["frames_omitted"] = True
         received = decode_frame(json.dumps(wire_failure).encode("ascii"))
         evidence = failure_evidence(received, secrets=(secret,))
@@ -347,6 +367,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
         self.assertNotIn(member=secret, container=rendered)
         self.assertIn(member="child_opaque_calculation", container=rendered)
         self.assertTrue(evidence["notes_omitted"])
+
         self.assertEqual(
             first="Spectrum calibration is missing",
             second=evidence["relationships"][0]["failure"]["message"],
@@ -495,6 +516,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
 
         failure.interruption_cause = previous
         actual_relationships = list(owned_relationships(failure))
+
         expected_relationships = (
             (cleanup, ("endpoint", "2", "cleanup")),
             (endpoint, ("endpoint", "0", "failure")),
