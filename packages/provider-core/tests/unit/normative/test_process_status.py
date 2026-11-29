@@ -6,13 +6,26 @@ import os
 import tempfile
 import unittest
 import pathlib
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 from unittest.mock import patch
 
 from provider_core.process_status import ProcessStatus, check_status, main
 
 
 class ProcessStatusTests(unittest.TestCase):
+    def test_cli_refusal_keeps_failure_location_without_echoing_private_status_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            ProcessStatus(root, "PRIVATE-STATUS-ROLE").refresh("ready")
+            output = io.StringIO()
+            with patch("sys.argv", ["status", str(root / "status.json"), "delivery"]), redirect_stderr(output), self.assertRaises(SystemExit) as raised:
+                main()
+            self.assertEqual(1, raised.exception.code)
+            self.assertIn("Process readiness not confirmed", output.getvalue())
+            self.assertIn("ValueError", output.getvalue())
+            self.assertIn("read_status", output.getvalue())
+            self.assertNotIn("PRIVATE-STATUS-ROLE", output.getvalue())
+
     def test_operator_detail_ages_advance_and_writes_are_throttled(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

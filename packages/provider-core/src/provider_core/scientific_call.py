@@ -44,7 +44,7 @@ class AdmissionRejected(RuntimeError):
     def __init__(self, refusal: NotAdmitted) -> None:
         self.refusal = refusal
 
-        super().__init__(f"Scientific call was not admitted: {refusal.code.value=}, {refusal.message=}")
+        super().__init__(f"Scientific call was not admitted: {refusal.code.value=}")
 
 
 class ExecutionStopGraceExpired(TimeoutError):

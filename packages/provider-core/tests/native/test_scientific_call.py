@@ -172,7 +172,7 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_admission_rejection_retains_structured_reason(self):
         calculate = self.call(error_policy={"max_attempts": 3}, method=Calculator.calculate)
-        refusal = NotAdmitted(AdmissionCode.INVALID_REQUEST, "Request does not match the hosted binding")
+        refusal = NotAdmitted(AdmissionCode.INVALID_REQUEST, "PRIVATE-REFUSAL-TEXT")
         analysis = self.host.open_analysis(allocations=frozenset({self.hosted.allocation}))
 
         with (
@@ -186,7 +186,12 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
             backoff.assert_not_called()
 
         self.assertIs(expr1=refusal, expr2=raised.exception.refusal)
-        self.assertIn(member=refusal.message, container=str(raised.exception))
+        self.assertNotIn(member=refusal.message, container=str(raised.exception))
+        self.assertIn(member=refusal.code.value, container=str(raised.exception))
+        from provider_core.diagnostics import failure_evidence
+
+        projected = failure_evidence(raised.exception, secrets=())
+        self.assertEqual(first=refusal.code.value, second=projected["admission_code"])
         self.assertEqual(first=[], second=self.science.inputs)
         self.assertEqual(first={}, second=self.host.analyses)
 

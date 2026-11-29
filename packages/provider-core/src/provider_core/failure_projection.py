@@ -197,6 +197,7 @@ def owned_details(error, *, include_message=True):
     if kind not in (
         "provider_core.validation.upstream.nmr.v1.credential.CredentialRejected",
         "provider_core.analysis.ObservedWorkerCrash",
+        "provider_core.scientific_call.AdmissionRejected",
         "provider_core.api_errors.ApiFailure",
         "provider_core.controller.ControllerFailed",
         "provider_core.controller.ControllerRefused",
@@ -245,6 +246,9 @@ def owned_details(error, *, include_message=True):
     # Shared snapshots already own classified prose. Their scalar projection
     # must not stringify an old unreviewed message merely to discard it later.
     details = {"message": str(error)} if include_message else {}
+
+    if kind == "provider_core.scientific_call.AdmissionRejected":
+        details["admission_code"] = error.refusal.code.value
 
     if kind == "provider_core.decoded_body.DecodedBodyRejected":
         details["reason"] = error.reason

@@ -19,6 +19,7 @@ import pathlib
 
 from provider_core.tools import require_nonnegative_number
 from provider_core.type_requirements import require_type
+from provider_core.diagnostics import failure_evidence, failure_evidence_json
 
 
 def _start_ticks(pid):
@@ -213,7 +214,9 @@ def main():
 
                 print(json.dumps({ "observation_age_seconds": age, **details }, sort_keys=True, allow_nan=False))
     except (OSError, TypeError, ValueError, KeyError) as cause:
-        parser.exit(1, f"Process readiness not confirmed: {cause=!s}\n")
+        evidence = failure_evidence(cause, secrets=())
+        content = failure_evidence_json(evidence, secrets=(), maximum_bytes=16384)
+        parser.exit(1, "Process readiness not confirmed: " + content.decode("utf-8") + "\n")
 
 
 if __name__ == "__main__":

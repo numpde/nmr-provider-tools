@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 class DeliveryWorkerFailed(RuntimeError):
     """Retain independent API/storage and retirement causes for the operator."""
 
+    message = "Delivery stopped for this provider binding; preserve its pending queue and settle the retained failure before restarting delivery."
+
     def __init__(
         self,
         *,
@@ -46,7 +48,7 @@ class DeliveryWorkerFailed(RuntimeError):
         A received API receipt does not prove that local queue removal completed.
         The retained causes let the operator distinguish those outcomes.
         """
-        super().__init__("Delivery stopped for this provider binding; preserve its pending queue and settle the retained failure before restarting delivery.")
+        super().__init__(self.message)
         (self.cause, self.api_failure) = (cause, api_failure)
         self.cleanup_failures = cleanup_failures
         self.api_receipt_received = api_receipt_received
@@ -116,7 +118,7 @@ class DeliveryWorker:
         """Local publisher state, independent of inbox or remote API readiness."""
 
         if self.failure is not None:
-            return {"state": "stopped", "message": str(self.failure)}
+            return {"state": "stopped", "message": DeliveryWorkerFailed.message}
 
         if self.paused:
             return {"state": "paused", "message": "This binding could not obtain a verified receipt or permission to retry. Inspect its operator diagnostics, resolve the reported cause, then restart delivery."}
