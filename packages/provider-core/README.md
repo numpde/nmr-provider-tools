@@ -1134,13 +1134,28 @@ again, but cannot turn a missed deadline into a successful expiry observation.
 An uncertain descriptor close requires enclosing-process retirement before
 external cleanup. An existing directory is never adopted or deleted.
 
-The independent deadline requires the runner and operating system to keep
-running. It does not promise timed deletion while the host is powered off or
-after the runner itself is killed. Deployments must put source-bearing runner
-scratch on storage whose lifecycle matches that failure domain and arrange
-cleanup before readmission. The runner refuses a nonempty scratch root after
-restart; it neither adopts an old lease nor reuses a monotonic deadline across
-reboot. Provider-crash qualification does not establish these deployment gates.
+Use the same source-runner storage arrangement across container deployments:
+
+- Mount the runner's `--scratch` directory on a private, container-local tmpfs.
+  Source files and parser scratch stay there. Do not mount it into the provider
+  or put it on a persistent source volume.
+- For source custody, share only the runner's IPC directory with the provider,
+  mounted read-only there. Keep API, store and interpreter credentials out of
+  the reader's mounts and environment. Enable `--source-cache` on each
+  source-reading runner.
+- Size scratch for the admitted source bytes plus parser and other worker
+  temporary files. The Upload byte limits do not reserve filesystem capacity.
+  Paths, capacity, process limits and scientific assets are deployment settings;
+  expiry, reader retirement and source removal remain SDK responsibilities.
+
+If the provider stops, the independent runner still enforces expiry. If the
+runner itself dies, replace its container so that its temporary filesystem is
+discarded before new work starts. Restarting only the runner process does not
+clear that filesystem: the SDK refuses a nonempty scratch root. It never adopts
+an old lease or reuses a monotonic deadline across reboot. No timer can execute
+while the host is powered off. Verify this storage and restart arrangement in
+the rendered deployment; provider-crash tests alone do not prove it. Providers
+do not need their own cache timer, startup sweeper or cleanup service.
 
 Scientific workers can call `provider_core.upload_file.read_upload_files` with a
 receipt dictionary, expected `job_ref`, borrowed `directory_fd`, `maximum_bytes`
