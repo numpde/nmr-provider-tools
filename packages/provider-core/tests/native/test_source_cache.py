@@ -18,7 +18,7 @@ from provider_core.source_cache import WorkspaceSupervisor
 
 
 WORKER = r'''
-import argparse, hashlib, json, os, signal, socket, time
+import argparse, hashlib, json, os, signal, socket, sys, time
 import provider_core.source_cache as source_cache_module
 from provider_core.source_cache import SourceCache
 from provider_core.runner_protocol import LifecycleRejected
@@ -91,13 +91,35 @@ with socket.socket(fileno=args.session_fd) as science:
             cache.abort(name=name)
         else:
             cache.write(name=name, chunk=payload)
-        if mode in (b'warm', b'partial'):
-            if mode == b'warm': receipt = cache.finish(name=name)
+        if mode == b'policy':
+            import errno, ctypes, subprocess, threading
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                assert list(pool.map(lambda value: value + 1, range(4))) == [1, 2, 3, 4]
+            for start in (os.fork, lambda: os.posix_spawn(sys.executable, [sys.executable, '-c', 'pass'], os.environ),
+                          lambda: subprocess.Popen([sys.executable, '-c', 'pass'])):
+                try:
+                    child = start()
+                except OSError as cause:
+                    assert cause.errno == errno.EPERM
+                else:
+                    if child == 0: os._exit(90)
+                    if isinstance(child, int): os.waitpid(child, 0)
+                    else: child.wait()
+                    raise AssertionError('Source worker created another process')
+            libc = ctypes.CDLL(None, use_errno=True)
+            result = libc.syscall(56, signal.SIGCHLD, 0, 0, 0, 0)
+            if result == 0: os._exit(90)
+            if result > 0: os.waitpid(result, 0)
+            assert result == -1 and ctypes.get_errno() == errno.EPERM
+            assert libc.syscall(435, 0, 0) == -1 and ctypes.get_errno() == errno.ENOSYS
+        if mode in (b'warm', b'partial', b'policy'):
+            if mode in (b'warm', b'policy'): receipt = cache.finish(name=name)
             cache.close()
         else:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
         stream.write(json.dumps(dict(opened, pid=os.getpid(), name=name)).encode() + b'\n')
-        if mode not in (b'warm', b'partial'):
+        if mode not in (b'warm', b'partial', b'policy'):
             while True: time.sleep(1)
 '''
 
@@ -105,12 +127,13 @@ with socket.socket(fileno=args.session_fd) as science:
 PROVIDER = r'''
 import json, os, socket, sys
 from provider_core.runner_session import RunnerSession
-path, lock_device, lock_inode = sys.argv[1:]
+path, lock_device, lock_inode = sys.argv[1:4]
+mode = sys.argv[4] if len(sys.argv) > 4 else 'held'
 session = RunnerSession(path, role='fixture', expected_lock_identity=(int(lock_device), int(lock_inode)), startup_seconds=5, retirement_seconds=5)
 session.connect()
 session.science.settimeout(5)
 stream = session.science.makefile('rwb', buffering=0)
-stream.write(b'held\n')
+stream.write(mode.encode() + b'\n')
 opened = json.loads(stream.readline())
 descriptors = []
 for name in os.listdir('/proc/self/fd'):
@@ -180,6 +203,69 @@ class SourceCacheOwnerTests(unittest.TestCase):
                 provider.kill()
 
             provider.communicate(timeout=5)
+
+    def test_ordinary_worker_group_reaps_a_forked_reader_before_scratch_release(self):
+        worker = r"""
+import argparse, json, os, signal, socket, time
+p = argparse.ArgumentParser()
+p.add_argument('--session-fd', type=int)
+p.add_argument('--lease-fd', type=int)
+p.add_argument('--operation')
+a = p.parse_args()
+f = open('source', 'w+b')
+f.write(b'private-source-bytes'); f.flush(); f.seek(0)
+child = os.fork()
+if child == 0:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    while True:
+        f.seek(0); assert f.read() == b'private-source-bytes'; time.sleep(.01)
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+s = socket.socket(fileno=a.session_fd)
+s.sendall(json.dumps({'descendant': child, 'path': os.path.abspath('source')}).encode() + b'\n')
+while True: time.sleep(1)
+"""
+        runner = RunningSupervisor(operation_seconds=None, worker_argv=(sys.executable, '-B', '-c', worker))
+        self.addCleanup(runner.close)
+        session = runner.session(startup_seconds=5, retirement_seconds=5)
+        self.addCleanup(session.close)
+        session.connect()
+        with session.science.makefile('rb') as stream:
+            opened = json.loads(stream.readline())
+        descriptor = os.pidfd_open(opened['descendant'])
+        try:
+            self.assertTrue(pathlib.Path(opened['path']).exists())
+            session.retire()
+            self.assertTrue(session.retirement.scratch_released)
+            with self.assertRaises(ProcessLookupError):
+                signal.pidfd_send_signal(descriptor, 0)
+            self.assertFalse(pathlib.Path(opened['path']).exists())
+        finally:
+            try:
+                signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.close(descriptor)
+
+    def test_cache_profile_allows_threads_and_refuses_process_creation(self):
+        runner = self.supervisor()
+        session = runner.session(startup_seconds=5, retirement_seconds=5)
+        self.addCleanup(session.close)
+        session.connect()
+        with session.science.makefile('rwb', buffering=0) as stream:
+            pids = []
+            for _ in range(2):
+                stream.write(b'policy\n')
+                reply = stream.readline()
+                if not reply:
+                    session.retire()
+                    runner.close()
+                    self.fail(runner.diagnostic.decode(errors="replace"))
+                opened = json.loads(reply)
+                pids.append(opened['pid'])
+                self.assertFalse(pathlib.Path(opened['directory']).exists())
+            self.assertEqual(pids[0], pids[1])
+        session.retire()
+        self.assertTrue(session.retirement.scratch_released)
 
     def test_successful_workspace_removal_keeps_the_same_native_child(self):
         runner = self.supervisor()

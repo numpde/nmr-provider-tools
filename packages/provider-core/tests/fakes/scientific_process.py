@@ -149,6 +149,7 @@ class WitnessedScience(Contribution):
                     str(lease.st_ino),  # Identify the lease inode
                 ],
                 close_fds=False,  # Expose any inheritable lease to the witness
+                start_new_session=True,  # The test's release barrier owns this independent probe.
             )
 
     @operation()

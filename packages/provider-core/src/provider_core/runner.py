@@ -12,6 +12,8 @@ from provider_core.container_guard import require_container
 require_container()
 
 import argparse
+import ctypes
+import errno
 import fcntl
 import logging
 import os
@@ -117,21 +119,137 @@ def _unlink_socket(parent, name, identity=None):
     os.unlink(name, dir_fd=parent)
 
 
+class _SourceFilterInstruction(ctypes.Structure):
+    _fields_ = (("code", ctypes.c_ushort), ("jt", ctypes.c_ubyte), ("jf", ctypes.c_ubyte), ("value", ctypes.c_uint))
+
+
+class _SourceFilterProgram(ctypes.Structure):
+    _fields_ = (("length", ctypes.c_ushort), ("instructions", ctypes.POINTER(_SourceFilterInstruction)))
+
+
+def _restrict_source_worker():
+    """Keep source fds in one process while allowing shared-fd thread pools.
+
+    This pre-exec hook runs in the dedicated, single-threaded runner's fresh
+    child, before any contribution code or threads. Linux seccomp filters only
+    process creation; it is not a sandbox for hostile scientific code. Native
+    source readers must still join their owned threads before warm cache close.
+    See https://docs.kernel.org/userspace-api/seccomp_filter.html .
+    """
+    # Linux x86-64 seccomp_data: arch at 4, syscall number at 0, args[0] at 16.
+    # Deny alternate syscall ABIs; clone3 cannot inspect pointer-backed flags,
+    # so ENOSYS requests libc's ordinary clone fallback for pthread creation.
+    deny = 0x00050000 | errno.EPERM
+    unavailable = 0x00050000 | errno.ENOSYS
+    allow = 0x7fff0000
+    thread_with_shared_files = 0x00010000 | 0x00000400  # CLONE_THREAD | CLONE_FILES
+    instructions = (
+        (0x20, 0, 0, 4),
+        (0x15, 1, 0, 0xc000003e),  # AUDIT_ARCH_X86_64
+        (0x06, 0, 0, 0x80000000),  # KILL_PROCESS for another syscall ABI
+        (0x20, 0, 0, 0),
+        (0x35, 0, 1, 0x40000000),  # x32 syscall bit
+        (0x06, 0, 0, unavailable),
+        (0x15, 0, 1, 435),  # clone3
+        (0x06, 0, 0, unavailable),
+        (0x15, 0, 1, 57),  # fork
+        (0x06, 0, 0, deny),
+        (0x15, 0, 1, 58),  # vfork
+        (0x06, 0, 0, deny),
+        (0x15, 1, 0, 56),  # clone
+        (0x06, 0, 0, allow),
+        (0x20, 0, 0, 16),
+        (0x54, 0, 0, thread_with_shared_files),
+        (0x15, 1, 0, thread_with_shared_files),
+        (0x06, 0, 0, deny),
+        (0x06, 0, 0, allow),
+    )
+    filters = (_SourceFilterInstruction * len(instructions))(*(_SourceFilterInstruction(*item) for item in instructions))
+    program = _SourceFilterProgram(len(filters), filters)
+    libc = ctypes.CDLL(None, use_errno=True)
+    prctl = libc.prctl
+    prctl.restype = ctypes.c_int
+    prctl.argtypes = (ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong)
+    if prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+        raise OSError(ctypes.get_errno(), "Cannot prevent source-worker privilege changes")
+    if prctl(22, 2, ctypes.addressof(program), 0, 0) != 0:  # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+        raise OSError(ctypes.get_errno(), "Cannot restrict source-worker process creation")
+
+
+def _enable_child_subreaper():
+    """Adopt orphaned worker descendants so their process group can be reaped."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    prctl = libc.prctl
+    prctl.restype = ctypes.c_int
+    prctl.argtypes = (ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong)
+
+    # The runner is a dedicated process owner. Restrict later waitpid calls to
+    # each worker's process group so this does not consume unrelated children.
+    if prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        cause = OSError(ctypes.get_errno(), "prctl(PR_SET_CHILD_SUBREAPER) failed")
+        raise RetirementUnconfirmed("Runner cannot adopt native worker descendants.") from cause
+
+
+def _reap_group_children(process_group):
+    while True:
+        try:
+            child, _status = os.waitpid(-process_group, os.WNOHANG)
+        except ChildProcessError:
+            return
+        except InterruptedError:
+            continue
+
+        if child == 0:
+            return
+
+
+def _wait_group(worker, deadline):
+    process_group = worker.pid
+
+    while True:
+        # Popen alone reaps its direct child and owns its public returncode.
+        direct_child_exited = worker.poll() is not None
+
+        if direct_child_exited:
+            _reap_group_children(process_group)
+
+        try:
+            os.killpg(process_group, 0)
+        except ProcessLookupError:
+            return True
+
+        remaining = deadline - time.monotonic()
+
+        if remaining <= 0:
+            return False
+
+        time.sleep(min(0.01, remaining))
+
+
+def _signal_group(process_group, signum):
+    try:
+        os.killpg(process_group, signum)
+    except ProcessLookupError:
+        pass
+
+
 def _terminate(worker, terminate_seconds, kill_seconds):
-    if worker.poll() is not None:
-        return worker.returncode
+    # Workers start a new session, so their ordinary fork/exec descendants keep
+    # this process group. Deliberately detached descendants are unsupported.
+    process_group = worker.pid
+    term_deadline = time.monotonic() + terminate_seconds
+    kill_deadline = term_deadline + kill_seconds
+    _signal_group(process_group, signal.SIGTERM)
 
-    worker.terminate()
+    if not _wait_group(worker, term_deadline):
+        _signal_group(process_group, signal.SIGKILL)
 
-    try:
-        return worker.wait(timeout=terminate_seconds)
-    except subprocess.TimeoutExpired:
-        worker.kill()
+        if not _wait_group(worker, kill_deadline):
+            raise RetirementUnconfirmed(
+                "Native child group did not exit after TERM/KILL; replacement remains blocked."
+            )
 
-    try:
-        return worker.wait(timeout=kill_seconds)
-    except subprocess.TimeoutExpired as cause:
-        raise RetirementUnconfirmed("Native child did not exit after TERM/KILL; replacement remains blocked.") from cause
+    return worker.returncode
 
 
 def _watch(worker, control, shutdown, deadline, status, source_owner=None):
@@ -277,6 +395,8 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
 
         worker = subprocess.Popen(
             child_arguments,
+            start_new_session=True,
+            preexec_fn=_restrict_source_worker if options.source_cache else None,
             pass_fds=child_descriptors,
             close_fds=True,
             cwd=work,
@@ -441,6 +561,9 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
 
 def serve(options, argv, shutdown):
     """Own the stable endpoint/lease until shutdown; accept only serial operations."""
+    if options.source_cache and os.uname().machine != "x86_64":
+        raise RetirementUnconfirmed("Native source custody currently requires the qualified Linux x86-64 worker profile")
+    _enable_child_subreaper()
     parent = _private_directory(options.socket.parent)
     scratch_fd = None
     status_fd = None

@@ -151,6 +151,7 @@ class RunnerRefusalTests(unittest.TestCase):
                     selected.symlink_to(status, target_is_directory=True)
 
                 options = SimpleNamespace(
+                    source_cache=False,
                     socket=endpoint / "runner.sock",
                     scratch=scratch,
                     status_directory=selected,
