@@ -246,9 +246,10 @@ override BODY_SHA256_INPUT := $(value BODY_SHA256)
 export BODY_SHA256_INPUT
 endif
 
-unexport PACKAGE PACKAGE_INPUT PACKAGE_INPUT_ORIGIN
+unexport PACKAGE_INPUT PACKAGE_INPUT_ORIGIN
 override export PACKAGE_INPUT_ORIGIN := $(origin PACKAGE)
-ifeq ($(origin PACKAGE),command line)
+unexport PACKAGE
+ifeq ($(PACKAGE_INPUT_ORIGIN),command line)
 override PACKAGE_INPUT := $(value PACKAGE)
 export PACKAGE_INPUT
 endif

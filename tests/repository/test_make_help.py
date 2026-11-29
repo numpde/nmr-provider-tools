@@ -12,6 +12,14 @@ from tests.repository.quality.sources import ROOT
 
 
 class MakeHelpTests(unittest.TestCase):
+    def test_unselected_release_package_does_not_reject_normal_sdk_targets(self):
+        for selection, origin in (([], "undefined"), (["PACKAGE=nmr-diagnostics"], "command line")):
+            with self.subTest(selection=selection):
+                result = subprocess.run(["make", "--no-print-directory", "-pn", "help", *selection], cwd=ROOT,
+                    capture_output=True, text=True, timeout=10, check=False)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn("PACKAGE_INPUT_ORIGIN := " + origin + "\n", result.stdout)
+
     def test_every_maintained_target_is_documented(self):
         content = (ROOT / "Makefile").read_text()
         declared = set(re.findall(r"(?m)^([A-Za-z][A-Za-z0-9/._-]+):(?:\s|$)", content))
