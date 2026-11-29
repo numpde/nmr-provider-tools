@@ -265,7 +265,8 @@ class RepositoryRootPostureTests(unittest.TestCase):
         self.assertEqual((), _findings(pathlib.Path("example.py"), source))
 
     def test_check_uses_no_source_layout_repository_root_inference(self) -> None:
-        self.assertEqual((), _scan((_CHECK_PATH,)))
+        # The checker itself is outside a consumer's selected source inventory.
+        self.assertEqual((), _findings(_CHECK_PATH, _CHECK_PATH.read_text(encoding="utf-8")))
 
     def test_python_does_not_infer_repository_root_from_source_layout(self) -> None:
         paths = tuple(python_sources(production_only=False))
