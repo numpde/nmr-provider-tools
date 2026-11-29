@@ -25,6 +25,7 @@ from provider_core.attempt_record import ProtectedEvidence
 from provider_core.chat import ChatFailed
 from provider_core.execution_setup import ExecutionSettings
 from provider_core.interpreter_settings import ManagedInterpreter
+from provider_core.execution import ConditionRecovery, ObservationRecovery
 from provider_core.job_service import HostFailurePolicy, JobOffering, JobService, JobServicePolicy
 from provider_core.ownership import LiveAttemptLimits
 from provider_core.process_wire import (
@@ -37,7 +38,7 @@ from provider_core.scientific import Contribution, operation
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.checkpoint_execution import RecordingDelivery
 from tests.fakes.conversation import endpoint, interpreter_test_limits
-from tests.fakes.job_service import JobApi
+from tests.fakes.job_service import JobApi, no_hello_retries
 from tests.fakes.runner import RunningSupervisor
 
 
@@ -227,6 +228,7 @@ class FailureTransparencyTests(unittest.IsolatedAsyncioTestCase):
         api.jobs = {"job:transparency": ("fixture", PRIVATE_INPUT.encode())}
         session = Session(call, scenario)
         delivery = RecordingDelivery()
+        stopping = asyncio.Event()
         service = JobService(
             provider_ref="provider:example",
             offerings=(JobOffering(AnalysisOffering("fixture", "Diagnostic fixture"), call.host, "fixture", "one", lambda: session),),
@@ -234,10 +236,18 @@ class FailureTransparencyTests(unittest.IsolatedAsyncioTestCase):
             limits=LiveAttemptLimits(1, 262144, 131072),
             display_name="SDK failure fixture",
             description="No scientific provider dependency",
-            policy=JobServicePolicy(0.01, 10, 0.05, 1, 0.01, 1),
+            policy=JobServicePolicy(0.01, 10, 0.05, 0.01, 1),
+            allowed_job_states=frozenset({'open'}),
+            delivery_retry_initial_seconds=0.01,
+            delivery_retry_max_seconds=0.01,
+            observation_recovery=ObservationRecovery(1, 0.01, JobService.retry_notice, JobService.recovery_notice),
+            condition_recovery=ConditionRecovery(1, 0.01, JobService.retry_notice, JobService.recovery_notice),
+            on_hello_accepted=None,
+            new_hello_retry_policy=no_hello_retries,
             new_api=api.new_api,
             new_delivery=lambda: delivery,
-            stopping=asyncio.Event(),
+            stopping=stopping,
+            execution_stopping=stopping,
             diagnostic_secrets=(SECRET, PRIVATE_INPUT),
         )
         records = []

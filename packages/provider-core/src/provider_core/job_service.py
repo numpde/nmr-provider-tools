@@ -19,13 +19,18 @@ import secrets
 
 from provider_core.adapters.nmr.v1.attempt_request import start_body
 from provider_core.analysis import AnalysisOutcomeUnresolved, AnalysisSession
+from provider_core.api import ProviderAPI
 from provider_core.api_errors import ApiFailure
 from provider_core.attempt_record import MAX_EVIDENCE_BYTES, RecoveryScope, StartPending
 from provider_core.attempt_shutdown import drain_attempts
 from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy
 from provider_core.diagnostics import failure_evidence, failure_evidence_json
 from provider_core.diagnostic_reporting import admit_diagnostic
-from provider_core.execution import ConditionRecovery, ExecutionFailed, ObservationRecovery
+from provider_core.execution import (
+    ConditionRecovery, ExecutionFailed, ObservationRecovery, require_condition_recovery,
+    require_execution_settings, require_observation_recovery,
+)
+from provider_core.delivery_worker import require_delivery_retry_settings
 from provider_core.failure_collection import FailureCollector
 from provider_core.hello_publisher import HelloPublisher
 from provider_core.lifetime import ProviderLifetime
@@ -80,13 +85,12 @@ async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service, 
 
 @dataclass(frozen=True)
 class JobServicePolicy:
-    """Polling, recovery and settlement intervals in seconds."""
+    """Service polling and drain intervals; Attempt recovery is supplied separately."""
 
     feed_seconds: float
     hello_seconds: float
     observation_seconds: float
-    recovery_seconds: float
-    retry_max_seconds: float
+    drain_retry_seconds: float
     settle_seconds: float
 
     def __post_init__(self):
@@ -142,10 +146,41 @@ class JobService:
         new_api,
         new_delivery,
         stopping,
+        execution_stopping: asyncio.Event,
+        allowed_job_states: frozenset[str],
+        delivery_retry_initial_seconds: float,
+        delivery_retry_max_seconds: float,
+        observation_recovery: ObservationRecovery | None,
+        condition_recovery: ConditionRecovery | None,
+        new_hello_retry_policy: Callable[[ProviderAPI], Callable[[ApiFailure], float]],
+        on_hello_accepted: Callable | None,
         maximum_preparations=1,
         diagnostic_secrets=(),
     ):
-        """Retain the API clients and Attempt claims for this provider lifetime."""
+        """Retain the API clients and forward the supplied Attempt policies.
+
+        Recovery objects retain their callbacks and separate budgets unchanged.
+        new_hello_retry_policy receives the actual Hello API; its callback runs
+        only after that API's original exchange retires. A fail-fast callback
+        raises the received failure rather than returning a delay.
+        """
+        if not callable(new_hello_retry_policy):
+            raise TypeError("Hello retry policy requires a factory bound to its actual API")
+        require_type(execution_stopping, asyncio.Event)
+        self.execution_stopping = execution_stopping
+        require_execution_settings(
+            allowed_job_states=allowed_job_states,
+            poll_seconds=policy.observation_seconds,
+            task_settle_seconds=policy.settle_seconds,
+        )
+        require_delivery_retry_settings(delivery_retry_initial_seconds, delivery_retry_max_seconds)
+        require_observation_recovery(observation_recovery)
+        require_condition_recovery(condition_recovery)
+        self.allowed_job_states = allowed_job_states
+        self.delivery_retry_initial_seconds = delivery_retry_initial_seconds
+        self.delivery_retry_max_seconds = delivery_retry_max_seconds
+        self.observation_recovery = observation_recovery
+        self.condition_recovery = condition_recovery
         require_type(maximum_preparations, int)
 
         if not (maximum_preparations >= 1):
@@ -169,8 +204,12 @@ class JobService:
         self.new_delivery = new_delivery
         self.api = new_api()
 
+        hello_api = new_api()
+        hello_retry_policy = new_hello_retry_policy(hello_api)
+        if not callable(hello_retry_policy):
+            raise TypeError("Hello retry policy factory must return an explicit retry or fail-fast callback")
         self.publisher = HelloPublisher(
-            new_api(),
+            hello_api,
             provider_ref=provider_ref,
             display_name=display_name,
             description=description,
@@ -179,6 +218,8 @@ class JobService:
                 offering.announcement for offering in self.available_offerings
             ),
             stopping=stopping,
+            retry_policy=hello_retry_policy,
+            on_accepted=on_hello_accepted,
         )
 
         self.scopes = {
@@ -229,7 +270,7 @@ class JobService:
         with failures.capture():
             await drain_attempts(
                 controllers,
-                retry_seconds=self.policy.retry_max_seconds,
+                retry_seconds=self.policy.drain_retry_seconds,
                 report_failure=self.report_failure,
             )
 
@@ -361,30 +402,21 @@ class JobService:
             self.claims,
             offering.new_session(),
             scope=scope,
-            stopping=self.stopping,
+            stopping=self.execution_stopping,
+            admission_stopping=self.stopping,
             start_policy=LiveStartPolicy(self.policy.feed_seconds, self.retry_notice, self.recovery_notice),
             maximum_terminal_bytes=131072,
             preparation_slots=self.preparations,
             diagnostic_secrets=self.diagnostic_secrets,
             delivery=self.new_delivery(),
             on_delivery_retry=self.retry_notice,
-            delivery_retry_initial_seconds=self.policy.feed_seconds,
-            delivery_retry_max_seconds=self.policy.retry_max_seconds,
-            allowed_job_states=frozenset({"open"}),
+            delivery_retry_initial_seconds=self.delivery_retry_initial_seconds,
+            delivery_retry_max_seconds=self.delivery_retry_max_seconds,
+            allowed_job_states=self.allowed_job_states,
             poll_seconds=self.policy.observation_seconds,
             task_settle_seconds=self.policy.settle_seconds,
-            observation_recovery=ObservationRecovery(
-                gap_seconds=self.policy.recovery_seconds,
-                backoff_max_seconds=self.policy.retry_max_seconds,
-                on_retry=self.retry_notice,
-                on_recovered=self.recovery_notice,
-            ),
-            condition_recovery=ConditionRecovery(
-                window_seconds=self.policy.recovery_seconds,
-                backoff_max_seconds=self.policy.retry_max_seconds,
-                on_retry=self.retry_notice,
-                on_recovered=self.recovery_notice,
-            ),
+            observation_recovery=self.observation_recovery,
+            condition_recovery=self.condition_recovery,
         )
 
         log.info(f"Selected {job_input.job_ref=}")

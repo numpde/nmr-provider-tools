@@ -23,6 +23,7 @@ from tests.fakes.outcomes import BytesCodec
 from provider_core.attempt_record import ProtectedEvidence
 from provider_core.controller import ControllerFailed
 from provider_core.hosting import OperationPolicy
+from provider_core.execution import ConditionRecovery, ObservationRecovery
 from provider_core.job_service import JobOffering, JobService, JobServicePolicy, HostFailurePolicy
 from provider_core.ownership import LiveAttemptLimits
 from provider_core.process_host import ProcessExecutionHost
@@ -31,7 +32,7 @@ from provider_core.scientific import Contribution, operation
 from provider_core.scientific_call import ErrorPolicy, ScientificCall
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.checkpoint_execution import RecordingDelivery
-from tests.fakes.job_service import JobApi
+from tests.fakes.job_service import JobApi, no_hello_retries
 from tests.fakes.runner import RunningSupervisor
 from tests.fakes.scientific_process import Number
 
@@ -217,10 +218,18 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
             ),
             host_failure_policy=HostFailurePolicy.WITHDRAW,
             limits=LiveAttemptLimits(3, 786432, 393216),
-            policy=JobServicePolicy(0.01, 10, 0.05, 1, 0.02, 1),
+            policy=JobServicePolicy(0.01, 10, 0.05, 0.02, 1),
+            allowed_job_states=frozenset({'open'}),
+            delivery_retry_initial_seconds=0.01,
+            delivery_retry_max_seconds=0.02,
+            observation_recovery=ObservationRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            condition_recovery=ConditionRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            on_hello_accepted=None,
+            new_hello_retry_policy=no_hello_retries,
             new_api=jobs.new_api,
             new_delivery=Delivery,
             stopping=stopping,
+            execution_stopping=stopping,
         )
 
         task = asyncio.create_task(service.serve())
@@ -317,10 +326,18 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
             ),
             host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 262144, 131072),
-            policy=JobServicePolicy(0.01, 10, 0.05, 1, 0.02, 1),
+            policy=JobServicePolicy(0.01, 10, 0.05, 0.02, 1),
+            allowed_job_states=frozenset({'open'}),
+            delivery_retry_initial_seconds=0.01,
+            delivery_retry_max_seconds=0.02,
+            observation_recovery=ObservationRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            condition_recovery=ConditionRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            on_hello_accepted=None,
+            new_hello_retry_policy=no_hello_retries,
             new_api=jobs.new_api,
             new_delivery=Delivery,
             stopping=stopping,
+            execution_stopping=stopping,
         )
 
         task = asyncio.create_task(service.serve())

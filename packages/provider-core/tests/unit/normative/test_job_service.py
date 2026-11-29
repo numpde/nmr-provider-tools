@@ -12,6 +12,9 @@ from tests.fakes.outcomes import FailureCode
 from provider_core.chat import ChatFailed
 from provider_core.api_errors import ApiFailure
 from provider_core.transport import ExchangeFailed, HttpResponse
+from provider_core.execution import ConditionRecovery, ObservationRecovery
+from tests.fakes.attempts import observation, progress_response, start_response
+from tests.fakes.job_input import response
 from provider_core.job_service import JobOffering, JobService, JobServicePolicy, HostFailurePolicy
 from provider_core.ownership import LiveAttemptLimits
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
@@ -20,7 +23,7 @@ from tests.fakes.checkpoint_execution import RecordingDelivery, CausalDelivery
 from tests.fakes.controller import lifecycle_replies
 from tests.fakes.hello import receipt
 from tests.fakes.job_feed import page
-from tests.fakes.job_service import JobApi
+from tests.fakes.job_service import JobApi, no_hello_retries
 from tests.fakes.live_analysis import LiveSession
 
 
@@ -52,7 +55,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         for private in ("PRIVATE-SOURCE-DETAIL", "PRIVATE-BODY", "UNLABELLED-CONFIGURED-SECRET"):
             self.assertNotIn(private, reported.output[0])
 
-    def service(self, *, session, delivery, stopping, diagnostic_secrets=()):
+    def service(self, *, session, delivery, stopping, diagnostic_secrets=(), **policies):
         jobs_page = page()
         jobs_page['next_cursor'] = None
         discovery = Transport(api_reply(json.dumps(jobs_page).encode()))
@@ -82,17 +85,136 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                 feed_seconds=0.01,
                 hello_seconds=10,
                 observation_seconds=1,
-                recovery_seconds=90,
-                retry_max_seconds=0.02,
+                drain_retry_seconds=0.02,
                 settle_seconds=1,
             ),
             new_api=lambda: api(next(transports), 'https://api.example'),
             new_delivery=lambda: delivery,
             stopping=stopping,
             diagnostic_secrets=diagnostic_secrets,
+            **(dict(
+                execution_stopping=stopping,
+                allowed_job_states=frozenset({'open'}),
+                delivery_retry_initial_seconds=0.01,
+                delivery_retry_max_seconds=0.02,
+                observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+                condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+                on_hello_accepted=None,
+                new_hello_retry_policy=no_hello_retries,
+            ) | policies),
         )
 
         return (service, hello)
+
+    async def test_admission_stop_can_drain_an_already_admitted_scientific_call(self):
+        stopping, execution_stopping = asyncio.Event(), asyncio.Event()
+        entered, release = asyncio.Event(), asyncio.Event()
+        session = LiveSession()
+        prepare = session.prepare
+        async def held(acknowledged, instructions, *, report_condition):
+            entered.set()
+            await release.wait()
+            # This is the real Controller capability after the last await, not
+            # the fixture merely ignoring the admission stop.
+            report_condition.require_execution()
+            return await prepare(acknowledged, instructions, report_condition=report_condition)
+        session.prepare = held
+        delivery = RecordingDelivery()
+        service, _ = self.service(session=session, delivery=delivery, stopping=stopping,
+                                  execution_stopping=execution_stopping)
+        task = asyncio.create_task(service.serve())
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            stopping.set()
+            release.set()
+            await asyncio.wait_for(task, 3)
+            self.assertFalse(execution_stopping.is_set())
+            self.assertEqual(['prepare', 'execute', 'retire'], session.events)
+            self.assertEqual(1, len(delivery.delivery_outcomes))
+            self.assertEqual((), service.claims.live_owners())
+            self.assertTrue(service.shutdown_ready)
+        finally:
+            stopping.set()
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+
+    def test_hello_retry_policy_requires_an_explicit_callable(self):
+        for factory in (None, lambda _api: None):
+            with self.subTest(factory=factory):
+                with self.assertRaisesRegex(TypeError, 'Hello retry policy'):
+                    self.service(session=LiveSession(), delivery=RecordingDelivery(),
+                                 stopping=asyncio.Event(), new_hello_retry_policy=factory)
+
+    async def test_supplied_policies_recover_a_closed_job_without_replacing_science(self):
+        stopping = asyncio.Event()
+        recovered, notices = [], []
+        science = LiveSession()
+        original_prepare = science.prepare
+        async def prepare(acknowledged, instructions, *, report_condition):
+            await report_condition('waiting_capacity')
+            await report_condition(None)
+            return await original_prepare(acknowledged, instructions, report_condition=report_condition)
+        science.prepare = prepare
+        delivery = CausalDelivery()
+        observation_recovery = ObservationRecovery(
+            0.4, 0.021, lambda *facts: notices.append(('observation', facts)),
+            lambda *facts: recovered.append(('observation', facts)),
+        )
+        condition_recovery = ConditionRecovery(
+            0.6, 0.031, lambda *facts: notices.append(('condition', facts)),
+            lambda *facts: recovered.append(('condition', facts)),
+        )
+        hello_owners = []
+        def new_hello_retry_policy(api):
+            def retry(failure):
+                self.assertTrue(api.retirement_confirmed)
+                self.assertTrue(api.can_refresh_hello(failure))
+                hello_owners.append(api)
+                return 0.001
+            return retry
+        service, hello = self.service(
+            session=science, delivery=delivery, stopping=stopping,
+            allowed_job_states=frozenset({'open', 'closed'}),
+            delivery_retry_initial_seconds=0.003, delivery_retry_max_seconds=0.005,
+            observation_recovery=observation_recovery, condition_recovery=condition_recovery,
+            new_hello_retry_policy=new_hello_retry_policy,
+        )
+        unavailable = api_reply(b'{}', status=503)
+        hello.replies = iter((unavailable, api_reply(receipt()), api_reply(receipt())))
+        attempt = Transport(
+            api_reply(start_response()), unavailable, api_reply(observation(job_state='closed')),
+            api_reply(response()), api_reply(progress_response()), unavailable,
+            api_reply(progress_response(condition_code='waiting_capacity')),
+            api_reply(progress_response()), api_reply(observation(job_state='closed')),
+            api_reply(progress_response(phase='running')), api_reply(observation(job_state='closed')),
+            api_reply(observation(job_state='closed')),
+        )
+        service.new_api = lambda: api(attempt, 'https://api.example')
+        delivery_delays = []
+        service.retry_notice = lambda _record, _failure, seconds: delivery_delays.append(seconds)
+        task = asyncio.create_task(service.serve())
+        try:
+            await asyncio.wait_for(delivery.wait_for_offers(1), 2)
+            delivery.answer('full')
+            await asyncio.wait_for(delivery.wait_for_offers(2), 2)
+            delivery.answer('full')
+            await asyncio.wait_for(delivery.wait_for_offers(3), 2)
+            stopping.set()
+            delivery.answer('accepted')
+            await asyncio.wait_for(task, 3)
+            self.assertEqual(['prepare', 'execute', 'retire'], science.events)
+            self.assertEqual(['observation', 'condition'], [kind for kind, _ in notices])
+            self.assertEqual(['observation', 'condition'], [kind for kind, _ in recovered])
+            self.assertEqual(2, len(delivery_delays))
+            for seconds, nominal in zip(delivery_delays, (0.003, 0.005), strict=True):
+                self.assertGreaterEqual(seconds, nominal / 2)
+                self.assertLessEqual(seconds, nominal)
+            self.assertEqual([service.publisher.api], hello_owners)
+            self.assertEqual((), service.claims.live_owners())
+        finally:
+            stopping.set()
+            delivery.release_for_teardown()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def test_configured_secret_reaches_attempt_projection_even_when_operator_output_fails(self):
         stopping = asyncio.Event()
@@ -271,6 +393,43 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(service.publisher.withdrawal_required)
 
 
+    async def test_success_resets_the_callers_hello_retry_policy_for_the_next_outage(self):
+        stopping = asyncio.Event()
+        delay = 0.001
+        delays, accepted_receipts = [], []
+        def retry_policy(actual_api):
+            def retry(failure):
+                nonlocal delay
+                self.assertIs(actual_api, service.publisher.api)
+                self.assertTrue(actual_api.can_refresh_hello(failure))
+                self.assertTrue(actual_api.retirement_confirmed)
+                delays.append(delay)
+                current, delay = delay, delay * 2
+                return current
+            return retry
+        def accepted(receipt):
+            nonlocal delay
+            accepted_receipts.append(receipt)
+            delay = 0.001
+        service, hello = self.service(
+            session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping,
+            new_hello_retry_policy=retry_policy, on_hello_accepted=accepted,
+        )
+        unavailable = api_reply(b'{}', status=503)
+        hello.replies = iter((unavailable, unavailable, api_reply(receipt()),
+                              unavailable, api_reply(receipt()), api_reply(receipt())))
+        try:
+            await service.publisher.refresh()
+            await service.publisher.refresh()
+            self.assertEqual(delays, [0.001, 0.002, 0.001])
+            self.assertEqual(len(accepted_receipts), 2)
+            self.assertIs(service.publisher.on_accepted, accepted)
+        finally:
+            await service.publisher.withdraw()
+            await service.publisher.retire()
+            await service.api.retire(owner=service)
+
+
 class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
     def service(self, *, limits, preparations):
         fixture = JobApi()
@@ -325,7 +484,15 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             maximum_preparations=preparations,
             display_name="Test",
             description="Concurrent service fixture",
-            policy=JobServicePolicy(0.01, 10, 1, 90, 0.02, 1),
+            policy=JobServicePolicy(0.01, 10, 1, 0.02, 1),
+            execution_stopping=stopping,
+            allowed_job_states=frozenset({'open'}),
+            delivery_retry_initial_seconds=0.01,
+            delivery_retry_max_seconds=0.02,
+            observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            on_hello_accepted=None,
+            new_hello_retry_policy=no_hello_retries,
             new_api=fixture.new_api,
             new_delivery=new_delivery,
             stopping=stopping,

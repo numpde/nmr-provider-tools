@@ -118,3 +118,10 @@ class JobApi:
                 ))
 
         return api(Replies(), "https://api.example")
+
+
+def no_hello_retries(_api):
+    """Keep fixture failure semantics explicit while binding the actual API."""
+    def reject(failure):
+        raise failure
+    return reject

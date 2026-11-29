@@ -1381,7 +1381,21 @@ Supply independent API-client factories, a shared-delivery factory, and an
 `asyncio.Event` for stop. `ProviderClients` captures their shared configuration;
 its `new_api` and `new_delivery` methods create fresh clients. At the process
 entrypoint, `termination_signals(stopping.set)` installs and restores handlers.
-`JobServicePolicy` makes polling, recovery, and settlement intervals explicit.
+`JobServicePolicy` supplies service polling, drain retry and settlement intervals.
+Supply `allowed_job_states`, delivery retry initial/max delays, and the existing
+`ObservationRecovery` and `ConditionRecovery` objects separately to `JobService`.
+The service forwards those objects and their callbacks unchanged; explicitly
+supply `None` to disable either recovery policy. `new_hello_retry_policy(api)`
+returns the existing HelloPublisher retry callback bound to its actual API.
+Authorize refresh with that API's `can_refresh_hello(failure)` after transport
+retirement; fail-fast callbacks raise the received failure. A factory returning
+`None` is rejected rather than silently changing the publication policy.
+
+`stopping` closes service admission; `execution_stopping` controls scientific
+permission for already admitted Attempts. Pass the same event for cooperative
+science stopping, preserving the previous service behavior. Pass distinct events
+when admission stop must let active science drain. Controllers, result handoff
+and resource retirement remain SDK-owned under either policy.
 
 The caller validates deployment configuration, chooses its model-load policy,
 and finishes model startup before entering this service. Keep its host contexts
