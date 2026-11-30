@@ -175,7 +175,7 @@ class InstalledDeploymentTests(unittest.TestCase):
         completed_process = subprocess.run([*command, "render", "--definition", str(self.binding_file), "--source", str(self.binding_file), "--image", self.image], capture_output=True, text=True, check=False)
 
         self.assertEqual(2, completed_process.returncode, msg=completed_process.stderr)
-        self.assertIn("interface must be", completed_process.stderr)
+        self.assertIn("interface", json.loads(completed_process.stderr)["message"])
         self.assertNotIn("Traceback", completed_process.stderr)
         self.assertEqual("", completed_process.stdout)
 

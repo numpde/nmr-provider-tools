@@ -32,17 +32,10 @@ from provider_core.failure_projection import owned_details
 from provider_core.transport import require_unix_socket_path
 from provider_core.provider_proxy import LiveProxyConfiguration
 from provider_core.shared_delivery_config import SharedDeliveryConfiguration
-
-# The image owns these helpers beside the renderer, where isolated Python needs an explicit path
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-
-try:
-    from delivery_support.docker_ids import is_full_image_id, is_full_network_id
-    from delivery_support.startup_file import read_startup_file
-    from delivery_support.tools import require_absolute_path, require_positive_number
-    from delivery_support.type_requirements import require_type
-finally:
-    sys.path.pop(0)
+from provider_core.validation.upstream.docker_ids import is_full_image_id, is_full_network_id
+from provider_core.startup_file import read_startup_file
+from provider_core.tools import require_absolute_path, require_positive_number
+from provider_core.type_requirements import require_type
 
 # Both daemon and generic proxies use the installed application environment.
 # repo-check: allow-module-constant
