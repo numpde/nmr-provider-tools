@@ -697,7 +697,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             display_name="Test",
             description="Concurrent service fixture",
             policy=JobServicePolicy(0.01, 10, 1, 0.02, 1),
-            execution_stopping=stopping,
+            execution_stopping=asyncio.Event(),
             allowed_job_states=frozenset({'open'}),
             delivery_retry_initial_seconds=0.01,
             delivery_retry_max_seconds=0.02,
