@@ -126,10 +126,28 @@ class BoundProxyTests(unittest.TestCase):
                 resolver_path.write_text(content)
 
                 with self.subTest(content=content), self.assertRaises(bound_http_proxy.ProxyResolutionFailed):
-                    bound_http_proxy._dns_servers(resolver_path)
+                    bound_http_proxy._dns_servers(resolver_path, interface="eth0")
 
             resolver_path.write_text("nameserver 192.0.2.53\n")
-            self.assertEqual(bound_http_proxy._dns_servers(resolver_path), ("192.0.2.53",))
+            self.assertEqual(bound_http_proxy._dns_servers(resolver_path, interface="eth0"), ("192.0.2.53",))
+
+    def test_system_stub_is_admitted_but_its_failure_never_selects_an_uplink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            resolver_path = pathlib.Path(directory) / "resolv.conf"
+            resolver_path.write_text("nameserver 127.0.0.53\n")
+            captured = bound_http_proxy._dns_servers(resolver_path, interface="system")
+            self.assertEqual(captured, ("127.0.0.53",))
+
+        failure = TimeoutError("configured stub did not answer")
+        with patch.object(bound_http_proxy, "_dns_servers") as discover, \
+                patch.object(bound_http_proxy, "_query_ipv4", side_effect=failure) as query, \
+                patch.object(bound_http_proxy.time, "monotonic", return_value=0), \
+                self.assertRaises(bound_http_proxy.ProxyResolutionFailed) as rejected:
+            bound_http_proxy.resolve_ipv4_bound("example.invalid", "system", deadline=30, dns_servers=captured)
+
+        query.assert_called_once_with("example.invalid", "127.0.0.53", "system", deadline=30)
+        discover.assert_not_called()
+        self.assertEqual(rejected.exception.failures, (failure,))
 
     def test_captured_resolvers_remain_bound_without_rereading_configuration(self):
         with patch.object(bound_http_proxy, "_dns_servers") as discover, \

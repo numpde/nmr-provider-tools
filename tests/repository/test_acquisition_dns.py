@@ -78,6 +78,16 @@ class ResolverCaptureTests(unittest.TestCase):
 
         manager_invocation.assert_not_called()
 
+    def test_system_route_keeps_the_configured_stub_instead_of_bypassing_it(self):
+        with patch.object(dns.subprocess, "run") as manager_invocation, \
+                patch.object(pathlib.Path, "read_text", autospec=True,
+                             return_value="nameserver 127.0.0.53\n") as read:
+            self.assertEqual(("127.0.0.53",), dns.capture_dns_servers("system"))
+
+        manager_invocation.assert_not_called()
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual(read.call_args.args[0], pathlib.Path("/etc/resolv.conf"))
+
     def test_manager_timeout_is_explicit_and_does_not_choose_another_source(self):
         with patch.object(dns.socket, "if_nametoindex", return_value=2), \
                 patch.object(dns.subprocess, "run", side_effect=subprocess.TimeoutExpired("nmcli", 3)), \

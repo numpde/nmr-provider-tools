@@ -133,13 +133,16 @@ def receive_headers(client: socket.socket) -> tuple[bytes, bytes]:
             return (bytes(request_buffer[:header_byte_count]), bytes(request_buffer[header_byte_count:]))
 
 
-def _dns_servers(resolver_file: pathlib.Path | None = None) -> tuple[str, ...]:
+def _dns_servers(resolver_file: pathlib.Path | None = None, *, interface: str) -> tuple[str, ...]:
     """Read explicit captured resolvers, or existing service resolver configuration."""
 
     if resolver_file is not None:
         resolver_paths = (resolver_file,)
     else:
         resolver_paths = (pathlib.Path("/run/systemd/resolve/resolv.conf"), pathlib.Path("/etc/resolv.conf"))
+        if interface == "system":
+            # Honor the configured system stub instead of bypassing its routing.
+            resolver_paths = tuple(reversed(resolver_paths))
 
     for resolver_path in resolver_paths:
         try:
@@ -155,13 +158,13 @@ def _dns_servers(resolver_file: pathlib.Path | None = None) -> tuple[str, ...]:
             except ValueError:
                 continue
 
-            if (address.version == 4) and (not address.is_loopback):
+            if (address.version == 4) and (interface == "system" or not address.is_loopback):
                 servers.append(str(address))
 
         if servers:
             return tuple(dict.fromkeys(servers))
 
-    raise ProxyResolutionFailed("Cannot resolve proxy destination: no non-loopback IPv4 DNS server is configured.")
+    raise ProxyResolutionFailed("Cannot resolve proxy destination: no usable IPv4 DNS server is configured for the selected route.")
 
 
 def _query_ipv4(
@@ -218,7 +221,7 @@ def resolve_ipv4_bound(
     errors = []
     failures = []
 
-    for server in _dns_servers() if dns_servers is None else dns_servers:
+    for server in _dns_servers(interface=interface) if dns_servers is None else dns_servers:
         try:
             server = str(ipaddress.IPv4Address(server))
         except (TypeError, ValueError) as cause:
@@ -696,7 +699,7 @@ def main() -> None:
         dns_servers = None
 
         if args.resolver_file is not None:
-            dns_servers = _dns_servers(args.resolver_file)
+            dns_servers = _dns_servers(args.resolver_file, interface=args.interface)
     except (ValueError, OSError) as error:
         log_failure("Proxy startup admission", error)
         raise SystemExit(1) from None

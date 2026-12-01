@@ -20,7 +20,7 @@ class ResolverCaptureFailed(OSError):
     """A safe explanation of why the scope has no usable resolver capture."""
 
 
-def _addresses(resolver_tokens):
+def _addresses(resolver_tokens, *, allow_loopback=False):
     servers = []
 
     for resolver_token in resolver_tokens:
@@ -29,7 +29,7 @@ def _addresses(resolver_tokens):
         except ipaddress.AddressValueError:
             continue
 
-        if (not address.is_loopback) and (str(address) not in servers):
+        if (allow_loopback or not address.is_loopback) and (str(address) not in servers):
             servers.append(str(address))
 
     return tuple(servers)
@@ -82,13 +82,19 @@ def capture_dns_servers(interface):
         if servers:
             return servers
 
-    for resolver_file in (pathlib.Path("/run/systemd/resolve/resolv.conf"), pathlib.Path("/etc/resolv.conf")):
+    # The system stub owns split DNS, VPN routing and encrypted upstream DNS.
+    # A named interface must keep using device-bound, non-loopback resolvers.
+    resolver_files = (pathlib.Path("/run/systemd/resolve/resolv.conf"), pathlib.Path("/etc/resolv.conf"))
+    if interface == "system":
+        resolver_files = tuple(reversed(resolver_files))
+
+    for resolver_file in resolver_files:
         try:
             resolver_text = resolver_file.read_text(encoding="ascii")
         except OSError:
             continue
 
-        servers = _addresses(resolver_output.nameserver_tokens(resolver_text))
+        servers = _addresses(resolver_output.nameserver_tokens(resolver_text), allow_loopback=interface == "system")
 
         if servers:
             return servers
