@@ -97,10 +97,16 @@ class ManagedInterpreter(Interpreter):
         failures.raise_if_any()
 
     async def retire(self):
-        """Stop once, join tool dispatch, then retire every visited model owner."""
+        """Join active cleanup; a later call retries an unconfirmed retirement.
+
+        Failed cleanup retains the accepted result and visited model owners.
+        Recovery is requested by the enclosing owner, never an automatic loop.
+        """
         self._stopped.set()
 
-        if self._retirement_task is None:
+        if (self._retirement_task is None) or (
+            self._retirement_task.done() and not self.retirement_confirmed
+        ):
             self._retirement_task = _start_owned_task(operation=self._settle)
 
         await _join_settlement(task=self._retirement_task)

@@ -153,6 +153,58 @@ class InterpreterSettingsTests(unittest.IsolatedAsyncioTestCase):
 
         prepare_input.assert_awaited_once()
 
+        async def recovered_retirement():
+            model.retirement_confirmed = True
+
+        model.retire.side_effect = recovered_retirement
+        await conversation.retire()
+        self.assertTrue(conversation.retirement_confirmed)
+        self.assertIs(conversation.accepted_result.value, prepared)
+        prepare_input.assert_awaited_once()
+        model.complete.assert_awaited_once()
+        successful_retirements = model.retire.await_count
+        await conversation.retire()
+        self.assertEqual(model.retire.await_count, successful_retirements)
+
+    async def test_retirement_recovery_is_shared_by_concurrent_observers(self):
+        model = endpoint("model", call("one", "prepare", {}))
+        model.retirement_confirmed = False
+        model.retire = AsyncMock(side_effect=RuntimeError("retirement failed"))
+        conversation = configured(model).new_interpreter()
+        prepared = object()
+        prepare_input = AsyncMock(return_value=ToolFinished(prepared))
+
+        with self.assertRaises(ExceptionGroup):
+            await conversation.run([], TOOLS, prepare_input)
+
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def recovered_retirement():
+            started.set()
+            await release.wait()
+            model.retirement_confirmed = True
+
+        model.retire = AsyncMock(side_effect=recovered_retirement)
+        first = asyncio.create_task(conversation.retire())
+        second = asyncio.create_task(conversation.retire())
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            first.cancel()
+            await asyncio.sleep(0)
+            self.assertFalse(first.done())
+            self.assertFalse(second.done())
+            self.assertFalse(conversation.retirement_confirmed)
+        finally:
+            release.set()
+            outcomes = await asyncio.gather(first, second, return_exceptions=True)
+
+        self.assertIsInstance(outcomes[0], asyncio.CancelledError)
+        self.assertIsNone(outcomes[1])
+        model.retire.assert_awaited_once()
+        self.assertTrue(conversation.retirement_confirmed)
+        self.assertIs(conversation.accepted_result.value, prepared)
+        prepare_input.assert_awaited_once()
+
     async def test_managed_scientific_failure_waits_for_model_cleanup(self):
         model = endpoint("model", call("one", "prepare", {}))
         (cleaning, release) = (asyncio.Event(), asyncio.Event())
