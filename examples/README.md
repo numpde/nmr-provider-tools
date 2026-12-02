@@ -4,6 +4,15 @@ Each child directory is a standalone provider project with its own package and
 tests. Examples consume the installed `provider_core` interface; they are not
 modules inside the shared runtime package.
 
+`make tests/integration/provider-core` qualifies the current SDK candidate
+against these projects. It copies them into private scratch and substitutes
+only their exact SDK dependency version, preserving the optional API extra.
+The copied packages are built and installed with the candidate, checked for
+dependency consistency, and tested outside their source trees. Checked-in
+release pins, scientific dependencies and model files remain unchanged; the
+command reports each candidate substitution. Release package qualification
+alone runs the SDK's integration tests, not this additional example suite.
+
 - [`dummy-provider`](dummy-provider/) demonstrates direct scientific tests,
   typed contribution bindings and explicit startup on either backend, retaining
   state, progress and cleanup through the same caller sequence.

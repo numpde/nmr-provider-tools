@@ -56,14 +56,14 @@ def _discover_projects(*, project_root: pathlib.Path) -> list[tuple[pathlib.Path
         require_instance(distribution_version, str)
 
         # todo: format like elsewhere
-        if re.fullmatch(
-            r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",
-            distribution_version,
-        ) is None:
-            raise ValueError(
-                f"Cannot install project {distribution_name=}: "
-                f"a three-part version is required."
+        if (
+            re.fullmatch(
+                r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",
+                distribution_version,
             )
+            is None
+        ):
+            raise ValueError(f"Cannot install project {distribution_name=}: a three-part version is required.")
 
         names.add(distribution_name)
         projects.append((metadata.parent, distribution_name, distribution_version))
@@ -90,6 +90,39 @@ def _discover_mocks(*, mocks_root: pathlib.Path) -> list[tuple[pathlib.Path, str
             raise ValueError(f"A dependency-free stand-in cannot install a dependency lock; {source=}")
 
     return projects
+
+
+def _candidate_examples(source: pathlib.Path, destination: pathlib.Path, core_version: str) -> pathlib.Path:
+    """Qualify unchanged example code against the candidate, not its release pin."""
+
+    if source.is_symlink():
+        raise ValueError(f"Cannot stage example source: {source=} is a symlink")
+    shutil.copytree(source, destination, symlinks=True)
+    for entry in destination.rglob('*'):
+        if entry.is_symlink():
+            raise ValueError(f"Cannot stage example source: {entry=} is a symlink")
+
+    for metadata in sorted(destination.glob('*/pyproject.toml')):
+        original = metadata.read_text()
+        expected = tomllib.loads(original)
+        dependencies = expected['project']['dependencies']
+        sdk_pins = [pin for pin in dependencies if re.fullmatch(r'provider-core(?:\[api\])?==[0-9]+\.[0-9]+\.[0-9]+', pin)]
+        if len(sdk_pins) != 1:
+            raise ValueError(f"Cannot qualify {metadata=}: declare exactly one pinned provider-core dependency, optionally with the api extra; {dependencies=}")
+        released_pin = sdk_pins[0]
+        candidate_pin = released_pin.partition('==')[0] + '==' + core_version
+        expected['project']['dependencies'] = [candidate_pin if pin == released_pin else pin for pin in dependencies]
+        # Use TOML's own interpretation to locate the dependency literal; the
+        # same pin may also appear in comments or descriptive metadata.
+        for occurrence in re.finditer(re.escape(released_pin), original):
+            projected = original[:occurrence.start()] + candidate_pin + original[occurrence.end():]
+            if tomllib.loads(projected) == expected:
+                break
+        else:
+            raise ValueError(f"Cannot project the candidate SDK into {metadata=}: no dependency literal can be changed without altering other metadata")
+        metadata.write_text(projected)
+        print(f"Example candidate dependency: {metadata.parent.name}: {released_pin} -> {candidate_pin}", flush=True)
+    return destination
 
 
 def _discover_examples(
@@ -174,7 +207,10 @@ def _build_and_install_project(
     )
 
     wheel_distribution_name = distribution_name.replace("-", "_")
-    project_wheel = project_output / f"{wheel_distribution_name}-{distribution_version}-py3-none-any.whl"  # machine-string: installer resolves this exact project artifact filename
+
+    project_wheel = (
+        project_output / f"{wheel_distribution_name}-{distribution_version}-py3-none-any.whl"
+    )  # machine-string: installer resolves this exact project artifact filename
 
     if (
         (set(project_output.iterdir()) != {project_wheel}) or
@@ -185,9 +221,7 @@ def _build_and_install_project(
 
     project_install_lock = root / "project-install.lock"
 
-    project_install_lock.write_text(
-        hashed_requirement(distribution_name, distribution_version, digest(project_wheel))
-    )
+    project_install_lock.write_text(hashed_requirement(distribution_name, distribution_version, digest(project_wheel)))
 
     scientific_lock_path = source / "requirements.lock"
 
@@ -279,9 +313,9 @@ def run_suite(suite: str, patterns: tuple[str, ...]) -> None:
         shutil.copytree(pathlib.Path("/package/tests"), test_tree / "tests")
 
         if suite == "integration":
-            core_version = tomllib.loads(
-                (pathlib.Path("/package") / "pyproject.toml").read_text()
-            )["project"]["version"]
+            core_version = tomllib.loads((pathlib.Path("/package") / "pyproject.toml").read_text())["project"][
+                "version"
+            ]
 
             builder_python = install_environment(
                 pathlib.Path("/runtime/example-builder"),
@@ -311,8 +345,9 @@ def run_suite(suite: str, patterns: tuple[str, ...]) -> None:
 
                 shutil.copytree(source / "tests", test_tree / "tests/integration" / namespace)
 
+            example_source = _candidate_examples(pathlib.Path('/examples'), scratch / 'example-inputs', core_version)
             examples = _discover_examples(
-                examples=pathlib.Path("/examples"),
+                examples=example_source,
                 core_version=core_version,
                 mock_dependencies=mock_dependencies,
             )
@@ -348,7 +383,7 @@ def run_suite(suite: str, patterns: tuple[str, ...]) -> None:
                         )
 
             shutil.copytree(
-                pathlib.Path("/examples/tests"),
+                example_source / "tests",
                 test_tree / "tests/integration/example_contracts",
             )
 
