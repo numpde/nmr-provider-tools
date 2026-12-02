@@ -48,11 +48,14 @@ class AcquisitionScopeTests(unittest.TestCase):
 
         (binary / 'python3').symlink_to(actor)
 
-        script = r'''
+        script = (
+            r'''
 set -euo pipefail
 unset _acq_active _acq_endpoint NMR_SELECTED_DOCKER_ENDPOINT
 source "$ACQUISITION_SOURCE_ROOT/acquisition_tool/owner.sh"
-''' + body
+'''
+            + body
+        )
 
         environment = {
             **os.environ,
@@ -70,7 +73,7 @@ source "$ACQUISITION_SOURCE_ROOT/acquisition_tool/owner.sh"
             env=environment,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            start_new_session=True
+            start_new_session=True,
         )
 
         def stop():
@@ -98,10 +101,8 @@ printf '%s %s\n' "$uid" "$gid"
         self.assertEqual(0, status, msg=stderr)
 
         self.assertEqual(
-            (
-                b'17 19\n'
-                b'17 19\n'
-            ),
+            (b'17 19\n'
+                b'17 19\n'),
             stdout,
         )
 
@@ -116,7 +117,7 @@ printf '%s %s\n' "$uid" "$gid"
                 '1007',
                 '2009',
             ],
-            (root / 'identity-arguments').read_text().splitlines()
+            (root / 'identity-arguments').read_text().splitlines(),
         )
 
     def test_generalized_projection_preserves_order_policy_and_retirement(self):
@@ -174,7 +175,7 @@ printf '%s\n' "${values[*]}"
                 '0',
                 '--retired-receipt',
             ],
-            arguments[:-1]
+            arguments[:-1],
         )
 
     def test_generalized_projection_rejects_malformed_output_without_replacing_values(self):
@@ -190,7 +191,7 @@ printf '%s\n' "${values[*]}"
             '17 19 23 4294967295\n',
             '17 19 23 -1\n',
             '17 19 23 29 \n',
-            '17  19 23 29\n'
+            '17  19 23 29\n',
         ):
             with self.subTest(output=output):
                 # Shell quoting keeps the scenario bytes literal, including newlines.
@@ -198,7 +199,9 @@ printf '%s\n' "${values[*]}"
 
                 (status, stdout, stderr, root) = self.run_mapping(
                     r'''
-export IDENTITY_OUTPUT=''' + literal + r'''
+export IDENTITY_OUTPUT='''
+                    + literal
+                    + r'''
 values=(unchanged retained)
 status=0
 acquisition_project_ids values 4 unix:///selected.sock fixture:identity "$ENGINE_STATE/retired" \
@@ -216,8 +219,8 @@ printf '%s %s\n' "$status" "${values[*]}"
         for name in ('_acq_project_candidates', '_acq_project_output', 'inference_retirement_confirmed'):
             with self.subTest(name=name):
                 (status, stdout, stderr, root) = self.run_mapping(
-                    f'{name}=(unchanged)\n' +
-                    f'acquisition_project_ids {name} 4 unix:///selected.sock fixture:identity "" --map uid forward 0\n'
+                    f'{name}=(unchanged)\n'
+                    + f'acquisition_project_ids {name} 4 unix:///selected.sock fixture:identity "" --map uid forward 0\n'
                 )
 
                 self.assertEqual(2, status, msg=stderr)
@@ -233,11 +236,12 @@ printf '%s %s\n' "$status" "${values[*]}"
             ('exact', 143, 143),
             ('absent', 0, 2),
             ('malformed', 0, 2),
-            ('absent', 130, 2)
+            ('absent', 130, 2),
         ):
             with self.subTest(receipt=receipt, identity_probe_status=identity_probe_status):
                 (status, stdout, stderr, root) = self.run_mapping(
-                    f'export IDENTITY_RECEIPT={receipt} IDENTITY_STATUS={identity_probe_status}\n' + r'''
+                    f'export IDENTITY_RECEIPT={receipt} IDENTITY_STATUS={identity_probe_status}\n'
+                    + r'''
 export IDENTITY_DIAGNOSTIC='original probe failure'
 values=(unchanged retained)
 status=0
@@ -260,7 +264,7 @@ printf '%s %s\n' "$status" "${values[*]}"
             'uid gid fixture:image 1007',
             'uid gid fixture:image 1007 2009 extra',
             'uid gid fixture:image "" 2009',
-            'uid gid fixture:image 1007 ""'
+            'uid gid fixture:image 1007 ""',
         ):
             with self.subTest(arguments=arguments):
                 (status, stdout, stderr, root) = self.run_mapping(
@@ -268,7 +272,9 @@ printf '%s %s\n' "$status" "${values[*]}"
 NMR_SELECTED_DOCKER_ENDPOINT=unix:///selected.sock
 uid=unchanged gid=unchanged
 status=0
-acquisition_map_owner ''' + arguments + r''' || status=$?
+acquisition_map_owner '''
+                    + arguments
+                    + r''' || status=$?
 printf '%s %s %s\n' "$status" "$uid" "$gid"
 '''
                 )
@@ -305,7 +311,7 @@ printf '%s %s\n' "$uid" "$gid"
                 '1007',
                 '2009',
             ],
-            (root / 'identity-arguments').read_text().splitlines()
+            (root / 'identity-arguments').read_text().splitlines(),
         )
 
     def test_missing_active_endpoint_never_falls_back_to_standalone_selection(self):
@@ -314,7 +320,9 @@ printf '%s %s\n' "$uid" "$gid"
                 (status, stdout, stderr, root) = self.run_mapping(
                     r'''
 NMR_SELECTED_DOCKER_ENDPOINT=unix:///standalone.sock
-mapped() { ''' + mutation + r'''; acquisition_map_owner uid gid fixture:identity 1007 2009; }
+mapped() { '''
+                    + mutation
+                    + r'''; acquisition_map_owner uid gid fixture:identity 1007 2009; }
 acquisition_scope --endpoint unix:///scope.sock --bootstrap-image fixture:bootstrap -- mapped
 '''
                 )
@@ -329,7 +337,9 @@ acquisition_scope --endpoint unix:///scope.sock --bootstrap-image fixture:bootst
                 (status, stdout, stderr, root) = self.run_mapping(
                     r'''
 _acq_endpoint=unix:///stale.sock
-''' + selection + r'''
+'''
+                    + selection
+                    + r'''
 acquisition_map_owner uid gid fixture:identity 1007 2009
 '''
                 )
@@ -342,7 +352,8 @@ acquisition_map_owner uid gid fixture:identity 1007 2009
         for state in ('unset _acq_active', '_acq_active=false', '_acq_active=invalid'):
             with self.subTest(state=state):
                 (status, stdout, stderr, root) = self.run_mapping(
-                    state + r'''
+                    state
+                    + r'''
 grants=(--read-only) application=(-c ignored)
 route_status=0 worker_status=0
 acquisition_set_route system || route_status=$?
@@ -379,7 +390,9 @@ printf '%s %s %s %s\n' "$map_status" "$scope_status" "$uid" "$gid"
             with self.subTest(arguments=arguments):
                 (status, stdout, stderr, root) = self.run_mapping(
                     r'''
-worker() { acquisition_worker ''' + arguments + r'''; }
+worker() { acquisition_worker '''
+                    + arguments
+                    + r'''; }
 acquisition_scope --endpoint unix:///scope.sock --bootstrap-image fixture:bootstrap -- worker
 '''
                 )
@@ -458,7 +471,7 @@ acquisition_scope --endpoint unix:///var/run/docker.sock --bootstrap-image fixtu
                 NATIVE_CONTROL=str(root / 'native-control'),
                 NATIVE_PUBLICATION_FAILURE='none',
                 NATIVE_STATUS_MUTATION='none',
-                NATIVE_CORRUPT_READY='1'
+                NATIVE_CORRUPT_READY='1',
             )
 
         environment = {
@@ -470,7 +483,7 @@ acquisition_scope --endpoint unix:///var/run/docker.sock --bootstrap-image fixtu
             'STATE': str(root),
             'ENGINE_STATE': str(root),
             'ACQUISITION_SOURCE_ROOT': str(self.stage_acquisition_source(directory=root)),
-            **injected
+            **injected,
         }
 
         owner_process = subprocess.Popen(
@@ -478,7 +491,7 @@ acquisition_scope --endpoint unix:///var/run/docker.sock --bootstrap-image fixtu
             env=environment,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            start_new_session=True
+            start_new_session=True,
         )
 
         def stop():
@@ -500,7 +513,7 @@ for attempt in 1 2; do
     printf 'result=%s\n' "$result"
 done
 ''',
-            env={'ACQUISITION_COMPOSE_EXIT': '7'}
+            env={'ACQUISITION_COMPOSE_EXIT': '7'},
         )
 
         self.assertEqual(
@@ -526,7 +539,7 @@ status=$?
 printf 'result=%s\n' "$result"
 return "$status"
 ''',
-            env={'FAIL_COMPOSE_DOWN': '1'}
+            env={'FAIL_COMPOSE_DOWN': '1'},
         )
 
         (stdout, stderr) = caller_process.communicate(timeout=15)
@@ -534,10 +547,8 @@ return "$status"
         self.assertEqual(2, caller_process.returncode, msg=stderr)
 
         self.assertEqual(
-            (
-                b'package-output\n'
-                b'result=unchanged\n'
-            ),
+            (b'package-output\n'
+                b'result=unchanged\n'),
             stdout,
         )
 
@@ -550,7 +561,7 @@ return "$status"
 printf 'services: {}\n' > "$STATE/caller.yml"
 acquisition_compose_worker offline result "$STATE/caller.yml" worker-offline
 ''',
-            env={'HOLD_COMPOSE_WORKER': '1'}
+            env={'HOLD_COMPOSE_WORKER': '1'},
         )
 
         self.wait_marker(caller_process, root / 'compose-held')
@@ -565,7 +576,7 @@ acquisition_compose_worker offline result "$STATE/caller.yml" worker-offline
             if process.poll() is not None:
                 self.fail(f'owner exited before {marker.name}: {process.communicate()}')
 
-            time.sleep(.01)
+            time.sleep(0.01)
 
         self.assertTrue(marker.exists(), msg=f'owner did not create {marker}')
 
@@ -585,7 +596,7 @@ acquisition_compose_worker offline result "$STATE/caller.yml" worker-offline
         deadline = time.monotonic() + 5
 
         while pathlib.Path(f'/proc/{anchor}').exists() and (time.monotonic() < deadline):
-            time.sleep(.01)
+            time.sleep(0.01)
 
         self.assertFalse(pathlib.Path(f'/proc/{anchor}').exists())
 
@@ -670,7 +681,7 @@ return 2
                                 reporter = pid
 
                     if reporter is None:
-                        time.sleep(.005)
+                        time.sleep(0.005)
 
                 self.assertIsNotNone(reporter, msg='no owned blocked reporter observed')
                 self.assertEqual(b'retired\n', (root / 'retired').read_bytes())
@@ -709,7 +720,7 @@ return 2
                 b'private inspect cause\n',
                 1,
                 '23',
-                b'running state could not be verified'
+                b'running state could not be verified',
             ),
             (
                 'malformed',
@@ -718,7 +729,7 @@ return 2
                 b'',
                 1,
                 '0',
-                b'running state could not be verified'
+                b'running state could not be verified',
             ),
             ('exhausted', b'checks-exhausted\n', b'true\n', b'', 100, '37', b'did not become ready'),
         )
@@ -732,8 +743,8 @@ return 2
                         env={
                             'READINESS_ROLE': role,
                             'READINESS_SCENARIO': scenario,
-                            'READINESS_LOG_STATUS': log_status
-                        }
+                            'READINESS_LOG_STATUS': log_status,
+                        },
                     )
 
                     (stdout, stderr) = caller_process.communicate(timeout=20)
@@ -804,7 +815,7 @@ return 2
                 b'private inspect cause',
                 b'private malformed state',
                 b'private container stdout',
-                b'private container stderr'
+                b'private container stderr',
             ):
                 self.assertNotIn(private, output)
 
@@ -823,11 +834,11 @@ return 2
                             'source packages/acquisition/acquisition_tool/owner.sh; '
                             '_acq_private_receipt_below_limit "$1"',
                             'bash',
-                            str(receipt)
+                            str(receipt),
                         ],
                         capture_output=True,
                         timeout=5,
-                        check=False
+                        check=False,
                     )
 
                     self.assertEqual(expected_status, completed_process.returncode, msg=completed_process.stderr)
@@ -844,9 +855,8 @@ return 2
         for (fault, environment) in cases:
             with self.subTest(fault=fault):
                 (caller_process, root) = self.launch(
-                    'acquisition_set_route system; '
-                    'acquisition_worker online status fixture:local grants application',
-                    env=environment
+                    'acquisition_set_route system; acquisition_worker online status fixture:local grants application',
+                    env=environment,
                 )
 
                 (stdout, stderr) = caller_process.communicate(timeout=20)
@@ -875,7 +885,14 @@ return 2
                 self.assertEqual('1', (root / 'counter').read_text())
                 identifier = f'{1:064x}'
 
-                self.assertEqual({f'live-{identifier}'}, {live_marker_path.name for live_marker_path in root.glob('live-*')})
+                self.assertEqual(
+                    {f'live-{identifier}'},
+                    {
+                        live_marker_path.name
+                        for live_marker_path in root.glob('live-*')
+                    }
+                )
+
                 self.assertTrue(operation.is_dir())
                 self.assertTrue(private_client.is_dir())
                 self.assertEqual(identifier.encode() + b'\n', (operation / 'gateway/cid').read_bytes())
@@ -895,9 +912,8 @@ return 2
         for (index, role) in enumerate(roles, 1):
             with self.subTest(role=role):
                 (caller_process, root) = self.launch(
-                    'acquisition_set_route system; '
-                    'acquisition_worker online status fixture:local grants application',
-                    env={'FAIL_CREATE_ROLE': role, 'FAILED_CREATE_OUTPUT': 'exact'}
+                    'acquisition_set_route system; acquisition_worker online status fixture:local grants application',
+                    env={'FAIL_CREATE_ROLE': role, 'FAILED_CREATE_OUTPUT': 'exact'},
                 )
 
                 (stdout, stderr) = caller_process.communicate(timeout=15)
@@ -908,19 +924,28 @@ return 2
                 identifiers = [f'{container_number:064x}' for container_number in range(1, index + 1)]
 
                 self.assertEqual(
-                    {f'start-{identifier}' for identifier in identifiers[:-1]},
-                    {start_marker_path.name for start_marker_path in root.glob('start-*')}
+                    {
+                        f'start-{identifier}'
+                        for identifier in identifiers[:-1]
+                    },
+                    {
+                        start_marker_path.name
+                        for start_marker_path in root.glob('start-*')
+                    },
                 )
 
                 self.assertEqual(
-                    {f'rm-{identifier}' for identifier in identifiers},
-                    {removal_marker_path.name for removal_marker_path in root.glob('rm-*')}
+                    {
+                        f'rm-{identifier}'
+                        for identifier in identifiers
+                    },
+                    {
+                        removal_marker_path.name
+                        for removal_marker_path in root.glob('rm-*')
+                    },
                 )
 
-                self.assertEqual(
-                    list(reversed(roles[:index])),
-                    (root / 'removal-attempts').read_text().splitlines()
-                )
+                self.assertEqual(list(reversed(roles[:index])), (root / 'removal-attempts').read_text().splitlines())
 
                 self.assertEqual([], list(root.glob('live-*')))
                 self.assertFalse(pathlib.Path((root / 'scratch').read_text().strip()).exists())
@@ -942,7 +967,7 @@ return 2
                     (caller_process, root) = self.launch(
                         'acquisition_set_route system; '
                         'acquisition_worker online status fixture:local grants application',
-                        env={'FAIL_CREATE_ROLE': role, 'FAILED_CREATE_OUTPUT': output}
+                        env={'FAIL_CREATE_ROLE': role, 'FAILED_CREATE_OUTPUT': output},
                     )
 
                     (stdout, stderr) = caller_process.communicate(timeout=20)
@@ -968,16 +993,28 @@ return 2
                     identifiers = [f'{container_number:064x}' for container_number in range(1, index + 1)]
 
                     self.assertEqual(
-                        {f'start-{identifier}' for identifier in identifiers[:-1]},
-                        {start_marker_path.name for start_marker_path in root.glob('start-*')}
+                        {
+                            f'start-{identifier}'
+                            for identifier in identifiers[:-1]
+                        },
+                        {
+                            start_marker_path.name
+                            for start_marker_path in root.glob('start-*')
+                        },
                     )
 
                     self.assertEqual([], list(root.glob('rm-*')))
                     self.assertFalse((root / 'removal-attempts').exists())
 
                     self.assertEqual(
-                        {f'live-{identifier}' for identifier in identifiers},
-                        {live_marker_path.name for live_marker_path in root.glob('live-*')}
+                        {
+                            f'live-{identifier}'
+                            for identifier in identifiers
+                        },
+                        {
+                            live_marker_path.name
+                            for live_marker_path in root.glob('live-*')
+                        },
                     )
 
                     identifier = identifiers[-1].encode()
@@ -1004,11 +1041,7 @@ return 2
                     (caller_process, root) = self.launch(
                         'acquisition_set_route system; '
                         'acquisition_worker online status fixture:local grants application',
-                        env={
-                            'FAIL_CREATE_ROLE': role,
-                            'FAILED_CREATE_OUTPUT': output,
-                            'HOLD_FAILED_CREATE': '1'
-                        }
+                        env={'FAIL_CREATE_ROLE': role, 'FAILED_CREATE_OUTPUT': output, 'HOLD_FAILED_CREATE': '1'},
                     )
 
                     try:
@@ -1065,16 +1098,28 @@ return 2
                         self.assertFalse(pathlib.Path('/proc', str(anchor_pid)).exists())
 
                         self.assertEqual(
-                            {f'start-{container_id}' for container_id in identifiers[:-1]},
-                            {start_marker_path.name for start_marker_path in root.glob('start-*')}
+                            {
+                                f'start-{container_id}'
+                                for container_id in identifiers[:-1]
+                            },
+                            {
+                                start_marker_path.name
+                                for start_marker_path in root.glob('start-*')
+                            },
                         )
 
                         self.assertEqual(str(index), (root / 'counter').read_text())
 
                         if output in ('empty', 'exact'):
                             self.assertEqual(
-                                {f'rm-{container_id}' for container_id in identifiers},
-                                {removal_marker_path.name for removal_marker_path in root.glob('rm-*')}
+                                {
+                                    f'rm-{container_id}'
+                                    for container_id in identifiers
+                                },
+                                {
+                                    removal_marker_path.name
+                                    for removal_marker_path in root.glob('rm-*')
+                                },
                             )
 
                             self.assertEqual(
@@ -1092,8 +1137,14 @@ return 2
                             self.assertFalse((root / 'removal-attempts').exists())
 
                             self.assertEqual(
-                                {f'live-{container_id}' for container_id in identifiers},
-                                {live_marker_path.name for live_marker_path in root.glob('live-*')}
+                                {
+                                    f'live-{container_id}'
+                                    for container_id in identifiers
+                                },
+                                {
+                                    live_marker_path.name
+                                    for live_marker_path in root.glob('live-*')
+                                },
                             )
 
                             self.assertFalse((root / 'retired').exists())
@@ -1110,16 +1161,13 @@ return 2
     def test_errexit_unwind_retires_the_session_before_caller_exit(self):
         (caller_process, root) = self.launch(
             'acquisition_set_route system; acquisition_worker online status fixture:local grants application; false',
-            env={'OWNER_ERREXIT': '1', 'WORKER_STATUS': '0'}
+            env={'OWNER_ERREXIT': '1', 'WORKER_STATUS': '0'},
         )
 
         try:
             self.assert_exit(caller_process, root, 1)
 
-            self.assertEqual(
-                ['worker-1', 'relay', 'gateway'],
-                (root / 'removal-attempts').read_text().splitlines()
-            )
+            self.assertEqual(['worker-1', 'relay', 'gateway'], (root / 'removal-attempts').read_text().splitlines())
         finally:
             # The negative control deliberately loses the old owner's locals;
             # its fake engine has no live resources beyond these exact files.
@@ -1134,6 +1182,46 @@ return 2
 
                 if match:
                     shutil.rmtree(pathlib.Path(match.group(1)), ignore_errors=True)
+
+    def test_worker_execution_user_is_explicit_without_changing_scope_mapping(self):
+        callback = r"""
+acquisition_worker --container-user 1000:1001 --timeout 10 offline status fixture:explicit grants application || return $?
+[[ ! -f $STATE/map-images ]] || return 97
+acquisition_worker offline status fixture:mapped grants application || return $?
+"""
+        process, root = self.launch(callback, env={'WORKER_STATUS': '0'})
+        self.assert_exit(process, root, 0)
+        arguments = (root / 'create-arguments').read_text().splitlines()
+        users = [arguments[index + 1] for index, value in enumerate(arguments) if value == '--user']
+        self.assertEqual(['1000:1001', '0:0'], users)
+        self.assertEqual(['fixture:bootstrap'], (root / 'map-images').read_text().splitlines())
+        self.assertEqual('retired\n', (root / 'retired').read_text())
+        self.assertEqual([], list(root.glob('live-*')))
+
+    def test_online_execution_user_does_not_replace_helper_identity(self):
+        process, root = self.launch(
+            'acquisition_set_route lo; acquisition_worker --container-user 1000:1001 online status fixture:worker grants application',
+            env={'WORKER_STATUS': '0'},
+        )
+        self.assert_exit(process, root, 0)
+        arguments = (root / 'create-arguments').read_text().splitlines()
+        users = [arguments[index + 1] for index, value in enumerate(arguments) if value == '--user']
+        self.assertEqual(['0:0', '0:0', '1000:1001'], users)
+        self.assertEqual(['fixture:bootstrap'], (root / 'map-images').read_text().splitlines())
+
+    def test_invalid_worker_user_is_refused_before_identity_or_engine_effects(self):
+        for option in ('--container-user', '--container-user user:group',
+                       '--container-user 01:2', '--container-user 1:',
+                       '--container-user 1:2:3', '--container-user 4294967295:1',
+                       '--container-user 1:2 --container-user 3:4',
+                       '--timeout 10 --timeout 20'):
+            with self.subTest(option=option):
+                process, root = self.launch(
+                    f'acquisition_worker {option} offline status fixture:worker grants application')
+                stdout, stderr = process.communicate(timeout=20)
+                self.assertEqual(2, process.returncode, msg=(stdout, stderr))
+                self.assertFalse((root / 'map-images').exists())
+                self.assertFalse((root / 'create-arguments').exists())
 
     def test_worker_result_names_do_not_collide(self):
         callback = r'''
@@ -1154,7 +1242,7 @@ printf '%s %s\n' "$status" "$report_status"
         (caller_process, root) = self.launch(
             'acquisition_set_route system; acquisition_worker online status fixture:first grants application; '
             'acquisition_worker online status fixture:second grants application',
-            env={'WORKER_STATUS': '0'}
+            env={'WORKER_STATUS': '0'},
         )
 
         self.assert_exit(caller_process, root, 0)
@@ -1174,7 +1262,7 @@ printf '%s %s\n' "$status" "$report_status"
                 'WORKER_STATUS': '0',
                 'READINESS_ROLE': 'relay',
                 'READINESS_SCENARIO': 'stopped',
-                'READINESS_LOG_STATUS': '0'
+                'READINESS_LOG_STATUS': '0',
             },
             {'WORKER_STATUS': '0', 'INVALID_RELAY_STATE': '1'},
         )
@@ -1190,7 +1278,7 @@ acquisition_worker online status fixture:second grants application || second=$?
 printf '%s %s\n' "$first" "$second"
 return "$first"
 ''',
-                    env=environment
+                    env=environment,
                 )
 
                 (stdout, stderr) = caller_process.communicate(timeout=20)
@@ -1222,7 +1310,7 @@ acquisition_worker online first fixture:first grants application || return $?
 acquisition_worker online second fixture:second grants application || return $?
 printf '%s %s\n' "$first" "$second"
 ''',
-            env={'WORKER_STATUS': '7'}
+            env={'WORKER_STATUS': '7'},
         )
 
         self.assertEqual(b'7 7\n', self.assert_exit(caller_process, root, 0))
@@ -1236,7 +1324,7 @@ printf '%s %s\n' "$first" "$second"
     def test_worker_stdout_is_streamed_before_worker_finishes(self):
         (caller_process, root) = self.launch(
             'acquisition_worker offline status fixture:local grants application',
-            env={'STREAM_WITNESS': '1', 'WORKER_STATUS': '0'}
+            env={'STREAM_WITNESS': '1', 'WORKER_STATUS': '0'},
         )
 
         self.wait_marker(caller_process, root / 'started-worker')
@@ -1251,7 +1339,8 @@ printf '%s %s\n' "$first" "$second"
     def test_full_diagnostic_pipe_does_not_prevent_caller_input_cleanup(self):
         for action in ("return 2", "exit 2"):
             with self.subTest(action=action):
-                callback = """
+                callback = (
+                    """
 python3 - <<'PY'
 import os
 os.set_blocking(2, False)
@@ -1264,7 +1353,9 @@ finally:
     os.set_blocking(2, True)
 PY
 _acq_fail 'fixture diagnostic'
-""" + action
+"""
+                    + action
+                )
 
                 (caller_process, root) = self.launch(callback, env={'CALLER_EXITS': '1'})
 
@@ -1291,7 +1382,7 @@ _acq_fail 'fixture diagnostic'
                 (caller_process, root) = self.launch(
                     'acquisition_set_route system; acquisition_worker online status fixture:local grants application '
                     '|| return $?; return "$status"',
-                    env={'WORKER_STATUS': str(status), 'CORRUPT_COMPLETED_WORKER_CID': 'damaged-worker'}
+                    env={'WORKER_STATUS': str(status), 'CORRUPT_COMPLETED_WORKER_CID': 'damaged-worker'},
                 )
 
                 (stdout, stderr) = caller_process.communicate(timeout=20)
@@ -1325,7 +1416,7 @@ _acq_fail 'fixture diagnostic'
                 (caller_process, root) = self.launch(
                     'acquisition_set_route system; acquisition_worker online status fixture:local grants application '
                     '|| return $?; return "$status"',
-                    env={'WORKER_STATUS': str(status), 'CLIENT_CLEANUP_FAILURE': effect}
+                    env={'WORKER_STATUS': str(status), 'CLIENT_CLEANUP_FAILURE': effect},
                 )
 
                 (stdout, stderr) = caller_process.communicate(timeout=20)
@@ -1359,7 +1450,7 @@ _acq_fail 'fixture diagnostic'
     def test_client_cleanup_cause_is_reported_without_interrupting_its_producer(self):
         (caller_process, root) = self.launch(
             'printf "%s\\n" "$_acq_scratch" > "$STATE/scratch"; return 37',
-            env={'CLIENT_CLEANUP_FAILURE': 'oversized-cause'}
+            env={'CLIENT_CLEANUP_FAILURE': 'oversized-cause'},
         )
 
         (stdout, stderr) = caller_process.communicate(timeout=15)
@@ -1387,7 +1478,7 @@ _acq_fail 'fixture diagnostic'
             with self.subTest(interrupted=interrupted):
                 (caller_process, root) = self.launch(
                     'acquisition_set_route system; acquisition_worker online result fixture:local grants application',
-                    env={'STREAM_WITNESS': '1', 'CLIENT_CLEANUP_FAILURE': 'retain'}
+                    env={'STREAM_WITNESS': '1', 'CLIENT_CLEANUP_FAILURE': 'retain'},
                 )
 
                 self.wait_marker(caller_process, root / 'started-worker')
@@ -1409,7 +1500,7 @@ _acq_fail 'fixture diagnostic'
     def test_client_cleanup_control_bytes_are_escaped_without_losing_raw_evidence(self):
         (caller_process, root) = self.launch(
             'printf "%s\\n" "$_acq_scratch" > "$STATE/scratch"; return 37',
-            env={'CLIENT_CLEANUP_FAILURE': 'binary-cause'}
+            env={'CLIENT_CLEANUP_FAILURE': 'binary-cause'},
         )
 
         (stdout, stderr) = caller_process.communicate(timeout=15)
@@ -1421,20 +1512,14 @@ _acq_fail 'fixture diagnostic'
         self.addCleanup(shutil.rmtree, operation, ignore_errors=True)
         self.addCleanup(shutil.rmtree, client, ignore_errors=True)
 
-        self.assertTrue(
-            (operation / 'client-cleanup.stderr')
-            .read_bytes()
-            .startswith(
-                b'cleanup\0cause\r\n'
-                b'\n'
-            )
-        )
+        self.assertTrue((operation / 'client-cleanup.stderr')
+        .read_bytes()
+        .startswith(b'cleanup\0cause\r\n'
+            b'\n'))
 
         self.assertIn(
-            (
-                b'cleanup\\x00cause\\r\n'
-                b'\n'
-            ),
+            (b'cleanup\\x00cause\\r\n'
+                b'\n'),
             stderr,
         )
 
@@ -1496,7 +1581,7 @@ return 37
     def test_failed_removal_can_settle_absence_without_repeating_the_mutation(self):
         (caller_process, root) = self.launch(
             'acquisition_set_route system; acquisition_worker online status fixture:local grants application',
-            env={'WORKER_STATUS': '0', 'FAIL_REMOVE_AFTER_EFFECT': 'worker-1'}
+            env={'WORKER_STATUS': '0', 'FAIL_REMOVE_AFTER_EFFECT': 'worker-1'},
         )
 
         (stdout, stderr) = caller_process.communicate(timeout=20)
@@ -1504,10 +1589,7 @@ return 37
         self.assertEqual(2, caller_process.returncode, msg=(stdout, stderr))
         self.assertIn(b'acquisition worker-1 failed (status 23)', stderr)
 
-        self.assertEqual(
-            ['worker-1', 'relay', 'gateway'],
-            (root / 'removal-attempts').read_text().splitlines()
-        )
+        self.assertEqual(['worker-1', 'relay', 'gateway'], (root / 'removal-attempts').read_text().splitlines())
 
         self.assertEqual([], list(root.glob('live-*')))
         self.assertEqual(b'retired\n', (root / 'retired').read_bytes())
@@ -1520,7 +1602,7 @@ return 37
         for (selected, roles, expected) in (
             ('gateway', ('gateway',), '2 0\n'),
             ('relay', ('gateway', 'relay'), '2 0\n'),
-            ('worker-1', ('gateway', 'relay', 'worker-1'), '2 2\n')
+            ('worker-1', ('gateway', 'relay', 'worker-1'), '2 2\n'),
         ):
             with self.subTest(selected=selected):
                 environment = {'NATIVE_CORRUPT_REMOVAL_ROLE': selected, 'WORKER_STATUS': '0'}
@@ -1539,7 +1621,7 @@ fi
 printf '%s %s\n' "$first" "$second" > "$STATE/callback-status"
 return "$first"
 ''',
-                    env=environment
+                    env=environment,
                 )
 
                 self.wait_marker(caller_process, root / 'native-control')
@@ -1578,7 +1660,7 @@ return "$first"
             with self.subTest(failed=failed):
                 (caller_process, root) = self.launch(
                     'acquisition_set_route system; acquisition_worker online status fixture:local grants application',
-                    env={'WORKER_STATUS': '0', 'FAIL_REMOVE': failed}
+                    env={'WORKER_STATUS': '0', 'FAIL_REMOVE': failed},
                 )
 
                 (stdout, stderr) = caller_process.communicate(timeout=20)
@@ -1614,8 +1696,14 @@ return "$first"
                     expected_live.append(3)
 
                 self.assertEqual(
-                    {f'live-{index:064x}' for index in expected_live},
-                    {live_marker_path.name for live_marker_path in root.glob('live-*')}
+                    {
+                        f'live-{index:064x}'
+                        for index in expected_live
+                    },
+                    {
+                        live_marker_path.name
+                        for live_marker_path in root.glob('live-*')
+                    },
                 )
 
                 self.assertNotEqual(caller_process.returncode, 0, msg=(stdout, stderr))
