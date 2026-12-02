@@ -1,0 +1,7 @@
+# Provider core 0.12.4
+
+The authenticated acquisition source archive now supplies the shared checkpoint workflow used by ChefNMR2 and MolDeTr. Its shell entrypoint captures the selected Compose and Bake declarations, projects the checkpoint worker grant without importing the runtime SDK, and invokes the existing acquisition owner. Both providers can remove their copied weights shell, projection and acquisition CLI after updating their pinned archive through the ordinary updater.
+
+The acquisition CLI preserves literal worker arguments, Compose mode and the optional retirement receipt. Known pre-dispatch failures settle their workflow record; dispatched work publishes a terminal outcome only after the existing native owner and exact acquisition receipt confirm retirement. Missing or malformed retirement evidence remains unfinished. The narrow cancellation interval between marking dispatch active and entering the controller remains uncertain; this release does not claim that interval proves work was dispatched or retired.
+
+This is a host-source consolidation. Runtime SDK behavior, scientific dependencies, models and provider configuration are unchanged. Consumers can update the host archive without changing their runtime wheel pins or restarting their providers. Release qualification and each consumer's operator tests remain separate from any future scientific or deployment qualification.

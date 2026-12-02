@@ -33,6 +33,25 @@ class AcquisitionBundleTests(unittest.TestCase):
             extracted.mkdir()
             with tarfile.open(archive_path) as archive:
                 archive.extractall(extracted, filter="data")
+            checkpoint_run = root / "checkpoint capture"
+            (checkpoint_run / "inputs").mkdir(parents=True)
+            (checkpoint_run / "inputs/compose.json").write_text(json.dumps({
+                "services": {"download": {"image": "fixture", "network_mode": "none", "depends_on": {}}},
+                "volumes": {"checkpoints": {"name": "fixture-checkpoints"}},
+            }))
+            (checkpoint_run / "inputs/bake.json").write_text(json.dumps({
+                "target": {"provider": {"args": {"PYTHON_BASE": "python:fixture"}}},
+            }))
+            projection = subprocess.run(
+                [sys.executable, "-S", "-B", str(extracted / "tools/weights.py"), str(checkpoint_run)],
+                cwd=extracted, capture_output=True, text=True, check=True, timeout=3,
+            )
+            self.assertEqual("python:fixture\n", projection.stdout)
+            worker = json.loads((checkpoint_run / "inputs/worker.json").read_text())
+            self.assertEqual({"image": "fixture"}, worker["services"]["worker-online"])
+            self.assertEqual({"external": True, "name": "fixture-checkpoints"}, worker["volumes"]["checkpoints"])
+            for shell in ("weights.sh", "acquire.sh"):
+                subprocess.run(["bash", "-n", str(extracted / "tools" / shell)], check=True, timeout=3)
             consumer = root / "consumer with spaces"
             consumer.mkdir()
             command = [sys.executable, "-I", "-S", "-B", str(extracted / "tools/work.py"), "--root", str(consumer)]

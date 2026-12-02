@@ -49,6 +49,9 @@ SOURCE_FILES = (
     "tools/docker_client.sh",
     "tools/work.py",
     "tools/operator.sh",
+    "tools/acquire.sh",
+    "tools/weights.sh",
+    "tools/weights.py",
 )
 
 # The proxy and its logging formatter use the SDK's canonical sources.
