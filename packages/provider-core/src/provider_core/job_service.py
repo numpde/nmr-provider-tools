@@ -134,14 +134,20 @@ class JobOffering:
     consumer_id: str  # repo-check: allow-identifier-type -- Composition names the recovery lane; RecoveryScope checks its length and characters.
     generation: str
     new_session: Callable[[], AnalysisSession]
+
     # silent-defaults: allow-contract -- Existing offerings have no offering-specific cooldown; the service-wide gate remains independent.
     pre_start_delay_seconds: Callable[[], float] | None = None
+    # silent-defaults: allow-contract -- Without input-specific admission, AttemptController keeps ownership of its normal input read.
+    input_pre_start_delay_seconds: Callable[[bytes], float] | None = None
 
     def ready(self):
         """Sample this offering's cooldown without delaying other offerings."""
 
-        return (self.pre_start_delay_seconds is None) or (
-            require_nonnegative_number(self.pre_start_delay_seconds()) == 0
+        return (
+            (self.pre_start_delay_seconds is None) or
+            (
+                require_nonnegative_number(self.pre_start_delay_seconds()) == 0
+            )
         )
 
 
@@ -352,11 +358,14 @@ class JobService:
                 return
 
             readiness_blocked = False
+
             for offering in self.available_offerings:
                 if offering.host in self.unavailable_hosts:
                     continue
+
                 if not offering.ready():
                     readiness_blocked = True
+
                     continue
 
                 kind = offering.announcement.analysis_kind_ref
@@ -405,6 +414,7 @@ class JobService:
 
                     # Keep this bounded page and its current entry while capacity
                     # is held by science, retirement or delivery. Do not lose its tail.
+                    verified_input = None
                     while True:
                         # Re-read readiness after awaits, then recheck mutable
                         # admission facts before constructing or starting a controller.
@@ -414,13 +424,18 @@ class JobService:
                         if offering.host in self.unavailable_hosts:
                             break
 
+                        if self.claims.owns_job(scope, job.input.job_ref):
+                            break
+
                         if not offering.ready():
                             readiness_blocked = True
+
                             break
 
                         try:
                             self.claims.require_capacity(terminal_bytes=131072, input_bytes=job.input.input_byte_length)
                         except LiveCapacityFull:
+                            verified_input = None
                             if not self.claims.live_owners():
                                 raise
 
@@ -430,8 +445,23 @@ class JobService:
                             if offering.host in self.unavailable_hosts:
                                 break
                         else:
-                            await self.start_job(offering, job.input, attempts)
+                            if offering.input_pre_start_delay_seconds is not None:
+                                if verified_input is None:
+                                    verified_input = await self._read_selected_input(offering, job.input)
+                                    if verified_input is None:
+                                        break
+                                    # Reading may yield: recheck stop, host, ownership,
+                                    # capacity and offering readiness before START.
+                                    continue
+                                delay = require_nonnegative_number(
+                                    offering.input_pre_start_delay_seconds(verified_input.specification_bytes)
+                                )
+                                if delay > 0:
+                                    readiness_blocked = True
+                                    break
+                            await self.start_job(offering, job.input, attempts, preverified_input=verified_input)
                             break
+                    verified_input = None
 
                 if offering.host not in self.unavailable_hosts:
                     self.cursors[kind] = page.next_cursor
@@ -460,7 +490,20 @@ class JobService:
 
         return False
 
-    async def start_job(self, offering, job_input, attempts):
+    async def _read_selected_input(self, offering, feed):
+        """Keep the bounded pre-admission read under the service's API owner."""
+
+        kind = offering.announcement.analysis_kind_ref
+        try:
+            return await self.api.job_input(feed, analysis_kind_ref=kind, owner=self)
+        except ApiFailure as failure:
+            await self.api.retire(owner=self)
+            if self.api.job_input_is_unavailable(failure, feed=feed, analysis_kind_ref=kind):
+                return None
+            raise
+
+    # silent-defaults: allow-contract -- Only input-specific readiness supplies an already verified read; ordinary Attempts read their own input.
+    async def start_job(self, offering, job_input, attempts, *, preverified_input=None):
         """The SDK confirms START before invoking this session's inference call."""
 
         kind = offering.announcement.analysis_kind_ref
@@ -478,6 +521,7 @@ class JobService:
             self.claims,
             offering.new_session(),
             scope=scope,
+            preverified_input=preverified_input,
             stopping=self.execution_stopping,
             admission_stopping=self.stopping,
             start_policy=LiveStartPolicy(self.policy.feed_seconds, self.retry_notice, self.recovery_notice),

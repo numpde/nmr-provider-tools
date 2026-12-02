@@ -1529,6 +1529,19 @@ feed cursor cycle. A pass that defers work waits the normal feed interval to
 avoid busy polling. Cooldown does not withdraw the offering or retire its host.
 This gate applies to the whole offering, not to a classification of Job input.
 
+For an offering that accepts both typed and prose input, set
+`JobOffering.input_pre_start_delay_seconds` to a synchronous callback receiving
+the verified specification bytes. It supplies only the input-specific delay;
+scientific parsing and execution remain inside the Attempt. The SDK checks
+capacity before its bounded input read, then rechecks stop, host availability,
+ownership and capacity before START. It transfers that same verified input to
+the Attempt without a second GET. Deferred inputs are discarded, not cached;
+later pages still progress and normal cursor traversal revisits deferred Jobs.
+A fully admitted, retired not-found response for that exact input request skips
+the stale feed entry. Other failures retain their original causes and stop the
+service through its existing cleanup owner. With no input callback, the
+AttemptController keeps its ordinary input-read responsibility.
+
 `stopping` closes service admission; `execution_stopping` controls scientific
 permission for already admitted Attempts. Pass the same event for cooperative
 science stopping, preserving the previous service behavior. Pass distinct events

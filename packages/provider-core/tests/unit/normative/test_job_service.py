@@ -644,9 +644,9 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
-    def service(self, *, limits, preparations, kinds=("nmr_predict",) * 3, offering_delays=None):
+    def service(self, *, limits, preparations, kinds=("nmr_predict",) * 3, offering_delays=None, input_delays=None, payloads=None):
         fixture = JobApi()
-        fixture.jobs = {f"job:{index}": (kind, b"same input") for index, kind in enumerate(kinds)}
+        fixture.jobs = {f"job:{index}": (kind, b"same input" if payloads is None else payloads[index]) for index, kind in enumerate(kinds)}
         stopping = asyncio.Event()
         sessions = []
         deliveries = []
@@ -691,6 +691,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                     generation="one",
                     new_session=new_session,
                     pre_start_delay_seconds=(offering_delays or {}).get(kind),
+                    input_pre_start_delay_seconds=(input_delays or {}).get(kind),
                 )
                 for kind in dict.fromkeys(kinds)
             ),
@@ -715,6 +716,180 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
         return (service, fixture, sessions, deliveries, entered, gates)
+
+    async def test_mixed_input_readiness_scans_past_a_cooled_page_and_transfers_one_verified_read(self):
+        restored = [False]
+        payloads = tuple(f'prose:{index}'.encode() for index in range(50)) + (b'{"typed":true}',)
+        def delay(payload):
+            return 30.0 if payload.startswith(b'prose:') and not (restored[0] and payload == b'prose:0') else 0.0
+        service, fixture, sessions, deliveries, entered, gates = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 10000), preparations=1,
+            kinds=('nmr_predict',) * 51, payloads=payloads, input_delays={'nmr_predict': delay},
+        )
+        seed = await service.api.jobs(analysis_kind_ref='nmr_predict', has_provider_execution_attempt=False, limit=100, cursor=None, owner=service)
+        cursors = []
+        async def jobs(**query):
+            self.assertEqual(50, query['limit'])
+            cursors.append(query['cursor'])
+            selected = seed.jobs[:50] if query['cursor'] is None else seed.jobs[50:]
+            return replace(seed, jobs=tuple(job for job in selected if job.input.job_ref not in fixture.started), next_cursor='YQ' if query['cursor'] is None else None)
+        service.api.jobs = jobs
+        reads = []
+        verified = {}
+        def observe(client):
+            original = client.job_input
+            async def read(feed, **options):
+                reads.append((feed.job_ref, options.get('owner')))
+                result = await original(feed, **options)
+                verified[feed.job_ref] = result
+                return result
+            client.job_input = read
+            return client
+        original_factory = service.new_api
+        service.api = observe(service.api)
+        service.new_api = lambda: observe(original_factory())
+        task = asyncio.create_task(service.serve())
+        try:
+            self.assertEqual(('prepare', 0), await asyncio.wait_for(entered.get(), 3))
+            self.assertEqual(['job:50'], fixture.started)
+            self.assertEqual(1, len(sessions))
+            self.assertEqual([None, 'YQ'], cursors[:2])
+            self.assertEqual([('job:50', service)], [read for read in reads if read[0] == 'job:50'])
+            gates[0][0].set()
+            self.assertEqual(('execute', 0), await asyncio.wait_for(entered.get(), 2))
+            self.assertIs(verified['job:50'], sessions[0].instructions)
+            restored[0] = True
+            self.assertEqual(('prepare', 1), await asyncio.wait_for(entered.get(), 3))
+            self.assertEqual(['job:50', 'job:0'], fixture.started)
+            self.assertGreaterEqual(sum(job == 'job:0' for job, _owner in reads), 2)
+        finally:
+            await self.cleanup(service, task, deliveries, gates)
+
+    async def test_input_read_rechecks_mutable_admission_before_start(self):
+        for change in ('stop', 'host', 'ownership', 'capacity'):
+            with self.subTest(change=change):
+                service, fixture, sessions, deliveries, entered, gates = self.service(
+                    limits=LiveAttemptLimits(3, 393216, 393216, 30), preparations=1,
+                    kinds=('nmr_predict',), input_delays={'nmr_predict': lambda _payload: 0.0},
+                )
+                original = service.api.job_input
+                async def read(feed, **options):
+                    result = await original(feed, **options)
+                    if change == 'stop':
+                        service.stopping.set()
+                    elif change == 'host':
+                        service.unavailable_hosts[service.offerings[0].host] = RuntimeError('host withdrew')
+                    elif change == 'ownership':
+                        service.claims.owns_job = lambda *_args: True
+                    else:
+                        def full(**_kwargs):
+                            raise LiveCapacityFull('capacity changed during input read')
+                        service.claims.require_capacity = full
+                        service.claims.live_owners = lambda: (object(),)
+                    return result
+                service.api.job_input = read
+                async def pause(_seconds):
+                    service.stopping.set()
+                    return True
+                service.pause = pause
+                try:
+                    await asyncio.wait_for(service._discover(None), 2)
+                    self.assertEqual([], fixture.started)
+                    self.assertEqual([], sessions)
+                finally:
+                    await service.api.retire(owner=service)
+                    await service.publisher.retire()
+
+    async def test_input_admission_skips_only_the_exact_public_not_found_refusal(self):
+        for code in ('resource_not_found', 'provider_job_not_found'):
+            with self.subTest(code=code):
+                service, fixture, sessions, deliveries, entered, gates = self.service(
+                    limits=LiveAttemptLimits(3, 393216, 393216, 100), preparations=1,
+                    kinds=('nmr_predict',), input_delays={'nmr_predict': lambda _payload: 0.0},
+                )
+                feed = page()
+                feed['next_cursor'] = None
+                problem = json.dumps({'type':'urn:nmr-api:problem:not-found', 'title':'Not found', 'status':404,
+                    'instance':'urn:nmr-api:request:test', 'request_id':'request:test', 'code':code, 'detail':'private refusal'}).encode()
+                transport = Transport(api_reply(json.dumps(feed).encode()), api_reply(problem, status=404))
+                service.api = api(transport, 'https://api.example')
+                async def pause(_seconds):
+                    service.stopping.set()
+                    return True
+                service.pause = pause
+                try:
+                    if code == 'resource_not_found':
+                        await service._discover(None)
+                    else:
+                        with self.assertRaises(ApiFailure) as caught:
+                            await service._discover(None)
+                        self.assertIs(service.api.last_failure, caught.exception)
+                    self.assertEqual([], fixture.started)
+                    self.assertEqual([], sessions)
+                    self.assertEqual(2, len(transport.calls))
+                    self.assertTrue(service.api.retirement_confirmed)
+                finally:
+                    await service.api.retire(owner=service)
+                    await service.publisher.retire()
+
+    async def test_cancelled_input_read_keeps_service_until_original_transport_retires(self):
+        service, fixture, sessions, deliveries, entered, gates = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 100), preparations=1,
+            kinds=('nmr_predict',), input_delays={'nmr_predict': lambda _payload: 0.0},
+        )
+        original_transport = service.api._transport
+        reading, retiring, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        class HeldInput(Transport):
+            async def exchange(self, request, *, maximum_bytes, owner=None):
+                if b'/input?' in request.url.raw_path:
+                    self.pending_owner = owner
+                    self.retirement_confirmed = False
+                    reading.set()
+                    await asyncio.Event().wait()
+                return await original_transport.exchange(request, maximum_bytes=maximum_bytes, owner=owner)
+            async def retire(self, *, owner=None):
+                if not self.retirement_confirmed:
+                    self_test.assertIs(service, owner)
+                    retiring.set()
+                    await release.wait()
+                await super().retire(owner=owner)
+        self_test = self
+        service.api = api(HeldInput(), 'https://api.example')
+        task = asyncio.create_task(service.serve())
+        try:
+            await asyncio.wait_for(reading.wait(), 2)
+            task.cancel()
+            await asyncio.wait_for(retiring.wait(), 2)
+            self.assertFalse(task.done())
+            self.assertFalse(service.shutdown_ready)
+            self.assertIs(service, service.api.pending_owner)
+            self.assertEqual([], fixture.started)
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+            self.assertTrue(service.api.retirement_confirmed)
+            self.assertTrue(service.shutdown_ready)
+        finally:
+            release.set()
+            service.stopping.set()
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_input_readiness_failure_preserves_cause_without_start(self):
+        cause = RuntimeError('input-specific readiness failed')
+        def readiness(_payload):
+            raise cause
+        service, fixture, sessions, deliveries, entered, gates = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 100), preparations=1,
+            kinds=('nmr_predict',), input_delays={'nmr_predict': readiness},
+        )
+        with self.assertRaises(BaseExceptionGroup) as caught:
+            await service.serve()
+        self.assertIsNotNone(caught.exception.subgroup(lambda error: error is cause))
+        self.assertEqual([], fixture.started)
+        self.assertEqual([], sessions)
+        self.assertTrue(service.shutdown_ready)
 
     async def test_cooled_offering_does_not_block_ready_offering_and_resumes(self):
         cooldown = [30.0]
