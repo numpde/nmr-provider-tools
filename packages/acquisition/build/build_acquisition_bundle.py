@@ -47,6 +47,8 @@ SOURCE_FILES = (
     "acquisition_tool/validation/upstream/linux_idmap.py",
     "tools/inference_native.sh",
     "tools/docker_client.sh",
+    "tools/work.py",
+    "tools/operator.sh",
 )
 
 # The proxy and its logging formatter use the SDK's canonical sources.

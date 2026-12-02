@@ -23,6 +23,39 @@ from tests.repository.quality.sources import ROOT
 
 
 class AcquisitionBundleTests(unittest.TestCase):
+    def test_bundled_host_workflow_uses_the_explicit_consumer_root_without_the_sdk(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            source, wheel, _identity, pin = self.fixture(root)
+            archive_path = root / "bundle.tar.gz"
+            self.build(root, archive_path, source, wheel, pin)
+            extracted = root / "extracted"
+            extracted.mkdir()
+            with tarfile.open(archive_path) as archive:
+                archive.extractall(extracted, filter="data")
+            consumer = root / "consumer with spaces"
+            consumer.mkdir()
+            command = [sys.executable, "-I", "-S", "-B", str(extracted / "tools/work.py"), "--root", str(consumer)]
+            result = subprocess.run(
+                [*command, "begin", "--operation", "build", "--profile", "provider", "--engine", "unix:///fixture.sock",
+                 "--output", "images.json", "--revision", "a" * 40],
+                cwd=extracted, capture_output=True, text=True, check=True, timeout=3,
+            )
+            run = pathlib.Path(result.stdout.strip())
+            self.assertEqual(consumer / "tmp", run.parent)
+            self.assertFalse((extracted / "tmp").exists())
+            probe = subprocess.run(
+                [sys.executable, "-I", "-S", "-B", "-c",
+                 "import runpy,sys; owner=runpy.run_path(sys.argv[1]); "
+                 "assert not any(name.startswith('provider_core') for name in sys.modules); "
+                 "owner['require_settled_engine_runs'](owner['Path'](sys.argv[2]), sys.argv[3])",
+                 str(extracted / "tools/work.py"), str(consumer), "unix:///fixture.sock"],
+                cwd=extracted, capture_output=True, text=True, check=False, timeout=3,
+            )
+            self.assertNotEqual(0, probe.returncode)
+            self.assertIn("original operation owner must establish settlement", probe.stderr)
+            subprocess.run([*command, "fail", str(run), "--exit-status", "23"], cwd=extracted, check=True, timeout=3)
+
     def fixture(self, root):
         source = root / "source"
 

@@ -96,6 +96,32 @@ as data and checks the selected hash and archive before replacing clean source.
 The selected pin is captured before downloading; editing the pin during a transfer does not
 retarget that update. Bootstrap updating requires neither Git nor `gh`.
 
+The source bundle also owns the shared host workflow helpers, `tools/work.py`
+and `tools/operator.sh`. They use the standard library and Bash without importing
+the provider runtime, so updating this source pin does not require changing a
+provider's runtime SDK or scientific Python environment. Consumers call the
+archived files directly and supply their checkout root explicitly; they do not
+maintain another independent copy.
+
+The host helper owns dated run records, selection from actual completed outputs,
+checkout leases and bounded filesystem cleanup. The provider adapter owns its
+scientific profiles, configuration and outputs. The original SDK or native
+operation owner must establish settlement before the adapter publishes success
+or failure. An unfinished run remains protected; neither an IID file nor its
+absence proves the engine is finished.
+Profile and wheel-cache suggestions come from successful retained requests.
+Adapters record the actual cache path as `wheelhouse` in that request (the Bash
+binding accepts `begin --wheelhouse PATH`). Merely typing a choice does not
+create another history store, and proxy credentials are not persisted for menus.
+
+Image retirement first takes the checkout image lease and calls
+`require_settled_engine_runs` for its selected engine. Any unresolved operation
+for that engine, or imported legacy work whose engine is unknown, prevents
+automatic image cleanup. Existing deployment and container references still
+govern which settled images may be removed. Historical output is not, by itself,
+a permanent image pin. Cleanup never reaches another checkout, scientific model
+storage or the external wheel cache.
+
 
 ## Preparing and publishing a provider-core release
 
