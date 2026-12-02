@@ -1,6 +1,7 @@
 """A provider service preserves Attempt ordering and selected results through stop."""
 
 import asyncio
+from dataclasses import replace
 import json
 from itertools import chain, repeat
 import unittest
@@ -643,14 +644,14 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
-    def service(self, *, limits, preparations):
+    def service(self, *, limits, preparations, kinds=("nmr_predict",) * 3, offering_delays=None):
         fixture = JobApi()
-        fixture.jobs = {f"job:{index}": ("nmr_predict", b"same input") for index in range(3)}
+        fixture.jobs = {f"job:{index}": (kind, b"same input") for index, kind in enumerate(kinds)}
         stopping = asyncio.Event()
         sessions = []
         deliveries = []
         entered = asyncio.Queue()
-        gates = [(asyncio.Event(), asyncio.Event()) for _ in range(3)]
+        gates = [(asyncio.Event(), asyncio.Event()) for _ in kinds]
 
         class Session(LiveSession):
             async def prepare(self, *args, **kwargs):
@@ -682,14 +683,16 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
         service = JobService(
             provider_ref="provider:example",
-            offerings=(
+            offerings=tuple(
                 JobOffering(
-                    announcement=AnalysisOffering("nmr_predict", "Test science"),
+                    announcement=AnalysisOffering(kind, "Test science"),
                     host=ResidentWorker(),
                     consumer_id="test",
                     generation="one",
                     new_session=new_session,
-                ),
+                    pre_start_delay_seconds=(offering_delays or {}).get(kind),
+                )
+                for kind in dict.fromkeys(kinds)
             ),
             host_failure_policy=HostFailurePolicy.STOP,
             limits=limits,
@@ -712,6 +715,115 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
         )
 
         return (service, fixture, sessions, deliveries, entered, gates)
+
+    async def test_cooled_offering_does_not_block_ready_offering_and_resumes(self):
+        cooldown = [30.0]
+        service, fixture, sessions, deliveries, entered, gates = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30), preparations=1,
+            kinds=("cooled", "ready"), offering_delays={"cooled": lambda: cooldown[0]},
+        )
+        task = asyncio.create_task(service.serve())
+        try:
+            self.assertEqual(("prepare", 0), await asyncio.wait_for(entered.get(), 2))
+            self.assertEqual(["job:1"], fixture.started)
+            self.assertEqual("ready", fixture.feed_requests.get_nowait())
+            while not fixture.feed_requests.empty():
+                self.assertEqual("ready", fixture.feed_requests.get_nowait())
+            cooldown[0] = 0.0
+            gates[0][0].set()
+            resumed = [await asyncio.wait_for(entered.get(), 2) for _ in range(2)]
+            self.assertCountEqual([("execute", 0), ("prepare", 1)], resumed)
+            self.assertEqual(["job:1", "job:0"], fixture.started)
+        finally:
+            await self.cleanup(service, task, deliveries, gates)
+
+    async def test_offering_cooldown_after_fetch_revisits_unstarted_page_tail(self):
+        cooldown = [0.0]
+        service, fixture, sessions, deliveries, entered, gates = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30), preparations=1,
+            offering_delays={"nmr_predict": lambda: cooldown[0]},
+        )
+        original_jobs = service.api.jobs
+        fetched = asyncio.Event()
+        cursors = []
+        async def jobs(**query):
+            result = await original_jobs(**query)
+            cursors.append(query['cursor'])
+            if query['cursor'] is None:
+                result = replace(result, jobs=tuple(job for job in result.jobs if job.input.job_ref == 'job:0'), next_cursor='YQ')
+            else:
+                self.assertEqual('YQ', query['cursor'])
+                result = replace(result, jobs=tuple(job for job in result.jobs if job.input.job_ref != 'job:0'), next_cursor=None)
+            if not fetched.is_set():
+                cooldown[0] = 30.0
+                fetched.set()
+            return result
+        service.api.jobs = jobs
+        paused = asyncio.Event()
+        release = asyncio.Event()
+        original_pause = service.pause
+        async def pause(seconds):
+            if fetched.is_set() and cooldown[0]:
+                paused.set()
+                await release.wait()
+                return service.stopping.is_set()
+            return await original_pause(seconds)
+        service.pause = pause
+        task = asyncio.create_task(service.serve())
+        try:
+            await asyncio.wait_for(paused.wait(), 2)
+            self.assertEqual([], fixture.started)
+            self.assertEqual(0, len(sessions))
+            cooldown[0] = 0.0
+            release.set()
+            resumed = []
+            for _ in range(6):
+                phase, index = await asyncio.wait_for(entered.get(), 2)
+                resumed.append((phase, index))
+                if phase == 'prepare':
+                    gates[index][0].set()
+            self.assertCountEqual(
+                [(phase, index) for index in range(3) for phase in ('prepare', 'execute')], resumed,
+            )
+            self.assertEqual(["job:1", "job:2", "job:0"], fixture.started)
+            self.assertEqual([None, 'YQ', None], cursors[:3])
+        finally:
+            release.set()
+            await self.cleanup(service, task, deliveries, gates)
+
+    async def test_all_cooled_offerings_pause_even_with_unfinished_feed_cursors(self):
+        service, fixture, sessions, deliveries, entered, gates = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30), preparations=1,
+            offering_delays={"nmr_predict": lambda: 30.0},
+        )
+        service.cursors['nmr_predict'] = 'YQ'
+        async def pause(seconds):
+            self.assertEqual(service.policy.feed_seconds, seconds)
+            service.stopping.set()
+            return True
+        service.pause = AsyncMock(side_effect=pause)
+        await asyncio.wait_for(service._discover(None), 2)
+        service.pause.assert_awaited_once()
+        self.assertTrue(fixture.feed_requests.empty())
+        self.assertEqual([], fixture.started)
+        self.assertEqual('YQ', service.cursors['nmr_predict'])
+
+    async def test_offering_readiness_failure_preserves_cause_and_retires_service(self):
+        cause = RuntimeError('offering readiness source failed')
+        def readiness():
+            raise cause
+        service, fixture, sessions, deliveries, entered, gates = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30), preparations=1,
+            offering_delays={"nmr_predict": readiness},
+        )
+        with self.assertRaises(BaseExceptionGroup) as caught:
+            await service.serve()
+        self.assertIsNotNone(caught.exception.subgroup(lambda error: error is cause))
+        self.assertEqual([], fixture.started)
+        self.assertEqual((), service.claims.live_owners())
+        self.assertTrue(service.api.retirement_confirmed)
+        self.assertTrue(service.publisher.retirement_confirmed)
+        self.assertTrue(service.shutdown_ready)
 
     async def cleanup(self, service, task, deliveries, gates):
         service.stopping.set()

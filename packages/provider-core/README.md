@@ -1520,6 +1520,15 @@ for the retained selected Job before START. It owns the stop-aware wait and
 rechecks host availability and capacity afterward. The callback supplies facts,
 not another polling loop; no Attempt work deadline starts during this wait.
 
+For a cooldown that applies to one capability, set that `JobOffering`'s
+`pre_start_delay_seconds` instead. Its synchronous callback returns a finite,
+nonnegative delay; the default `None` adds no offering-specific gate. The SDK
+samples it before discovery and again before START, skips cooled offerings
+without delaying healthy ones, and revisits deferred Jobs through the normal
+feed cursor cycle. A pass that defers work waits the normal feed interval to
+avoid busy polling. Cooldown does not withdraw the offering or retire its host.
+This gate applies to the whole offering, not to a classification of Job input.
+
 `stopping` closes service admission; `execution_stopping` controls scientific
 permission for already admitted Attempts. Pass the same event for cooperative
 science stopping, preserving the previous service behavior. Pass distinct events

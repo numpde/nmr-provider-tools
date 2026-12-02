@@ -77,12 +77,19 @@ async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service, 
         except BaseException as original:
             if (service is None) and not isinstance(original, asyncio.CancelledError):
                 try:
-                    diagnostic = failure_evidence_json(original, secrets=diagnostic_secrets, maximum_bytes=MAX_EVIDENCE_BYTES)
+                    diagnostic = failure_evidence_json(
+                        original,
+                        secrets=diagnostic_secrets,
+                        maximum_bytes=MAX_EVIDENCE_BYTES
+                    )
 
                     # diagnostic-flow: allow-eager-diagnostic-log-serialization -- This operator sink emits the bounded credential-redacted projection without a Job INPUT grant; proof=packages/provider-core/tests/unit/normative/test_provider_service.py::ProviderServiceTests.test_startup_operator_report_keeps_remote_facts_without_job_or_credential_grants
                     log.error("Provider startup failed; diagnostic=%s", diagnostic.decode("utf-8"))
                 except Exception as reporting:
-                    raise BaseExceptionGroup("Provider startup and diagnostic output failed", [original, reporting]) from None
+                    raise BaseExceptionGroup(
+                        "Provider startup and diagnostic output failed",
+                        [original, reporting]
+                    ) from None
 
             raise
 
@@ -127,6 +134,15 @@ class JobOffering:
     consumer_id: str  # repo-check: allow-identifier-type -- Composition names the recovery lane; RecoveryScope checks its length and characters.
     generation: str
     new_session: Callable[[], AnalysisSession]
+    # silent-defaults: allow-contract -- Existing offerings have no offering-specific cooldown; the service-wide gate remains independent.
+    pre_start_delay_seconds: Callable[[], float] | None = None
+
+    def ready(self):
+        """Sample this offering's cooldown without delaying other offerings."""
+
+        return (self.pre_start_delay_seconds is None) or (
+            require_nonnegative_number(self.pre_start_delay_seconds()) == 0
+        )
 
 
 class JobService:
@@ -192,6 +208,7 @@ class JobService:
         self.delivery_retry_max_seconds = delivery_retry_max_seconds
         self.observation_recovery = observation_recovery
         self.condition_recovery = condition_recovery
+
         require_type(maximum_preparations, int)
 
         if not (maximum_preparations >= 1):
@@ -225,6 +242,7 @@ class JobService:
 
         if not callable(hello_retry_policy):
             raise TypeError("Hello retry policy factory must return an explicit retry or fail-fast callback")
+
         self.publisher = HelloPublisher(
             hello_api,
             provider_ref=provider_ref,
@@ -232,7 +250,8 @@ class JobService:
             description=description,
             # repo-check: allow-tuple-generator -- Hello compares immutable complete snapshots across asynchronous publications.
             offerings=lambda: tuple(
-                offering.announcement for offering in self.available_offerings
+                offering.announcement
+                for offering in self.available_offerings
             ),
             stopping=stopping,
             retry_policy=hello_retry_policy,
@@ -331,8 +350,13 @@ class JobService:
         while not self.stopping.is_set():
             if not await self._wait_for_pre_start_admission():
                 return
+
+            readiness_blocked = False
             for offering in self.available_offerings:
                 if offering.host in self.unavailable_hosts:
+                    continue
+                if not offering.ready():
+                    readiness_blocked = True
                     continue
 
                 kind = offering.announcement.analysis_kind_ref
@@ -352,7 +376,7 @@ class JobService:
                     if not self.api.can_retry_job_discovery(error):
                         raise
 
-                    captured, _ = admit_diagnostic(error)
+                    (captured, _) = admit_diagnostic(error)
                     diagnostic = failure_evidence(captured, secrets=self.diagnostic_secrets)
 
                     # diagnostic-flow: allow-eager-diagnostic-log-serialization -- Project once at the operator sink after removing foreign prose and configured secrets; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo
@@ -389,6 +413,11 @@ class JobService:
 
                         if offering.host in self.unavailable_hosts:
                             break
+
+                        if not offering.ready():
+                            readiness_blocked = True
+                            break
+
                         try:
                             self.claims.require_capacity(terminal_bytes=131072, input_bytes=job.input.input_byte_length)
                         except LiveCapacityFull:
@@ -407,7 +436,9 @@ class JobService:
                 if offering.host not in self.unavailable_hosts:
                     self.cursors[kind] = page.next_cursor
 
-            if not any(self.cursors.values()):
+            # Deferred Jobs stay unattempted in the feed. Finish scanning later
+            # pages, then the normal cursor wrap revisits them without a cache.
+            if readiness_blocked or not any(self.cursors.values()):
                 await self.pause(self.policy.feed_seconds)
 
     async def _wait_for_pre_start_admission(self):
@@ -508,7 +539,10 @@ class JobService:
 
         return (
             ((self.admitting is None) or self.admitting.shutdown_ready) and
-            all(owner.shutdown_ready for owner in self.claims.live_owners()) and
+            all(
+                owner.shutdown_ready
+                for owner in self.claims.live_owners()
+            ) and
             self.api.retirement_confirmed and
             self.publisher.retirement_confirmed and
             (not self.publisher.withdrawal_required)
@@ -525,8 +559,7 @@ class JobService:
                 self.cursors[offering.announcement.analysis_kind_ref] = None
 
         if not (
-            (self.host_failure_policy is HostFailurePolicy.WITHDRAW) and
-            (len(self.unavailable_hosts) < len(self.hosts))
+            (self.host_failure_policy is HostFailurePolicy.WITHDRAW) and (len(self.unavailable_hosts) < len(self.hosts))
         ):
             # silent-defaults: allow-contract -- Native exit receipts stay in unavailable_hosts; only exceptions can be chained.
             exception_cause = cause if isinstance(cause, BaseException) else None
@@ -535,7 +568,9 @@ class JobService:
                 # Native exit receipts contain process identity and status, not scientific input.
                 log.error(f"Scientific host exited; {cause=}")
 
-            raise RuntimeError(f"Cannot continue the job service: {len(self.unavailable_hosts)=} of {len(self.hosts)=} scientific hosts are unavailable under {self.host_failure_policy=}") from exception_cause
+            raise RuntimeError(
+                f"Cannot continue the job service: {len(self.unavailable_hosts)=} of {len(self.hosts)=} scientific hosts are unavailable under {self.host_failure_policy=}"
+            ) from exception_cause
 
     async def observe_worker(self, host):
         """Retain original worker loss, including uncertain monitor failures."""
