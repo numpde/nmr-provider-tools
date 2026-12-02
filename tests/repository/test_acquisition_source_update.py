@@ -675,3 +675,149 @@ class SourceUpdateTests(unittest.TestCase):
         self.assertEqual(b"edit during download", (self.source / "acquisition_tool/old.py").read_bytes())
         self.assertFalse(download.call_args.args[3].parent.exists())
         self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
+
+
+class VerifiedPublicArtifactTests(unittest.TestCase):
+    """Build-tool bytes are accepted once, before an atomic pool publication."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.pool = pathlib.Path(temporary.name)
+        self.payload = b"pinned build tool\n"
+        self.digest = hashlib.sha256(self.payload).hexdigest()
+        self.name = "tool.pyz"
+        self.url = "https://example.invalid/tool.pyz"
+
+    def fetch(self):
+        public_release.fetch_verified_artifact(self.pool, self.url, self.name, self.digest)
+
+    def test_download_then_cache_reuse_never_redownloads(self):
+        with patch.object(public_release.urllib.request, "build_opener") as opener:
+            opener.return_value.open.return_value = io.BytesIO(self.payload)
+            self.fetch()
+            opener.return_value.open.assert_called_once_with(self.url, timeout=120)
+
+        destination = self.pool / self.name
+        self.assertEqual(self.payload, destination.read_bytes())
+        self.assertEqual(0o644, destination.stat().st_mode & 0o777)
+        inode = destination.stat().st_ino
+
+        with patch.object(public_release.urllib.request, "build_opener", side_effect=AssertionError("cached bytes need no network")):
+            self.fetch()
+
+        self.assertEqual(inode, destination.stat().st_ino)
+        self.assertEqual([destination], list(self.pool.iterdir()))
+
+    def test_wrong_download_never_publishes_and_removes_temporary(self):
+        with patch.object(public_release.urllib.request, "build_opener") as opener:
+            opener.return_value.open.return_value = io.BytesIO(b"wrong bytes")
+
+            with self.assertRaisesRegex(ValueError, "different SHA-256"):
+                self.fetch()
+
+        self.assertEqual([], list(self.pool.iterdir()))
+
+    def test_wrong_cache_is_preserved_and_never_replaced(self):
+        destination = self.pool / self.name
+        destination.write_bytes(b"wrong cache")
+
+        with patch.object(public_release.urllib.request, "build_opener", side_effect=AssertionError("refuse corrupt cache")):
+            with self.assertRaisesRegex(ValueError, "different SHA-256"):
+                self.fetch()
+
+        self.assertEqual(b"wrong cache", destination.read_bytes())
+
+    def test_transfer_failure_retains_cause_and_no_partial_publication(self):
+        failure = OSError("fixture transport failure")
+
+        with patch.object(public_release.urllib.request, "build_opener") as opener:
+            opener.return_value.open.side_effect = failure
+
+            with self.assertRaises(OSError) as caught:
+                self.fetch()
+
+        self.assertIs(failure, caught.exception)
+        self.assertEqual([], list(self.pool.iterdir()))
+
+    def test_cleanup_failure_retains_partial_path_and_integrity_cause(self):
+        def refuse_cleanup(path, **options):
+            raise PermissionError(13, "fixture cleanup refused", str(path))
+
+        with patch.object(public_release.urllib.request, "build_opener") as opener:
+            opener.return_value.open.return_value = io.BytesIO(b"wrong bytes")
+            with patch.object(pathlib.Path, "unlink", refuse_cleanup):
+                with self.assertRaises(PermissionError) as caught:
+                    self.fetch()
+
+        retained = pathlib.Path(caught.exception.filename)
+        self.assertEqual(self.pool, retained.parent)
+        self.assertEqual(b"wrong bytes", retained.read_bytes())
+        self.assertIsInstance(caught.exception.__context__, ValueError)
+        self.assertIn("different SHA-256", str(caught.exception.__context__))
+        self.assertFalse((self.pool / self.name).exists())
+
+    def test_download_and_cache_have_the_same_byte_bound(self):
+        oversized = b"x" * (8 * 1024 * 1024 + 1)
+
+        with patch.object(public_release.urllib.request, "build_opener") as opener:
+            opener.return_value.open.return_value = io.BytesIO(oversized)
+
+            with self.assertRaisesRegex(ValueError, "8 MiB"):
+                self.fetch()
+
+        self.assertEqual([], list(self.pool.iterdir()))
+        destination = self.pool / self.name
+        destination.write_bytes(oversized)
+
+        with self.assertRaisesRegex(ValueError, "8 MiB"):
+            self.fetch()
+
+        self.assertEqual(len(oversized), destination.stat().st_size)
+
+    def test_invalid_declaration_cannot_open_network_or_write_pool(self):
+        for changes in ({"name": "../outside"}, {"name": "/absolute"}, {"name": "."}, {"digest": "bad"}, {"url": "http://example.invalid/tool"}):
+            with self.subTest(changes=changes):
+                values = {"name": self.name, "digest": self.digest, "url": self.url} | changes
+
+                with patch.object(public_release.urllib.request, "build_opener", side_effect=AssertionError("invalid declaration")):
+                    with self.assertRaises(ValueError):
+                        public_release.fetch_verified_artifact(self.pool, values["url"], values["name"], values["digest"])
+
+        self.assertEqual([], list(self.pool.iterdir()))
+
+    def test_cached_symlink_is_refused_without_touching_target(self):
+        target = self.pool / "target"
+        target.write_bytes(self.payload)
+        (self.pool / self.name).symlink_to(target)
+
+        with self.assertRaises(OSError):
+            self.fetch()
+
+        self.assertEqual(self.payload, target.read_bytes())
+
+    def test_cached_fifo_refuses_with_a_bounded_subprocess(self):
+        os.mkfifo(self.pool / self.name)
+        program = "import pathlib,runpy,sys; module=runpy.run_path(sys.argv[1]); module['fetch_verified_artifact'](pathlib.Path(sys.argv[2]),sys.argv[3],sys.argv[4],sys.argv[5])"
+        result = subprocess.run([sys.executable, "-B", "-c", program, public_release.__file__, str(self.pool), self.url, self.name, self.digest], capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("not a regular file", result.stderr)
+
+    def test_https_redirect_policy_remains_shared(self):
+        request = public_release.urllib.request.Request(self.url)
+        redirects = public_release._HttpsRedirects()
+
+        with self.assertRaises(ValueError):
+            redirects.redirect_request(request, None, 302, "redirect", {}, "http://example.invalid/tool")
+
+        redirected = redirects.redirect_request(request, None, 302, "redirect", {}, "https://cdn.example.invalid/tool")
+        self.assertEqual("https://cdn.example.invalid/tool", redirected.full_url)
+
+    def test_cli_selects_exact_declaration_and_pool(self):
+        declaration = self.pool / "artifact.json"
+        declaration.write_text(json.dumps({"url": self.url, "name": self.name, "sha256": self.digest}))
+
+        with patch.object(sys, "argv", ["public_release.py", "--declaration", str(declaration), "--pool", str(self.pool)]), patch.object(public_release, "fetch_verified_artifact") as fetch:
+            public_release.main()
+
+        fetch.assert_called_once_with(self.pool, self.url, self.name, self.digest)
