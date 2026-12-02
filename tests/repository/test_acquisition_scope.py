@@ -1183,42 +1183,83 @@ return 2
                 if match:
                     shutil.rmtree(pathlib.Path(match.group(1)), ignore_errors=True)
 
+    def test_worker_client_uses_private_empty_configuration_and_scrubbed_environment(self):
+        with tempfile.TemporaryDirectory() as inherited:
+            original = b'{"auths":{"fixture":{"auth":"private-canary"}}}\n'
+            configuration = pathlib.Path(inherited) / 'config.json'
+            configuration.write_bytes(original)
+            poisoned = dict.fromkeys((
+                'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_TLS', 'DOCKER_TLS_VERIFY',
+                'DOCKER_CERT_PATH', 'DOCKER_AUTH_CONFIG', 'DOCKER_CUSTOM_HEADERS',
+                'DOCKER_API_VERSION', 'DOCKER_DEFAULT_PLATFORM', 'DOCKER_BUILDKIT',
+                'BUILDX_BUILDER', 'BUILDX_CONFIG', 'HTTP_PROXY', 'HTTPS_PROXY',
+                'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+                'COMPOSE_REMOVE_ORPHANS', 'COMPOSE_ENV_FILES', 'COMPOSE_FUTURE_SETTING',
+            ), 'private-environment-canary')
+            process, root = self.launch(
+                'acquisition_worker offline status fixture:worker grants application; return "$status"',
+                env=poisoned | {'DOCKER_CONFIG': inherited, 'WORKER_STATUS': '0', 'ASSERT_PRIVATE_CLIENT': '1'},
+            )
+            stdout = self.assert_exit(process, root, 0)
+            paths = (root / 'private-client-paths').read_text().splitlines()
+            self.assertGreater(len(paths), 1)
+            self.assertEqual(1, len(set(paths)))
+            self.assertNotEqual(inherited, paths[0])
+            self.assertFalse(pathlib.Path(paths[0]).parent.exists())
+            self.assertEqual(original, configuration.read_bytes())
+            self.assertNotIn(b'private-canary', stdout)
+            self.assertNotIn(b'private-environment-canary', stdout)
+            self.assertEqual('retired\n', (root / 'retired').read_text())
+
     def test_worker_execution_user_is_explicit_without_changing_scope_mapping(self):
         callback = r"""
 acquisition_worker --container-user 1000:1001 --timeout 10 offline status fixture:explicit grants application || return $?
 [[ ! -f $STATE/map-images ]] || return 97
 acquisition_worker offline status fixture:mapped grants application || return $?
 """
-        process, root = self.launch(callback, env={'WORKER_STATUS': '0'})
+
+        (process, root) = self.launch(callback, env={'WORKER_STATUS': '0'})
+
         self.assert_exit(process, root, 0)
         arguments = (root / 'create-arguments').read_text().splitlines()
-        users = [arguments[index + 1] for index, value in enumerate(arguments) if value == '--user']
+        users = [arguments[index + 1] for (index, value) in enumerate(arguments) if value == '--user']
+
         self.assertEqual(['1000:1001', '0:0'], users)
         self.assertEqual(['fixture:bootstrap'], (root / 'map-images').read_text().splitlines())
         self.assertEqual('retired\n', (root / 'retired').read_text())
         self.assertEqual([], list(root.glob('live-*')))
 
     def test_online_execution_user_does_not_replace_helper_identity(self):
-        process, root = self.launch(
+        (process, root) = self.launch(
             'acquisition_set_route lo; acquisition_worker --container-user 1000:1001 online status fixture:worker grants application',
             env={'WORKER_STATUS': '0'},
         )
+
         self.assert_exit(process, root, 0)
         arguments = (root / 'create-arguments').read_text().splitlines()
-        users = [arguments[index + 1] for index, value in enumerate(arguments) if value == '--user']
+        users = [arguments[index + 1] for (index, value) in enumerate(arguments) if value == '--user']
+
         self.assertEqual(['0:0', '0:0', '1000:1001'], users)
         self.assertEqual(['fixture:bootstrap'], (root / 'map-images').read_text().splitlines())
 
     def test_invalid_worker_user_is_refused_before_identity_or_engine_effects(self):
-        for option in ('--container-user', '--container-user user:group',
-                       '--container-user 01:2', '--container-user 1:',
-                       '--container-user 1:2:3', '--container-user 4294967295:1',
-                       '--container-user 1:2 --container-user 3:4',
-                       '--timeout 10 --timeout 20'):
+        for option in (
+            '--container-user',
+            '--container-user user:group',
+            '--container-user 01:2',
+            '--container-user 1:',
+            '--container-user 1:2:3',
+            '--container-user 4294967295:1',
+            '--container-user 1:2 --container-user 3:4',
+            '--timeout 10 --timeout 20',
+        ):
             with self.subTest(option=option):
-                process, root = self.launch(
-                    f'acquisition_worker {option} offline status fixture:worker grants application')
-                stdout, stderr = process.communicate(timeout=20)
+                (process, root) = self.launch(
+                    f'acquisition_worker {option} offline status fixture:worker grants application'
+                )
+
+                (stdout, stderr) = process.communicate(timeout=20)
+
                 self.assertEqual(2, process.returncode, msg=(stdout, stderr))
                 self.assertFalse((root / 'map-images').exists())
                 self.assertFalse((root / 'create-arguments').exists())

@@ -59,6 +59,17 @@ if [[ ${0##*/} == stat ]]; then
   exec /usr/bin/stat "$@"
 fi
 [[ $# -ge 5 && "$1" == --config && "$3" == --host ]] || exit 97
+if [[ ${ASSERT_PRIVATE_CLIENT:-0} == 1 ]]; then
+  [[ $(/usr/bin/stat -c '%a' -- "$2") == 700 ]] || exit 97
+  [[ -z $(ls -A -- "$2") ]] || exit 97
+  for name in "${!DOCKER_@}" "${!BUILDX_@}" "${!COMPOSE_@}"; do
+    [[ -z $name || ( $name == DOCKER_BUILDKIT && ${!name} == 1 ) ]] || exit 97
+  done
+  for name in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy; do
+    [[ ! -v $name ]] || exit 97
+  done
+  printf '%s\n' "$2" >> "$ENGINE_STATE/private-client-paths"
+fi
 # Metadata inherits a per-file cap; retain only the client cleanup handle.
 printf '%s %s\n' "$1" "$2" > "$ENGINE_STATE/engine-client"
 shift 4
