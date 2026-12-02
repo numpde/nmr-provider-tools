@@ -7,6 +7,9 @@ require_container()
 import asyncio
 from collections.abc import Mapping
 from functools import partial
+from itertools import islice
+from pathlib import Path
+import tomllib
 from types import MappingProxyType
 
 from provider_core.api_config import https_trust
@@ -16,6 +19,33 @@ from provider_core.failure_collection import FailureCollector
 from provider_core.hosting import _join_settlement, _start_owned_task
 from provider_core.interpreter import Interpreter, ProseService
 from provider_core.startup_file import read_startup_file
+
+
+# silent-defaults: allow-contract -- Snapshot owners may substitute their definition reader; credential capture remains with from_config.
+def read_interpreter_endpoints(directory, *, read_definition=read_startup_file):
+    """Read ordered sibling-file descriptors without opening keys or CA files.
+
+    Include hidden TOML files, preserve filename-derived configuration IDs, and
+    bound directory enumeration before reading definitions. Each definition has
+    its own 64 KiB allowance; this is not an atomic multi-file snapshot.
+    """
+    directory = Path(directory)
+    entries = tuple(islice(directory.iterdir(), 33))
+    selected = sorted(path for path in entries if path.suffix == ".toml")
+    if len(entries) > 32 or not 1 <= len(selected) <= 4:
+        raise ValueError("Cannot load interpreter: select one to four TOML endpoints in a directory containing at most 32 entries")
+    endpoints = []
+    for path in selected:
+        endpoint = tomllib.loads(read_definition(path, maximum_bytes=65536).decode("utf-8"))
+        for field in ("key_file", "ca_file"):
+            if field not in endpoint:
+                continue
+            reference = endpoint[field]
+            if not isinstance(reference, str) or not reference or Path(reference).name != reference or reference in {".", ".."}:
+                raise ValueError(f"Cannot load interpreter: {field=} must name a sibling file")
+            endpoint[field] = str(directory / reference)
+        endpoints.append(dict(configuration_id=path.stem, **endpoint))
+    return tuple(endpoints)
 
 
 class ManagedInterpreter(Interpreter):
