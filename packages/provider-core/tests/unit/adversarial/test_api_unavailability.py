@@ -7,6 +7,7 @@ scientific execution or other mutation acquires retry authority here.
 """
 
 import asyncio
+from dataclasses import replace
 import errno
 import json
 import socket
@@ -47,16 +48,70 @@ def unavailable_problem(**changes):
 
 def body_timeout_problem(**changes):
     return unavailable_problem(
-        **({
-            "type": "urn:nmr-api:problem:request-body-timeout",
-            "title": "Request body timeout",
-            "status": 408,
-            "code": "request_body_timeout"
-        } | changes)
+        **(
+            {
+                "type": "urn:nmr-api:problem:request-body-timeout",
+                "title": "Request body timeout",
+                "status": 408,
+                "code": "request_body_timeout",
+            }
+            | changes
+        )
     )
 
 
 class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_input_unavailability_requires_exact_current_read_and_retirement(self):
+        refused = reply(unavailable_problem(type='urn:nmr-api:problem:not-found', status=404, code='resource_not_found'), status=404)
+        api, transport, failure = await self.failed_read(refused)
+        feed = facts()
+        self.assertTrue(api.job_input_is_unavailable(failure, feed=feed, analysis_kind_ref='nmr_prediction'))
+        self.assertFalse(api.can_retry_read(failure))
+        self.assertFalse(api.job_input_is_unavailable(failure, feed=replace(feed, job_ref='job:other'), analysis_kind_ref='nmr_prediction'))
+        self.assertFalse(api.job_input_is_unavailable(failure, feed=feed, analysis_kind_ref='other_kind'))
+        self.assertFalse(api.job_input_is_unavailable(ApiFailure('read Job input', 'foreign failure'), feed=feed, analysis_kind_ref='nmr_prediction'))
+        transport.retirement_confirmed = False
+        self.assertFalse(api.job_input_is_unavailable(failure, feed=feed, analysis_kind_ref='nmr_prediction'))
+        await api.retire()
+        self.assertTrue(api.job_input_is_unavailable(failure, feed=feed, analysis_kind_ref='nmr_prediction'))
+        transport.replies = iter((refused,))
+        with self.assertRaises(ApiFailure) as later:
+            await api.job_input(feed, analysis_kind_ref='nmr_prediction')
+        self.assertFalse(api.job_input_is_unavailable(failure, feed=feed, analysis_kind_ref='nmr_prediction'))
+        self.assertTrue(api.job_input_is_unavailable(later.exception, feed=feed, analysis_kind_ref='nmr_prediction'))
+        self.assertEqual(2, len(transport.calls))
+
+    async def test_input_unavailability_refuses_other_routes_queries_and_methods(self):
+        refused = reply(unavailable_problem(type='urn:nmr-api:problem:not-found', status=404, code='resource_not_found'), status=404)
+        for method, path, query in (
+            ('GET', '/provider/v1/jobs', b'analysis_kind_ref=nmr_prediction'),
+            ('POST', '/provider/v1/jobs/job:example/input', b'analysis_kind_ref=nmr_prediction'),
+            ('GET', '/provider/v1/jobs/job:example/input', b''),
+            ('GET', '/provider/v1/jobs/job:example/input', b'analysis_kind_ref=nmr_prediction&extra=1'),
+            ('GET', '/provider/v1/jobs/job:example/input/', b'analysis_kind_ref=nmr_prediction'),
+        ):
+            with self.subTest(method=method, path=path, query=query):
+                api, transport, _ = await self.failed_read(refused)
+                transport.replies = iter((refused,))
+                with self.assertRaises(ApiFailure) as caught:
+                    await api._exchange('read selected input', method=method, request_path=path, query=query, maximum_bytes=4096)
+                self.assertFalse(api.job_input_is_unavailable(caught.exception, feed=facts(), analysis_kind_ref='nmr_prediction'))
+
+    async def test_input_unavailability_refuses_unverified_or_unrelated_status_evidence(self):
+        problem = unavailable_problem(type='urn:nmr-api:problem:not-found', status=404, code='resource_not_found')
+        for received in (
+            reply(b'not found', status=404),
+            reply(problem, status=403),
+            reply(problem, status=404, headers=response_headers(status=404, request_id=b'request:other')),
+            reply(problem, status=404, headers=response_headers(status=404, topology=b'web')),
+            reply(unavailable_problem(type='urn:nmr-api:problem:not-found', status=404, code='provider_job_not_found'), status=404),
+            io_failure('interrupted input', stage='read', primary=httpcore.ReadTimeout(), response_head=HttpResponseHead(404, response_headers(status=404))),
+        ):
+            with self.subTest(received=type(received).__name__):
+                api, transport, failure = await self.failed_read(received)
+                await api.retire()
+                self.assertFalse(api.job_input_is_unavailable(failure, feed=facts(), analysis_kind_ref='nmr_prediction'))
+
     @unittest.skipIf(os.environ.get("PRIVACY_TESTS", "1") == "0", "Privacy tests disabled")
     async def test_retry_diagnostics_omit_problem_and_proxy_content(self):
         for received in (
@@ -75,7 +130,7 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
         api = ProviderAPI(
             SigningIdentity("https://api.example", "credential:test", Ed25519PrivateKey.generate()),
             transport,
-            expected_topology="dev-local"
+            expected_topology="dev-local",
         )
 
         with self.assertRaises(ApiFailure) as caught:
@@ -100,9 +155,9 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                     status=403,
                     code="authorization_denied"
                 ),
-                status=403
+                status=403,
             ),
-            reply(b"rate limited", status=429, headers=((b"retry-after", b"10"),))
+            reply(b"rate limited", status=429, headers=((b"retry-after", b"10"),)),
         ]
 
         for response in responses:
@@ -127,7 +182,7 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             reply(
                 signature_window_problem(code="authentication_failed"),
                 status=401,
-                headers=response_headers(status=401, request_id=b"request:other")
+                headers=response_headers(status=401, request_id=b"request:other"),
             ),
             reply(signature_window_problem(code="unreviewed_code"), status=401),
             reply(b"denied", status=403),
@@ -135,7 +190,12 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             reply(b"bad request", status=400),
             reply(b"malformed page"),
             io_failure("Cleanup failed", stage="read", primary=httpcore.ReadTimeout(), cleanup_failures=(OSError(),)),
-            io_failure("Cancelled", stage="read", primary=httpcore.ReadTimeout(), interruption=asyncio.CancelledError()),
+            io_failure(
+                "Cancelled",
+                stage="read",
+                primary=httpcore.ReadTimeout(),
+                interruption=asyncio.CancelledError()
+            ),
         ):
             with self.subTest(response=type(response).__name__):
                 (api, transport, failure) = await self.failed_discovery(response)
@@ -151,7 +211,13 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             transport.replies = iter((reply(b"maintenance", status=503),))
 
             with self.assertRaises(ApiFailure) as caught:
-                await api._exchange("list Jobs", method=method, request_path=request_path, query=b"", maximum_bytes=4096)
+                await api._exchange(
+                    "list Jobs",
+                    method=method,
+                    request_path=request_path,
+                    query=b"",
+                    maximum_bytes=4096
+                )
 
             self.assertFalse(api.can_retry_job_discovery(caught.exception))
 
@@ -172,9 +238,9 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                     "Interrupted internal error",
                     stage="read",
                     primary=httpcore.ReadTimeout(),
-                    response_head=HttpResponseHead(500, response_headers(status=500))
+                    response_head=HttpResponseHead(500, response_headers(status=500)),
                 ),
-                True
+                True,
             ),
             (
                 io_failure(
@@ -182,9 +248,9 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                     stage="read",
                     primary=httpcore.ReadTimeout(),
                     response_head=HttpResponseHead(500, response_headers(status=500)),
-                    cleanup_failures=(OSError(),)
+                    cleanup_failures=(OSError(),),
                 ),
-                False
+                False,
             ),
             (
                 io_failure(
@@ -192,27 +258,27 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                     stage="read",
                     primary=httpcore.ReadTimeout(),
                     response_head=HttpResponseHead(500, response_headers(status=500)),
-                    interruption=asyncio.CancelledError()
+                    interruption=asyncio.CancelledError(),
                 ),
-                False
+                False,
             ),
             (
                 io_failure(
                     "Interrupted rate limit",
                     stage="read",
                     primary=httpcore.ReadTimeout(),
-                    response_head=HttpResponseHead(429, response_headers(status=429))
+                    response_head=HttpResponseHead(429, response_headers(status=429)),
                 ),
-                True
+                True,
             ),
             (
                 io_failure(
                     "Interrupted timeout refusal",
                     stage="read",
                     primary=httpcore.ReadTimeout(),
-                    response_head=HttpResponseHead(408, response_headers(status=408))
+                    response_head=HttpResponseHead(408, response_headers(status=408)),
                 ),
-                False
+                False,
             ),
         ):
             with self.subTest(response=type(response).__name__, expected=expected):
@@ -231,7 +297,7 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                         provider_ref="provider:test",
                         display_name="Test",
                         description="Test",
-                        analysis_offerings=(AnalysisOffering("peaks_from_mol", "Test"),)
+                        analysis_offerings=(AnalysisOffering("peaks_from_mol", "Test"),),
                     )
 
                 self.assertIs(api.can_refresh_hello(caught.exception), expected)
@@ -246,14 +312,26 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
     async def test_verified_body_timeout_preserves_each_exact_operation_permission(self):
         for operation in ("start", "complete", "fail", "progress", "condition"):
             with self.subTest(operation=operation):
-                (api, _, failure) = await self.failed_replay_operation(reply(body_timeout_problem(), status=408), operation=operation)
+                (api, _, failure) = await self.failed_replay_operation(
+                    reply(body_timeout_problem(), status=408),
+                    operation=operation
+                )
 
                 self.assertEqual(failure.problem_code, "request_body_timeout")
                 self.assertTrue(api.can_refresh_signature(failure))
                 self.assertIs(api.can_replay_start(failure), operation == "start")
                 self.assertIs(api.can_replay_terminal(failure), operation in ("complete", "fail"))
-                self.assertIs(api.can_retry_condition(failure, execution_attempt_ref=ATTEMPT_REF), operation in ("progress", "condition"))
-                self.assertIs(api.can_defer_phase_progress(failure, execution_attempt_ref=ATTEMPT_REF), operation in ("progress", "condition"))
+
+                self.assertIs(
+                    api.can_retry_condition(failure, execution_attempt_ref=ATTEMPT_REF),
+                    operation in ("progress", "condition"),
+                )
+
+                self.assertIs(
+                    api.can_defer_phase_progress(failure, execution_attempt_ref=ATTEMPT_REF),
+                    operation in ("progress", "condition"),
+                )
+
                 self.assertFalse(failure.attempt_mutation_may_have_committed)
 
     async def test_terminal_refusals_retry_without_granting_other_operation_permissions(self):
@@ -274,11 +352,7 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
 
         responses += [
             reply(denied, status=403),
-            reply(
-                b"rate limited",
-                status=429,
-                headers=((b"content-type", b"text/html"),)
-            )
+            reply(b"rate limited", status=429, headers=((b"content-type", b"text/html"),)),
         ]
 
         for operation in ("start", "complete", "fail", "progress", "condition"):
@@ -302,15 +376,12 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             reply(
                 b"rate limited",
                 status=429,
-                headers=(
-                    (b"nmr-api-topology", b"dev-local"),
-                    (b"nmr-api-topology", b"dev-local")
-                )
+                headers=((b"nmr-api-topology", b"dev-local"), (b"nmr-api-topology", b"dev-local")),
             ),
             reply(
                 signature_window_problem(code="authentication_failed"),
                 status=401,
-                headers=response_headers(status=401, request_id=b"request:other")
+                headers=response_headers(status=401, request_id=b"request:other"),
             ),
             reply(signature_window_problem(code="unreviewed_code"), status=401),
             reply(b"denied", status=403),
@@ -411,7 +482,7 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                     retained_start(),
                     job_ref="job:example",
                     analysis_kind_ref="nmr_predict",
-                    provider_ref="provider:example"
+                    provider_ref="provider:example",
                 )
             elif operation == "complete":
                 await api.complete_attempt(
@@ -422,11 +493,7 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                 # silent-defaults: allow-contract -- Only condition replay supplies the waiting_capacity condition code.
                 condition_code = "waiting_capacity" if operation == "condition" else None
 
-                await api.progress_attempt(
-                    ATTEMPT_REF,
-                    phase="preparing",
-                    condition_code=condition_code
-                )
+                await api.progress_attempt(ATTEMPT_REF, phase="preparing", condition_code=condition_code)
             else:
                 await api.fail_attempt(
                     fail_body(ATTEMPT_REF, "fixture_failure", "Fixture stopped"),
@@ -464,9 +531,20 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                     ),
                     False,
                 ),
-                (ExchangeFailed("Cleanup failed", primary=httpcore.RemoteProtocolError(), cleanup_failures=(OSError(),)), False),
                 (
-                    ExchangeFailed("Cancelled", primary=httpcore.RemoteProtocolError(), interruption=asyncio.CancelledError()),
+                    ExchangeFailed(
+                        "Cleanup failed",
+                        primary=httpcore.RemoteProtocolError(),
+                        cleanup_failures=(OSError(),)
+                    ),
+                    False,
+                ),
+                (
+                    ExchangeFailed(
+                        "Cancelled",
+                        primary=httpcore.RemoteProtocolError(),
+                        interruption=asyncio.CancelledError()
+                    ),
                     False,
                 ),
                 (ExchangeFailed("Certificate rejected", primary=ssl.SSLCertVerificationError()), False),
@@ -496,12 +574,19 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(len(transport.calls), 2)
 
     async def test_progress_deferral_requires_this_attempts_exact_current_retired_put(self):
-        (api, transport, original) = await self.failed_replay_operation(reply(b"maintenance", status=503), operation="progress")
+        (api, transport, original) = await self.failed_replay_operation(
+            reply(b"maintenance", status=503),
+            operation="progress"
+        )
 
         self.assertTrue(api.can_defer_phase_progress(original, execution_attempt_ref=ATTEMPT_REF))
         self.assertFalse(api.can_replay_start(original))
         self.assertFalse(api.can_replay_terminal(original))
-        self.assertFalse(api.can_defer_phase_progress(original, execution_attempt_ref="execution_attempt:sha256:" + "e" * 64))
+
+        self.assertFalse(
+            api.can_defer_phase_progress(original, execution_attempt_ref="execution_attempt:sha256:" + "e" * 64)
+        )
+
         target = "/provider/v1/execution-attempts/" + ATTEMPT_REF + "/progress"
 
         operations = (
@@ -515,16 +600,29 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
 
         for (method, request_path, query) in operations:
             with self.subTest(method=method, path=request_path, query=query), self.assertRaises(ApiFailure) as caught:
-                await api._exchange("untrusted label", method=method, request_path=request_path, query=query, maximum_bytes=4096, body=b"{}")
+                await api._exchange(
+                    "untrusted label",
+                    method=method,
+                    request_path=request_path,
+                    query=query,
+                    maximum_bytes=4096,
+                    body=b"{}",
+                )
 
             self.assertFalse(api.can_defer_phase_progress(caught.exception, execution_attempt_ref=ATTEMPT_REF))
             self.assertFalse(api.can_defer_phase_progress(original, execution_attempt_ref=ATTEMPT_REF))
 
-        self.assertFalse(api.can_defer_phase_progress(ApiFailure("progress", "foreign owner"), execution_attempt_ref=ATTEMPT_REF))
+        self.assertFalse(
+            api.can_defer_phase_progress(ApiFailure("progress", "foreign owner"), execution_attempt_ref=ATTEMPT_REF)
+        )
+
         self.assertEqual(len(transport.calls), 2 + len(operations))
 
     async def test_terminal_replay_requires_this_apis_current_failure_and_exact_unqueried_terminal_target(self):
-        (api, transport, old) = await self.failed_replay_operation(reply(b"maintenance", status=503), operation="complete")
+        (api, transport, old) = await self.failed_replay_operation(
+            reply(b"maintenance", status=503),
+            operation="complete"
+        )
 
         operations = (
             ("GET", "/provider/v1/execution-attempts/complete", b""),
@@ -538,7 +636,14 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
 
         for (method, request_path, query) in operations:
             with self.subTest(method=method, path=request_path, query=query), self.assertRaises(ApiFailure) as caught:
-                await api._exchange("untrusted label", method=method, request_path=request_path, query=query, maximum_bytes=4096, body=b"{}")
+                await api._exchange(
+                    "untrusted label",
+                    method=method,
+                    request_path=request_path,
+                    query=query,
+                    maximum_bytes=4096,
+                    body=b"{}",
+                )
 
             self.assertFalse(api.can_replay_terminal(caught.exception))
             self.assertFalse(api.can_replay_terminal(old))
@@ -566,7 +671,7 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                     request_path=request_path,
                     query=query,
                     maximum_bytes=4096,
-                    body=b"{}"
+                    body=b"{}",
                 )
 
             self.assertFalse(api.can_replay_start(caught.exception))
@@ -646,7 +751,11 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
         certificate.__cause__ = ssl.SSLCertVerificationError("PRIVATE_CERTIFICATE")
         wrapped_group = httpcore.ConnectError("PRIVATE_GROUP")
         wrapped_group.__cause__ = OSError("All connection attempts failed")
-        wrapped_group.__cause__.__cause__ = ExceptionGroup("connect", [ConnectionRefusedError(errno.ECONNREFUSED, "private")])
+
+        wrapped_group.__cause__.__cause__ = ExceptionGroup(
+            "connect",
+            [ConnectionRefusedError(errno.ECONNREFUSED, "private")]
+        )
 
         for (cause, expected) in (
             (TimeoutError(), True),
@@ -664,7 +773,9 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             (ExchangeFailed("body limit"), False),
         ):
             with self.subTest(cause=type(cause).__name__):
-                (api, _, failure) = await self.failed_read(io_failure("Exchange failed", stage="connect_tcp", primary=cause))
+                (api, _, failure) = await self.failed_read(
+                    io_failure("Exchange failed", stage="connect_tcp", primary=cause)
+                )
 
                 self.assertIs(api.can_retry_read(failure), expected)
 
@@ -714,7 +825,7 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                 retained_start(),
                 job_ref="job:example",
                 analysis_kind_ref="nmr_predict",
-                provider_ref="provider:example"
+                provider_ref="provider:example",
             ),
             lambda: api.progress_attempt(ATTEMPT_REF, phase="running", condition_code=None),
             lambda: api.complete_attempt(
@@ -731,7 +842,7 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
                 request_path="/provider/v1/hello",
                 query=b"extra=1",
                 maximum_bytes=4096,
-                body=b"{}"
+                body=b"{}",
             ),
         )
 
@@ -765,7 +876,7 @@ class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             TimeoutError(),
             httpcore.ReadTimeout(),
             socket.gaierror(socket.EAI_AGAIN, "local"),
-            ConnectionRefusedError(errno.ECONNREFUSED, "local")
+            ConnectionRefusedError(errno.ECONNREFUSED, "local"),
         ):
             with self.subTest(error=type(original).__name__):
                 (api, _, failure) = await self.failed_read(ExchangeFailed("Local failure", primary=original))

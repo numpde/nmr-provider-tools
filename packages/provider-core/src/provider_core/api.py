@@ -54,7 +54,14 @@ from provider_core.adapters.nmr.v1.job_input import job_input_query, job_input_r
 from provider_core.adapters.nmr.v1.upload_request import membership_route, read_grant_route
 from provider_core.validation.upstream.nmr.v1.hello import HELLO_RESPONSE_BYTES, read_hello
 from provider_core.validation.upstream.nmr.v1.job_feed import PAGE_RESPONSE_BYTES, read_jobs_page
-from provider_core.validation.upstream.nmr.v1.job_input import MAX_RESPONSE_BYTES, FeedInputFacts, JobInputRejected, verify_job_input
+
+from provider_core.validation.upstream.nmr.v1.job_input import (
+    MAX_RESPONSE_BYTES,
+    FeedInputFacts,
+    JobInputRejected,
+    verify_job_input,
+)
+
 from provider_core.validation.upstream.nmr.v1.job_refs import require_job_ref
 from provider_core.response_json import ResponseRejected
 from provider_core.adapters.nmr.v1.signing import signed_request
@@ -131,6 +138,28 @@ class ProviderAPI:
     def pending_owner(self):
         return self._transport.pending_owner
 
+    def job_input_is_unavailable(self, failure, *, feed, analysis_kind_ref):
+        """Recognize this settled input refusal without granting START or retry.
+
+        A Job can leave the provider's selection between feed and input reads.
+        The API deliberately reports the same public resource_not_found problem
+        for missing and inaccessible Jobs. Only this exact input request may be
+        skipped; another route's 404 or an unsettled exchange proves nothing.
+        """
+
+        require_type(feed, FeedInputFacts)
+        require_analysis_kind(analysis_kind_ref)
+        if not self._settled_status_failure(failure, 404):
+            return False
+        method, path = job_input_route(feed.job_ref)
+        target = path.encode('ascii') + b'?' + job_input_query(analysis_kind_ref)
+        return (
+            (failure.response is not None) and
+            (failure.problem_code == 'resource_not_found') and
+            (failure.request_method == method) and
+            (failure.request_target == target)
+        )
+
     def can_retry_read(self, failure):
         """Permit another safe GET after reviewed failure and confirmed retirement.
 
@@ -145,9 +174,11 @@ class ProviderAPI:
         """
 
         return (
-            (self._retryable_failure(failure) or
-             self._settled_status_failure(failure, API_RECOVERY_STATUS) or
-             self._settled_status_failure(failure, 429)) and
+            (
+                self._retryable_failure(failure) or
+                self._settled_status_failure(failure, API_RECOVERY_STATUS) or
+                self._settled_status_failure(failure, 429)
+            ) and
             (failure.request_method == "GET")
         )
 
@@ -160,11 +191,7 @@ class ProviderAPI:
         require_job_ref(job_ref)
         require_upload_ref(upload_ref)
 
-        if (
-            (type(failure) is not ApiFailure) or
-            (failure is not self.last_failure) or
-            (not self.retirement_confirmed)
-        ):
+        if (type(failure) is not ApiFailure) or (failure is not self.last_failure) or (not self.retirement_confirmed):
             return False
 
         route = read_grant_route(job_ref, upload_ref)
@@ -174,8 +201,9 @@ class ProviderAPI:
 
         return (
             self._retryable_failure(failure) or
-            ((failure.response is not None) and
-             read_grant_not_finalized(failure.status, failure.problem_code))
+            (
+                (failure.response is not None) and read_grant_not_finalized(failure.status, failure.problem_code)
+            )
         )
 
     def can_retry_job_discovery(self, failure):
@@ -187,11 +215,7 @@ class ProviderAPI:
         returned page grants scientific execution.
         """
 
-        if (
-            (type(failure) is not ApiFailure) or
-            (failure is not self.last_failure) or
-            (not self.retirement_confirmed)
-        ):
+        if (type(failure) is not ApiFailure) or (failure is not self.last_failure) or (not self.retirement_confirmed):
             return False
 
         route = jobs_route()
@@ -354,11 +378,17 @@ class ProviderAPI:
 
             return (
                 (failure.response is not None) or
-                ((type(exchange) is ExchangeFailed) and
-                 (not exchange.cleanup_failures) and
-                 (not isinstance(exchange.interruption, asyncio.CancelledError)) and
-                 (exchange.caller_interruption is None) and
-                 network_availability(exchange.primary, exchange.network_io, network_failure=exchange.network_failure))
+                (
+                    (type(exchange) is ExchangeFailed) and
+                    (not exchange.cleanup_failures) and
+                    (not isinstance(exchange.interruption, asyncio.CancelledError)) and
+                    (exchange.caller_interruption is None) and
+                    network_availability(
+                        exchange.primary,
+                        exchange.network_io,
+                        network_failure=exchange.network_failure
+                    )
+                )
             )
 
         return False
@@ -368,10 +398,7 @@ class ProviderAPI:
 
         # These refusals can persist. Each operation owns whether another
         # request is safe; this evidence does not establish absence of effects.
-        return (
-            (failure.response is not None) and
-            access_refused(failure.status, failure.problem_code)
-        )
+        return (failure.response is not None) and access_refused(failure.status, failure.problem_code)
 
     def _recoverable_attempt_failure(self, failure):
         """Share settled send evidence; public methods own exact route permission."""
@@ -420,7 +447,14 @@ class ProviderAPI:
 
         if exchange.response_head is not None:
             if exchange.response_head.status in (502, 503, 504):
-                return self._retryable_gateway(exchange.response_head) and network_availability(exchange.primary, exchange.network_io, network_failure=exchange.network_failure)
+                return (
+                    self._retryable_gateway(exchange.response_head) and
+                    network_availability(
+                        exchange.primary,
+                        exchange.network_io,
+                        network_failure=exchange.network_failure
+                    )
+                )
 
             try:
                 require_api_headers(exchange.response_head, failure.operation, self._expected_topology)
@@ -436,7 +470,7 @@ class ProviderAPI:
             # responses or proof their underlying DNS/dial cause is temporary.
             # Missing status and policy refusal grant no retry permission;
             # successful CONNECT cannot authorize retry of a later TLS failure.
-            return exchange.proxy_connect_status in (502, 503, 504)
+            return (exchange.proxy_connect_status in (502, 503, 504))
 
         return network_availability(exchange.primary, exchange.network_io, network_failure=exchange.network_failure)
 
@@ -476,7 +510,9 @@ class ProviderAPI:
             try:
                 return read_hello(response.body, provider_ref=provider_ref)
             except ResponseRejected as cause:
-                raise self._remember_failure(ApiFailure(operation, "API response document was rejected", response=response, cause=cause)) from None
+                raise self._remember_failure(
+                    ApiFailure(operation, "API response document was rejected", response=response, cause=cause)
+                ) from None
         except (ApiFailure, asyncio.CancelledError):
             # This effect differs from Attempt replay and grant issuance.
             # Keep their flags unchanged while preserving Hello's uncertainty safely.
@@ -505,7 +541,7 @@ class ProviderAPI:
             method=request_method,
             request_path=request_path,
             query=query,
-            maximum_bytes=PAGE_RESPONSE_BYTES
+            maximum_bytes=PAGE_RESPONSE_BYTES,
         )
 
         try:
@@ -516,7 +552,9 @@ class ProviderAPI:
                 limit=limit,
             )
         except ResponseRejected as cause:
-            raise self._remember_failure(ApiFailure("list Jobs", "API response document was rejected", response=response, cause=cause)) from None
+            raise self._remember_failure(
+                ApiFailure("list Jobs", "API response document was rejected", response=response, cause=cause)
+            ) from None
 
     async def execution_attempts(self, *, state, limit, cursor, owner=None):
         """Read one provider-wide inventory page; composition owns reconciliation."""
@@ -536,7 +574,12 @@ class ProviderAPI:
             return read_attempt_inventory(response.body, limit=limit)
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("list in-progress Attempts", "API response document was rejected", response=response, cause=cause)
+                ApiFailure(
+                    "list in-progress Attempts",
+                    "API response document was rejected",
+                    response=response,
+                    cause=cause
+                )
             ) from None
 
     async def job_input(self, feed, *, analysis_kind_ref, owner=None):
@@ -564,7 +607,9 @@ class ProviderAPI:
         try:
             return verify_job_input(response.body, feed=feed)
         except JobInputRejected as cause:
-            raise self._remember_failure(ApiFailure("read Job input", "API response document was rejected", response=response, cause=cause)) from None
+            raise self._remember_failure(
+                ApiFailure("read Job input", "API response document was rejected", response=response, cause=cause)
+            ) from None
 
     async def uploads(self, job_ref):
         """Observe current membership once; no historical or cached authority."""
@@ -583,7 +628,12 @@ class ProviderAPI:
             return read_membership(response.body, job_ref=job_ref)
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("read Job Upload membership", "API response document was rejected", response=response, cause=cause)
+                ApiFailure(
+                    "read Job Upload membership",
+                    "API response document was rejected",
+                    response=response,
+                    cause=cause
+                )
             ) from None
 
     async def read_grant(self, job_ref, upload_ref):
@@ -611,8 +661,13 @@ class ProviderAPI:
             return read_grant(response.body, job_ref=job_ref, upload_ref=upload_ref)
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("issue Upload read grant", "API response document was rejected", response=response, cause=cause),
-                issuance=True
+                ApiFailure(
+                    "issue Upload read grant",
+                    "API response document was rejected",
+                    response=response,
+                    cause=cause
+                ),
+                issuance=True,
             ) from None
 
     async def read_attempt(self, execution_attempt_ref, *, job_ref, owner=None):
@@ -639,7 +694,12 @@ class ProviderAPI:
             return read_attempt(response.body, execution_attempt_ref=execution_attempt_ref, job_ref=job_ref)
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("read Execution Attempt", "API response document was rejected", response=response, cause=cause)
+                ApiFailure(
+                    "read Execution Attempt",
+                    "API response document was rejected",
+                    response=response,
+                    cause=cause
+                )
             ) from None
 
     async def start_attempt(self, body, *, job_ref, analysis_kind_ref, provider_ref, owner=None):
@@ -667,11 +727,21 @@ class ProviderAPI:
         )
 
         try:
-            return read_start(response.body, job_ref=job_ref, analysis_kind_ref=analysis_kind_ref, provider_ref=provider_ref)
+            return read_start(
+                response.body,
+                job_ref=job_ref,
+                analysis_kind_ref=analysis_kind_ref,
+                provider_ref=provider_ref
+            )
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("start Execution Attempt", "API response document was rejected", response=response, cause=cause),
-                attempt_mutation=True
+                ApiFailure(
+                    "start Execution Attempt",
+                    "API response document was rejected",
+                    response=response,
+                    cause=cause
+                ),
+                attempt_mutation=True,
             ) from None
 
     async def progress_attempt(self, execution_attempt_ref, *, phase, condition_code, owner=None):
@@ -705,8 +775,13 @@ class ProviderAPI:
             )
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("report Attempt progress", "API response document was rejected", response=response, cause=cause),
-                attempt_mutation=True
+                ApiFailure(
+                    "report Attempt progress",
+                    "API response document was rejected",
+                    response=response,
+                    cause=cause
+                ),
+                attempt_mutation=True,
             ) from None
 
     async def complete_attempt(self, body, *, execution_attempt_ref, owner=None):
@@ -735,12 +810,17 @@ class ProviderAPI:
                 response.body,
                 execution_attempt_ref=execution_attempt_ref,
                 result_schema_id=result_schema_id,
-                result=submitted_result
+                result=submitted_result,
             )
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("complete Execution Attempt", "API response document was rejected", response=response, cause=cause),
-                attempt_mutation=True
+                ApiFailure(
+                    "complete Execution Attempt",
+                    "API response document was rejected",
+                    response=response,
+                    cause=cause
+                ),
+                attempt_mutation=True,
             ) from None
 
     async def fail_attempt(self, body, *, execution_attempt_ref, owner=None):
@@ -750,7 +830,12 @@ class ProviderAPI:
         preserves exact accepted text; it does not guess which content is secret.
         """
         require_attempt_ref(execution_attempt_ref)
-        (failure_code, failure_message, failure_diagnostic) = read_fail_body(body, execution_attempt_ref=execution_attempt_ref)
+
+        (failure_code, failure_message, failure_diagnostic) = read_fail_body(
+            body,
+            execution_attempt_ref=execution_attempt_ref
+        )
+
         (request_method, request_path) = fail_route()
 
         response = await self._exchange(
@@ -774,12 +859,25 @@ class ProviderAPI:
             )
         except ResponseRejected as cause:
             raise self._remember_failure(
-                ApiFailure("publish Attempt failure", "API response document was rejected", response=response, cause=cause),
-                attempt_mutation=True
+                ApiFailure(
+                    "publish Attempt failure",
+                    "API response document was rejected",
+                    response=response,
+                    cause=cause
+                ),
+                attempt_mutation=True,
             ) from None
 
     # silent-defaults: allow-contract -- Only the exchange owner supplies a known signed method/target for operation-specific recovery; parser failures grant no replay authority.
-    def _remember_failure(self, failure, *, issuance=False, attempt_mutation=False, request_method=None, request_target=None):
+    def _remember_failure(
+        self,
+        failure,
+        *,
+        issuance=False,
+        attempt_mutation=False,
+        request_method=None,
+        request_target=None
+    ):
         failure.request_method = request_method
         failure.request_target = request_target
 
@@ -813,7 +911,7 @@ class ProviderAPI:
         issuance=False,
         body=None,
         attempt_mutation=False,
-        owner=None
+        owner=None,
     ):
         signed_http_request = signed_request(
             self._identity,
