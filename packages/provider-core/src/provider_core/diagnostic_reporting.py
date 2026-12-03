@@ -42,22 +42,27 @@ class DiagnosticSettings:
     model: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})
 
     @classmethod
-    def from_config(cls, config):
+    def from_config(cls, diagnostics_config):
         """Read the destination lists, rejecting unknown names and secrets.
 
         An empty list hides classified values for that destination; code-owned
         literal explanations and diagnostic references can still appear.
         """
-        if type(config) is not dict or set(config) != {"operator", "job", "model"}:
-            raise ValueError("Cannot configure diagnostics: supply exactly operator, job and model category lists")
 
         categories = {}
-        allowed = {level.name.lower(): level for level in Sensitivity if level is not Sensitivity.SECRET}
 
-        for destination, names in config.items():
-            if type(names) is not list or any(type(name) is not str or name not in allowed for name in names):
-                raise ValueError(f"Cannot configure diagnostics.{destination}: use a list containing public, input, operator or external; secrets cannot be enabled")
-            categories[destination] = frozenset(allowed[name] for name in names)
+        config_allowed_levels = {level.name.lower(): level for level in Sensitivity if level is not Sensitivity.SECRET}
+
+        for (destination, names) in diagnostics_config.items():
+            require_type(names, list)
+
+            for name in names:
+                require_type(name, str)
+
+            if unexpected_config_names := (set(names) - set(config_allowed_levels)):
+                raise ValueError(f"{unexpected_config_names=!r}")
+
+            categories[destination] = frozenset(config_allowed_levels[name] for name in names)
 
         return cls(**categories)
 
