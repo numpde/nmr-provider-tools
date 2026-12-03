@@ -245,6 +245,55 @@ separate Magnet products need not share names or internal organization.
 
 ## Ordered completion checklist
 
+Immediate priority: provider refusal containment and useful terminal feedback,
+then the shared diagnostic corrections that unblock their consumers. Run
+independent implementation proposals and regression work in parallel. Recording
+requires its SDK/API contract first; configuration layout and remaining structural
+cleanup must not delay these failure-path repairs.
+
+- [ ] Prove robust failure handling across all six providers. A declared input
+      or interpretation refusal produces an acknowledged terminal Attempt report
+      with its original explanation retained under the appropriate policy; it
+      does not escape the session, restart the provider or strand the Attempt.
+      Use the user-reported Peak “Vanillin — For the paper … #3” incident as a
+      regression: the model reported a problem at 2026-12-03 15:51:24 UTC,
+      `InterpreterUnavailable` escaped `prepare()`, and the reported restart
+      left the Attempt `in_progress` without scientific inference starting.
+      These incident timings/state come from the user report; this checklist
+      does not claim a fresh live readback or establish the model's exact reason.
+      Check the declared refusal, endpoint exhaustion and pre-science deadline
+      paths for every provider, using the existing SDK outcome and retirement
+      owners. Assert terminal delivery and a following Job in the same provider
+      process, not only a caught exception. Preserve cancellation and unresolved
+      execution/cleanup semantics rather than blanket-catching every failure.
+      Missing multiplicities remain missing; successful analysis by a different
+      provider does not authorize invented scientific input for Peak.
+- [ ] Require the same failure-conformance contract in all six existing provider
+      test lanes and in shared SDK release qualification. Exercise the actual
+      provider Session and its classification boundary, rather than injecting a
+      ready-made `AnalysisFailure` above it. Prove START, declared refusal,
+      terminal delivery and a following Job, plus cancellation, uncertain
+      settlement, meaningful diagnostics and credential/foreign-Job controls.
+      Reuse existing signed-API, durable-relay and provider fixtures. Distinguish
+      local durable queue acceptance from actual API publication acknowledgement.
+      API acknowledgement is a separate delivery proof, not a prerequisite for
+      the next Job; preserve the existing verified relay-acknowledgement release.
+      Keep SDK operational-failure transparency tests: a shared blanket
+      `except Exception -> FAIL` would fabricate settled outcomes. Record each
+      provider's source, installed SDK and test result in the maintained-profile
+      matrix; passing one provider or only the shared SDK is insufficient.
+- [ ] Make advertised scientific tool constraints discoverable from their actual
+      validator definitions. Peak deliberately advertises multiplicity as a bare
+      string to preserve unsupported source labels, while accepting 140 labels
+      for execution; the complete vocabulary currently needs a separate helper
+      call. Expose that vocabulary inline from its existing owner, preserving
+      faithful transcription and the problem-report route for missing or
+      unsupported data. Test the actual tools sent to HF/CHF models and their
+      agreement with the validator/helper, not a separately reconstructed schema.
+      Represent allowed absence as Python `None` and JSON `null`, not string
+      sentinels such as `"null"` or `"unspecified"`. Required scientific fields
+      remain required; broader input optionality needs a real scientific contract.
+      Extend this schema/validator check to the other applicable provider tools.
 - [x] Separate completed host cutover from the broader maximal-integration claim.
 - [x] Define falsifiable quality criteria, evidence rules and honest status labels.
 - [x] Confirm identical released host pins across all six checkouts.
