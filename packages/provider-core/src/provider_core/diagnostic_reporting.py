@@ -20,7 +20,7 @@ import logging
 from nmr_diagnostics import DiagnosticCodec, DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, project, render, sensitivity, snapshot
 
 from provider_core.attempt_record import AcknowledgedAttempt, MAX_EVIDENCE_BYTES, ProtectedEvidence
-from provider_core.diagnostic_text import redact_credential_fields
+from provider_core.diagnostic_text import DEFAULT_LOG_LEVEL, configure_logging, redact_credential_fields
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_OUTCOME_TEXT_CHARACTERS
 from provider_core.validation.upstream.nmr.v1.failure_diagnostic import MAX_FAILURE_DIAGNOSTIC_BYTES, require_failure_diagnostic
@@ -75,7 +75,7 @@ class ReportingSettings:
     credentials or source data; a shared service loads its own document.
     """
 
-    level: str = "INFO"
+    level: str = DEFAULT_LOG_LEVEL
     diagnostics: DiagnosticSettings = DiagnosticSettings()
 
     @classmethod
@@ -140,13 +140,10 @@ def configure_reporting(config, *, secrets=()):
     public settings document and scrub any credentials they receive separately.
     """
     from provider_core.diagnostics import operator_redactor
-    from provider_core.diagnostic_text import CredentialRedactingFormatter
 
     settings = ReportingSettings.from_config(config)
     redactor = operator_redactor(secrets=secrets)
-    handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(CredentialRedactingFormatter("%(asctime)s %(levelname)s %(name)s pid=%(process)d %(message)s"))
-    logging.basicConfig(level=settings.level, handlers=[handler], force=True)
+    configure_logging(settings.level)
 
     global _settings, _capture_redactor
     _settings = settings

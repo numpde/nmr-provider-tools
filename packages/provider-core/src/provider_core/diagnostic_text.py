@@ -15,7 +15,12 @@ import errno
 import os
 import traceback
 import copy
+import sys
 from typing import LiteralString
+
+
+# repo-check: allow-module-constant
+DEFAULT_LOG_LEVEL = "INFO"
 
 
 class OperatorNote(str):
@@ -165,3 +170,14 @@ class CredentialRedactingFormatter(logging.Formatter):
         projected.exc_text = None
         rendered = redact_credential_fields(super().format(projected))
         return rendered if len(rendered) <= 16384 else rendered[:16384] + "\n[diagnostic details omitted]"
+
+
+def configure_logging(level):
+    """Apply severity and credential scrubbing without loading the SDK runtime.
+
+    The acquisition proxy uses this before provider-core and its dependencies
+    are installed. Keep this logging boundary dependent on the standard library.
+    """
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(CredentialRedactingFormatter("%(asctime)s %(levelname)s %(name)s pid=%(process)d %(message)s"))
+    logging.basicConfig(level=level, handlers=[handler], force=True)
