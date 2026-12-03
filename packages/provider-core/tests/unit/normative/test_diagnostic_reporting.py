@@ -18,11 +18,99 @@ from tests.fakes.outcomes import FailureCode
 
 
 class DiagnosticReportingTests(unittest.TestCase):
+    def test_native_and_remote_reports_obey_destination_categories(self):
+        from provider_core.diagnostics import failure_evidence, failure_evidence_json
+        from provider_core.process_wire import pack, unpack
+
+        original = ValueError("EXTERNAL-MESSAGE PRIVATE-CREDENTIAL")
+
+        original.add_note("EXTERNAL-NOTE PRIVATE-CREDENTIAL")
+        original.__cause__ = OSError(2, "external cause")
+        remote = unpack(pack(original))
+
+        def owner_details(error, text, diagnostic_window):
+            return {"job_ref": "INPUT-JOB", "location": "OPERATOR-LOCATION", "message": "REVIEWED-OWNER-MESSAGE"}
+
+        for failure in (original, remote):
+            for categories in ([], ["public"], ["operator"], ["input"], ["external"]):
+                with self.subTest(remote=(failure is remote), categories=categories):
+                    reporting = ReportingSettings.from_config(
+                        {
+                            "logging": {"level": "INFO"},
+                            "diagnostics": {"operator": categories},
+                        }
+                    )
+
+                    options = dict(secrets=("PRIVATE-CREDENTIAL",), reporting=reporting, describe_owner=owner_details)
+                    report = failure_evidence(failure, **options)
+                    encoded = failure_evidence_json(failure, maximum_bytes=65536, **options)
+
+                    self.assertEqual(report, json.loads(encoded))
+                    rendered = encoded.decode()
+
+                    self.assertEqual("EXTERNAL-NOTE" in rendered, "external" in categories)
+
+                    if failure is remote:
+                        self.assertEqual("EXTERNAL-MESSAGE" in rendered, "external" in categories)
+                    else:
+                        self.assertEqual("REVIEWED-OWNER-MESSAGE" in rendered, "operator" in categories)
+
+                    self.assertEqual("OPERATOR-LOCATION" in rendered, "operator" in categories)
+                    self.assertEqual("INPUT-JOB" in rendered, "input" in categories)
+                    self.assertNotIn("PRIVATE-CREDENTIAL", rendered)
+                    self.assertIn("relationships", report)
+                    self.assertEqual("ValueError", report["exception_type"])
+
+    def test_related_failures_share_one_explicit_node_budget(self):
+        from provider_core.diagnostics import failure_evidence
+
+        failures = [ValueError(str(index)) for index in range(100)]
+        original = ExceptionGroup("many failures", failures)
+        report = failure_evidence(original, secrets=())
+
+        self.assertEqual(63, len(report["relationships"]))
+        self.assertTrue(report["additional_relationships_omitted"])
+        self.assertEqual(63, report["relationships"][-1]["failure"]["exception_id"])
+
+    def test_remote_message_cannot_inherit_an_owner_snapshot_projection(self):
+        from provider_core.diagnostics import failure_evidence
+        from provider_core.process_wire import pack, unpack
+
+        remote = unpack(pack(ValueError("EXTERNAL-MESSAGE")))
+
+        with sensitivity(Sensitivity.PUBLIC):
+            owner_snapshot = DiagnosticSnapshot.from_message("Reviewed owner detail")
+
+        def owner_details(error, text, diagnostic_window):
+            return {"message": owner_snapshot, "remote_type": owner_snapshot}
+
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": ["public"]},
+            }
+        )
+
+        report = failure_evidence(remote, secrets=(), reporting=reporting, describe_owner=owner_details)
+
+        self.assertNotIn("EXTERNAL-MESSAGE", json.dumps(report))
+        self.assertNotIn("remote_type", report)
+
     def test_later_reports_reload_policy_without_changing_an_existing_report(self):
         with TemporaryDirectory() as directory:
             source = Path(directory) / "provider.toml"
-            source.write_text('[logging]\nlevel = "INFO"\n[diagnostics]\noperator = ["public", "external"]\njob = ["public"]\nmodel = ["public"]\n')
+
+            source.write_text(
+                '[logging]\n'
+                'level = "INFO"\n'
+                '[diagnostics]\n'
+                'operator = ["public", "external"]\n'
+                'job = ["public"]\n'
+                'model = ["public"]\n'
+            )
+
             first_policy = ReportingSettings.load(source)
+
             first_outcome = AnalysisFailure(
                 code=FailureCode.INPUT_REJECTED,
                 message="Cannot read spectrum.",
@@ -31,8 +119,17 @@ class DiagnosticReportingTests(unittest.TestCase):
                 diagnostic_secrets=("PRIVATE-CREDENTIAL",),
             )
 
-            source.write_text('[logging]\nlevel = "WARNING"\n[diagnostics]\noperator = ["public"]\njob = ["public"]\nmodel = ["public"]\n')
+            source.write_text(
+                '[logging]\n'
+                'level = "WARNING"\n'
+                '[diagnostics]\n'
+                'operator = ["public"]\n'
+                'job = ["public"]\n'
+                'model = ["public"]\n'
+            )
+
             second_policy = ReportingSettings.load(source)
+
             second_outcome = AnalysisFailure(
                 code=FailureCode.INPUT_REJECTED,
                 message="Cannot read spectrum.",
@@ -46,7 +143,18 @@ class DiagnosticReportingTests(unittest.TestCase):
 
         for outcome in (first_outcome, second_outcome):
             bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=outcome.reporting)
-            rendered_reports.append(bound.operator_payload(acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096).decode())
+
+            rendered_reports.append(
+                bound
+                .operator_payload(
+                    acknowledged,
+                    outcome_summary=outcome.message,
+                    failure_code=outcome.code.value,
+                    maximum_bytes=4096
+                )
+                .decode()
+            )
+
             self.assertNotIn(b"PRIVATE-CREDENTIAL", outcome.evidence.content)
 
         self.assertIn("EXTERNAL-DETAIL", rendered_reports[0])
@@ -58,10 +166,14 @@ class DiagnosticReportingTests(unittest.TestCase):
         from provider_core.conversation_errors import ToolRejected
 
         rejection = ToolRejected(ValueError("EXTERNAL-TOOL-DETAIL PRIVATE-CREDENTIAL"))
-        reporting = ReportingSettings.from_config({
-            "logging": {"level": "INFO"},
-            "diagnostics": {"operator": ["public", "external"], "job": ["public"], "model": ["public"]},
-        })
+
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": ["public", "external"], "job": ["public"], "model": ["public"]},
+            }
+        )
+
         outcome = AnalysisFailure(
             code=FailureCode.INPUT_REJECTED,
             message="Cannot use tool result.",
@@ -69,9 +181,14 @@ class DiagnosticReportingTests(unittest.TestCase):
             reporting=reporting,
             diagnostic_secrets=("PRIVATE-CREDENTIAL",),
         )
+
         acknowledged = acknowledge_start(record(), admission())
+
         operator_report = AttemptDiagnostic(acknowledged, outcome.error, reporting=outcome.reporting).operator_payload(
-            acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096,
+            acknowledged,
+            outcome_summary=outcome.message,
+            failure_code=outcome.code.value,
+            maximum_bytes=4096,
         )
 
         self.assertIn(b"EXTERNAL-TOOL-DETAIL", operator_report)
@@ -83,7 +200,18 @@ class DiagnosticReportingTests(unittest.TestCase):
         outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot interpret input", error=original)
         acknowledged = acknowledge_start(record(), admission())
         bound = AttemptDiagnostic(acknowledged, outcome.error)
-        operator = bound.operator_payload(acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096).decode()
+
+        operator = (
+            bound
+            .operator_payload(
+                acknowledged,
+                outcome_summary=outcome.message,
+                failure_code=outcome.code.value,
+                maximum_bytes=4096
+            )
+            .decode()
+        )
+
         self.assertIn("failed_model_visits", operator)
         self.assertIn("correction_locations", operator)
         self.assertIn("[7, 11]", operator)
@@ -98,9 +226,16 @@ class DiagnosticReportingTests(unittest.TestCase):
         bound = AttemptDiagnostic(acknowledged, outcome.error, diagnostic_secrets=("UNLABELLED-CONFIGURED-CREDENTIAL",))
         document = bound.job_diagnostic(acknowledged)
         encoded = canonical_diagnostic(document)
+
         self.assertEqual(outcome.error.occurrence, document["nodes"][0]["occurrence"])
         self.assertLessEqual(len(encoded), 4096)
-        facts = [part["value"] for part in document["nodes"][0]["message"] if type(part) is dict and "value" in part]
+
+        facts = [
+            part["value"]
+            for part in document["nodes"][0]["message"]
+            if (type(part) is dict) and ("value" in part)
+        ]
+
         self.assertIn(128, facts)
         self.assertIn(127, facts)
         self.assertNotIn(b"OPERATOR-LOCATION", encoded)
@@ -110,8 +245,13 @@ class DiagnosticReportingTests(unittest.TestCase):
         outcome = self.outcome()
         acknowledged = acknowledge_start(record(), admission())
         original = ValueError("PRIVATE")
-        with patch("provider_core.diagnostic_reporting.project", side_effect=original), self.assertRaises(ValueError) as failed:
+
+        with (
+            patch("provider_core.diagnostic_reporting.project", side_effect=original),
+            self.assertRaises(ValueError) as failed,
+        ):
             AttemptDiagnostic(acknowledged, outcome.error).job_diagnostic(acknowledged)
+
         self.assertIs(original, failed.exception)
 
     def test_projection_schema_drift_reaches_the_execution_owner(self):
@@ -119,7 +259,11 @@ class DiagnosticReportingTests(unittest.TestCase):
 
         outcome = self.outcome()
         acknowledged = acknowledge_start(record(), admission())
-        with patch("provider_core.diagnostic_reporting.project", return_value={"unexpected": "PRIVATE"}), self.assertRaises(ResponseRejected):
+
+        with (
+            patch("provider_core.diagnostic_reporting.project", return_value={"unexpected": "PRIVATE"}),
+            self.assertRaises(ResponseRejected),
+        ):
             AttemptDiagnostic(acknowledged, outcome.error).job_diagnostic(acknowledged)
 
     def test_wire_acknowledgement_distinguishes_boolean_from_integer_facts(self):
@@ -130,21 +274,57 @@ class DiagnosticReportingTests(unittest.TestCase):
 
         with sensitivity(Sensitivity.INPUT):
             got_points = 1
-            outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot read input", error=DiagnosticError(t"{got_points=}"))
+
+            outcome = AnalysisFailure(
+                code=FailureCode.INPUT_REJECTED,
+                message="Cannot read input",
+                error=DiagnosticError(t"{got_points=}")
+            )
+
         acknowledged = acknowledge_start(record(), admission())
         document = AttemptDiagnostic(acknowledged, outcome.error).job_diagnostic(acknowledged)
         altered = deepcopy(document)
         altered["nodes"][0]["message"][1]["value"] = True
-        response = fail_response(failure_code=outcome.code.value, failure_message=outcome.message, failure_diagnostic=altered)
+
+        response = fail_response(
+            failure_code=outcome.code.value,
+            failure_message=outcome.message,
+            failure_diagnostic=altered
+        )
+
         with self.assertRaises(ResponseRejected):
-            read_fail(response, execution_attempt_ref=acknowledged.admission.execution_attempt_ref, failure_code=outcome.code.value, failure_message=outcome.message, failure_diagnostic=document)
+            read_fail(
+                response,
+                execution_attempt_ref=acknowledged.admission.execution_attempt_ref,
+                failure_code=outcome.code.value,
+                failure_message=outcome.message,
+                failure_diagnostic=document,
+            )
 
     def test_foreign_unicode_text_is_withheld_from_actual_operator_payload(self):
-        for error in (UnicodeDecodeError("PRIVATE-CODEC", b"private", 1, 3, "PRIVATE-REASON"), UnicodeEncodeError("PRIVATE-CODEC", "private", 1, 3, "PRIVATE-REASON")):
-            outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot decode input as UTF-8.", error=error)
+        for error in (
+            UnicodeDecodeError("PRIVATE-CODEC", b"private", 1, 3, "PRIVATE-REASON"),
+            UnicodeEncodeError("PRIVATE-CODEC", "private", 1, 3, "PRIVATE-REASON"),
+        ):
+            outcome = AnalysisFailure(
+                code=FailureCode.INPUT_REJECTED,
+                message="Cannot decode input as UTF-8.",
+                error=error
+            )
+
             acknowledged = acknowledge_start(record(), admission())
             bound = AttemptDiagnostic(acknowledged, outcome.error)
-            operator = bound.operator_payload(acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096).decode()
+
+            operator = (
+                bound
+                .operator_payload(
+                    acknowledged,
+                    outcome_summary=outcome.message,
+                    failure_code=outcome.code.value,
+                    maximum_bytes=4096
+                )
+                .decode()
+            )
 
             self.assertNotIn("PRIVATE", operator)
             self.assertNotIn(b"PRIVATE", outcome.evidence.content)
@@ -167,7 +347,17 @@ class DiagnosticReportingTests(unittest.TestCase):
         acknowledged = acknowledge_start(record(), admission())
         bound = AttemptDiagnostic(acknowledged, outcome.error, diagnostic_secrets=("UNLABELLED-CONFIGURED-CREDENTIAL",))
         public = bound.job_text(acknowledged, outcome_summary=outcome.message)
-        private = bound.operator_payload(acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096).decode()
+
+        private = (
+            bound
+            .operator_payload(
+                acknowledged,
+                outcome_summary=outcome.message,
+                failure_code=outcome.code.value,
+                maximum_bytes=4096
+            )
+            .decode()
+        )
 
         for view in (public, private):
             self.assertIn("expected_points=128", view)
@@ -182,7 +372,11 @@ class DiagnosticReportingTests(unittest.TestCase):
     def test_binding_cannot_be_reused_under_another_attempt(self):
         acknowledged = acknowledge_start(record(), admission())
         bound = AttemptDiagnostic(acknowledged, self.outcome().error)
-        other = replace(acknowledged, admission=replace(acknowledged.admission, execution_attempt_ref="execution_attempt:sha256:" + "b" * 64))
+
+        other = replace(
+            acknowledged,
+            admission=replace(acknowledged.admission, execution_attempt_ref="execution_attempt:sha256:" + "b" * 64),
+        )
 
         with self.assertRaises(ValueError):
             bound.job_text(other, outcome_summary="Cannot decode spectrum.")
@@ -219,15 +413,29 @@ class DiagnosticReportingTests(unittest.TestCase):
         from types import SimpleNamespace
 
         native = ChatFailed(
-            "http_status", "PRIVATE-ARGUMENT-TEXT", response=SimpleNamespace(
-                status=503, headers=((b"x-request-id", b"request:fixture"), (b"authorization", b"PRIVATE-HEADER")),
+            "http_status",
+            "PRIVATE-ARGUMENT-TEXT",
+            response=SimpleNamespace(
+                status=503,
+                headers=((b"x-request-id", b"request:fixture"), (b"authorization", b"PRIVATE-HEADER")),
             ),
         )
 
         outcome = AnalysisFailure(code=FailureCode.INTERPRETER_FAILED, message="Cannot interpret input.", error=native)
         acknowledged = acknowledge_start(record(), admission())
         bound = AttemptDiagnostic(acknowledged, outcome.error)
-        operator = bound.operator_payload(acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096).decode()
+
+        operator = (
+            bound
+            .operator_payload(
+                acknowledged,
+                outcome_summary=outcome.message,
+                failure_code=outcome.code.value,
+                maximum_bytes=4096
+            )
+            .decode()
+        )
+
         public = bound.job_text(acknowledged, outcome_summary=outcome.message)
 
         for useful in ("http_status", "503", "request:fixture"):
@@ -249,15 +457,22 @@ class DiagnosticReportingTests(unittest.TestCase):
             rejection = ToolRejected(DiagnosticError(t"{got_points=}"))
 
         failure = InterpretationFailed((), ((1, 1, rejection.error),))
+
         for include_input in (False, True):
             with self.subTest(include_input=include_input):
-                reporting = ReportingSettings.from_config({
-                    "logging": {"level": "INFO"},
-                    "diagnostics": {"operator": ["public", "operator", "input"] if include_input else ["public", "operator"]},
-                })
+                reporting = ReportingSettings.from_config(
+                    {
+                        "logging": {"level": "INFO"},
+                        "diagnostics": {
+                            "operator": ["public", "operator", "input"] if include_input else ["public", "operator"]
+                        },
+                    }
+                )
+
                 report = json.dumps(failure_evidence(failure, secrets=(), reporting=reporting))
 
                 self.assertIn(rejection.error.occurrence, report)
+
                 if include_input:
                     self.assertIn("127", report)
                 else:
@@ -267,7 +482,10 @@ class DiagnosticReportingTests(unittest.TestCase):
         from provider_core.conversation_errors import ToolRejected
         from provider_core.payload import PayloadRejected
 
-        for original in (ValueError("native error"), PayloadRejected("n_samples should be at most 10", code=PayloadRejected.Code.INVALID_VALUE)):
+        for original in (
+            ValueError("native error"),
+            PayloadRejected("n_samples should be at most 10", code=PayloadRejected.Code.INVALID_VALUE),
+        ):
             try:
                 raise ToolRejected(original) from original
             except ToolRejected as rejection:
@@ -297,7 +515,12 @@ class DiagnosticReportingTests(unittest.TestCase):
             codec.decode(b'{"n_samples":1000}')
         except PayloadRejected as original:
             correction = ToolRejected(original).retained_diagnostic()
-            outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Scientific input was rejected.", error=original)
+
+            outcome = AnalysisFailure(
+                code=FailureCode.INPUT_REJECTED,
+                message="Scientific input was rejected.",
+                error=original
+            )
         else:
             self.fail("The invalid input did not cross the real codec refusal boundary")
 
@@ -306,9 +529,20 @@ class DiagnosticReportingTests(unittest.TestCase):
         self.assertEqual("PayloadRejected", outcome.error.error_type)
         self.assertEqual("ValidationError", outcome.error.cause.error_type)
         acknowledged = acknowledge_start(record(), admission())
-        job_text = AttemptDiagnostic(acknowledged, outcome.error).job_text(acknowledged, outcome_summary=outcome.message)
 
-        for view in (job_text, render(correction, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}), origins=frozenset({correction.origin}))):
+        job_text = AttemptDiagnostic(acknowledged, outcome.error).job_text(
+            acknowledged,
+            outcome_summary=outcome.message
+        )
+
+        for view in (
+            job_text,
+            render(
+                correction,
+                allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}),
+                origins=frozenset({correction.origin}),
+            ),
+        ):
             self.assertIn("n_samples", view)
             self.assertIn("less than or equal to 10", view)
             self.assertNotIn('"input"', view)
@@ -329,11 +563,17 @@ class DiagnosticReportingTests(unittest.TestCase):
         except PayloadRejected as original:
             retained = original.retained_diagnostic()
             reports = []
+
             for include_input in (False, True):
-                reporting = ReportingSettings.from_config({
-                    "logging": {"level": "INFO"},
-                    "diagnostics": {"operator": ["public", "operator", "input"] if include_input else ["public", "operator"]},
-                })
+                reporting = ReportingSettings.from_config(
+                    {
+                        "logging": {"level": "INFO"},
+                        "diagnostics": {
+                            "operator": ["public", "operator", "input"] if include_input else ["public", "operator"]
+                        },
+                    }
+                )
+
                 reports.append(failure_evidence(original, secrets=(), reporting=reporting))
         else:
             self.fail("The declared input schema accepted an extra field")
@@ -341,6 +581,7 @@ class DiagnosticReportingTests(unittest.TestCase):
         for evidence in reports:
             self.assertEqual(retained.occurrence, evidence["diagnostic"]["diagnostic_ref"])
             self.assertEqual(PayloadRejected.Code.INVALID_VALUE.value, evidence["code"])
+
         self.assertEqual("ValidationError", retained.cause.error_type)
         self.assertNotIn("PRIVATE-FIELD-CANARY", json.dumps(reports[0]))
         self.assertIn("PRIVATE-FIELD-CANARY", json.dumps(reports[1]))

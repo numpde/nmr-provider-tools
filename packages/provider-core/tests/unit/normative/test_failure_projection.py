@@ -39,7 +39,11 @@ from tests.fakes.attempts import ATTEMPT_REF, observation
 
 class CoreFailureProjectionTests(unittest.TestCase):
     def test_reviewed_owner_message_is_separate_from_unreviewed_cause_text(self):
-        error = ApiFailure("read Job input", "API response document was rejected", cause=ValueError("PRIVATE-CAUSE-TEXT"))
+        error = ApiFailure(
+            "read Job input",
+            "API response document was rejected",
+            cause=ValueError("PRIVATE-CAUSE-TEXT")
+        )
 
         self.assertIn("API response document was rejected", owned_details(error)["message"])
         self.assertNotIn("message", owned_details(error, include_message=False))
@@ -68,7 +72,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
         self.assertEqual((), tuple(owned_relationships(error)))
 
     def test_native_os_failure_keeps_errno_without_source_arguments_on_the_wire(self):
-        captured, evidence = admit_diagnostic(OSError(5, "PRIVATE_ERROR", "/PRIVATE_PATH"))
+        (captured, evidence) = admit_diagnostic(OSError(5, "PRIVATE_ERROR", "/PRIVATE_PATH"))
         projected = failure_evidence(captured, secrets=())
 
         self.assertIn("errno", projected["message"])
@@ -76,7 +80,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
         self.assertNotIn(b"PRIVATE", evidence.content)
 
     def test_response_contract_is_useful_without_unreviewed_schema_or_state(self):
-        for body, expected in (
+        for (body, expected) in (
             (observation(schema_id="PRIVATE_SCHEMA"), "nmr.provider.execution_attempt_read_response.v1"),
             (observation(state="PRIVATE_STATE"), "in_progress"),
             (observation(PRIVATE_KEY=1), "unexpected_field_count=1"),
@@ -119,10 +123,12 @@ class CoreFailureProjectionTests(unittest.TestCase):
             failure,
             secrets=(configured_secret,),
             describe_owner=lambda error, text, window: {"worker": captured},
-            reporting=ReportingSettings.from_config({
-                "logging": {"level": "INFO"},
-                "diagnostics": {"operator": ["public", "operator"]},
-            }),
+            reporting=ReportingSettings.from_config(
+                {
+                    "logging": {"level": "INFO"},
+                    "diagnostics": {"operator": ["public", "operator"]},
+                }
+            ),
         )
 
         self.assertEqual(captured.occurrence, projected["worker"]["diagnostic_ref"])
@@ -176,10 +182,17 @@ class CoreFailureProjectionTests(unittest.TestCase):
 
     def test_local_payload_rejection_keeps_identity_when_operator_input_is_disabled(self):
         error = PayloadRejected("Missing formula; token=private-token", code=PayloadRejected.Code.INVALID_VALUE)
-        projected = failure_evidence(error, secrets=(), reporting=ReportingSettings.from_config({
-            "logging": {"level": "INFO"},
-            "diagnostics": {"operator": ["public", "operator"]},
-        }))
+
+        projected = failure_evidence(
+            error,
+            secrets=(),
+            reporting=ReportingSettings.from_config(
+                {
+                    "logging": {"level": "INFO"},
+                    "diagnostics": {"operator": ["public", "operator"]},
+                }
+            ),
+        )
 
         self.assertEqual(error.retained_diagnostic().occurrence, projected["diagnostic"]["diagnostic_ref"])
         self.assertNotIn("Missing formula", projected["diagnostic"]["message"])
@@ -199,7 +212,10 @@ class CoreFailureProjectionTests(unittest.TestCase):
         self.assertNotIn("private-input", json.dumps(projected))
 
     def test_foreign_unicode_constructor_text_is_not_operator_evidence(self):
-        for error in (UnicodeDecodeError("PRIVATE-CODEC", b"private", 1, 3, "PRIVATE-REASON"), UnicodeEncodeError("PRIVATE-CODEC", "private", 1, 3, "PRIVATE-REASON")):
+        for error in (
+            UnicodeDecodeError("PRIVATE-CODEC", b"private", 1, 3, "PRIVATE-REASON"),
+            UnicodeEncodeError("PRIVATE-CODEC", "private", 1, 3, "PRIVATE-REASON"),
+        ):
             projected = failure_evidence(error, secrets=())
 
             self.assertEqual(1, projected["start"])
@@ -216,12 +232,19 @@ class CoreFailureProjectionTests(unittest.TestCase):
             download_request("https://store.example/upload", capability="PRIVATE CAPABILITY")
 
         self.assertIsInstance(caught.exception.cause, ResponseRejected)
-        captured, evidence = admit_diagnostic(caught.exception)
+        (captured, evidence) = admit_diagnostic(caught.exception)
 
-        self.assertTrue(any(child.error_type == "ResponseRejected" for child in captured.children))
+        self.assertTrue(any((child.error_type == "ResponseRejected") for child in captured.children))
         self.assertNotIn(b"PRIVATE", evidence.content)
 
     def test_decoded_child_failure_reaches_protected_evidence_with_redacted_locations(self):
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": ["public", "input", "operator", "external"]},
+            }
+        )
+
         secret = "child-private-canary"
         child_error_type = type("ChildSpectrumFailure", (Exception,), {"__module__": "science." + secret})
 
@@ -249,7 +272,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
 
         received_child = received.exceptions[0].__cause__
         received_child.remote_frames = [{"file": "FORGED_MUTABLE_FRAME"}]
-        evidence = failure_evidence(received, secrets=(secret,))
+        evidence = failure_evidence(received, reporting=reporting, secrets=(secret,))
         child_evidence = evidence["relationships"][0]["failure"]["relationships"][0]["failure"]
         rendered = json.dumps(evidence)
 
@@ -269,6 +292,13 @@ class CoreFailureProjectionTests(unittest.TestCase):
         self.assertNotIn("FORGED", rendered)
 
     def test_decoded_evidence_ignores_mutable_attributes_and_unreviewed_foreign_properties(self):
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": ["public", "input", "operator", "external"]},
+            }
+        )
+
         class HostileEvidence:
             @property
             def message(self):
@@ -298,7 +328,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
         received.remote_frames_omitted = True
         received.__notes__ = ["FORGED_NOTE"]
         received.args = (HostileEvidence(),)
-        evidence = failure_evidence(received, secrets=())
+        evidence = failure_evidence(received, reporting=reporting, secrets=())
 
         self.assertEqual(evidence["message"], "Decoder-owned spectrum failure")
         self.assertEqual(evidence["remote_type"], "builtins.LookupError")
@@ -314,13 +344,20 @@ class CoreFailureProjectionTests(unittest.TestCase):
 
         for failure in (forged, ForeignFailure(), RemoteScienceError("UNREVIEWED_MESSAGE")):
             with self.subTest(kind=type(failure)):
-                evidence = failure_evidence(failure, secrets=())
+                evidence = failure_evidence(failure, reporting=reporting, secrets=())
 
                 self.assertNotIn("message", evidence)
                 self.assertNotIn("remote_type", evidence)
                 self.assertNotIn("remote_frames", evidence)
 
     def test_decoded_protected_evidence_redacts_before_its_field_limits(self):
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": ["public", "input", "operator", "external"]},
+            }
+        )
+
         secret = "protected-boundary-canary"
         wire_failure = json.loads(frame(RuntimeError("Child failure"))[4:])
         wire_failure["original_type"] = "t" * 120 + secret + "ChildFailure"
@@ -333,7 +370,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
 
         wire_failure["frames_omitted"] = True
         received = decode_frame(json.dumps(wire_failure).encode("ascii"))
-        evidence = failure_evidence(received, secrets=(secret,))
+        evidence = failure_evidence(received, reporting=reporting, secrets=(secret,))
 
         self.assertNotIn(secret, json.dumps(evidence))
         self.assertNotIn("protect", json.dumps(evidence))
@@ -350,6 +387,13 @@ class CoreFailureProjectionTests(unittest.TestCase):
             self.assertLessEqual(len(location["function"]), 128 + len("[truncated]"))
 
     def test_wire_omission_prevents_secret_fragments_reaching_protected_evidence(self):
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": ["public", "input", "operator", "external"]},
+            }
+        )
+
         secret = "wire-private-canary-" + "z" * 2200
         child_error_type = type("ChildSpectrumFailure", (Exception,), {"__module__": "science." + secret})
 
@@ -365,7 +409,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
             child_failure.add_note(secret)
             received = decode_frame(frame(child_failure)[4:])
 
-        evidence = failure_evidence(received, secrets=(secret,))
+        evidence = failure_evidence(received, reporting=reporting, secrets=(secret,))
         rendered = json.dumps(evidence)
 
         self.assertIn(member="Diagnostic text omitted", container=evidence["message"])
@@ -471,7 +515,11 @@ class CoreFailureProjectionTests(unittest.TestCase):
         failure = ChatFailed("exchange_failed", "Cannot complete this model exchange", cause=exchange)
 
         self.assertNotIn("status", owned_details(failure))
-        exchange.response_head = HttpResponseHead(429, ((b"x-request-id", b"request:head"), (b"set-cookie", b"PRIVATE")))
+
+        exchange.response_head = HttpResponseHead(
+            429,
+            ((b"x-request-id", b"request:head"), (b"set-cookie", b"PRIVATE"))
+        )
 
         self.assertEqual(owned_details(failure)["status"], 429)
         self.assertEqual(owned_details(failure)["request_id"], "request:head")
@@ -499,7 +547,13 @@ class CoreFailureProjectionTests(unittest.TestCase):
 
     def test_transport_edges_preserve_original_identity_order_and_independent_cleanup(self):
         (primary, cleanup, interrupted) = (TimeoutError(), OSError(), asyncio.CancelledError())
-        failure = ExchangeFailed("Interrupted response", primary=primary, cleanup_failures=(cleanup,), interruption=interrupted)
+
+        failure = ExchangeFailed(
+            "Interrupted response",
+            primary=primary,
+            cleanup_failures=(cleanup,),
+            interruption=interrupted
+        )
 
         self.assertEqual(
             list(owned_relationships(failure)),
@@ -534,7 +588,11 @@ class CoreFailureProjectionTests(unittest.TestCase):
 
         self.assertEqual(first=len(expected_relationships), second=len(actual_relationships))
 
-        for ((label, actual_cause), (expected_cause, context)) in zip(actual_relationships, expected_relationships, strict=True):
+        for ((label, actual_cause), (expected_cause, context)) in zip(
+            actual_relationships,
+            expected_relationships,
+            strict=True
+        ):
             self.assertIs(expr1=expected_cause, expr2=actual_cause)
 
             for term in context:
@@ -601,7 +659,13 @@ class CoreFailureProjectionTests(unittest.TestCase):
             self.assertEqual("observed_attempt_state" in details, acknowledgement is active)
 
         for received in (False, True):
-            failure = DeliveryWorkerFailed(cause=OSError(), api_failure=None, cleanup_failures=(), api_receipt_received=received)
+            failure = DeliveryWorkerFailed(
+                cause=OSError(),
+                api_failure=None,
+                cleanup_failures=(),
+                api_receipt_received=received
+            )
+
             details = owned_details(failure)
 
             self.assertEqual(details["api_receipt_received"], received)
@@ -646,13 +710,7 @@ class CoreFailureProjectionTests(unittest.TestCase):
         active = acknowledge_start(record(), admission())
         (cause, interruption) = (OSError(), asyncio.CancelledError())
 
-        failure = ExecutionFailed(
-            cause=cause,
-            outcome=None,
-            api_failure=None,
-            cleanup_failures=(),
-            attempt=active
-        )
+        failure = ExecutionFailed(cause=cause, outcome=None, api_failure=None, cleanup_failures=(), attempt=active)
 
         self.assertFalse(owned_details(failure)["delivery_acceptance_received"])
         failure.delivery_acceptance = {"body_sha256": "sha256:" + "b" * 64}

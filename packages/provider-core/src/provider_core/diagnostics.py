@@ -57,7 +57,10 @@ def operator_redactor(*, secrets):
     """Share known-secret spellings and credential-field scrubbing across sinks."""
 
     spellings = {
-        spelling for secret in secrets for spelling in (secret, repr(secret)[1:-1], json.dumps(secret)[1:-1]) if spelling
+        spelling
+        for secret in secrets
+        for spelling in (secret, repr(secret)[1:-1], json.dumps(secret)[1:-1])
+        if spelling
     }
 
     spellings = sorted(spellings, key=len, reverse=True)
@@ -72,11 +75,22 @@ def operator_redactor(*, secrets):
 
 
 # silent-defaults: allow-contract -- Core uses its canonical projections; scientific bindings supply their own reviewed details and relationships without moving scientific imports into core.
-def failure_evidence(error, *, secrets, describe_owner=describe_core_failure, owner_relationships=core_owned_relationships, reporting=None):
+def failure_evidence(
+    error,
+    *,
+    secrets,
+    describe_owner=describe_core_failure,
+    owner_relationships=core_owned_relationships,
+    reporting=None,
+):
     """Retain a bounded causal graph and safe current facts for the private operator.
 
     describe_owner(error, text, diagnostic_window) returns reviewed scalar facts;
     it is distinct from the one-argument owned_details(error) projection.
+    Those facts use OPERATOR, except job_ref and execution_attempt_ref use
+    INPUT. Returned snapshots keep their category projection. Decoded remote
+    messages and exception notes require EXTERNAL permission. Graph identity
+    remains available even when all detail categories are disabled.
     """
 
     from provider_core.diagnostic_reporting import ReportingSettings
@@ -99,7 +113,6 @@ def failure_evidence(error, *, secrets, describe_owner=describe_core_failure, ow
 def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, diagnostic_text, reporting):
     """Snapshot reviewed facts once; mark only expendable diagnostic prose."""
     redact = operator_redactor(secrets=secrets)
-    (seen, remaining) = ({}, _MAX_FAILURE_NODES)
 
     def text(value, maximum):
         redacted = redact(value)
@@ -124,8 +137,9 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
             for member in current.exceptions:
                 yield ("group member", member)
 
-    def describe(current):
-        nonlocal remaining  # Todo: WTH is this
+    def describe(current, remaining, seen):
+        # Return the unused budget to the caller so siblings and nested owner
+        # diagnostics share one traversal limit without hidden mutable state.
         remaining -= 1
 
         from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitivity, render
@@ -135,24 +149,28 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
         if isinstance(current, DiagnosticError) or ((remote is not None) and (remote.diagnostic is not None)):
             from provider_core.diagnostic_reporting import admit_diagnostic
 
-            current, _ = admit_diagnostic(current, reporting=reporting, diagnostic_secrets=secrets)
+            (current, _) = admit_diagnostic(current, reporting=reporting, diagnostic_secrets=secrets)
 
         if type(current) is DiagnosticSnapshot:
             # The deployment decides what its private operator logs may show.
             # Job-user and model outputs apply their source checks separately.
             operator_categories = reporting.diagnostic_categories.operator_categories
+
             # Capture already decided what to retain. The renderer selects what
             # this service report may show, after credential redaction.
             admitted = current.redacted(redact)
 
-            return {
-                "diagnostic_ref": current.occurrence,
-                "exception_type": current.error_type,
-                "message": diagnostic_text(render(admitted, allowed=operator_categories)),
-            }
+            return (
+                {
+                    "diagnostic_ref": current.occurrence,
+                    "exception_type": current.error_type,
+                    "message": diagnostic_text(render(admitted, allowed=operator_categories)),
+                },
+                remaining,
+            )
 
         if id(current) in seen:
-            return {"exception_reference": seen[id(current)]}
+            return ({"exception_reference": seen[id(current)]}, remaining)
 
         identity = seen[id(current)] = len(seen)
         (frames, count) = (deque(maxlen=32), 0)
@@ -168,14 +186,27 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
 
             count += 1
 
-        evidence = {"exception_id": identity, "exception_type": text(type(current).__name__, 128), "frames": list(frames)}
+        evidence = {
+            "exception_id": identity,
+            "exception_type": text(type(current).__name__, 128),
+            "frames": list(frames),
+        }
 
         if count > len(frames):
             evidence["omitted_frame_count"] = count - len(frames)
 
+        projected_fields = {}
+
         for (owner_fact_name, owner_fact) in describe_owner(current, text, diagnostic_window).items():
             if type(owner_fact) is DiagnosticSnapshot:
-                owner_fact = describe(owner_fact)
+                if remaining <= 0:
+                    evidence["additional_relationships_omitted"] = True
+
+                    continue
+
+                (owner_fact, remaining) = describe(owner_fact, remaining, seen)
+
+                projected_fields[owner_fact_name] = owner_fact
             elif type(owner_fact) is str:
                 owner_fact = text(owner_fact, 1024)
 
@@ -189,6 +220,7 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
         if remote is not None:
             evidence["remote_type"] = text(remote.original_type, 128)
             evidence["message"] = diagnostic_text(text(remote.message, 1024))
+
             evidence["remote_kind"] = remote.kind
 
             if remote.code is not None:
@@ -221,7 +253,12 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
         if isinstance(current, OSError) and (type(current.errno) is int):
             evidence["errno"] = current.errno
 
-            if (current.errno in errno.errorcode) and (not isinstance(current, (ssl.SSLError, socket.gaierror, socket.herror))):
+            if (
+                (current.errno in errno.errorcode) and
+                (
+                    not isinstance(current, (ssl.SSLError, socket.gaierror, socket.herror))
+                )
+            ):
                 evidence["reason"] = os.strerror(current.errno)
 
         if type(current) is SystemExit:
@@ -229,7 +266,7 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
 
             if code is None:
                 evidence["system_exit_code"] = None
-            elif (type(code) in (int, bool)) and ((-(2 ** 63)) <= code < (2 ** 63)):
+            elif (type(code) in (int, bool)) and ((-(2**63)) <= code < (2**63)):
                 evidence["system_exit_code"] = code
             else:
                 evidence["system_exit_code_omitted"] = True
@@ -253,6 +290,31 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
             if type(verification_code) is int:
                 evidence["certificate_verification_code"] = verification_code
 
+        # Native evidence retains its graph and identity, but is not exempt
+        # from destination policy. Reviewed owner facts are operational;
+        # source identifiers are INPUT and unclassified prose is EXTERNAL.
+        # Nested snapshots have already applied their own category projection.
+        operator_categories = reporting.diagnostic_categories.operator_categories
+
+        for fact_name in tuple(evidence):
+            if fact_name in {"exception_id", "exception_type"}:
+                continue
+
+            # A native field may replace a same-named owner fact. Only the
+            # actual projected snapshot, not its former field name, is exempt.
+            if (fact_name in projected_fields) and (evidence[fact_name] is projected_fields[fact_name]):
+                continue
+
+            if fact_name in {"job_ref", "execution_attempt_ref"}:
+                category = Sensitivity.INPUT
+            elif (fact_name in {"notes", "notes_omitted"}) or ((fact_name == "message") and (remote is not None)):
+                category = Sensitivity.EXTERNAL
+            else:
+                category = Sensitivity.OPERATOR
+
+            if category not in operator_categories:
+                del evidence[fact_name]
+
         children = []
 
         for (relationship, child) in relationships(current):
@@ -264,14 +326,22 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
 
                 break
 
-            children.append({"relationship": text(relationship, 128), "failure": describe(child)})
+            relationship_text = (
+                text(relationship, 128) if Sensitivity.OPERATOR in operator_categories else "related failure"
+            )
+
+            (child_evidence, remaining) = describe(child, remaining, seen)
+
+            children.append({"relationship": relationship_text, "failure": child_evidence})
 
         if children:
             evidence["relationships"] = children
 
-        return evidence
+        return (evidence, remaining)
 
-    return describe(error)
+    (evidence, _) = describe(error, _MAX_FAILURE_NODES, {})
+
+    return evidence
 
 
 class _DiagnosticText(str):
@@ -279,7 +349,15 @@ class _DiagnosticText(str):
 
 
 # silent-defaults: allow-contract -- Use the same reviewed owner hooks as failure_evidence, without importing scientific bindings.
-def failure_evidence_json(evidence, *, secrets, maximum_bytes, describe_owner=describe_core_failure, owner_relationships=core_owned_relationships, reporting=None):
+def failure_evidence_json(
+    evidence,
+    *,
+    secrets,
+    maximum_bytes,
+    describe_owner=describe_core_failure,
+    owner_relationships=core_owned_relationships,
+    reporting=None,
+):
     """Encode one complete evidence root, projecting exception leaves to fit.
 
     The binding supplies already-safe JSON facts with original exceptions at
@@ -337,7 +415,7 @@ def failure_evidence_json(evidence, *, secrets, maximum_bytes, describe_owner=de
                 return str(fact)
 
             # Including the marker in the allowance makes encoded size monotone
-            return fact[:max(0, characters - len(marker))] + marker
+            return fact[: max(0, characters - len(marker))] + marker
 
         if type(fact) is dict:
             return {name: shorten(member, characters) for (name, member) in fact.items()}
@@ -419,5 +497,3 @@ def write_notice(content):
             raise DiagnosticOutputRefused(f"{notice_bytes=} should be at most {atomic_write_limit_bytes=} for an atomic pipe write")
 
     write_stderr(content)
-
-

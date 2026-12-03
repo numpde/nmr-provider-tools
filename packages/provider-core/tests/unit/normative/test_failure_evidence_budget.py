@@ -3,11 +3,21 @@
 import json
 import unittest
 
+from provider_core.diagnostic_reporting import ReportingSettings
+
 from provider_core.attempt_record import MAX_EVIDENCE_BYTES, ProtectedEvidence
 from provider_core.contribution_errors import CallRejected
 from provider_core.diagnostics import DiagnosticOutputRefused, failure_evidence, failure_evidence_json
 from provider_core.payload import PayloadRejected
-from provider_core.process_wire import MAX_DIAGNOSTIC_CHARACTERS, MAX_FAILURE_NODES, MAX_TRACEBACK_FRAMES, MAX_TRACEBACK_LOCATION_CHARACTERS, decode_frame, frame
+
+from provider_core.process_wire import (
+    MAX_DIAGNOSTIC_CHARACTERS,
+    MAX_FAILURE_NODES,
+    MAX_TRACEBACK_FRAMES,
+    MAX_TRACEBACK_LOCATION_CHARACTERS,
+    decode_frame,
+    frame,
+)
 
 
 def maximal_remote_failure():
@@ -39,14 +49,21 @@ def maximal_remote_failure():
 
 class FailureEvidenceBudgetTests(unittest.TestCase):
     def test_legal_remote_graph_and_multiple_failures_fit_one_protected_root(self):
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": ["public", "input", "operator", "external"]},
+            }
+        )
+
         received = maximal_remote_failure()
-        ordinary = failure_evidence(received, secrets=())
+        ordinary = failure_evidence(received, reporting=reporting, secrets=())
 
         # Reproduce the consumer overflow before exercising aggregate projection
         self.assertGreater(len(json.dumps(ordinary, ensure_ascii=False).encode("utf-8")), MAX_EVIDENCE_BYTES)
 
         facts = {"science": {"outcome": "succeeded", "failures": [received, received]}}
-        content = failure_evidence_json(facts, secrets=(), maximum_bytes=MAX_EVIDENCE_BYTES)
+        content = failure_evidence_json(facts, reporting=reporting, secrets=(), maximum_bytes=MAX_EVIDENCE_BYTES)
         protected = ProtectedEvidence("test.science.v1", content)
         observed = json.loads(protected.content)
 
@@ -72,7 +89,7 @@ class FailureEvidenceBudgetTests(unittest.TestCase):
             self.assertEqual(structure(projected), structure(ordinary))
 
         self.assertEqual(facts["science"]["failures"], [received, received])
-        self.assertEqual(failure_evidence(received, secrets=()), ordinary)
+        self.assertEqual(failure_evidence(received, reporting=reporting, secrets=()), ordinary)
 
     def test_small_root_keeps_existing_projection_and_owner_facts(self):
         failure = OSError(2, "unreviewed filename")
@@ -87,9 +104,16 @@ class FailureEvidenceBudgetTests(unittest.TestCase):
         self.assertEqual(json.loads(content), expected)
 
     def test_legacy_wire_surrogates_and_rejection_code_remain_representable(self):
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": ["public", "input", "operator", "external"]},
+            }
+        )
+
         failure = CallRejected(message="\ud800" * MAX_DIAGNOSTIC_CHARACTERS, code=PayloadRejected.Code.INVALID_VALUE)
         received = decode_frame(frame(failure)[4:])
-        content = failure_evidence_json({"failure": received}, secrets=(), maximum_bytes=700)
+        content = failure_evidence_json({"failure": received}, reporting=reporting, secrets=(), maximum_bytes=700)
         projected = json.loads(content)["failure"]
 
         self.assertLessEqual(len(content), 700)
