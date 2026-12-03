@@ -15,6 +15,7 @@ import os
 import re
 import stat
 import sys
+import logging
 
 from nmr_diagnostics import DiagnosticCodec, DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, project, render, sensitivity, snapshot
 
@@ -27,25 +28,28 @@ from provider_core.validation.upstream.nmr.v1.failure_diagnostic import MAX_FAIL
 
 @dataclass(frozen=True, slots=True)
 class DiagnosticSettings:
-    """Choose the details operators and Job readers may see in this process.
+    """Choose the details operators, Job readers and models may see.
 
     Categories describe the contents of a value; they are not increasing
-    verbosity levels. Selecting INPUT still requires the output boundary to
-    establish which source the reader may access. SECRET is never rendered.
+    verbosity levels. Job and model outputs still check which source belongs
+    to their Job. Private operator logs follow the deployment's category list.
+    SECRET is never rendered.
     """
 
+    # TODO: what are those defaults?
     operator: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT, Sensitivity.OPERATOR})
     job: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})
+    model: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})
 
     @classmethod
     def from_config(cls, config):
-        """Read both destination lists, rejecting unknown names and secrets.
+        """Read the destination lists, rejecting unknown names and secrets.
 
         An empty list hides classified values for that destination; code-owned
         literal explanations and diagnostic references can still appear.
         """
-        if type(config) is not dict or set(config) != {"operator", "job"}:
-            raise ValueError("Cannot configure diagnostics: supply exactly operator and job category lists")
+        if type(config) is not dict or set(config) != {"operator", "job", "model"}:
+            raise ValueError("Cannot configure diagnostics: supply exactly operator, job and model category lists")
 
         categories = {}
         allowed = {level.name.lower(): level for level in Sensitivity if level is not Sensitivity.SECRET}
@@ -58,9 +62,42 @@ class DiagnosticSettings:
         return cls(**categories)
 
 
+@dataclass(frozen=True, slots=True)
+class ReportingSettings:
+    """One process's logging severity and diagnostic destinations.
+
+    The same document can be passed to an owned worker. It contains no keys,
+    credentials or source data; a shared service loads its own document.
+    """
+
+    level: str = "INFO"
+    diagnostics: DiagnosticSettings = DiagnosticSettings()
+
+    @classmethod
+    def from_config(cls, config):
+        """Read [logging] and [diagnostics] from the selected deployment."""
+        logging_config = config["logging"]
+        if type(logging_config) is not dict or set(logging_config) != {"level"}:
+            raise ValueError("Cannot configure logging: supply exactly logging.level")
+        level = logging_config["level"]
+        if type(level) is not str or level not in logging.getLevelNamesMapping():
+            raise ValueError("Cannot configure logging.level: use a Python logging level name such as DEBUG, INFO, WARNING or ERROR")
+        return cls(level, DiagnosticSettings.from_config(config["diagnostics"]))
+
+    def as_config(self):
+        """Serialize settings for a child without transferring credentials."""
+        return {
+            "logging": {"level": self.level},
+            "diagnostics": {
+                name: sorted(level.name.lower() for level in getattr(self.diagnostics, name))
+                for name in ("operator", "job", "model")
+            },
+        }
+
+
 # The entrypoint configures this process before starting provider resources.
 # Providers that do not configure it retain the existing disclosure defaults.
-_settings = DiagnosticSettings()
+_settings = ReportingSettings()
 _capture_redactor = redact_credential_fields
 
 
@@ -77,13 +114,38 @@ def configure_diagnostics(config, *, secrets=()):
     redactor = operator_redactor(secrets=secrets)
 
     global _settings, _capture_redactor
-    _settings = settings
+    _settings = replace(_settings, diagnostics=settings)
     _capture_redactor = redactor
 
 
 def diagnostic_settings() -> DiagnosticSettings:
     """Return the current settings; callers cannot mutate the returned value."""
+    return _settings.diagnostics
+
+
+def reporting_settings() -> ReportingSettings:
+    """Return the settings inherited by this process's dedicated workers."""
     return _settings
+
+
+def configure_reporting(config, *, secrets=()):
+    """Apply one deployment policy before starting owned work.
+
+    Known credentials stay local to this process. Workers inherit only the
+    public settings document and scrub any credentials they receive separately.
+    """
+    from provider_core.diagnostics import operator_redactor
+    from provider_core.diagnostic_text import CredentialRedactingFormatter
+
+    settings = ReportingSettings.from_config(config)
+    redactor = operator_redactor(secrets=secrets)
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(CredentialRedactingFormatter("%(asctime)s %(levelname)s %(name)s pid=%(process)d %(message)s"))
+    logging.basicConfig(level=settings.level, handlers=[handler], force=True)
+
+    global _settings, _capture_redactor
+    _settings = settings
+    _capture_redactor = redactor
 
 
 def _owned_native_details(error):
@@ -167,9 +229,11 @@ def admit_diagnostic(error: BaseException | DiagnosticSnapshot) -> tuple[Diagnos
                     details=_owned_native_details,
                 )
 
+        # Decide retention before storing evidence. Output category checks hide
+        # values from a reader without destroying the retained diagnostic.
         captured = captured.redacted(
             _capture_redactor,
-            drop_external_text=Sensitivity.EXTERNAL not in (_settings.operator | _settings.job),
+            drop_external_text=Sensitivity.EXTERNAL not in (_settings.diagnostics.operator | _settings.diagnostics.job | _settings.diagnostics.model),
         )
         encoded = DiagnosticCodec().encode(captured)
         evidence = ProtectedEvidence(DiagnosticCodec.format, encoded)
@@ -250,9 +314,9 @@ class AttemptDiagnostic:
         return frozenset() if self.error.origin is None else frozenset({self.error.origin})
 
     def job_text(self, record: AcknowledgedAttempt, *, summary: str, maximum_characters: int = MAX_OUTCOME_TEXT_CHARACTERS) -> str:
-        """Produce the existing v1 API's useful, bounded source-authorized view."""
+        """Render retained evidence using the Job categories and source checks."""
         self._require_owner(record)
-        admitted = self.error.redacted(self._redact, drop_external_text=Sensitivity.EXTERNAL not in self.settings.job)
+        admitted = self.error.redacted(self._redact)
         details = render(admitted, allowed=self.settings.job, origins=self._origins())
         diagnostic_ref = self.error.occurrence
         suffix = "\n" + f"{diagnostic_ref=}"
@@ -265,9 +329,9 @@ class AttemptDiagnostic:
         return _bounded_text(text, suffix=suffix, maximum=min(maximum_characters, MAX_OUTCOME_TEXT_CHARACTERS))
 
     def job_diagnostic(self, record: AcknowledgedAttempt) -> dict:
-        """Freeze the same occurrence as an admitted, bounded API view."""
+        """Project the same retained evidence into the bounded structured Job view."""
         self._require_owner(record)
-        admitted = self.error.redacted(self._redact, drop_external_text=Sensitivity.EXTERNAL not in self.settings.job)
+        admitted = self.error.redacted(self._redact)
         document = project(
             admitted, allowed=self.settings.job,
             origins=self._origins(), maximum_bytes=MAX_FAILURE_DIAGNOSTIC_BYTES - 64,
@@ -288,14 +352,14 @@ class AttemptDiagnostic:
         return document
 
     def operator_payload(self, record: AcknowledgedAttempt, *, summary: str, code: str, maximum_bytes: int) -> bytes:
-        """Project approved facts for the provider's private diagnostic stream."""
+        """Render retained evidence using the operator categories and source checks."""
         self._require_owner(record)
         diagnostic_ref = self.error.occurrence
         job_ref = record.start.input.job_ref
         attempt_ref = record.admission.execution_attempt_ref
         header = self._redact(f"{diagnostic_ref=}; {job_ref=}; {attempt_ref=}; {code=}\n")
-        admitted = self.error.redacted(self._redact, drop_external_text=Sensitivity.EXTERNAL not in self.settings.operator)
-        details = render(admitted, allowed=self.settings.operator, origins=self._origins())
+        admitted = self.error.redacted(self._redact)
+        details = render(admitted, allowed=self.settings.operator)
         payload = (header + self._redact(summary) + "\n" + details + "\n").encode("utf-8", errors="backslashreplace")
 
         if len(payload) <= maximum_bytes:

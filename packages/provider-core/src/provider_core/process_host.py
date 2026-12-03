@@ -1234,8 +1234,11 @@ class ProcessExecutionHost:
         if not (module and separator and member and ("<locals>" not in member)):
             raise ValueError(f"{reprlib.repr(constructor)=} should name a module:factory without '<locals>'")
 
+        from provider_core.diagnostic_reporting import reporting_settings
+
         message = {
             "action": "start",
+            "reporting": reporting_settings().as_config(),
             "host_options": self.host_options,
             "constructor": constructor,
             "contribution_type": contribution_path,

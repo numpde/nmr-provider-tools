@@ -538,10 +538,11 @@ class ToolConversation:
     def correction_text(self, rejection):
         """Project the same retained rejection for feedback and later history."""
         from provider_core.diagnostics import operator_redactor
+        from provider_core.diagnostic_reporting import diagnostic_settings
 
-        captured = rejection.retained_diagnostic().redacted(operator_redactor(secrets=self._secrets), drop_external_text=True)
+        captured = rejection.retained_diagnostic().redacted(operator_redactor(secrets=self._secrets))
         origins = rejection.input_origins
-        return render(captured, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}), origins=origins)
+        return render(captured, allowed=diagnostic_settings().model, origins=origins)
 
     def _correct_turn(self, calls, rejection):
         reason = self.correction_text(rejection)

@@ -64,6 +64,11 @@ class _Worker:
     async def start(self, message: Mapping) -> dict:
         require_type(self.host, type(None), error_factory=RuntimeError)
 
+        from provider_core.diagnostic_reporting import configure_reporting
+
+        # Install the owner's settings before importing scientific code or
+        # capturing startup failures. The document contains no credentials.
+        configure_reporting(message["reporting"])
         host = InProcessExecutionHost(**message["host_options"])
         self.host = host
 

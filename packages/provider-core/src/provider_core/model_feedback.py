@@ -95,6 +95,7 @@ class UploadFeedback:
         The caller retains its scientific Inventory when projection is refused.
         """
         from provider_core.diagnostics import operator_redactor
+        from provider_core.diagnostic_reporting import diagnostic_settings
 
         require_type(codec, JsonDataclassCodec)
         require_type(value, codec.value_type)
@@ -119,11 +120,11 @@ class UploadFeedback:
             binding = attributed.get(captured.occurrence)
             if binding is None or binding.diagnostic != captured:
                 raise ValueError("Model feedback diagnostic lacks its admitted source attribution")
-            admitted = captured.redacted(redact, drop_external_text=True)
+            admitted = captured.redacted(redact)
             origins = frozenset() if captured.origin is None else frozenset({captured.origin})
             return {
                 "diagnostic_ref": captured.occurrence,
-                "message": render(admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}), origins=origins),
+                "message": render(admitted, allowed=diagnostic_settings().model, origins=origins),
             }
 
         document = _adapter(value_type=codec.value_type).dump_python(

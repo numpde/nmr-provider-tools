@@ -41,6 +41,7 @@ _REQUEST_FIELDS = frozenset(
     {
         "version",
         "kind",
+        "reporting",
         "method",
         "url",
         "headers",
@@ -163,6 +164,12 @@ async def _exchange(request_message, cancellation):
     try:
         cancellation.check()
         http_request = _decode_http_request(request_message)
+        from provider_core.diagnostic_reporting import configure_reporting
+
+        # These headers already belong to this HTTP exchange. No unrelated
+        # provider credential is included in the inherited settings document.
+        secrets = tuple(value for name, value in http_request.headers.items() if name.lower() in {"authorization", "proxy-authorization", "x-api-key", "api-key"})
+        configure_reporting(request_message["reporting"], secrets=secrets)
         trust = restore_trust(request_message["trust"], directory=request_message["trust_directory"])
 
         transport = HttpTransport(

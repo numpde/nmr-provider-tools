@@ -264,7 +264,6 @@ class JsonDataclassCodec[T]:
             warnings="error",
             context={
                 "diagnostic_redactor": redact_credential_fields,
-                "diagnostic_drop_external_text": True,
             },
         )
 

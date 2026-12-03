@@ -220,9 +220,12 @@ class SupervisedChatTransport:
 
         content = request.content
 
+        from provider_core.diagnostic_reporting import reporting_settings
+
         request_message = {
             "version": 1,
             "kind": "request",
+            "reporting": reporting_settings().as_config(),
             "method": request.method,
             "url": str(request.url),
             "headers": [[encoded_bytes(header_name), encoded_bytes(header_value)] for (header_name, header_value) in request.headers.raw],

@@ -130,21 +130,19 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
             current, _ = admit_diagnostic(current)
 
         if type(current) is DiagnosticSnapshot:
-            # Startup and Job-discovery reports have no verified Job/source
-            # binding. Enabling input details in the deployment does not give
-            # these reports access to a Job's scientific data. AttemptDiagnostic
-            # handles reports tied to a verified Attempt and its source origin.
+            # The deployment decides what its private operator logs may show.
+            # Job-user and model outputs apply their source checks separately.
             from provider_core.diagnostic_reporting import diagnostic_settings
 
-            allowed = diagnostic_settings().operator - {Sensitivity.INPUT}   # TODO: why
-            admitted = current.redacted(redact, drop_external_text=Sensitivity.EXTERNAL not in allowed)
-
-            origins = frozenset() if current.origin is None else frozenset({current.origin})
+            allowed = diagnostic_settings().operator
+            # Capture already decided what to retain. The renderer selects what
+            # this service report may show, after credential redaction.
+            admitted = current.redacted(redact)
 
             return {
                 "diagnostic_ref": current.occurrence,
                 "exception_type": current.error_type,
-                "message": diagnostic_text(render(admitted, allowed=allowed, origins=origins)),
+                "message": diagnostic_text(render(admitted, allowed=allowed)),
             }
 
         if id(current) in seen:
