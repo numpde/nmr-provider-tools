@@ -16,6 +16,7 @@ import os
 import traceback
 import copy
 import sys
+from collections.abc import Mapping
 from typing import LiteralString
 
 
@@ -172,7 +173,97 @@ class CredentialRedactingFormatter(logging.Formatter):
         return rendered if len(rendered) <= 16384 else rendered[:16384] + "\n[diagnostic details omitted]"
 
 
-def configure_logging(level):
+def require_logging_namespaces(namespaces):
+    """Freeze dotted logger thresholds without loading runtime dependencies.
+
+    Logger names may contain punctuation, including dependency-owned hyphens;
+    dots delimit nonempty segments. Whitespace and nonprinting names cannot
+    identify a configured namespace. The reserved root uses logging.level.
+    """
+    if isinstance(namespaces, Mapping):
+        namespaces = namespaces.items()
+
+    configured_namespaces = {}
+    allowed_logging_levels = logging.getLevelNamesMapping()
+
+    for (namespace, namespace_level) in namespaces:
+        if not isinstance(namespace, str):
+            raise TypeError("Cannot configure a logging namespace with a non-string name.")
+
+        if (
+            (namespace == "root") or
+            any(not segment for segment in namespace.split(".")) or
+            any(character.isspace() or not character.isprintable() for character in namespace)
+        ):
+            raise ValueError(
+                f"Cannot configure logging threshold for {namespace=!r}; "
+                "use nonempty dotted names without whitespace; logging.level controls the reserved root logger."
+            )
+
+        if not isinstance(namespace_level, str):
+            raise TypeError(f"Cannot configure logging threshold for {namespace=!r} with a non-string level.")
+
+        if namespace_level not in allowed_logging_levels:
+            raise ValueError(
+                f"Cannot configure logging threshold for {namespace=!r} with {namespace_level=!r}; "
+                f"choose one of {tuple(allowed_logging_levels)=}."
+            )
+
+        if namespace in configured_namespaces:
+            raise ValueError(f"Cannot configure logging threshold for {namespace=!r} more than once.")
+
+        configured_namespaces[namespace] = namespace_level
+
+    return tuple(configured_namespaces.items())
+
+
+class _NamespaceLoggingHandler(logging.StreamHandler):
+    """Own the process thresholds and restore only the logger levels we set."""
+
+    def __init__(self):
+        super().__init__(sys.stderr)
+        self.namespace_thresholds = ()
+        self.previous_levels = ()
+        self.default_threshold = logging.NOTSET
+
+    def configure_namespaces(self, namespaces):
+        self.default_threshold = logging.getLogger().level
+        thresholds = []
+        previous_levels = []
+
+        for (namespace, namespace_level) in namespaces:
+            namespace_logger = logging.getLogger(namespace)
+            previous_level = namespace_logger.level
+            threshold = logging.getLevelNamesMapping()[namespace_level]
+            # NOTSET normally inherits an ancestor's level. Here it explicitly
+            # requests every enabled severity; the handler still owns the floor.
+            namespace_logger.setLevel(max(1, threshold))
+            thresholds.append((namespace, threshold))
+            previous_levels.append((namespace_logger, previous_level, namespace_logger.level))
+
+        self.namespace_thresholds = tuple(sorted(thresholds, key=lambda entry: len(entry[0]), reverse=True))
+        self.previous_levels = tuple(previous_levels)
+
+    def filter(self, record):
+        threshold = self.default_threshold
+
+        for (namespace, namespace_threshold) in self.namespace_thresholds:
+            if (record.name == namespace) or record.name.startswith(namespace + "."):
+                threshold = namespace_threshold
+                break
+
+        return (record.levelno >= threshold) and super().filter(record)
+
+    def close(self):
+        for (namespace_logger, previous_level, configured_level) in self.previous_levels:
+            if namespace_logger.level == configured_level:
+                namespace_logger.setLevel(previous_level)
+
+        self.previous_levels = ()
+        super().close()
+
+
+def configure_logging(level, *, namespaces=()):
     """Apply severity and credential scrubbing without loading the SDK runtime.
 
     The acquisition proxy uses this before provider-core and its dependencies
@@ -181,7 +272,22 @@ def configure_logging(level):
     its handlers and changes the log level for work that is already running.
     Set it up at process startup, rather than when each Attempt starts.
     A worker running one analysis at a time can reconfigure between analyses.
+
+    Named thresholds apply to their dotted namespace and descendants; the
+    longest match wins. Explicit dependency logger levels can still suppress
+    records before they reach this handler, except for the named loggers we
+    configure. Dependency handlers and propagation settings remain their own.
+    The handler floor prevents a dependency's DEBUG level from bypassing this
+    process policy. Replacing the handler removes its namespace overrides,
+    while preserving logger-level changes made by another owner afterward.
     """
-    handler = logging.StreamHandler(sys.stderr)
+    configured_namespaces = require_logging_namespaces(namespaces)
+    handler = _NamespaceLoggingHandler()
+    # Let the standard handler validate the root level before replacing any
+    # current process configuration. The handler's actual floor is per record.
+    handler.setLevel(level)
+    default_threshold = handler.level
+    handler.setLevel(logging.NOTSET)
     handler.setFormatter(CredentialRedactingFormatter("%(asctime)s %(levelname)s %(name)s pid=%(process)d %(message)s"))
-    logging.basicConfig(level=level, handlers=[handler], force=True)
+    logging.basicConfig(level=default_threshold, handlers=[handler], force=True)
+    handler.configure_namespaces(configured_namespaces)

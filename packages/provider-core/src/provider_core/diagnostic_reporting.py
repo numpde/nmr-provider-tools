@@ -32,7 +32,7 @@ from nmr_diagnostics import (
 )
 
 from provider_core.attempt_record import AcknowledgedAttempt, MAX_EVIDENCE_BYTES, ProtectedEvidence
-from provider_core.diagnostic_text import DEFAULT_LOG_LEVEL
+from provider_core.diagnostic_text import DEFAULT_LOG_LEVEL, require_logging_namespaces
 from provider_core.startup_file import read_startup_file
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_OUTCOME_TEXT_CHARACTERS
@@ -106,6 +106,7 @@ class ReportingSettings:
 
     logging_level_name: str = DEFAULT_LOG_LEVEL
     diagnostic_categories: DiagnosticSettings = DiagnosticSettings()
+    logging_namespaces: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def load(cls, source: Path | None = None):
@@ -132,8 +133,11 @@ class ReportingSettings:
 
         require_type(logging_config, dict)
 
-        if not (set(logging_config) == (logging_field_names := {"level"})):
-            raise ValueError(f"{set(logging_config)=} should match {logging_field_names=}")
+        if ("level" not in logging_config) or (set(logging_config) - {"level", "namespaces"}):
+            raise ValueError(
+                f"Cannot load logging settings with {tuple(logging_config)=}; "
+                "level is required and namespaces is the only optional field."
+            )
 
         logging_level_name = logging_config["level"]
 
@@ -142,13 +146,24 @@ class ReportingSettings:
         if not (logging_level_name in (allowed_logging_levels := logging.getLevelNamesMapping())):
             raise ValueError(f"{logging_level_name=} should be one of {tuple(allowed_logging_levels)=}")
 
-        return cls(logging_level_name, DiagnosticSettings.from_config(reporting_config["diagnostics"]))
+        logging_namespaces = logging_config.get("namespaces", {})
+
+        require_type(logging_namespaces, dict)
+
+        return cls(
+            logging_level_name,
+            DiagnosticSettings.from_config(reporting_config["diagnostics"]),
+            require_logging_namespaces(logging_namespaces),
+        )
 
     def as_config(self):
         """Serialize settings for a child without transferring credentials."""
 
         return {
-            "logging": {"level": self.logging_level_name},
+            "logging": {
+                "level": self.logging_level_name,
+                **({"namespaces": dict(self.logging_namespaces)} if self.logging_namespaces else {}),
+            },
             "diagnostics": {
                 destination_name: sorted(
                     diagnostic_category.name.lower()

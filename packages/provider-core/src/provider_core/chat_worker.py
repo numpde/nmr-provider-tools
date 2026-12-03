@@ -168,7 +168,7 @@ async def _exchange(request_message, cancellation):
         from provider_core.diagnostic_text import configure_logging
 
         reporting = ReportingSettings.from_config(request_message["reporting"])
-        configure_logging(reporting.logging_level_name)
+        configure_logging(reporting.logging_level_name, namespaces=reporting.logging_namespaces)
         trust = restore_trust(request_message["trust"], directory=request_message["trust_directory"])
 
         transport = HttpTransport(

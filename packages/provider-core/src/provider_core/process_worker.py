@@ -71,7 +71,7 @@ class _Worker:
         # Use the parent's settings during startup. Each new analysis supplies
         # its own settings before its scientific work starts.
         self.reporting = ReportingSettings.from_config(message["reporting"])
-        configure_logging(self.reporting.logging_level_name)
+        configure_logging(self.reporting.logging_level_name, namespaces=self.reporting.logging_namespaces)
         host = InProcessExecutionHost(load_reporting=lambda: self.reporting, **message["host_options"])
         self.host = host
 
@@ -267,7 +267,7 @@ class _Worker:
             from provider_core.diagnostic_text import configure_logging
 
             self.reporting = ReportingSettings.from_config(message["reporting"])
-            configure_logging(self.reporting.logging_level_name)
+            configure_logging(self.reporting.logging_level_name, namespaces=self.reporting.logging_namespaces)
 
             self.analysis = self.host._open_analysis(
                 analysis_id=message["analysis"],
