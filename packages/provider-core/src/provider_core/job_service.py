@@ -51,7 +51,7 @@ from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 log = logging.getLogger(__name__)
 
 
-async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service, diagnostic_secrets):
+async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service, diagnostic_secrets, load_reporting=None):
     """Keep provider exclusion through service settlement and resource retirement.
 
     resources yields the provider's started resources; new_service receives them
@@ -62,6 +62,11 @@ async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service, 
     Any failure retains exclusion until process exit, as unconfirmed retirement
     must not permit another provider to acquire the same work.
     """
+    from provider_core.diagnostic_reporting import ReportingSettings
+
+    if load_reporting is None:
+        load_reporting = ReportingSettings.load
+
     stopping = asyncio.Event()
 
     with termination_signals(stopping.set):
@@ -80,7 +85,8 @@ async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service, 
                     diagnostic = failure_evidence_json(
                         original,
                         secrets=diagnostic_secrets,
-                        maximum_bytes=MAX_EVIDENCE_BYTES
+                        maximum_bytes=MAX_EVIDENCE_BYTES,
+                        reporting=load_reporting(),
                     )
 
                     # diagnostic-flow: allow-eager-diagnostic-log-serialization -- This operator sink emits the bounded credential-redacted projection without a Job INPUT grant; proof=packages/provider-core/tests/unit/normative/test_provider_service.py::ProviderServiceTests.test_startup_operator_report_keeps_remote_facts_without_job_or_credential_grants
@@ -185,6 +191,7 @@ class JobService:
         pre_start_delay_seconds: Callable[[], float] | None,
         maximum_preparations=1,
         diagnostic_secrets=(),
+        load_reporting=None,
     ):
         """Retain the API clients and forward the supplied Attempt policies.
 
@@ -220,6 +227,9 @@ class JobService:
         if not (maximum_preparations >= 1):
             raise ValueError(f"Cannot configure preparation concurrency: {maximum_preparations=} must be positive")
 
+        from provider_core.diagnostic_reporting import ReportingSettings
+
+        self.load_reporting = ReportingSettings.load if load_reporting is None else load_reporting
         self.diagnostic_secrets = tuple(diagnostic_secrets)
 
         if (pre_start_delay_seconds is not None) and (not callable(pre_start_delay_seconds)):
@@ -332,7 +342,7 @@ class JobService:
 
         # todo: Review endpoint diagnostic disclosure and log retention; redaction
         # removes supplied secrets and credential fields, not every private value.
-        diagnostic = failure_evidence(cause, secrets=self.diagnostic_secrets)
+        diagnostic = failure_evidence(cause, secrets=self.diagnostic_secrets, reporting=self.load_reporting())
 
         # diagnostic-flow: allow-eager-diagnostic-log-serialization -- This operator sink encodes the already bounded and secret-redacted evidence graph; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_shutdown_report_preserves_redacted_original_failure_graph
         log.error(f"Provider operation failed; diagnostic={json.dumps(diagnostic, ensure_ascii=True)}")
@@ -385,8 +395,9 @@ class JobService:
                     if not self.api.can_retry_job_discovery(error):
                         raise
 
-                    (captured, _) = admit_diagnostic(error)
-                    diagnostic = failure_evidence(captured, secrets=self.diagnostic_secrets)
+                    reporting = self.load_reporting()
+                    (captured, _) = admit_diagnostic(error, reporting=reporting, diagnostic_secrets=self.diagnostic_secrets)
+                    diagnostic = failure_evidence(captured, secrets=self.diagnostic_secrets, reporting=reporting)
 
                     # diagnostic-flow: allow-eager-diagnostic-log-serialization -- Project once at the operator sink after removing foreign prose and configured secrets; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo
                     log.warning("Job discovery will retry; diagnostic=%s", json.dumps(diagnostic, ensure_ascii=True))

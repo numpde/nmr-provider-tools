@@ -232,7 +232,7 @@ def _pack_traceback(failure: BaseException) -> dict:
     return {"frames": list(frames), "frames_omitted": frames_omitted}
 
 
-def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list[int], remaining_note_characters: list[int], protected_graph: bool) -> dict:
+def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list[int], remaining_note_characters: list[int], protected_graph: bool, reporting) -> dict:
     retained = decoded_error_evidence(failure)
     original_type = retained.original_type if retained is not None else f"{type(failure).__module__}.{type(failure).__qualname__}"  # machine-string: The wire original_type field and reconstructed remote_type retain a dotted Python type identity
     original_type = _diagnostic_text(original_type)
@@ -267,7 +267,7 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
 
     if (isinstance(failure, DiagnosticError) or (type(failure) is PayloadRejected) or ((retained is not None) and (retained.diagnostic is not None))) and (not protected_graph):
         from provider_core.diagnostic_reporting import admit_diagnostic
-        diagnostic, evidence = admit_diagnostic(failure)
+        diagnostic, evidence = admit_diagnostic(failure, reporting=reporting)
 
     attach_diagnostic = (diagnostic is not None) and (not protected_graph)
     protected_graph = protected_graph or (diagnostic is not None)
@@ -329,7 +329,7 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
         causes = []
 
         for child in failure.exceptions:
-            causes.append(_pack_error(child, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph))
+            causes.append(_pack_error(child, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph, reporting=reporting))
 
             if remaining[0] == 0:
                 if len(causes) < len(failure.exceptions):
@@ -350,15 +350,19 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
         error_fields["causes"] = causes
 
     if failure.__cause__ is not None:
-        error_fields["cause"] = _pack_error(failure.__cause__, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph)
+        error_fields["cause"] = _pack_error(failure.__cause__, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph, reporting=reporting)
     elif (failure.__context__ is not None) and (not failure.__suppress_context__):
-        error_fields["context"] = _pack_error(failure.__context__, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph)
+        error_fields["context"] = _pack_error(failure.__context__, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph, reporting=reporting)
 
     return error_fields
 
 
-def pack(sdk_value: object) -> object:
-    """Convert one bounded SDK value to a JSON-compatible tree."""
+def pack(sdk_value: object, *, reporting=None) -> object:
+    """Convert one bounded SDK value using one reporting policy for its graph."""
+    from provider_core.diagnostic_reporting import ReportingSettings
+
+    if reporting is None:
+        reporting = ReportingSettings.load()
 
     if (sdk_value is None) or (type(sdk_value) in (str, bool, int, float)):
         return sdk_value
@@ -380,7 +384,7 @@ def pack(sdk_value: object) -> object:
         return {"enum": enum_name, "value": sdk_value.value}
 
     if isinstance(sdk_value, BaseException):
-        return _pack_error(sdk_value, seen=frozenset(), remaining=[MAX_FAILURE_NODES], remaining_note_characters=[MAX_FAILURE_NOTE_CHARACTERS], protected_graph=False)
+        return _pack_error(sdk_value, seen=frozenset(), remaining=[MAX_FAILURE_NODES], remaining_note_characters=[MAX_FAILURE_NOTE_CHARACTERS], protected_graph=False, reporting=reporting)
 
     if is_dataclass(sdk_value) and not isinstance(sdk_value, type):
         record_name = type(sdk_value).__name__
@@ -393,23 +397,23 @@ def pack(sdk_value: object) -> object:
         return {
             "record": record_name,
             "fields": {
-                member.name: pack(getattr(sdk_value, member.name))
+                member.name: pack(getattr(sdk_value, member.name), reporting=reporting)
                 for member in fields(sdk_value)
                 if member.init
             },
         }
 
     if isinstance(sdk_value, tuple):
-        return {"tuple": [pack(element) for element in sdk_value]}
+        return {"tuple": [pack(element, reporting=reporting) for element in sdk_value]}
 
     if isinstance(sdk_value, Mapping):
         for mapping_key in sdk_value:
             require_type(mapping_key, str)
 
-        return {"mapping": {key: pack(field_value) for (key, field_value) in sdk_value.items()}}
+        return {"mapping": {key: pack(field_value, reporting=reporting) for (key, field_value) in sdk_value.items()}}
 
     if isinstance(sdk_value, list):
-        return [pack(element) for element in sdk_value]
+        return [pack(element, reporting=reporting) for element in sdk_value]
 
     raise TypeError(f"{type(sdk_value)=} has no scientific process encoding")
 
@@ -638,8 +642,8 @@ def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: li
     return failure
 
 
-def frame(sdk_value: object) -> bytes:
-    encoded_message = json.dumps(pack(sdk_value), ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("ascii")
+def frame(sdk_value: object, *, reporting=None) -> bytes:
+    encoded_message = json.dumps(pack(sdk_value, reporting=reporting), ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("ascii")
 
     if not (len(encoded_message) <= MAX_FRAME_BYTES):
         raise ValueError(f"Scientific message {len(encoded_message)=} should not exceed {MAX_FRAME_BYTES=}")

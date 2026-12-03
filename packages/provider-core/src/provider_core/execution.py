@@ -1292,7 +1292,7 @@ class AttemptExecutor:
         # or equality of scientific inputs. This trusts the producer's source
         # attribution; random origin UUIDs are not independent access grants.
         if type(outcome) is AnalysisFailure and self._terminal_diagnostic is None:
-            self._terminal_diagnostic = AttemptDiagnostic(self._record, outcome.error, diagnostic_secrets=self._diagnostic_secrets)
+            self._terminal_diagnostic = AttemptDiagnostic(self._record, outcome.error, diagnostic_secrets=self._diagnostic_secrets, reporting=outcome.reporting)
 
     def _terminal(self):
         reference = self._record.admission.execution_attempt_ref
@@ -1317,11 +1317,11 @@ class AttemptExecutor:
             except Exception as projection_error:
                 # Preserve the secondary failure without keeping its native
                 # frames or changing the known scientific outcome.
-                captured_projection_error = admit_diagnostic(projection_error)[0]
+                captured_projection_error = admit_diagnostic(projection_error, reporting=self._outcome.reporting, diagnostic_secrets=self._diagnostic_secrets)[0]
                 if self._delivery_diagnostic_failure is None:
                     self._delivery_diagnostic_failure = captured_projection_error
                 try:
-                    AttemptDiagnostic(self._record, captured_projection_error, diagnostic_secrets=self._diagnostic_secrets).emit_operator(
+                    AttemptDiagnostic(self._record, captured_projection_error, diagnostic_secrets=self._diagnostic_secrets, reporting=self._outcome.reporting).emit_operator(
                         self._record, outcome_summary="Cannot project structured diagnostic " + self._outcome.error.occurrence,
                         failure_code=self._outcome.code.value,
                     )

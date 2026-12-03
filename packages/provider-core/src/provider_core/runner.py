@@ -680,7 +680,7 @@ def serve(options, argv, shutdown):
 
 
 def main(arguments=None):
-    from provider_core.diagnostic_reporting import configure_reporting, reporting_settings
+    from provider_core.diagnostic_text import DEFAULT_LOG_LEVEL, configure_logging
 
     parser = argparse.ArgumentParser(description="Serve fixed native children on a private lifecycle socket.")
 
@@ -688,7 +688,7 @@ def main(arguments=None):
     parser.add_argument("--socket", type=pathlib.Path, required=True)
     parser.add_argument("--scratch", type=pathlib.Path, required=True)
     parser.add_argument("--status-directory", type=pathlib.Path, required=True)
-    parser.add_argument("--log-level", choices=tuple(logging.getLevelNamesMapping()), default=reporting_settings().logging_level_name, help="Severity for runner lifecycle logs; scientific workers receive their owner's reporting settings over the startup channel.")
+    parser.add_argument("--log-level", choices=tuple(logging.getLevelNamesMapping()), default=DEFAULT_LOG_LEVEL, help="Severity for runner lifecycle logs; scientific workers receive their owner's reporting settings over the startup channel.")
 
     parser.add_argument(
         "--source-cache",
@@ -715,9 +715,7 @@ def main(arguments=None):
     parser.add_argument("worker", nargs=argparse.REMAINDER)
     options = parser.parse_args(arguments)
 
-    reporting = reporting_settings().as_config()
-    reporting["logging"]["level"] = options.log_level
-    configure_reporting(reporting)
+    configure_logging(options.log_level)
 
     if options.operation_seconds is not None:
         require_positive_number(options.operation_seconds)

@@ -16,7 +16,7 @@ from typing import Protocol
 from typing import LiteralString
 
 from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, sensitivity
-from provider_core.diagnostic_reporting import admit_diagnostic
+from provider_core.diagnostic_reporting import ReportingSettings, admit_diagnostic
 
 from provider_core.attempt_record import AcknowledgedAttempt, ProtectedEvidence
 from provider_core.contribution_errors import ErrorCode
@@ -68,6 +68,8 @@ class AnalysisFailure:
 
     Providers own their vocabularies. Only terminal serialization converts the
     selected member to its wire string; arbitrary runtime exceptions stay separate.
+    Pass settings already chosen for the operation. Otherwise, load them once
+    here. Use the same settings when capturing and publishing this failure.
     """
 
     code: ErrorCode
@@ -75,15 +77,21 @@ class AnalysisFailure:
     error: DiagnosticSnapshot = field(repr=False)
     evidence: ProtectedEvidence = field(repr=False)
 
-    def __init__(self, *, code: ErrorCode, message: LiteralString, error: BaseException | DiagnosticSnapshot):
+    reporting: ReportingSettings = field(repr=False)
+
+    def __init__(self, *, code: ErrorCode, message: LiteralString, error: BaseException | DiagnosticSnapshot, reporting: ReportingSettings | None = None, diagnostic_secrets=()):
         require_instance(code, ErrorCode)
         require_failure_code(code.value)
         require_type(message, str)
-        captured, evidence = admit_diagnostic(error)
+        if reporting is None:
+            reporting = ReportingSettings.load()
+
+        captured, evidence = admit_diagnostic(error, reporting=reporting, diagnostic_secrets=diagnostic_secrets)
         object.__setattr__(self, "code", code)
         object.__setattr__(self, "message", message)
         object.__setattr__(self, "error", captured)
         object.__setattr__(self, "evidence", evidence)
+        object.__setattr__(self, "reporting", reporting)
 
 
 class ObservedWorkerCrash(DiagnosticError, RuntimeError):

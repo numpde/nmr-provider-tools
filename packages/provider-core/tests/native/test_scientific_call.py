@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from provider_core.batch_call import BatchCall, BatchPolicy
 from provider_core.execution_setup import ExecutionSettings
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.hosting import AdmissionCode, CapacityUnavailable, NotAdmitted, settle_cleanup
 from provider_core.payload import JsonDataclassCodec
 from provider_core.scientific import Analysis, Contribution, operation
@@ -120,6 +121,46 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
             pack=lambda participants: participants[0],
             unpack=lambda prediction: (prediction,),
         )
+
+    async def test_retry_reports_use_the_analysis_policy_when_the_source_changes(self):
+        policies = [
+            ReportingSettings.from_config({
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": categories, "job": ["public"], "model": ["public"]},
+            })
+            for categories in (["public", "operator", "external"], ["public", "operator"])
+        ]
+        original_open = self.host.open_analysis
+
+        for policy_index in (0, 1):
+            with self.subTest(external_text_enabled=policy_index == 0):
+                current_policy = [policies[policy_index]]
+                self.host.load_reporting = lambda: current_policy[0]
+
+                def open_then_change_settings(*, allocations, retain_results):
+                    analysis = original_open(allocations=allocations, retain_results=retain_results)
+                    current_policy[0] = policies[1 - policy_index]
+
+                    return analysis
+
+                self.science.failures_remaining = 1
+                self.science.failure = OSError("SCOPE-RETRY-DETAIL")
+                calculate = self.call(
+                    error_policy={"max_attempts": 2, "retry_scientific_failures": True, "backoff_initial_seconds": 0.001},
+                    method=Calculator.calculate,
+                )
+
+                with (
+                    patch.object(self.host, "open_analysis", side_effect=open_then_change_settings),
+                    self.assertLogs("provider_core.scientific_call", level="WARNING") as reported,
+                ):
+                    prediction = await calculate(scientific_input=Sample(count=1))
+
+                self.assertEqual(Sample(count=2), prediction)
+                if policy_index == 0:
+                    self.assertIn("SCOPE-RETRY-DETAIL", reported.output[0])
+                else:
+                    self.assertNotIn("SCOPE-RETRY-DETAIL", reported.output[0])
 
     async def test_thread_call_refuses_process_stop_escalation_before_science(self):
         self.configuration["operation_policy"]["execution_stop_grace_seconds"] = 1

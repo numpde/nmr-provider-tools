@@ -85,7 +85,7 @@ class SupervisedChatTransport:
     launch/exit observation; later callers cannot renew the allowance.
     """
 
-    def __init__(self, *, trust, exchange_seconds, connect_seconds, retirement_seconds, proxy_socket=None):
+    def __init__(self, *, trust, exchange_seconds, connect_seconds, retirement_seconds, proxy_socket=None, reporting=None):
         require_transport_settings(
             trust=trust,
             exchange_seconds=exchange_seconds,
@@ -100,6 +100,7 @@ class SupervisedChatTransport:
         self._connect_seconds = connect_seconds
         self._retirement_seconds = retirement_seconds
         self._proxy_socket = proxy_socket
+        self._reporting = reporting
         self._active = None
         self.last_failure = None
         self.last_process_result = None
@@ -220,12 +221,16 @@ class SupervisedChatTransport:
 
         content = request.content
 
-        from provider_core.diagnostic_reporting import reporting_settings
+        from provider_core.diagnostic_reporting import ReportingSettings
+
+        # Use the conversation's settings for all its HTTP requests. When this
+        # transport is used directly, load fresh settings for each request.
+        reporting = ReportingSettings.load() if self._reporting is None else self._reporting
 
         request_message = {
             "version": 1,
             "kind": "request",
-            "reporting": reporting_settings().as_config(),
+            "reporting": reporting.as_config(),
             "method": request.method,
             "url": str(request.url),
             "headers": [[encoded_bytes(header_name), encoded_bytes(header_value)] for (header_name, header_value) in request.headers.raw],

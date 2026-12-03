@@ -72,12 +72,19 @@ def operator_redactor(*, secrets):
 
 
 # silent-defaults: allow-contract -- Core uses its canonical projections; scientific bindings supply their own reviewed details and relationships without moving scientific imports into core.
-def failure_evidence(error, *, secrets, describe_owner=describe_core_failure, owner_relationships=core_owned_relationships):
+def failure_evidence(error, *, secrets, describe_owner=describe_core_failure, owner_relationships=core_owned_relationships, reporting=None):
     """Retain a bounded causal graph and safe current facts for the private operator.
 
     describe_owner(error, text, diagnostic_window) returns reviewed scalar facts;
     it is distinct from the one-argument owned_details(error) projection.
     """
+
+    from provider_core.diagnostic_reporting import ReportingSettings
+
+    if reporting is None:
+        reporting = ReportingSettings.load()
+
+    secrets = tuple(secrets)
 
     return _failure_evidence(
         error,
@@ -85,10 +92,11 @@ def failure_evidence(error, *, secrets, describe_owner=describe_core_failure, ow
         describe_owner=describe_owner,
         owner_relationships=owner_relationships,
         diagnostic_text=str,
+        reporting=reporting,
     )
 
 
-def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, diagnostic_text):
+def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, diagnostic_text, reporting):
     """Snapshot reviewed facts once; mark only expendable diagnostic prose."""
     redact = operator_redactor(secrets=secrets)
     (seen, remaining) = ({}, _MAX_FAILURE_NODES)
@@ -117,7 +125,7 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
                 yield ("group member", member)
 
     def describe(current):
-        nonlocal remaining
+        nonlocal remaining  # Todo: WTH is this
         remaining -= 1
 
         from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitivity, render
@@ -127,14 +135,12 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
         if isinstance(current, DiagnosticError) or ((remote is not None) and (remote.diagnostic is not None)):
             from provider_core.diagnostic_reporting import admit_diagnostic
 
-            current, _ = admit_diagnostic(current)
+            current, _ = admit_diagnostic(current, reporting=reporting, diagnostic_secrets=secrets)
 
         if type(current) is DiagnosticSnapshot:
             # The deployment decides what its private operator logs may show.
             # Job-user and model outputs apply their source checks separately.
-            from provider_core.diagnostic_reporting import diagnostic_settings
-
-            operator_categories = diagnostic_settings().operator_categories
+            operator_categories = reporting.diagnostic_categories.operator_categories
             # Capture already decided what to retain. The renderer selects what
             # this service report may show, after credential redaction.
             admitted = current.redacted(redact)
@@ -273,7 +279,7 @@ class _DiagnosticText(str):
 
 
 # silent-defaults: allow-contract -- Use the same reviewed owner hooks as failure_evidence, without importing scientific bindings.
-def failure_evidence_json(evidence, *, secrets, maximum_bytes, describe_owner=describe_core_failure, owner_relationships=core_owned_relationships):
+def failure_evidence_json(evidence, *, secrets, maximum_bytes, describe_owner=describe_core_failure, owner_relationships=core_owned_relationships, reporting=None):
     """Encode one complete evidence root, projecting exception leaves to fit.
 
     The binding supplies already-safe JSON facts with original exceptions at
@@ -289,6 +295,11 @@ def failure_evidence_json(evidence, *, secrets, maximum_bytes, describe_owner=de
     Existing failure_evidence remains a character-bounded graph projection;
     callers needing an aggregate byte guarantee should use this root encoder.
     """
+    from provider_core.diagnostic_reporting import ReportingSettings
+
+    if reporting is None:
+        reporting = ReportingSettings.load()
+
     require_type(maximum_bytes, int)
 
     if not (0 < maximum_bytes):
@@ -305,6 +316,7 @@ def failure_evidence_json(evidence, *, secrets, maximum_bytes, describe_owner=de
                 describe_owner=describe_owner,
                 owner_relationships=owner_relationships,
                 diagnostic_text=_DiagnosticText,
+                reporting=reporting,
             )
 
         if type(fact) is dict:

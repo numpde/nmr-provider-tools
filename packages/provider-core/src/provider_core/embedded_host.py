@@ -78,12 +78,16 @@ class InProcessExecutionHost:
         progress_records: int,
         initialization_seconds: float,
         retirement_seconds: float,
+        load_reporting=None,
     ) -> None:
         """Configure in-flight data capacity and loading/cleanup allowances.
 
         Byte and state budgets cover currently owned work; they do not impose
         a memory limit on caller-held handles. Time allowances are in seconds.
         """
+        from provider_core.diagnostic_reporting import ReportingSettings
+
+        self.load_reporting = ReportingSettings.load if load_reporting is None else load_reporting
 
         for (name, capacity) in (
             ("input_bytes", input_bytes),
@@ -523,6 +527,7 @@ class InProcessAnalysisExecutor:
     def __init__(self, *, execution_host, analysis_id: str, residents, retain_results):  # repo-check: allow-identifier-type -- Host-scoped analysis token; InProcessExecutionHost._open_analysis checks its length.
         self.host = execution_host
         self.identity = analysis_id
+        self.reporting = execution_host.load_reporting()
         self.retain_results = retain_results
 
         self.science = {

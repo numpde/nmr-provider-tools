@@ -164,12 +164,11 @@ async def _exchange(request_message, cancellation):
     try:
         cancellation.check()
         http_request = _decode_http_request(request_message)
-        from provider_core.diagnostic_reporting import configure_reporting
+        from provider_core.diagnostic_reporting import ReportingSettings
+        from provider_core.diagnostic_text import configure_logging
 
-        # These headers already belong to this HTTP exchange. No unrelated
-        # provider credential is included in the inherited settings document.
-        request_credential_values = (header_value for header_name, header_value in http_request.headers.items() if header_name.lower() in {"authorization", "proxy-authorization", "x-api-key", "api-key"})
-        configure_reporting(request_message["reporting"], diagnostic_secrets=request_credential_values)
+        reporting = ReportingSettings.from_config(request_message["reporting"])
+        configure_logging(reporting.logging_level_name)
         trust = restore_trust(request_message["trust"], directory=request_message["trust_directory"])
 
         transport = HttpTransport(

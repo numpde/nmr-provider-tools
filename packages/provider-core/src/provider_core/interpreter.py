@@ -103,7 +103,7 @@ class ModelEndpoint(Protocol):
 class EndpointFactory(Protocol):
     """Construct a carrier with provider-owned TLS, credentials and proxy routing."""
 
-    def __call__(self, *, exchange_seconds: float, connect_seconds: float) -> ModelEndpoint: ...
+    def __call__(self, *, exchange_seconds: float, connect_seconds: float, reporting=None) -> ModelEndpoint: ...
 
 
 class ProseService:
@@ -134,8 +134,8 @@ class ProseService:
 
         return max(0.0, self._not_before - _now())
 
-    def __call__(self, *, exchange_seconds: float, connect_seconds: float) -> ModelEndpoint:
-        return self._factory(exchange_seconds=exchange_seconds, connect_seconds=connect_seconds)
+    def __call__(self, *, exchange_seconds: float, connect_seconds: float, reporting=None) -> ModelEndpoint:
+        return self._factory(exchange_seconds=exchange_seconds, connect_seconds=connect_seconds, reporting=reporting)
 
     async def _wait(self, *, deadline: float, stopped: asyncio.Event) -> int:
         while True:
@@ -215,8 +215,9 @@ class ModelWindowExpired(Exception):
 class Interpreter:
     """One API Attempt's interpretation across ordered provider endpoint factories.
 
-    A factory receives the selected model's exchange_seconds and configured
-    connect_seconds. Provider dispatch returns ToolReply for inspection and
+    A factory receives the selected model's exchange_seconds, configured
+    connect_seconds and the settings already chosen for this operation.
+    Provider dispatch returns ToolReply for inspection and
     ToolFinished for accepted preparation; ToolRejected requests repair, while
     ModelReportedInterpretationProblem advances an unverified claim to the next model.
     Scientific exceptions propagate without fallback. Preparation is never replayed.
@@ -249,7 +250,11 @@ class Interpreter:
         retain_history_up_to_bytes: int,
         retain_history_up_to_records: int,
         secrets: tuple[str, ...],
+        reporting=None,
     ):
+        from provider_core.diagnostic_reporting import ReportingSettings
+
+        self.reporting = ReportingSettings.load() if reporting is None else reporting
         require_instance(endpoint_factories, tuple)
 
         if not (endpoint_factories):
@@ -430,6 +435,7 @@ class Interpreter:
                     total_http_attempts_per_turn=self.total_http_attempts_per_turn,
                     connect_seconds=self.connection_timeout_seconds,
                     secrets=self._secrets,
+                    reporting=self.reporting,
                 )
 
                 self._visits.append(visit)
@@ -969,6 +975,7 @@ class _ModelVisit:
         total_http_attempts_per_turn: int,
         connect_seconds: float,
         secrets: tuple[str, ...],
+        reporting,
     ):
         self.number = number
         self._deadline = deadline
@@ -1010,7 +1017,7 @@ class _ModelVisit:
         if isinstance(factory, ProseService):
             self._service = factory
 
-        self._endpoint = factory(exchange_seconds=exchange_seconds, connect_seconds=connect_seconds)
+        self._endpoint = factory(exchange_seconds=exchange_seconds, connect_seconds=connect_seconds, reporting=reporting)
 
         self.conversation = ToolConversation(
             (self,),
@@ -1018,6 +1025,7 @@ class _ModelVisit:
             max_corrections=end_model_visit_after_rejections,
             secrets=secrets,
             text_correction=TextCorrection(),
+            reporting=reporting,
         )
 
     @property

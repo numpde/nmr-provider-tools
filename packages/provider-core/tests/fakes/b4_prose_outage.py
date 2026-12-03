@@ -54,8 +54,8 @@ class ObservedFactory:
     def context_bytes(self):
         return self.factory.context_bytes
 
-    def __call__(self, *, exchange_seconds, connect_seconds):
-        endpoint = self.factory(exchange_seconds=exchange_seconds, connect_seconds=connect_seconds)
+    def __call__(self, *, exchange_seconds, connect_seconds, reporting=None):
+        endpoint = self.factory(exchange_seconds=exchange_seconds, connect_seconds=connect_seconds, reporting=reporting)
 
         self.endpoints.append(endpoint)
 

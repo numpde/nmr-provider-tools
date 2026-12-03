@@ -3,19 +3,81 @@
 from dataclasses import replace
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, sensitivity
 
 from provider_core.analysis import AnalysisFailure
 from provider_core.attempt_record import acknowledge_start
-from provider_core.diagnostic_reporting import AttemptDiagnostic
+from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
 from provider_core.interpreter import InterpretationFailed
 from tests.fakes.attempt_store import admission, record
 from tests.fakes.outcomes import FailureCode
 
 
 class DiagnosticReportingTests(unittest.TestCase):
+    def test_later_reports_reload_policy_without_changing_an_existing_report(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "provider.toml"
+            source.write_text('[logging]\nlevel = "INFO"\n[diagnostics]\noperator = ["public", "external"]\njob = ["public"]\nmodel = ["public"]\n')
+            first_policy = ReportingSettings.load(source)
+            first_outcome = AnalysisFailure(
+                code=FailureCode.INPUT_REJECTED,
+                message="Cannot read spectrum.",
+                error=ValueError("EXTERNAL-DETAIL PRIVATE-CREDENTIAL"),
+                reporting=first_policy,
+                diagnostic_secrets=("PRIVATE-CREDENTIAL",),
+            )
+
+            source.write_text('[logging]\nlevel = "WARNING"\n[diagnostics]\noperator = ["public"]\njob = ["public"]\nmodel = ["public"]\n')
+            second_policy = ReportingSettings.load(source)
+            second_outcome = AnalysisFailure(
+                code=FailureCode.INPUT_REJECTED,
+                message="Cannot read spectrum.",
+                error=ValueError("EXTERNAL-DETAIL PRIVATE-CREDENTIAL"),
+                reporting=second_policy,
+                diagnostic_secrets=("PRIVATE-CREDENTIAL",),
+            )
+
+        acknowledged = acknowledge_start(record(), admission())
+        rendered_reports = []
+
+        for outcome in (first_outcome, second_outcome):
+            bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=outcome.reporting)
+            rendered_reports.append(bound.operator_payload(acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096).decode())
+            self.assertNotIn(b"PRIVATE-CREDENTIAL", outcome.evidence.content)
+
+        self.assertIn("EXTERNAL-DETAIL", rendered_reports[0])
+        self.assertNotIn("EXTERNAL-DETAIL", rendered_reports[1])
+        self.assertNotIn("PRIVATE-CREDENTIAL", "".join(rendered_reports))
+        self.assertEqual("WARNING", second_policy.logging_level_name)
+
+    def test_tool_error_keeps_evidence_until_its_conversation_selects_policy(self):
+        from provider_core.conversation_errors import ToolRejected
+
+        rejection = ToolRejected(ValueError("EXTERNAL-TOOL-DETAIL PRIVATE-CREDENTIAL"))
+        reporting = ReportingSettings.from_config({
+            "logging": {"level": "INFO"},
+            "diagnostics": {"operator": ["public", "external"], "job": ["public"], "model": ["public"]},
+        })
+        outcome = AnalysisFailure(
+            code=FailureCode.INPUT_REJECTED,
+            message="Cannot use tool result.",
+            error=rejection,
+            reporting=reporting,
+            diagnostic_secrets=("PRIVATE-CREDENTIAL",),
+        )
+        acknowledged = acknowledge_start(record(), admission())
+        operator_report = AttemptDiagnostic(acknowledged, outcome.error, reporting=outcome.reporting).operator_payload(
+            acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096,
+        )
+
+        self.assertIn(b"EXTERNAL-TOOL-DETAIL", operator_report)
+        self.assertNotIn(b"PRIVATE-CREDENTIAL", operator_report)
+        self.assertNotIn(b"PRIVATE-CREDENTIAL", outcome.evidence.content)
+
     def test_interpreter_allocation_facts_remain_operator_only(self):
         original = InterpretationFailed(((2, ValueError("PRIVATE-MODEL")),), ((7, 11, ValueError("PRIVATE-TURN")),))
         outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot interpret input", error=original)
@@ -177,7 +239,7 @@ class DiagnosticReportingTests(unittest.TestCase):
         self.assertEqual("ChatFailed", outcome.error.error_type)
         self.assertEqual((), outcome.error.children)
 
-    def test_service_reporter_accepts_frame_free_corrections_without_source_grant(self):
+    def test_service_correction_reports_follow_configured_operator_categories(self):
         from provider_core.conversation_errors import ToolRejected
         from provider_core.diagnostics import failure_evidence
         import json
@@ -187,10 +249,19 @@ class DiagnosticReportingTests(unittest.TestCase):
             rejection = ToolRejected(DiagnosticError(t"{got_points=}"))
 
         failure = InterpretationFailed((), ((1, 1, rejection.error),))
-        report = json.dumps(failure_evidence(failure, secrets=()))
+        for include_input in (False, True):
+            with self.subTest(include_input=include_input):
+                reporting = ReportingSettings.from_config({
+                    "logging": {"level": "INFO"},
+                    "diagnostics": {"operator": ["public", "operator", "input"] if include_input else ["public", "operator"]},
+                })
+                report = json.dumps(failure_evidence(failure, secrets=(), reporting=reporting))
 
-        self.assertIn(rejection.error.occurrence, report)
-        self.assertNotIn("127", report)
+                self.assertIn(rejection.error.occurrence, report)
+                if include_input:
+                    self.assertIn("127", report)
+                else:
+                    self.assertNotIn("127", report)
 
     def test_forwarded_native_rejection_is_not_captured_again_from_its_chain(self):
         from provider_core.conversation_errors import ToolRejected
@@ -242,7 +313,7 @@ class DiagnosticReportingTests(unittest.TestCase):
             self.assertIn("less than or equal to 10", view)
             self.assertNotIn('"input"', view)
 
-    def test_operator_codec_evidence_withholds_input_controlled_field_paths(self):
+    def test_operator_codec_field_paths_follow_configured_categories(self):
         from dataclasses import dataclass
         from provider_core.diagnostics import failure_evidence
         from provider_core.payload import JsonDataclassCodec, PayloadRejected
@@ -257,14 +328,22 @@ class DiagnosticReportingTests(unittest.TestCase):
             codec.decode(b'{"n_samples": 1, "PRIVATE-FIELD-CANARY": 2}')
         except PayloadRejected as original:
             retained = original.retained_diagnostic()
-            evidence = failure_evidence(original, secrets=())
+            reports = []
+            for include_input in (False, True):
+                reporting = ReportingSettings.from_config({
+                    "logging": {"level": "INFO"},
+                    "diagnostics": {"operator": ["public", "operator", "input"] if include_input else ["public", "operator"]},
+                })
+                reports.append(failure_evidence(original, secrets=(), reporting=reporting))
         else:
             self.fail("The declared input schema accepted an extra field")
 
-        self.assertEqual(retained.occurrence, evidence["diagnostic"]["diagnostic_ref"])
-        self.assertEqual(PayloadRejected.Code.INVALID_VALUE.value, evidence["code"])
+        for evidence in reports:
+            self.assertEqual(retained.occurrence, evidence["diagnostic"]["diagnostic_ref"])
+            self.assertEqual(PayloadRejected.Code.INVALID_VALUE.value, evidence["code"])
         self.assertEqual("ValidationError", retained.cause.error_type)
-        self.assertNotIn("PRIVATE-FIELD-CANARY", json.dumps(evidence))
+        self.assertNotIn("PRIVATE-FIELD-CANARY", json.dumps(reports[0]))
+        self.assertIn("PRIVATE-FIELD-CANARY", json.dumps(reports[1]))
 
     def test_terminalizing_a_tool_rejection_reuses_its_original_diagnostic(self):
         from provider_core.conversation_errors import ToolRejected

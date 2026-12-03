@@ -62,7 +62,10 @@ class UploadFeedback:
     This is not automatic provenance inference from arbitrary dataclass fields.
     """
 
-    def __init__(self, *, job_ref: str, uploads: UploadSet, maximum_bytes: int, secrets: tuple[str, ...] = ()):
+    def __init__(self, *, job_ref: str, uploads: UploadSet, maximum_bytes: int, secrets: tuple[str, ...] = (), reporting=None):
+        from provider_core.diagnostic_reporting import ReportingSettings
+
+        self.reporting = ReportingSettings.load() if reporting is None else reporting
         require_type(uploads, UploadSet)
         require_type(maximum_bytes, int)
         if uploads.job_ref != job_ref:
@@ -85,7 +88,7 @@ class UploadFeedback:
         require_type(diagnostic, DiagnosticSnapshot)
         if upload_ref not in {member.upload_ref for member in self.uploads.members}:
             raise ValueError("Rejected source is outside current Job membership")
-        return ToolRejected._from_admitted_source(diagnostic)
+        return ToolRejected._from_admitted_source(diagnostic, diagnostic_secrets=self.secrets)
 
     def encode[T](self, *, codec: JsonDataclassCodec[T], value: T, sources: tuple[str, ...], diagnostics: tuple[UploadDiagnostic, ...]):
         """Return an immutable projected value suitable for ToolReply.
@@ -95,7 +98,6 @@ class UploadFeedback:
         The caller retains its scientific Inventory when projection is refused.
         """
         from provider_core.diagnostics import operator_redactor
-        from provider_core.diagnostic_reporting import diagnostic_settings
 
         require_type(codec, JsonDataclassCodec)
         require_type(value, codec.value_type)
@@ -124,7 +126,7 @@ class UploadFeedback:
             origins = frozenset() if captured.origin is None else frozenset({captured.origin})
             return {
                 "diagnostic_ref": captured.occurrence,
-                "message": render(admitted, allowed=diagnostic_settings().model_categories, origins=origins),
+                "message": render(admitted, allowed=self.reporting.diagnostic_categories.model_categories, origins=origins),
             }
 
         document = _adapter(value_type=codec.value_type).dump_python(

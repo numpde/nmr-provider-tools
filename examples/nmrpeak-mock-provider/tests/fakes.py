@@ -61,7 +61,7 @@ class ScriptedEndpointFactory:
     context_bytes: int
     endpoints: list[ScriptedEndpoint] = field(default_factory=list, init=False)
 
-    def __call__(self, *, exchange_seconds: float, connect_seconds: float) -> ScriptedEndpoint:
+    def __call__(self, *, exchange_seconds: float, connect_seconds: float, reporting=None) -> ScriptedEndpoint:
         endpoint = ScriptedEndpoint(proposals=self.proposals)
 
         self.endpoints.append(endpoint)

@@ -16,6 +16,8 @@ import re
 import stat
 import sys
 import logging
+from pathlib import Path
+import tomllib
 
 from nmr_diagnostics import (
     DiagnosticCodec,
@@ -30,7 +32,8 @@ from nmr_diagnostics import (
 )
 
 from provider_core.attempt_record import AcknowledgedAttempt, MAX_EVIDENCE_BYTES, ProtectedEvidence
-from provider_core.diagnostic_text import DEFAULT_LOG_LEVEL, configure_logging, redact_credential_fields
+from provider_core.diagnostic_text import DEFAULT_LOG_LEVEL
+from provider_core.startup_file import read_startup_file
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_OUTCOME_TEXT_CHARACTERS
 
@@ -95,18 +98,36 @@ class DiagnosticSettings:
 
 @dataclass(frozen=True, slots=True)
 class ReportingSettings:
-    """One process's logging severity and diagnostic destinations.
+    """Settings shared by one operation and any work it starts.
 
-    The same document can be passed to an owned worker. It contains no keys,
-    credentials or source data; a shared service loads its own document.
+    Load fresh settings for each new operation, then use that fixed copy until
+    the operation finishes. These settings contain no credentials.
     """
 
     logging_level_name: str = DEFAULT_LOG_LEVEL
     diagnostic_categories: DiagnosticSettings = DiagnosticSettings()
 
     @classmethod
+    def load(cls, source: Path | None = None):
+        """Read current settings for the next operation.
+
+        Reread the deployment file on every call. Omitting the path uses the
+        SDK defaults. Keep reading stored settings here so a database can replace
+        the file without changing the code that uses those settings.
+        Workers receive already-loaded settings through from_config; they do
+        not reopen the provider's file.
+        """
+
+        if source is None:
+            return cls()
+
+        configuration = tomllib.loads(read_startup_file(source, maximum_bytes=65536).decode("utf-8"))
+
+        return cls.from_config(configuration)
+
+    @classmethod
     def from_config(cls, reporting_config):
-        """Read [logging] and [diagnostics] from the selected deployment."""
+        """Build settings from supplied [logging] and [diagnostics] values."""
         logging_config = reporting_config["logging"]
 
         require_type(logging_config, dict)
@@ -140,60 +161,6 @@ class ReportingSettings:
                 )
             },
         }
-
-
-# The entrypoint configures this process before starting provider resources.
-# Providers that do not configure it retain the existing disclosure defaults.
-_settings = ReportingSettings()
-
-_capture_redactor = redact_credential_fields
-
-
-def configure_diagnostics(diagnostics_config, *, diagnostic_secrets=()):
-    """Set this process's disclosure rules and known credential spellings.
-
-    Call before provider resources start. This replaces process-wide settings;
-    it is not a per-Job override or a synchronized live-reload operation.
-    Invalid configuration leaves the previous settings and redactor intact.
-    """
-    from provider_core.diagnostics import operator_redactor
-
-    configured_categories = DiagnosticSettings.from_config(diagnostics_config)
-    credential_redactor = operator_redactor(secrets=diagnostic_secrets)
-
-    global _settings, _capture_redactor
-    _settings = replace(_settings, diagnostic_categories=configured_categories)
-    _capture_redactor = credential_redactor
-
-
-def diagnostic_settings() -> DiagnosticSettings:
-    """Return the current settings; callers cannot mutate the returned value."""
-
-    return _settings.diagnostic_categories
-
-
-def reporting_settings() -> ReportingSettings:
-    """Return the settings inherited by this process's dedicated workers."""
-
-    return _settings
-
-
-def configure_reporting(reporting_config, *, diagnostic_secrets=()):
-    """Apply one deployment policy before starting owned work.
-
-    Known credentials stay local to this process. Workers inherit only the
-    public settings document and scrub any credentials they receive separately.
-    """
-    from provider_core.diagnostics import operator_redactor
-
-    configured_reporting = ReportingSettings.from_config(reporting_config)
-    credential_redactor = operator_redactor(secrets=diagnostic_secrets)
-
-    configure_logging(configured_reporting.logging_level_name)
-
-    global _settings, _capture_redactor
-    _settings = configured_reporting
-    _capture_redactor = credential_redactor
 
 
 def _owned_native_details(reported_failure):
@@ -239,15 +206,50 @@ def _owned_native_details(reported_failure):
 
 def admit_diagnostic(
     reported_failure: BaseException | DiagnosticSnapshot,
+    *,
+    reporting: ReportingSettings | None = None,
+    diagnostic_secrets=(),
 ) -> tuple[DiagnosticSnapshot, ProtectedEvidence]:
     """Capture failure evidence, removing credentials before retaining bytes.
 
-    Keep external text if either configured destination needs it. Each output
+    Keep external text if any configured destination needs it. Each output
     later applies its own category list, so retaining a value does not publish
     it to every reader. Already discarded text cannot be recovered here.
     Capture failure supplements an already-declared scientific outcome with an
     explicit unavailable diagnostic. It does not choose another outcome code.
     """
+
+    if reporting is None:
+        reporting = ReportingSettings.load()
+
+    retained_categories = (
+        reporting.diagnostic_categories.operator_categories
+        | reporting.diagnostic_categories.job_categories
+        | reporting.diagnostic_categories.model_categories
+    )
+
+    return _capture_diagnostic(
+        reported_failure,
+        diagnostic_secrets=diagnostic_secrets,
+        retained_categories=retained_categories
+    )
+
+
+def capture_diagnostic(reported_failure, *, diagnostic_secrets=()) -> DiagnosticSnapshot:
+    """Keep a tool error until its conversation decides which details to retain.
+
+    Remove credentials here, but leave category selection to the conversation.
+    Loading separate settings for the error could discard details that the
+    conversation's settings allow.
+    """
+
+    return _capture_diagnostic(reported_failure, diagnostic_secrets=diagnostic_secrets, retained_categories=None)[0]
+
+
+def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_categories):
+    from provider_core.diagnostics import operator_redactor
+
+    credential_redactor = operator_redactor(secrets=diagnostic_secrets)
 
     if not isinstance(reported_failure, BaseException):
         require_type(reported_failure, DiagnosticSnapshot)
@@ -289,17 +291,12 @@ def admit_diagnostic(
                     details=_owned_native_details,
                 )
 
-        # Decide retention before storing evidence. Output category checks hide
-        # values from a reader without destroying the retained diagnostic.
+        # A tool error can arrive before its conversation supplies the settings.
+        # Keep its external text until the conversation decides whether to retain it.
         captured_diagnostic = captured_diagnostic.redacted(
-            _capture_redactor,
+            credential_redactor,
             drop_external_text=(
-                Sensitivity.EXTERNAL
-                not in (
-                    _settings.diagnostic_categories.operator_categories
-                    | _settings.diagnostic_categories.job_categories
-                    | _settings.diagnostic_categories.model_categories
-                )
+                (retained_categories is not None) and (Sensitivity.EXTERNAL not in retained_categories)
             ),
         )
 
@@ -366,18 +363,23 @@ class AttemptDiagnostic:
         failure_snapshot: DiagnosticSnapshot,
         *,
         diagnostic_secrets: tuple[str, ...] = (),
+        reporting: ReportingSettings | None = None,
     ):
-        """Bind the error and current settings to this verified Attempt.
+        """Use the Attempt's settings for every output of this error report.
 
-        Later process configuration changes do not alter this report's selected
-        destinations. Source ownership is checked again when it is rendered.
+        Supply settings already loaded for the operation. If none are supplied,
+        read them once when constructing this report and keep that copy.
         """
         require_type(acknowledged_attempt, AcknowledgedAttempt)
         require_type(failure_snapshot, DiagnosticSnapshot)
         object.__setattr__(self, "acknowledged_attempt", acknowledged_attempt)
         object.__setattr__(self, "failure_snapshot", failure_snapshot)
         object.__setattr__(self, "diagnostic_secrets", diagnostic_secrets)
-        object.__setattr__(self, "disclosure_settings", diagnostic_settings())
+
+        if reporting is None:
+            reporting = ReportingSettings.load()
+
+        object.__setattr__(self, "disclosure_settings", reporting.diagnostic_categories)
 
     def _redact(self, diagnostic_text: str) -> str:
         from provider_core.diagnostics import operator_redactor

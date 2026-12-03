@@ -169,7 +169,10 @@ class ToolConversation:
     total-turn policy. Inspection replies do not count as corrections.
     """
 
-    def __init__(self, endpoints, *, max_turns, secrets, text_correction=None, argument_bytes=None, max_corrections=None):
+    def __init__(self, endpoints, *, max_turns, secrets, text_correction=None, argument_bytes=None, max_corrections=None, reporting=None):
+        from provider_core.diagnostic_reporting import ReportingSettings
+
+        self.reporting = ReportingSettings.load() if reporting is None else reporting
         require_type(endpoints, tuple)
 
         if not (endpoints):
@@ -537,12 +540,11 @@ class ToolConversation:
 
     def correction_text(self, rejection):
         """Project the same retained rejection for feedback and later history."""
-        from provider_core.diagnostics import operator_redactor
-        from provider_core.diagnostic_reporting import diagnostic_settings
+        from provider_core.diagnostic_reporting import admit_diagnostic
 
-        captured = rejection.retained_diagnostic().redacted(operator_redactor(secrets=self._secrets))
+        captured, _ = admit_diagnostic(rejection.retained_diagnostic(), reporting=self.reporting, diagnostic_secrets=self._secrets)
         origins = rejection.input_origins
-        return render(captured, allowed=diagnostic_settings().model_categories, origins=origins)
+        return render(captured, allowed=self.reporting.diagnostic_categories.model_categories, origins=origins)
 
     def _correct_turn(self, calls, rejection):
         reason = self.correction_text(rejection)

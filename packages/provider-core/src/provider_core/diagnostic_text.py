@@ -177,6 +177,10 @@ def configure_logging(level):
 
     The acquisition proxy uses this before provider-core and its dependencies
     are installed. Keep this logging boundary dependent on the standard library.
+    All Attempts in a process share the root logger. Calling this again replaces
+    its handlers and changes the log level for work that is already running.
+    Set it up at process startup, rather than when each Attempt starts.
+    A worker running one analysis at a time can reconfigure between analyses.
     """
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(CredentialRedactingFormatter("%(asctime)s %(levelname)s %(name)s pid=%(process)d %(message)s"))

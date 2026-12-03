@@ -6,11 +6,12 @@ import unittest
 import os
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import ANY, AsyncMock, Mock, patch
+from unittest.mock import ANY, AsyncMock, Mock, create_autospec, patch
 
 from provider_core.chat_errors import ChatFailed
 from provider_core.conversation import ConversationFailed, ConversationRetirementFailed, ToolFinished, ToolRejected, ToolReply
-from provider_core.interpreter import Interpreter, InterpretationFailed, InterpretationInputRejected
+from provider_core.interpreter import EndpointFactory, Interpreter, InterpretationFailed, InterpretationInputRejected, ProseService
+from provider_core.diagnostic_reporting import ReportingSettings
 from tests.fakes.conversation import call, interpreter_test_limits, endpoint
 
 
@@ -37,7 +38,7 @@ def factory(model):
 
         return model
 
-    return build
+    return create_autospec(EndpointFactory, instance=True, side_effect=build)
 
 
 # silent-defaults: allow-contract -- This unit helper intentionally supplies a fixed 240-second model allowance and one-megabyte context unless a test overrides either.
@@ -61,6 +62,50 @@ def feedback(messages):
 
 
 class InterpreterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_and_shared_factories_inherit_settings_until_the_operation_finishes(self):
+        first_policy = ReportingSettings.from_config({
+            "logging": {"level": "INFO"},
+            "diagnostics": {"operator": ["public", "external"], "job": ["public"], "model": ["public"]},
+        })
+        later_policy = ReportingSettings.from_config({
+            "logging": {"level": "WARNING"},
+            "diagnostics": {"operator": ["public"], "job": ["public"], "model": ["public"]},
+        })
+
+        for shared_service in (False, True):
+            with self.subTest(shared_service=shared_service):
+                first_model = endpoint("first", call("prepare-first", "prepare", {}))
+                later_model = endpoint("later", call("prepare-later", "prepare", {}))
+                models = iter((first_model, later_model))
+
+                def build(**grant):
+                    model = next(models)
+                    model.grant = grant
+
+                    return model
+
+                callback = create_autospec(EndpointFactory, instance=True, side_effect=build)
+                selected_factory = ProseService(callback) if shared_service else callback
+
+                def new_owner():
+                    return Interpreter(
+                        (selected_factory,), interpretation_budget_seconds=30,
+                        reject_combined_messages_and_tools_over_bytes=4096,
+                        **interpreter_test_limits(), secrets=(),
+                    )
+
+                with patch.object(ReportingSettings, "load", return_value=first_policy) as policy_source:
+                    first_operation = new_owner()
+                    policy_source.return_value = later_policy
+
+                    await first_operation.run([], TOOLS, AsyncMock(return_value=ToolFinished("ready")))
+
+                    later_operation = new_owner()
+                    await later_operation.run([], TOOLS, AsyncMock(return_value=ToolFinished("ready")))
+
+                self.assertIs(first_policy, first_model.grant["reporting"])
+                self.assertIs(later_policy, later_model.grant["reporting"])
+
     async def test_projected_source_observation_survives_budget_envelope_and_history(self):
         from dataclasses import dataclass
         from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitivity, sensitivity, snapshot
@@ -201,7 +246,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(interpretation_result.value, "ready")
         self.assertEqual(deadlines, [220, 340])
         self.assertEqual(interpretation_result.model_visit, 2)
-        self.assertEqual(first.grant, {"exchange_seconds": 120, "connect_seconds": 10})
+        self.assertEqual(first.grant, {"exchange_seconds": 120, "connect_seconds": 10, "reporting": owner.reporting})
         self.assertEqual(second.grant["exchange_seconds"], 215)
         self.assertEqual(len(interpretation_result.observations), 2)
         self.assertTrue(owner.retirement_confirmed)

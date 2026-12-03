@@ -27,8 +27,9 @@ class ProcessCall:
     goes through this owner; lending its host to other callers breaks custody.
     """
 
-    def __init__(self, *, settings, runner, contribution_type, constructor, startup, method, identity_method):
+    def __init__(self, *, settings, runner, contribution_type, constructor, startup, method, identity_method, load_reporting=None):
         self.settings = settings
+        self.load_reporting = load_reporting
         self.runner = deepcopy(dict(runner))
         self.contribution_type = contribution_type
         self.constructor = constructor
@@ -142,7 +143,7 @@ class ProcessCall:
         session = RunnerSession.from_config(self.runner)
 
         try:
-            self.host = self.settings.create_host(process_session=session)
+            self.host = self.settings.create_host(process_session=session, load_reporting=self.load_reporting)
         except BaseException:
             session.close()
 

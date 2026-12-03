@@ -150,6 +150,7 @@ class ExecutionSettings:
         startup: Mapping,
         method: Callable,
         identity_method: Callable | None = None,
+        load_reporting=None,
     ) -> ProcessCall:
         """Own a scientific call and any workers needed for its permitted retries.
 
@@ -170,6 +171,7 @@ class ExecutionSettings:
             startup=startup,
             method=method,
             identity_method=identity_method,
+            load_reporting=load_reporting,
         )
 
     def require_sessions(self, *, process_sessions: Mapping | None, expected_keys: Collection) -> None:
@@ -204,6 +206,7 @@ class ExecutionSettings:
         *,
         process_session: RunnerSession | None = None,
         host: Mapping | None = None,
+        load_reporting=None,
     ) -> InProcessExecutionHost | ProcessExecutionHost:
         """Construct only; the caller immediately enters the returned host lifetime.
 
@@ -215,9 +218,9 @@ class ExecutionSettings:
         if self.backend == "thread":
             require_type(process_session, type(None), error_factory=ValueError)
 
-            return InProcessExecutionHost(**host_options)
+            return InProcessExecutionHost(load_reporting=load_reporting, **host_options)
 
         if not (process_session is not None):
             raise ValueError(f"{process_session=} should be a {RunnerSession=}")
 
-        return ProcessExecutionHost(session=process_session, **host_options)
+        return ProcessExecutionHost(session=process_session, load_reporting=load_reporting, **host_options)

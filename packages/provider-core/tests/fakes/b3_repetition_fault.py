@@ -157,8 +157,8 @@ async def scenario(marker, report, seed):
                 response_bytes=8192,
             )
 
-            def capture_endpoint(*, exchange_seconds, connect_seconds):
-                endpoint = factory(exchange_seconds=exchange_seconds, connect_seconds=connect_seconds)
+            def capture_endpoint(*, exchange_seconds, connect_seconds, reporting=None):
+                endpoint = factory(exchange_seconds=exchange_seconds, connect_seconds=connect_seconds, reporting=reporting)
 
                 self.http_endpoints.append(endpoint)
 

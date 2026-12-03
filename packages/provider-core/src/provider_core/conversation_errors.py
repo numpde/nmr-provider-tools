@@ -19,12 +19,14 @@ class ToolRejected(ValueError):
     remains masked. Rejection is control flow, not a new scientific diagnosis.
     """
 
-    def __init__(self, error: BaseException | DiagnosticSnapshot | Template | LiteralString):
-        from provider_core.diagnostic_reporting import admit_diagnostic
+    def __init__(self, error: BaseException | DiagnosticSnapshot | Template | LiteralString, *, diagnostic_secrets=()):
+        from provider_core.diagnostic_reporting import capture_diagnostic
         from provider_core.process_wire import decoded_error_evidence
 
+        self.diagnostic_secrets = tuple(diagnostic_secrets)
+
         if isinstance(error, (BaseException, DiagnosticSnapshot)):
-            captured, _ = admit_diagnostic(error)
+            captured = capture_diagnostic(error, diagnostic_secrets=self.diagnostic_secrets)
         else:
             with sensitivity(Sensitivity.INPUT):
                 captured = DiagnosticSnapshot.from_message(error)
@@ -49,8 +51,8 @@ class ToolRejected(ValueError):
         return self._input_origins
 
     @classmethod
-    def _from_admitted_source(cls, diagnostic: DiagnosticSnapshot):
-        rejection = cls(diagnostic)
+    def _from_admitted_source(cls, diagnostic: DiagnosticSnapshot, *, diagnostic_secrets=()):
+        rejection = cls(diagnostic, diagnostic_secrets=diagnostic_secrets)
 
         if rejection.error.origin is not None:
             rejection._input_origins = frozenset({rejection.error.origin})
@@ -59,10 +61,10 @@ class ToolRejected(ValueError):
 
     def retained_diagnostic(self) -> DiagnosticSnapshot:
         """Freeze native chaining attached by ``raise ... from ...`` at catch."""
-        from provider_core.diagnostic_reporting import admit_diagnostic
+        from provider_core.diagnostic_reporting import capture_diagnostic
 
         if (self.error.cause is None) and (self.__cause__ is not None) and (id(self.__cause__) != self._supplied_error_id):
-            cause, _ = admit_diagnostic(self.__cause__)
+            cause = capture_diagnostic(self.__cause__, diagnostic_secrets=self.diagnostic_secrets)
             self.error = replace(self.error, cause=cause)
 
         return self.error

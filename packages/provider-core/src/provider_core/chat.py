@@ -175,7 +175,7 @@ class ChatEndpointFactory:
 
         return self.request_bytes - overhead
 
-    def __call__(self, *, exchange_seconds, connect_seconds):
+    def __call__(self, *, exchange_seconds, connect_seconds, reporting=None):
         return ChatEndpoint(
             self.spec,
             transport=SupervisedChatTransport(
@@ -184,6 +184,7 @@ class ChatEndpointFactory:
                 connect_seconds=connect_seconds,
                 retirement_seconds=self.retirement_seconds,
                 proxy_socket=self.proxy_socket,
+                reporting=reporting,
             ),
             request_bytes=self.request_bytes,
             response_bytes=self.response_bytes,

@@ -284,8 +284,9 @@ class ScientificCall[InputT, OutputT]:
                     ):
                         raise
 
-                    captured, _ = admit_diagnostic(error)
-                    diagnostic = failure_evidence(captured, secrets=())
+                    reporting = self.host.load_reporting() if analysis is None else analysis.reporting
+                    captured, _ = admit_diagnostic(error, reporting=reporting)
+                    diagnostic = failure_evidence(captured, secrets=(), reporting=reporting)
                     # diagnostic-flow: allow-eager-diagnostic-log-serialization -- The retry sink renders admitted operator facts while retaining the original retry failure below; proof=packages/provider-core/tests/native/test_scientific_call.py::ScientificCallTests.test_scientific_retry_requires_explicit_authorization
                     log.warning(
                         f"Retrying scientific call {self.binding.description.name=}: "

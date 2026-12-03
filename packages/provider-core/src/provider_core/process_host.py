@@ -947,6 +947,7 @@ class _ProcessAnalysis:
     def __init__(self, host):
         self.host = host
         self.identity = uuid4().hex
+        self.reporting = host.load_reporting()
 
         self.reservation_ref = ReservationRef(
             host=host.identity,
@@ -1114,6 +1115,8 @@ class ProcessExecutionHost:
     Deployment starts the existing runner with a fixed installed worker command
     and owner-session lifetime. This host owns its fresh session from construction;
     the native runner owns child termination, reaping and scratch cleanup.
+    Load settings at worker startup and again when each analysis starts. Each
+    analysis keeps its copy, even if the configuration changes while it runs.
     """
 
     # The child executes through the embedded host and uses its admission rules.
@@ -1129,7 +1132,11 @@ class ProcessExecutionHost:
         progress_records: int,
         initialization_seconds: float,
         retirement_seconds: float,
+        load_reporting=None,
     ):
+        from provider_core.diagnostic_reporting import ReportingSettings
+
+        self.load_reporting = ReportingSettings.load if load_reporting is None else load_reporting
         for (capacity_name, capacity) in (
             ("input_bytes", input_bytes),
             ("result_bytes", result_bytes),
@@ -1234,11 +1241,9 @@ class ProcessExecutionHost:
         if not (module and separator and member and ("<locals>" not in member)):
             raise ValueError(f"{reprlib.repr(constructor)=} should name a module:factory without '<locals>'")
 
-        from provider_core.diagnostic_reporting import reporting_settings
-
         message = {
             "action": "start",
-            "reporting": reporting_settings().as_config(),
+            "reporting": self.load_reporting().as_config(),
             "host_options": self.host_options,
             "constructor": constructor,
             "contribution_type": contribution_path,
@@ -1404,7 +1409,7 @@ class ProcessExecutionHost:
             return reservation
 
         try:
-            self._exchange({"action": "open_analysis", "analysis": analysis.identity, "retain_results": retain_results}, accept=accept)
+            self._exchange({"action": "open_analysis", "analysis": analysis.identity, "retain_results": retain_results, "reporting": analysis.reporting.as_config()}, accept=accept)
         except BaseException as cause:
             # A possibly acquired remote reservation remains host-owned even
             # though the caller has not received its analysis handle.

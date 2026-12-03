@@ -258,7 +258,7 @@ class InterpreterSettings:
 
         return self._secrets
 
-    def new_interpreter(self) -> ManagedInterpreter:
+    def new_interpreter(self, *, reporting=None) -> ManagedInterpreter:
         """Create one settled conversation over this deployment's shared services."""
 
-        return ManagedInterpreter(self.services, secrets=self._secrets, **self._policy)
+        return ManagedInterpreter(self.services, secrets=self._secrets, reporting=reporting, **self._policy)

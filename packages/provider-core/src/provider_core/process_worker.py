@@ -57,6 +57,7 @@ class _Worker:
         self.operations = {}
         self.source_cache = source_cache
         self.source_analysis = None
+        self.reporting = None
 
         if self.source_cache is not None:
             self.source_cache.install_reader()
@@ -64,12 +65,14 @@ class _Worker:
     async def start(self, message: Mapping) -> dict:
         require_type(self.host, type(None), error_factory=RuntimeError)
 
-        from provider_core.diagnostic_reporting import configure_reporting
+        from provider_core.diagnostic_reporting import ReportingSettings
+        from provider_core.diagnostic_text import configure_logging
 
-        # Install the owner's settings before importing scientific code or
-        # capturing startup failures. The document contains no credentials.
-        configure_reporting(message["reporting"])
-        host = InProcessExecutionHost(**message["host_options"])
+        # Use the parent's settings during startup. Each new analysis supplies
+        # its own settings before its scientific work starts.
+        self.reporting = ReportingSettings.from_config(message["reporting"])
+        configure_logging(self.reporting.logging_level_name)
+        host = InProcessExecutionHost(load_reporting=lambda: self.reporting, **message["host_options"])
         self.host = host
 
         await host.__aenter__()
@@ -260,6 +263,12 @@ class _Worker:
             if not ((self.source_cache is None) or ((self.source_analysis is None) and (self.source_cache.workspace is None) and (self.source_cache.control_failure is None))):
                 raise CapacityUnavailable("Close the previous source workspace before opening another analysis")
 
+            from provider_core.diagnostic_reporting import ReportingSettings
+            from provider_core.diagnostic_text import configure_logging
+
+            self.reporting = ReportingSettings.from_config(message["reporting"])
+            configure_logging(self.reporting.logging_level_name)
+
             self.analysis = self.host._open_analysis(
                 analysis_id=message["analysis"],
                 allocations=frozenset({self.hosted.allocation}),
@@ -367,14 +376,14 @@ async def _serve(science_socket: socket.socket, *, source_cache=None) -> None:
                 response_envelope = {"ok": True, "value": command_result}
 
             try:
-                response_bytes = frame(response_envelope)
+                response_bytes = frame(response_envelope, reporting=worker.reporting)
             except Exception as cause:
                 failure = RemoteScienceError(
                     "Scientific reply could not be encoded; retain the original work without repeating it"
                 )
 
                 failure.__cause__ = cause
-                response_bytes = frame({"ok": False, "error": failure})
+                response_bytes = frame({"ok": False, "error": failure}, reporting=worker.reporting)
 
             # Framing has no I/O effects. A failed send may have delivered a
             # partial reply and is never retried on this stream.
