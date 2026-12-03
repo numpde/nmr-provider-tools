@@ -18,6 +18,7 @@ import sys
 from nmr_diagnostics import Sensitivity
 
 from provider_core.diagnostics import failure_evidence_json, operator_redactor
+from provider_core.diagnostic_text import namespace_logging_threshold
 from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.type_requirements import require_type
 
@@ -46,7 +47,9 @@ class DeliveryNotices:
 
         self.handler.setFormatter(logging.Formatter("%(message)s"))
         self.logger = None
+
         (self.output_failures, self.latest_failure) = (0, None)
+
         self.configure_reporting(reporting)
 
     def _failed(self, failure, facts, output_failure):
@@ -56,13 +59,29 @@ class DeliveryNotices:
     def configure_reporting(self, reporting):
         """Replace severity and disclosure together on the service loop."""
         require_type(reporting, ReportingSettings)
+
         # This isolated Logger is outside logging's global registry, whose
         # setLevel cache invalidation therefore cannot refresh it on reload.
-        logger = logging.Logger("provider_core.delivery", reporting.logging_level_name)
+        levels = logging.getLevelNamesMapping()
+
+        threshold = namespace_logging_threshold(
+            "provider_core.delivery",
+            levels[reporting.logging_level_name],
+            tuple(
+                (namespace, levels[level])
+                for (namespace, level) in reporting.logging_namespaces
+            ),
+        )
+
+        logger = logging.Logger("provider_core.delivery", max(1, threshold))
+
         logger.propagate = False
+
         logger.addHandler(self.handler)
+
         if self.logger is not None:
             self.logger.removeHandler(self.handler)
+
         self.logger = logger
         self.reporting = reporting
 
@@ -74,15 +93,25 @@ class DeliveryNotices:
             event_fields = {}
             allowed = self.reporting.diagnostic_categories.operator_categories
 
-            for fact_name, fact_value in facts.items():
+            for (fact_name, fact_value) in facts.items():
                 if fact_name in {"event", "operation", "reporting_policy", "retirement_confirmed"}:
                     category = Sensitivity.PUBLIC
                 elif fact_name in {"job_ref", "execution_attempt_ref", "source_ref", "upload_ref", "body_sha256"}:
                     category = Sensitivity.INPUT
                 elif fact_name in {
-                    "api_origin", "provider_ref", "binding_count", "count", "failure_type",
-                    "publication_wait_seconds", "api_receipt_received", "alert_after_seconds",
-                    "retry_seconds", "replayed", "recovered", "socket_path", "durable_enqueue_confirmed",
+                    "api_origin",
+                    "provider_ref",
+                    "binding_count",
+                    "count",
+                    "failure_type",
+                    "publication_wait_seconds",
+                    "api_receipt_received",
+                    "alert_after_seconds",
+                    "retry_seconds",
+                    "replayed",
+                    "recovered",
+                    "socket_path",
+                    "durable_enqueue_confirmed",
                 }:
                     category = Sensitivity.OPERATOR
                 else:
@@ -101,10 +130,14 @@ class DeliveryNotices:
                 event_fields["failure"] = failure
 
             encoded = failure_evidence_json(
-                event_fields, secrets=self.secrets, maximum_bytes=65536, reporting=self.reporting,
+                event_fields,
+                secrets=self.secrets,
+                maximum_bytes=65536,
+                reporting=self.reporting,
             )
 
             self.handler.last_failure = None
+
             # Source-admission failures use ERROR; ordinary delivery failures
             # retain their established WARNING severity.
             if severity is None:

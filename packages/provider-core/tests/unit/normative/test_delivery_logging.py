@@ -3,6 +3,7 @@
 import errno
 import io
 import json
+import logging
 import unittest
 import os
 from unittest.mock import patch
@@ -15,22 +16,102 @@ from provider_core.transport import HttpResponse
 
 
 class DeliveryLoggingTests(unittest.TestCase):
+    def test_namespace_thresholds_apply_to_the_isolated_delivery_logger(self):
+        cases = (
+            ("WARNING", (("provider_core", "INFO"),), logging.INFO, True),
+            ("INFO", (("provider_core.delivery", "WARNING"),), logging.INFO, False),
+            ("WARNING", (("provider_core", "INFO"), ("provider_core.delivery", "ERROR")), logging.INFO, False),
+            ("WARNING", (("provider_core", "ERROR"), ("provider_core.delivery", "INFO")), logging.INFO, True),
+            ("WARNING", (("provider_core.delivery", "INFO"), ("provider_core", "ERROR")), logging.INFO, True),
+            ("WARNING", (("provider_core.delivery_extra", "INFO"),), logging.INFO, False),
+            ("WARNING", (("application", "INFO"),), logging.INFO, False),
+            ("ERROR", (("provider_core.delivery", "NOTSET"),), logging.DEBUG, True),
+        )
+
+        for (level, namespaces, severity, emitted) in cases:
+            with self.subTest(level=level, namespaces=namespaces):
+                settings = ReportingSettings.from_config(
+                    {
+                        "logging": {"level": level, "namespaces": dict(namespaces)},
+                        "diagnostics": {"operator": ["public"]},
+                    }
+                )
+
+                output = io.StringIO()
+                notices = DeliveryNotices(output, secrets=(), reporting=settings)
+
+                self.addCleanup(notices.close)
+                notices(None, {"event": "namespace_notice"}, severity=severity)
+                self.assertEqual(emitted, bool(output.getvalue()))
+                self.assertEqual(0, notices.status()["output_failures"])
+                self.assertIs(settings, notices.reporting)
+
+    def test_namespace_reconfiguration_does_not_mutate_global_logging(self):
+        root = logging.getLogger()
+        registered_delivery = logging.getLogger("provider_core.delivery")
+        before = (root.level, tuple(root.handlers), registered_delivery.level, tuple(registered_delivery.handlers))
+        output = io.StringIO()
+
+        initial = ReportingSettings.from_config(
+            {
+                "logging": {"level": "ERROR", "namespaces": {"provider_core.delivery": "INFO"}},
+                "diagnostics": {"operator": ["public"]},
+            }
+        )
+
+        notices = DeliveryNotices(output, secrets=(), reporting=initial)
+
+        self.addCleanup(notices.close)
+        notices(None, {"event": "first"})
+
+        restricted = ReportingSettings.from_config(
+            {
+                "logging": {"level": "INFO", "namespaces": {"provider_core.delivery": "ERROR"}},
+                "diagnostics": {"operator": ["public"]},
+            }
+        )
+
+        notices.configure_reporting(restricted)
+        notices(None, {"event": "hidden"})
+        notices.configure_reporting(initial)
+        notices(None, {"event": "restored"})
+        self.assertEqual(["first", "restored"], [json.loads(line)["event"] for line in output.getvalue().splitlines()])
+        self.assertIsNot(registered_delivery, notices.logger)
+
+        self.assertEqual(
+            before,
+            (root.level, tuple(root.handlers), registered_delivery.level, tuple(registered_delivery.handlers))
+        )
+
     def policy(self, *categories, level="INFO"):
-        return ReportingSettings.from_config({"logging": {"level": level}, "diagnostics": {"operator": list(categories)}})
+        return ReportingSettings.from_config(
+            {"logging": {"level": level}, "diagnostics": {"operator": list(categories)}}
+        )
 
     def test_notice_fields_and_failure_details_use_the_service_snapshot(self):
         output = io.StringIO()
         settings = self.policy("public")
         notices = DeliveryNotices(output, secrets=(), reporting=settings)
+
         self.addCleanup(notices.close)
         failure = RuntimeError("EXTERNAL_MESSAGE")
+
         failure.add_note("EXTERNAL_NOTE")
+
         with patch.object(ReportingSettings, "load", side_effect=AssertionError("Notice reread settings")):
-            notices(failure, {
-                "event": "delivery_retry", "job_ref": "job:PRIVATE_INPUT", "retry_seconds": 3,
-                "unreviewed_extension": "EXTERNAL_FACT", "operation": "fail",
-            })
+            notices(
+                failure,
+                {
+                    "event": "delivery_retry",
+                    "job_ref": "job:PRIVATE_INPUT",
+                    "retry_seconds": 3,
+                    "unreviewed_extension": "EXTERNAL_FACT",
+                    "operation": "fail",
+                },
+            )
+
         document = json.loads(output.getvalue())
+
         self.assertEqual("delivery_retry", document["event"])
         self.assertEqual("fail", document["operation"])
         self.assertEqual("RuntimeError", document["failure"]["exception_type"])
@@ -40,30 +121,51 @@ class DeliveryLoggingTests(unittest.TestCase):
         self.assertIs(settings, notices.reporting)
 
     def test_input_operator_and_external_permissions_are_independent(self):
-        for category, expected in (("input", {"job_ref", "body_sha256"}), ("operator", {"provider_ref", "retry_seconds"}), ("external", {"extension"})):
+        for (category, expected) in (
+            ("input", {"job_ref", "body_sha256"}),
+            ("operator", {"provider_ref", "retry_seconds"}),
+            ("external", {"extension"}),
+        ):
             with self.subTest(category=category):
                 output = io.StringIO()
                 notices = DeliveryNotices(output, secrets=(), reporting=self.policy(category))
+
                 self.addCleanup(notices.close)
-                notices(None, {"event": "delivery_retry", "job_ref": "job:input", "body_sha256": "sha256:input", "provider_ref": "provider:example", "retry_seconds": 1, "extension": "external"})
+
+                notices(
+                    None,
+                    {
+                        "event": "delivery_retry",
+                        "job_ref": "job:input",
+                        "body_sha256": "sha256:input",
+                        "provider_ref": "provider:example",
+                        "retry_seconds": 1,
+                        "extension": "external",
+                    },
+                )
+
                 self.assertEqual(expected, set(json.loads(output.getvalue())))
 
     def test_reconfiguration_changes_disclosure_and_severity_together(self):
         output = io.StringIO()
         notices = DeliveryNotices(output, secrets=(), reporting=self.policy("public", "input"))
+
         self.addCleanup(notices.close)
         notices(None, {"event": "before", "job_ref": "job:first"})
         notices.configure_reporting(self.policy("public", level="WARNING"))
-        admitted_logger, admitted_policy = notices.logger, notices.reporting
+        (admitted_logger, admitted_policy) = (notices.logger, notices.reporting)
+
         with self.assertRaises(TypeError):
             notices.configure_reporting({"logging_level_name": "INFO"})
+
         self.assertIs(admitted_logger, notices.logger)
         self.assertIs(admitted_policy, notices.reporting)
         notices(None, {"event": "suppressed_success"})
         notices(RuntimeError("PRIVATE"), {"event": "after", "job_ref": "job:second"})
         notices.configure_reporting(self.policy("public", "input"))
         notices(None, {"event": "restored_success", "job_ref": "job:third"})
-        before, after, restored = map(json.loads, output.getvalue().splitlines())
+        (before, after, restored) = map(json.loads, output.getvalue().splitlines())
+
         self.assertEqual("job:first", before["job_ref"])
         self.assertEqual("after", after["event"])
         self.assertNotIn("job_ref", after)
@@ -73,19 +175,29 @@ class DeliveryLoggingTests(unittest.TestCase):
 
     def test_external_disclosure_still_redacts_each_sink_secrets_before_bounding(self):
         output = io.StringIO()
-        notices = DeliveryNotices(output, secrets=("PROVIDER_ONE_KEY", "PROVIDER_TWO_KEY"), reporting=self.policy("public", "external"))
+
+        notices = DeliveryNotices(
+            output,
+            secrets=("PROVIDER_ONE_KEY", "PROVIDER_TWO_KEY"),
+            reporting=self.policy("public", "external")
+        )
+
         self.addCleanup(notices.close)
         failure = RuntimeError("PROVIDER_ONE_KEY")
+
         failure.add_note("PROVIDER_TWO_KEY token=PRIVATE_TOKEN")
         notices(failure, {"event": "delivery_failed", "extension": "PROVIDER_TWO_KEY"})
         self.assertIn("[redacted]", output.getvalue())
+
         for secret in ("PROVIDER_ONE_KEY", "PROVIDER_TWO_KEY", "PRIVATE_TOKEN"):
             self.assertNotIn(secret, output.getvalue())
+
         self.assertLessEqual(len(output.getvalue().encode()), 65537)
 
     def test_oversized_unreviewed_fact_refuses_output_without_affecting_delivery(self):
         output = io.StringIO()
         notices = DeliveryNotices(output, secrets=(), reporting=self.policy("public", "external"))
+
         self.addCleanup(notices.close)
         notices(None, {"event": "delivery_published", "extension": "x" * 131072})
         self.assertEqual("", output.getvalue())
@@ -94,6 +206,7 @@ class DeliveryLoggingTests(unittest.TestCase):
     def test_non_scalar_unreviewed_fact_is_retained_as_output_failure(self):
         output = io.StringIO()
         notices = DeliveryNotices(output, secrets=(), reporting=self.policy("public", "external"))
+
         self.addCleanup(notices.close)
         notices(None, {"event": "delivery_published", "extension": {"secret": "PRIVATE"}})
         self.assertEqual("", output.getvalue())
@@ -112,7 +225,7 @@ class DeliveryLoggingTests(unittest.TestCase):
             api = ApiFailure(
                 "publish Attempt failure",
                 "owned diagnostic " * 500,
-                response=HttpResponse(503, ((b"x-request-id", b"request:delivery"),), b"PRIVATE_BODY")
+                response=HttpResponse(503, ((b"x-request-id", b"request:delivery"),), b"PRIVATE_BODY"),
             )
 
             failures.append(
@@ -120,7 +233,7 @@ class DeliveryLoggingTests(unittest.TestCase):
                     cause=api,
                     api_failure=api,
                     cleanup_failures=(OSError(errno.EIO, "PRIVATE_NATIVE"),),
-                    api_receipt_received=False
+                    api_receipt_received=False,
                 )
             )
 
@@ -186,7 +299,7 @@ class DeliveryLoggingTests(unittest.TestCase):
             {
                 "event": "delivery_retry",
                 "safe_detail": "PRIVATE_SECRET",
-            }
+            },
         )
 
         self.assertNotIn("PRIVATE", output.getvalue())

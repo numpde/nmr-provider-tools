@@ -36,8 +36,18 @@ def main():
     parser = argparse.ArgumentParser(description="Deliver queued NMR API outcomes without rerunning analyses.")
     configuration = parser.add_mutually_exclusive_group(required=True)
 
-    configuration.add_argument("--config", type=pathlib.Path, help="Frozen deployment-generated delivery configuration.")
-    configuration.add_argument("--shared-config", type=pathlib.Path, help="Shared operator configuration, reloaded while running.")
+    configuration.add_argument(
+        "--config",
+        type=pathlib.Path,
+        help="Frozen deployment-generated delivery configuration."
+    )
+
+    configuration.add_argument(
+        "--shared-config",
+        type=pathlib.Path,
+        help="Shared operator configuration, reloaded while running."
+    )
+
     parser.add_argument("--state-directory", type=pathlib.Path)
     parser.add_argument("--socket", type=pathlib.Path)
     parser.add_argument("--socket-group-id", type=int)
@@ -48,21 +58,25 @@ def main():
 
     if (
         (options.shared_config is not None) and
-        ((not options.shared_config.is_absolute()) or
-         (options.state_directory is None) or
-         (not options.state_directory.is_absolute()) or
-         (options.socket is None) or
-         (options.proxy_socket is None) or
-         (options.request_seconds is None) or
-         (options.status_directory is None) or
-         (not options.status_directory.is_absolute()))
+        (
+            (not options.shared_config.is_absolute()) or
+            (options.state_directory is None) or
+            (not options.state_directory.is_absolute()) or
+            (options.socket is None) or
+            (options.proxy_socket is None) or
+            (options.request_seconds is None) or
+            (options.status_directory is None) or
+            (not options.status_directory.is_absolute())
+        )
     ):
-        parser.error("shared delivery requires absolute configuration, state and status directories, both socket paths and request deadline")
+        parser.error(
+            "shared delivery requires absolute configuration, state and status directories, both socket paths and request deadline"
+        )
 
     os.umask(0o077)
-    notices = DeliveryNotices(sys.stderr, secrets=(), reporting=ReportingSettings.emergency())
+    bootstrap_reporting = ReportingSettings.emergency()
+    notices = DeliveryNotices(sys.stderr, secrets=(), reporting=bootstrap_reporting)
     service = None
-    configuration_captured = False
 
     try:
         if options.config is not None:
@@ -71,6 +85,8 @@ def main():
             require_unix_socket_path(str(options.proxy_socket))
             live = SharedDeliveryConfiguration(options.shared_config)
             settings = live.read()
+
+            notices.configure_reporting(settings.reporting)
 
             service = SharedDeliveryService(
                 options.state_directory,
@@ -83,26 +99,26 @@ def main():
                 on_notice=notices,
                 diagnostic_status=notices.status,
                 live_configuration=live,
-                status_directory=options.status_directory
+                status_directory=options.status_directory,
             )
-            notices.configure_reporting(settings.reporting)
 
-        configuration_captured = True
         asyncio.run(_serve_delivery(service, notices))
 
         return 0
     # silent-defaults: allow-exception-outcome -- This process boundary reports the retained failure and exits nonzero
     except BaseException as failure:
+        configured_policy = (notices.reporting is not bootstrap_reporting)
+
         # The process boundary reports interruptions and grouped cleanup too.
         # Unknown exception text never reaches stderr through a raw traceback.
         notices(
             failure,
             {
                 "event": "delivery_failed",
-                "reporting_policy": "configured" if configuration_captured else "emergency",
+                "reporting_policy": "configured" if configured_policy else "emergency",
                 "retirement_confirmed": (service is None) or service.retirement_confirmed,
             },
-            severity=logging.WARNING if configuration_captured else logging.ERROR,
+            severity=logging.WARNING if configured_policy else logging.ERROR,
         )
 
         if isinstance(failure, KeyboardInterrupt):

@@ -27,37 +27,87 @@ from tests.fakes.delivery import outcome
 
 class SharedDeliveryConfigurationTests(unittest.TestCase):
     def write_settings(self, path, diagnostics=""):
-        path.write_text('[outbox]\nprovider_items=2\nprovider_bytes=8192\ntotal_items=4\ntotal_bytes=16384\nretry_initial_seconds=1\nretry_max_seconds=5\nlog_level="INFO"\n' + diagnostics)
+        path.write_text(
+            '[outbox]\n'
+            'provider_items=2\n'
+            'provider_bytes=8192\n'
+            'total_items=4\n'
+            'total_bytes=16384\n'
+            'retry_initial_seconds=1\n'
+            'retry_max_seconds=5\n'
+            'log_level="INFO"\n' + diagnostics
+        )
 
     def test_one_document_captures_severity_and_disclosure_without_ambient_reads(self):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "operator.toml"
+
             self.write_settings(path)
             defaults = SharedDeliveryConfiguration(path).read()
+
             self.assertEqual(DiagnosticSettings(), defaults.reporting.diagnostic_categories)
-            self.write_settings(path, '[logging]\nlevel="ERROR"\n[diagnostics]\noperator=["public"]\n')
+
+            self.write_settings(path,
+                '[logging]\n'
+                'level="ERROR"\n'
+                '[diagnostics]\n'
+                'operator=["public"]\n')
+
             with patch.object(ReportingSettings, "load", side_effect=AssertionError("Ambient settings read")):
                 restricted = SharedDeliveryConfiguration(path).read()
+
             self.assertEqual("INFO", restricted.reporting.logging_level_name)
             self.assertEqual(["public"], restricted.reporting.as_config()["diagnostics"]["operator"])
             self.assertNotEqual(defaults.reporting, restricted.reporting)
-            for diagnostics in ('[diagnostics]\noperator=["secret"]\n', '[diagnostics]\noperator="public"\n'):
+
+            for diagnostics in (
+                '[diagnostics]\n'
+                'operator=["secret"]\n',
+                '[diagnostics]\n'
+                'operator="public"\n'
+            ):
                 self.write_settings(path, diagnostics)
+
                 with self.subTest(diagnostics=diagnostics), self.assertRaises(ValueError):
                     SharedDeliveryConfiguration(path).read()
+
             self.write_settings(path)
             path.write_text('diagnostics=[]\n' + path.read_text())
+
             with self.assertRaises(ValueError):
                 SharedDeliveryConfiguration(path).read()
 
     def test_startup_source_failure_reports_once_using_named_emergency_policy(self):
         output = io.StringIO()
-        arguments = ["delivery_main", "--shared-config", "/missing/shared.toml", "--state-directory", "/state", "--socket", "/run/delivery.sock", "--proxy-socket", "/run/proxy.sock", "--request-seconds", "1", "--status-directory", "/run/status"]
-        with patch("sys.argv", arguments), contextlib.redirect_stderr(output), patch.object(SharedDeliveryConfiguration, "read", side_effect=ValueError("PRIVATE_SOURCE_CONTENT")) as read, patch.object(ReportingSettings, "load", side_effect=AssertionError("Recursive settings read")):
+
+        arguments = [
+            "delivery_main",
+            "--shared-config",
+            "/missing/shared.toml",
+            "--state-directory",
+            "/state",
+            "--socket",
+            "/run/delivery.sock",
+            "--proxy-socket",
+            "/run/proxy.sock",
+            "--request-seconds",
+            "1",
+            "--status-directory",
+            "/run/status",
+        ]
+
+        with (
+            patch("sys.argv", arguments),
+            contextlib.redirect_stderr(output),
+            patch.object(SharedDeliveryConfiguration, "read", side_effect=ValueError("PRIVATE_SOURCE_CONTENT")) as read,
+            patch.object(ReportingSettings, "load", side_effect=AssertionError("Recursive settings read")),
+        ):
             status = delivery_main.main()
+
         self.assertEqual(1, status)
         self.assertEqual(1, read.call_count)
         document = json.loads(output.getvalue())
+
         self.assertEqual("emergency", document["reporting_policy"])
         self.assertEqual("ValueError", document["failure"]["exception_type"])
         self.assertNotIn("PRIVATE_SOURCE_CONTENT", output.getvalue())
@@ -66,38 +116,118 @@ class SharedDeliveryConfigurationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             path = root / "operator.toml"
-            self.write_settings(path, '[diagnostics]\noperator=["public"]\n')
+
+            self.write_settings(path,
+                '[diagnostics]\n'
+                'operator=["public"]\n')
+
             live = SharedDeliveryConfiguration(path)
             settings = live.read()
             output = io.StringIO()
             notices = DeliveryNotices(output, secrets=(), reporting=settings.reporting)
+
             self.addCleanup(notices.close)
-            service = SharedDeliveryService(root / "state", limits=settings.limits, socket=SharedDeliverySocket(root / "delivery.sock", None), proxy_socket=root / "proxy.sock", ipc_io_timeout_seconds=1, retry_initial_seconds=1, retry_max_seconds=5, on_notice=notices, diagnostic_status=notices.status, live_configuration=live)
-            path.write_text('[diagnostics]\noperator=["secret"]\n')
-            with patch.object(live, "read", wraps=live.read) as read, patch.object(ReportingSettings, "load", side_effect=AssertionError("Recursive settings read")):
+
+            service = SharedDeliveryService(
+                root / "state",
+                limits=settings.limits,
+                socket=SharedDeliverySocket(root / "delivery.sock", None),
+                proxy_socket=root / "proxy.sock",
+                ipc_io_timeout_seconds=1,
+                retry_initial_seconds=1,
+                retry_max_seconds=5,
+                on_notice=notices,
+                diagnostic_status=notices.status,
+                live_configuration=live,
+            )
+
+            path.write_text('[diagnostics]\n'
+                'operator=["secret"]\n')
+
+            with (
+                patch.object(live, "read", wraps=live.read) as read,
+                patch.object(ReportingSettings, "load", side_effect=AssertionError("Recursive settings read")),
+            ):
                 service._reload()
+
             self.assertEqual(1, read.call_count)
             self.assertIs(settings.reporting, notices.reporting)
             self.assertEqual(settings.limits, service.limits)
             self.assertEqual("delivery_reload_failed", json.loads(output.getvalue())["event"])
             self.assertNotIn("secret", output.getvalue())
 
-    def test_constructor_refusal_keeps_emergency_marker_and_public_only_policy_together(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = pathlib.Path(directory) / "operator.toml"
-            self.write_settings(path, '[diagnostics]\noperator=["public","input","operator","external"]\n')
-            output = io.StringIO()
-            arguments = ["delivery_main", "--shared-config", str(path), "--state-directory", "/state", "--socket", "/run/delivery.sock", "--proxy-socket", "/run/proxy.sock", "--request-seconds", "1", "--status-directory", "/run/status"]
-            failure = RuntimeError("PRIVATE_CONSTRUCTOR_DETAILS")
-            failure.add_note("PRIVATE_CONSTRUCTOR_NOTE")
-            with patch("sys.argv", arguments), contextlib.redirect_stderr(output), patch.object(delivery_main, "SharedDeliveryService", side_effect=failure) as construct, patch.object(ReportingSettings, "load", side_effect=AssertionError("Recursive settings read")):
-                status = delivery_main.main()
-            self.assertEqual(1, status)
-            construct.assert_called_once()
-            document = json.loads(output.getvalue())
-            self.assertEqual("emergency", document["reporting_policy"])
-            self.assertEqual("RuntimeError", document["failure"]["exception_type"])
-            self.assertNotIn("PRIVATE_CONSTRUCTOR", output.getvalue())
+    def test_constructor_refusal_uses_the_admitted_snapshot_without_rereading(self):
+        for (diagnostics, disclosed) in (
+            (
+                '[diagnostics]\n'
+                'operator=["public"]\n',
+                False
+            ),
+            (
+                '[diagnostics]\n'
+                'operator=["public","external"]\n',
+                True
+            ),
+        ):
+            with self.subTest(disclosed=disclosed), tempfile.TemporaryDirectory() as directory:
+                path = pathlib.Path(directory) / "operator.toml"
+
+                self.write_settings(path, diagnostics)
+                output = io.StringIO()
+                (snapshots, constructor_notices) = ([], [])
+                original_read = SharedDeliveryConfiguration.read
+
+                def capture(source):
+                    settings = original_read(source)
+
+                    snapshots.append(settings)
+
+                    return settings
+
+                failure = RuntimeError("EXTERNAL_CONSTRUCTOR_DETAILS")
+
+                failure.add_note("EXTERNAL_CONSTRUCTOR_NOTE")
+
+                def refuse(*args, **kwargs):
+                    constructor_notices.append(kwargs["on_notice"])
+                    self.assertIs(snapshots[0].reporting, kwargs["on_notice"].reporting)
+                    raise failure
+
+                arguments = [
+                    "delivery_main",
+                    "--shared-config",
+                    str(path),
+                    "--state-directory",
+                    "/state",
+                    "--socket",
+                    "/run/delivery.sock",
+                    "--proxy-socket",
+                    "/run/proxy.sock",
+                    "--request-seconds",
+                    "1",
+                    "--status-directory",
+                    "/run/status",
+                ]
+
+                with (
+                    patch("sys.argv", arguments),
+                    contextlib.redirect_stderr(output),
+                    patch.object(SharedDeliveryConfiguration, "read", autospec=True, side_effect=capture) as read,
+                    patch.object(delivery_main, "SharedDeliveryService", side_effect=refuse) as construct,
+                    patch.object(ReportingSettings, "load", side_effect=AssertionError("Recursive settings read")),
+                ):
+                    status = delivery_main.main()
+
+                self.assertEqual(1, status)
+                read.assert_called_once()
+                construct.assert_called_once()
+                self.assertIs(snapshots[0].reporting, constructor_notices[0].reporting)
+                document = json.loads(output.getvalue())
+
+                self.assertEqual("configured", document["reporting_policy"])
+                self.assertEqual("RuntimeError", document["failure"]["exception_type"])
+                self.assertNotIn("EXTERNAL_CONSTRUCTOR_DETAILS", output.getvalue())
+                self.assertEqual(disclosed, "EXTERNAL_CONSTRUCTOR_NOTE" in output.getvalue())
 
     def test_operator_can_inspect_held_legacy_rows_using_shared_settings(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -134,7 +264,7 @@ class SharedDeliveryConfigurationTests(unittest.TestCase):
                 delivery_outcome.api_origin,
                 "--provider-ref",
                 delivery_outcome.provider_ref,
-                "--list-held"
+                "--list-held",
             ]
 
             with patch("sys.argv", argv), contextlib.redirect_stdout(output):
@@ -142,8 +272,16 @@ class SharedDeliveryConfigurationTests(unittest.TestCase):
 
             inventory_report = json.loads(output.getvalue())
 
-            self.assertEqual(inventory_report["held"][0]["execution_attempt_ref"], delivery_outcome.execution_attempt_ref)
-            self.assertEqual(inventory_report["pending"][0]["execution_attempt_ref"], outcome(suffix="1").execution_attempt_ref)
+            self.assertEqual(
+                inventory_report["held"][0]["execution_attempt_ref"],
+                delivery_outcome.execution_attempt_ref
+            )
+
+            self.assertEqual(
+                inventory_report["pending"][0]["execution_attempt_ref"],
+                outcome(suffix="1").execution_attempt_ref
+            )
+
             self.assertNotIn("SCIENTIFIC_PAYLOAD_NEEDLE", output.getvalue())
 
     def test_atomic_reload_changes_admission_and_worker_retry_retains_last_good(self):
@@ -180,7 +318,7 @@ class SharedDeliveryConfigurationTests(unittest.TestCase):
                 retry_max_seconds=10,
                 on_notice=notices,
                 diagnostic_status=Mock(),
-                live_configuration=live
+                live_configuration=live,
             )
 
             service.queue = DeliveryQueue(root / "state", limits=settings.limits)
@@ -196,7 +334,7 @@ class SharedDeliveryConfigurationTests(unittest.TestCase):
                 "provider_ref": "provider:example",
                 "exchange_seconds": 1,
                 "retirement_seconds": 1,
-                "credential_file": "/gone/key"
+                "credential_file": "/gone/key",
             }
 
             (_, _, material) = api_settings_with_material(fields, Mock(return_value=encoded(document())))
