@@ -112,7 +112,10 @@ class AnalysisFailure:
             if source.disclosure_settings != reporting.diagnostic_categories:
                 raise ValueError("Input diagnostics must use the operation's disclosure categories")
 
-        (captured, diagnostic_evidence) = admit_diagnostic(error, reporting=reporting, diagnostic_secrets=diagnostic_secrets)
+        source_secrets = tuple(secret for source in input_diagnostics for secret in source.diagnostic_secrets)
+        (captured, diagnostic_evidence) = admit_diagnostic(
+            error, reporting=reporting, diagnostic_secrets=(*diagnostic_secrets, *source_secrets),
+        )
 
         object.__setattr__(self, "code", code)
         object.__setattr__(self, "message", message)

@@ -48,6 +48,9 @@ class DiagnosticReportingTests(unittest.TestCase):
             error=primary, reporting=reporting, input_diagnostics=branches,
         )
         self.assertIs(branches[0], outcome.input_diagnostics[0])
+        from nmr_diagnostics import render
+        self.assertNotIn(credential, render(outcome.error, allowed=frozenset(Sensitivity) - {Sensitivity.SECRET}))
+        self.assertNotIn(credential.encode(), outcome.evidence.content)
         bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting, input_diagnostics=outcome.input_diagnostics)
         document = bound.job_diagnostic(acknowledged)
         text = bound.job_text(acknowledged, outcome_summary="Primary failure. " + "x" * 768, maximum_characters=768)
@@ -64,7 +67,6 @@ class DiagnosticReportingTests(unittest.TestCase):
         self.assertEqual(outcome.error.occurrence, document["nodes"][0]["occurrence"])
         self.assertIs(first, branches[0].failure_snapshot)
         rejection = branches[0].tool_rejection(acknowledged)
-        from nmr_diagnostics import render
         feedback = render(rejection.retained_diagnostic(), allowed=reporting.diagnostic_categories.model_categories, origins=rejection.input_origins)
         self.assertIn("expected_points=128", feedback)
         self.assertNotIn(foreign_fact, feedback)
