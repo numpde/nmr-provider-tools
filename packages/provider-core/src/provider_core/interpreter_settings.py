@@ -15,6 +15,7 @@ from types import MappingProxyType
 from provider_core.api_config import https_trust
 from provider_core.chat import ChatEndpointFactory, ChatEndpointSpec
 from provider_core.conversation import independent_interruption_failure
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.failure_collection import FailureCollector
 from provider_core.hosting import _join_settlement, _start_owned_task
 from provider_core.interpreter import Interpreter, ProseService
@@ -209,8 +210,9 @@ class InterpreterSettings:
         self._policy = MappingProxyType(dict(policy))
         self._secrets = secrets
 
-        # Interpreter is the policy authority; construction performs no model I/O.
-        self.new_interpreter()
+        # Interpreter validates policy without model I/O. This discarded
+        # validation conversation has no operation reporting source to capture.
+        self.new_interpreter(reporting=ReportingSettings())
 
     @classmethod
     # silent-defaults: allow-contract -- File-backed startup is explicit here; snapshot owners replace the material reader.
@@ -226,7 +228,9 @@ class InterpreterSettings:
 
         for endpoint in configuration["endpoints"]:
             factory = capture_interpreter_endpoint(
-                endpoint, transport=configuration["transport"], read_material=read_material,
+                endpoint,
+                transport=configuration["transport"],
+                read_material=read_material,
             )
 
             # Construction checks carrier/transport grants without starting I/O.

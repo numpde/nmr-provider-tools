@@ -6,10 +6,11 @@ import ssl
 from copy import deepcopy
 from dataclasses import replace
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from provider_core.api_config import https_trust
 from provider_core.conversation import ConversationRetirementFailed, ToolFinished, ToolRejected
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.interpreter_settings import InterpreterSettings, capture_interpreter_endpoint
 from tests.fakes.conversation import call, endpoint, interpreter_test_limits
 
@@ -377,21 +378,32 @@ class InterpreterSettingsTests(unittest.IsolatedAsyncioTestCase):
 
     def test_endpoint_capture_precedes_route_binding_without_reopening_material(self):
         definition = {
-            "configuration_id": "primary", "model": "fixture",
-            "url": "https://example.test/v1/chat/completions", "key_file": "key",
+            "configuration_id": "primary",
+            "model": "fixture",
+            "url": "https://example.test/v1/chat/completions",
+            "key_file": "key",
         }
+
         transport = {
-            "request_bytes": 8192, "response_bytes": 4096,
-            "error_response_bytes": 1024, "retirement_seconds": 2,
+            "request_bytes": 8192,
+            "response_bytes": 4096,
+            "error_response_bytes": 1024,
+            "retirement_seconds": 2,
             "proxy_socket": None,
         }
+
         original = deepcopy((definition, transport))
-        reader = Mock(return_value=b"captured-key\r\n\n")
+
+        reader = Mock(return_value=b"captured-key\r\n"
+            b"\n")
+
         factory = capture_interpreter_endpoint(definition, transport=transport, read_material=reader)
+
         reader.assert_called_once_with("key", maximum_bytes=16384, secret=True)
         reader.side_effect = AssertionError("Captured material must not be reopened")
         routed = replace(factory, proxy_socket="/tmp/selected-route.sock")
         carrier = routed(exchange_seconds=7, connect_seconds=3)
+
         self.assertEqual("captured-key", carrier.spec.api_key)
         self.assertEqual("/tmp/selected-route.sock", carrier._transport._proxy_socket)
         self.assertIsNone(factory.proxy_socket)
@@ -400,20 +412,58 @@ class InterpreterSettingsTests(unittest.IsolatedAsyncioTestCase):
 
     def test_endpoint_capture_rejects_non_ascii_key_without_exposing_material(self):
         definition = {
-            "configuration_id": "primary", "model": "fixture",
-            "url": "https://example.test/v1/chat/completions", "key_file": "key",
+            "configuration_id": "primary",
+            "model": "fixture",
+            "url": "https://example.test/v1/chat/completions",
+            "key_file": "key",
         }
+
         with self.assertRaises(ValueError) as caught:
             capture_interpreter_endpoint(
-                definition, transport={}, read_material=Mock(return_value=b"private-key-\xff"),
+                definition,
+                transport={},
+                read_material=Mock(return_value=b"private-key-\xff"),
             )
+
         self.assertNotIn("private-key", str(caught.exception))
 
     def test_invalid_configuration_fails_without_starting_a_model(self):
         factory = Mock()
 
-        with self.assertRaises(ValueError):
-            InterpreterSettings((factory,), policy=policy() | {"connection_timeout_seconds": 0}, secrets=())
+        with patch.object(ReportingSettings, "load", side_effect=AssertionError("Validation must not load reporting")) as load_reporting:
+            with self.assertRaises(ValueError):
+                InterpreterSettings((factory,), policy=policy() | {"connection_timeout_seconds": 0}, secrets=())
+
+        load_reporting.assert_not_called()
+        factory.assert_not_called()
+
+    def test_configuration_validation_does_not_load_reporting_or_open_an_endpoint(self):
+        factory = Mock(side_effect=AssertionError("Validation must not open an endpoint"))
+
+        with patch.object(ReportingSettings, "load", side_effect=AssertionError("Validation must not load reporting")) as load_reporting:
+            settings = InterpreterSettings((factory,), policy=policy(), secrets=())
+
+        self.assertEqual(1, len(settings.services))
+        load_reporting.assert_not_called()
+        factory.assert_not_called()
+
+    def test_real_conversations_capture_reporting_or_reuse_the_supplied_snapshot(self):
+        factory = Mock(side_effect=AssertionError("Constructing a conversation must not open an endpoint"))
+        first_snapshot = ReportingSettings(logging_level_name="INFO")
+        next_snapshot = ReportingSettings(logging_level_name="WARNING")
+        supplied_snapshot = ReportingSettings(logging_level_name="ERROR")
+
+        with patch.object(ReportingSettings, "load", side_effect=(first_snapshot, next_snapshot)) as load_reporting:
+            settings = InterpreterSettings((factory,), policy=policy(), secrets=())
+            load_reporting.assert_not_called()
+            first = settings.new_interpreter()
+            second = settings.new_interpreter()
+            supplied = settings.new_interpreter(reporting=supplied_snapshot)
+
+        self.assertIs(first_snapshot, first.reporting)
+        self.assertIs(next_snapshot, second.reporting)
+        self.assertIs(supplied_snapshot, supplied.reporting)
+        self.assertEqual(2, load_reporting.call_count)
 
         factory.assert_not_called()
 
