@@ -137,6 +137,8 @@ The other 17 tracked containers, including all scientific workers, were unchange
 
 SDK source commits `5c25b882` and `0daa1df2` repair rejection rewrapping authority,
 nested retained evidence, bounded cyclic capture, early delivery-policy activation
-and isolated namespace thresholds. Their 114 focused installed tests pass. Full
-SDK 0.15.1 qualification, public release and provider adoption remain pending;
-these source corrections do not close the separate Job-origin transfer defect.
+and isolated namespace thresholds. Their 114 focused installed tests pass.
+SDK 0.15.1 is published from `4766e12b`, after 1,409 unit, 18 contract, 351
+integration, 18 rebuilt-contract and 319 native tests passed. Its package index
+is pinned by `068de9d0`. Provider runtime adoption remains pending; these shared
+corrections do not close the separate Job-origin transfer defect.
