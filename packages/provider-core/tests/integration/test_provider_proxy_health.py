@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 import json
 import pathlib
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -184,6 +185,69 @@ class SharedProxyHealthTests(unittest.IsolatedAsyncioTestCase):
             "127.0.0.1" if mapped else None,
             pathlib.Path(tls_peer.scratch.name) / "cert.pem",
         )
+
+    async def test_invalid_atomic_configuration_keeps_actual_liveness_and_rejects_readiness(self):
+        async with TlsPeer("success") as tls_peer:
+            with tempfile.TemporaryDirectory() as temporary_directory:
+                probe_directory = pathlib.Path(temporary_directory)
+                config_path = self.configuration(probe_directory, [self.destination(tls_peer, mapped=True)])
+
+                async with self.proxy(probe_directory, config_path) as proxy_server:
+                    admitted_policy = proxy_server.policy
+                    replacement_path = probe_directory / "replacement.toml"
+
+                    replacement_path.write_text("[proxy\n")
+                    replacement_path.replace(config_path)
+                    proxy_server.live_configuration.next_poll = 0
+
+                    await asyncio.to_thread(proxy_server.live_configuration.refresh, proxy_server)
+                    self.assertIs(admitted_policy, proxy_server.policy)
+
+                    tls_authority = f"localhost:{urlsplit(tls_peer.origin).port}"
+                    (tunnel_reader, tunnel_writer) = await asyncio.open_unix_connection(probe_directory / "proxy.sock")
+
+                    try:
+                        connect_request = f"CONNECT {tls_authority} HTTP/1.1".encode("ascii") + END_OF_CONNECT_HEADERS
+
+                        tunnel_writer.write(connect_request)
+                        await tunnel_writer.drain()
+                        connect_response = await asyncio.wait_for(tunnel_reader.readuntil(END_OF_CONNECT_HEADERS), 1)
+
+                        self.assertIn(b"200", connect_response)
+                        trust = ssl.create_default_context(cafile=str(pathlib.Path(tls_peer.scratch.name) / "cert.pem"))
+
+                        await asyncio.wait_for(tunnel_writer.start_tls(trust, server_hostname="localhost"), 1)
+                    finally:
+                        tunnel_writer.close()
+                        await tunnel_writer.wait_closed()
+
+                    (health_exit_code, health_report) = await self.health(probe_directory, config_path)
+
+                    self.assertEqual(1, health_exit_code)
+                    self.assertFalse(health_report["ready"])
+                    self.assertEqual({"status": "ready"}, health_report["liveness"])
+                    self.assertEqual("TOMLDecodeError", health_report["configuration_error_type"])
+                    self.assertEqual([], health_report["destinations"])
+
+                    missing_status_report = await asyncio.to_thread(
+                        provider_proxy.health,
+                        config_path,
+                        probe_directory / "proxy.sock",
+                        probe_directory / "absent-status",
+                    )
+
+                    self.assertFalse(missing_status_report["ready"])
+
+                    self.assertEqual(
+                        {"status": "failed", "error_type": "FileNotFoundError"},
+                        missing_status_report["liveness"]
+                    )
+
+                    self.assertEqual("TOMLDecodeError", missing_status_report["configuration_error_type"])
+                    self.assertEqual([], missing_status_report["destinations"])
+
+                self.assertEqual(["localhost"], tls_peer.server_names)
+                self.assertEqual([], tls_peer.requests)
 
     async def test_empty_destination_grant_is_not_reported_as_upstream_ready(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

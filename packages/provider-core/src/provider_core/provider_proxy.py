@@ -889,6 +889,7 @@ class ProxyHealth(TypedDict):
     ready: bool
     liveness: ProxyLiveness
     destinations: list[DestinationHealth]
+    configuration_error_type: NotRequired[str]
 
 
 def _health_destination(
@@ -969,11 +970,10 @@ def health(
     No credential, HTTP request, or model invocation crosses the resulting tunnel.
     A failed destination does not hide later results; expiry marks the unattempted
     tail explicitly. CA files configure this probe, never client TLS policy.
+    Rejected settings leave process liveness independent and make no destination
+    claims: this probe cannot borrow the server's last admitted inventory.
     """
     from provider_core.process_status import check_status
-
-    settings = LiveProxyConfiguration(settings_path).read()
-    deadline = time.monotonic() + settings.health_timeout_seconds
 
     try:
         check_status(pathlib.Path(status_directory) / "status.json", "proxy")
@@ -981,6 +981,17 @@ def health(
     except (OSError, ValueError, KeyError, TypeError) as error:
         liveness = {"status": "failed", "error_type": type(error).__name__}
 
+    try:
+        settings = LiveProxyConfiguration(settings_path).read()
+    except (OSError, ValueError, UnicodeError) as error:
+        return {
+            "ready": False,
+            "liveness": liveness,
+            "destinations": [],
+            "configuration_error_type": type(error).__name__,
+        }
+
+    deadline = time.monotonic() + settings.health_timeout_seconds
     destination_results: list[DestinationHealth] = []
 
     for destination in settings.policy.destinations:
@@ -1027,14 +1038,7 @@ def main() -> None:
         if args.live_config is None:
             parser.error("health requires --live-config")
 
-        try:
-            health_report = health(args.live_config, args.socket, args.status_directory)
-        except (OSError, ValueError, UnicodeError) as error:
-            health_report = {
-                "ready": False,
-                "liveness": {"status": "failed", "error_type": type(error).__name__},
-                "destinations": [],
-            }
+        health_report = health(args.live_config, args.socket, args.status_directory)
 
         print(json.dumps(health_report, separators=(",", ":")))
 
