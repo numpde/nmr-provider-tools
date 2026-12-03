@@ -50,10 +50,24 @@ class AcquisitionBundleTests(unittest.TestCase):
             worker = json.loads((checkpoint_run / "inputs/worker.json").read_text())
             self.assertEqual({"image": "fixture"}, worker["services"]["worker-online"])
             self.assertEqual({"external": True, "name": "fixture-checkpoints"}, worker["volumes"]["checkpoints"])
-            for shell in ("weights.sh", "acquire.sh"):
+            for shell in ("weights.sh", "acquire.sh", "deployment.sh", "deployment_probe.sh"):
                 subprocess.run(["bash", "-n", str(extracted / "tools" / shell)], check=True, timeout=3)
             consumer = root / "consumer with spaces"
             consumer.mkdir()
+            rendered = consumer / "rendered.json"
+            rendered.write_text(json.dumps({"name": "selected-project"}))
+            inspected = consumer / "containers.jsonl"
+            inspected.write_text(json.dumps({
+                "id": "selected-provider", "project": "selected-project",
+                "working_dir": str(consumer), "service": "provider",
+            }) + "\n")
+            providers = consumer / "providers.argv"
+            subprocess.run(
+                [sys.executable, "-I", "-S", "-B", str(extracted / "tools/deployment.py"),
+                 "inventory", str(consumer), str(rendered), str(inspected), str(providers)],
+                cwd=extracted, check=True, timeout=3,
+            )
+            self.assertEqual(b"selected-provider\0", providers.read_bytes())
             command = [sys.executable, "-I", "-S", "-B", str(extracted / "tools/work.py"), "--root", str(consumer)]
             result = subprocess.run(
                 [*command, "begin", "--operation", "build", "--profile", "provider", "--engine", "unix:///fixture.sock",

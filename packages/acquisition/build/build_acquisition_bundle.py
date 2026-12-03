@@ -52,6 +52,9 @@ SOURCE_FILES = (
     "tools/acquire.sh",
     "tools/weights.sh",
     "tools/weights.py",
+    "tools/deployment.sh",
+    "tools/deployment.py",
+    "tools/deployment_probe.sh",
 )
 
 # The proxy and its logging formatter use the SDK's canonical sources.
