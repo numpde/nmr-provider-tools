@@ -52,6 +52,19 @@ Assess each correction by responsibility, rather than assuming a fix in one
 repository applies everywhere or belongs in the SDK. Use this checklist and its
 existing evidence matrix; do not add a second registry or provider framework.
 
+**Repeat this loop for every fix, feature, refactor, dependency upgrade and new
+audit/test finding.** Before implementation, inspect sibling consumers and
+choose the owning boundary. After integration, revisit applicability and whether
+the correction reveals a simpler shared solution or another affected path.
+Add the regression at that owner, carry the correction through applicable
+consumers, and refresh their source/build/deployment evidence. Continue the same
+loop for findings produced by that work; a previous survey is not permanent
+proof. An urgent local repair may land first, while its shared follow-through
+stays open with a concrete next action. Close a slice when its affected consumers
+are proved or its remaining blocker is explicit; keep blocked adoption open in
+the broader goal. Raise the common floor through working corrections and
+proportionate regressions, without expanding every slice into an unrelated audit.
+
 For every specific improvement, record:
 
 1. **Authoritative owner:** SDK runtime, nmr-input, shared host machinery or a
