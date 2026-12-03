@@ -20,7 +20,32 @@ infrastructure that the released shared owner can naturally reproduce while
 preserving its required behavior. It does not mean importing every SDK module,
 forcing version numbers to match, or moving scientific decisions into the SDK.
 
-## Current incident repair and housekeeping — 2026-12-03 19:57 UTC
+## Current incident repair and housekeeping — 2026-12-03
+
+**Priority:** finish useful error propagation and the applicable common runtime
+floor first. Recording and new image-retirement infrastructure remain deferred;
+use existing cleanup owners while functional corrections proceed.
+
+- [x] SDK 0.15.1 is acquired, built, tested and activated locally for Chef, Mol
+  and Net. Actual installed metadata reports 0.15.1 in all nine selected CPU
+  roles; the containers are running with zero restarts. Their existing deployment
+  receipts retain `logs/installed-sdk-acceptance.json`:
+  Chef `20261203-204317-477896_deployment`, Mol
+  `20261203-211638-516912_deployment`, Net
+  `20261203-205830-751985_deployment`. Fresh accepted Hellos followed each rollout.
+  This closes that release's wrapping/delivery correction for these consumers;
+  it does not close source attribution or adoption by the other three providers.
+- [x] The API's root-only diagnostic-origin predicate is corrected in
+  `nmr-api-v1` commit `9823b810`, pushed and activated through the normal
+  dev-local owner. All 2,082 unit tests pass; the healthy running provider API
+  imports the exact tested source hash. Separately projected source subtrees keep
+  their own attribution, and sibling origins remain invalid. The predicate checks
+  structural correlation, never source authorization.
+- [ ] Release and adopt the shared current-Job source-view correction described
+  in [the 0.15.2 note](144_release_v0.15.2.md). The SDK's informed source owner,
+  correction, terminal and signed-delivery regressions pass; publication and
+  real Mol/SECS owner wiring remain required. Net's source-rejection attribution
+  requires its own policy/selection proof and must not be granted wholesale.
 
 - [x] Peak's current-Job model reports now reach its terminal text and structured
   diagnostic. Source `0f8be3a` is pushed and deployed locally; actual installed
@@ -144,7 +169,7 @@ Current concrete applicability, from bounded active-CPU source inspection:
 | Scientific constraints and real nullability are visible to models | SDK codecs own structural schema generation; nmr-input owns shared source-selection schemas; providers own model vocabularies | Chef genuinely permits arbitrary multiplicity strings. Mol's codecs express finite choices and nullable archive members; SECS uses nmr-input's selection schema. Magnet's schemas remain role-specific. Peak's finite multiplicity vocabulary needs inline discovery without inventing missing data; Net's hand-built schemas need their own acceptance checks, with no further concrete defect established by this pass. Test emitted tools against the actual constructors rather than imposing Peak's vocabulary elsewhere. |
 | Public failure-reader contract survives SDK upgrades | SDK owns the wire-reader API; consumers own their callsites | The long-standing `read_fail_body` contract returns code, message and optional diagnostic. Peak's new composition test uses all three; `a84033e` source-ports the one stale installed scientific-service peer caller to the same contract. No callers were found in the other five maintained trees. The full installed scientific fault branch remains intentionally unrun for this source-only port; no compatibility layer is needed. |
 | Typed evidence, source admission, capture bounds and original remote locations survive composition | SDK and nmr-diagnostics | All six selected provider error chains use these shared owners. Repair and release there, then run the affected real-provider chains at their selected installed versions. Isolated SDK tests or matching version numbers cannot close the six consumer proofs. |
-| Rejection wrapping preserves authority and retained evidence | SDK diagnostic capture and existing rejection owners | Source commits `5c25b882` and `0daa1df2` close the bounded wrapping, cyclic-capture and delivery-policy slices with 114 selected installed tests. SDK 0.15.1 is published from `4766e12b`, with 1,409 unit, 18 contract, 351 integration, 18 rebuilt-contract and 319 native tests passed. Its immutable package-index revision is `068de9d0`. Applicable provider runtime acquisition/deployment remains pending. Root-only current-Job origin transfer is a separate open defect; this slice does not authorize descendant origins. |
+| Rejection wrapping preserves authority and retained evidence | SDK diagnostic capture and existing rejection owners | Source commits `5c25b882` and `0daa1df2` close the bounded wrapping, cyclic-capture and delivery-policy slices with 114 selected installed tests. SDK 0.15.1 is published from `4766e12b`, with 1,409 unit, 18 contract, 351 integration, 18 rebuilt-contract and 319 native tests passed. Its immutable package-index revision is `068de9d0`. Chef, Mol and Net now have verified local runtime adoption; SECS, Magnet and Peak remain open for the next shared release. Current-Job source-view transfer is a separate 0.15.2 correction under qualification; it projects each admitted source independently rather than authorizing descendant origins wholesale. |
 
 SDK test execution now warns once when a valid top-level unit run uses one
 worker, including the default. `TEST_WORKERS=4` selects parallel execution and

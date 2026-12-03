@@ -16,7 +16,7 @@ from typing import Protocol
 from typing import LiteralString
 
 from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, sensitivity
-from provider_core.diagnostic_reporting import ReportingSettings, admit_diagnostic
+from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings, admit_diagnostic
 
 from provider_core.attempt_record import AcknowledgedAttempt, ProtectedEvidence
 from provider_core.contribution_errors import ErrorCode
@@ -72,6 +72,8 @@ class AnalysisFailure:
     here. Use the same settings when capturing and publishing this failure.
     Independent protected evidence is retained exactly when supplied. It does
     not replace the typed diagnostic or grant permission to publish those bytes.
+    Input owners may retain flat source views after checking current-Job
+    membership. Execution binds those same views to its acknowledged Attempt.
     """
 
     code: ErrorCode
@@ -80,6 +82,7 @@ class AnalysisFailure:
     evidence: ProtectedEvidence = field(repr=False)
 
     reporting: ReportingSettings = field(repr=False)
+    input_diagnostics: tuple[AttemptDiagnostic, ...] = field(repr=False)
 
     def __init__(
         self,
@@ -90,7 +93,8 @@ class AnalysisFailure:
         reporting: ReportingSettings | None = None,
         diagnostic_secrets=(),
         evidence: ProtectedEvidence | None = None,
-    ):
+        input_diagnostics: tuple[AttemptDiagnostic, ...] = (),
+    ) -> None:
         require_instance(code, ErrorCode)
         require_failure_code(code.value)
         require_type(message, str)
@@ -100,6 +104,14 @@ class AnalysisFailure:
         if reporting is None:
             reporting = ReportingSettings.load()
 
+        require_type(input_diagnostics, tuple)
+        for source in input_diagnostics:
+            require_type(source, AttemptDiagnostic)
+            if source.input_diagnostics:
+                raise ValueError("Input diagnostic branches must be flat source views")
+            if source.disclosure_settings != reporting.diagnostic_categories:
+                raise ValueError("Input diagnostics must use the operation's disclosure categories")
+
         (captured, diagnostic_evidence) = admit_diagnostic(error, reporting=reporting, diagnostic_secrets=diagnostic_secrets)
 
         object.__setattr__(self, "code", code)
@@ -107,6 +119,7 @@ class AnalysisFailure:
         object.__setattr__(self, "error", captured)
         object.__setattr__(self, "evidence", diagnostic_evidence if evidence is None else evidence)
         object.__setattr__(self, "reporting", reporting)
+        object.__setattr__(self, "input_diagnostics", input_diagnostics)
 
 
 class ObservedWorkerCrash(DiagnosticError, RuntimeError):

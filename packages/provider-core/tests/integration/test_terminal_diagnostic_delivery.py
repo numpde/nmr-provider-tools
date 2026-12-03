@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 from unittest.mock import patch
-from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, sensitivity
+from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, sensitivity, snapshot
 
 from provider_core.analysis import AnalysisFailure
 from provider_core.attempt_record import acknowledge_start
@@ -41,7 +41,7 @@ from tests.fakes.outcomes import FailureCode
 
 
 class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
-    async def _deliver(self, projection_failure=None):
+    async def _deliver(self, projection_failure=None, *, with_input_source=False):
         # These facts are explicitly authorized for both destinations in this
         # fixture. The adjacent private canary is authorized for neither.
         self.scientific_facts = {
@@ -58,17 +58,26 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
             private_note = Sensitive(self.private_canary, Sensitivity.SECRET)
             error = DiagnosticError(t"{cause_kind=}; {coordinate_count=} but {intensity_count=}; {private_note=}")
         error.__cause__ = ValueError("FOREIGN_CAUSE_PRIVATE")
+        input_diagnostics = ()
+        reporting = ReportingSettings()
+        if with_input_source:
+            with sensitivity(Sensitivity.INPUT, independent=True):
+                selected_points = 256
+                source_error = snapshot(DiagnosticError(t"Selected spectrum has {selected_points=}."))
+            input_diagnostics = (AttemptDiagnostic(acknowledge_start(record(), admission()), source_error, reporting=reporting),)
         selected_failure = AnalysisFailure(
             code=FailureCode.INPUT_REJECTED,
             message=failure_message,
             error=error,
+            reporting=reporting,
+            input_diagnostics=input_diagnostics,
         )
         self.diagnostic_ref = selected_failure.error.occurrence
-        failure_message = AttemptDiagnostic(acknowledge_start(record(), admission()), selected_failure.error).job_text(
+        failure_message = AttemptDiagnostic(acknowledge_start(record(), admission()), selected_failure.error, reporting=reporting, input_diagnostics=input_diagnostics).job_text(
             acknowledge_start(record(), admission()), outcome_summary=failure_message,
         )
         self.encoded_private_evidence = base64.b64encode(selected_failure.evidence.content).decode("ascii")
-        diagnostic = AttemptDiagnostic(acknowledge_start(record(), admission()), selected_failure.error)
+        diagnostic = AttemptDiagnostic(acknowledge_start(record(), admission()), selected_failure.error, reporting=reporting, input_diagnostics=input_diagnostics)
         expected_graph = (
             diagnostic.job_diagnostic(acknowledge_start(record(), admission()))
             if projection_failure is None else diagnostic.unavailable_job_diagnostic(acknowledge_start(record(), admission()))
@@ -88,6 +97,12 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
         async with api_tls_peer("success", response_bodies=replies) as peer:
             selected_scope = replace(scope(), api_origin=peer.origin)
             pending = replace(record(), scope=selected_scope)
+            if with_input_source:
+                source = AttemptDiagnostic(acknowledge_start(pending, admission()), source_error, reporting=reporting)
+                selected_failure = AnalysisFailure(
+                    code=selected_failure.code, message="Cannot read the selected spectrum.",
+                    error=selected_failure.error, reporting=reporting, input_diagnostics=(source,),
+                )
             transport = HttpTransport(trust=peer.trust, exchange_seconds=1, retirement_seconds=0.5)
             client = api(transport, peer.origin)
             sender_transport = HttpTransport(trust=peer.trust, exchange_seconds=1, retirement_seconds=0.5)
@@ -172,6 +187,14 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("ValueError", document["nodes"][root["cause"]]["error_type"])
         self.assertNotIn("FOREIGN_CAUSE_PRIVATE", json.dumps(document))
         self.assertLessEqual(len(json.dumps(document, separators=(",", ":")).encode()), 4096)
+
+    async def test_execution_forwards_separately_admitted_source_to_signed_terminal_delivery(self):
+        await self._deliver(with_input_source=True)
+        document = self.api_documents[-1]
+        self.assertIn("selected_points=256", document["failure_message"])
+        self.assertIn("Selected spectrum has", json.dumps(document["failure_diagnostic"]))
+        self.assertEqual(self.diagnostic_ref, document["failure_diagnostic"]["nodes"][0]["occurrence"])
+        self.assertIn("selected_points=256", self.operator_output)
 
     async def test_private_evidence_is_not_copied_wholesale_to_either_sink(self):
         await self._deliver()

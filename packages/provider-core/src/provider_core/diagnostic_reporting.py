@@ -2,8 +2,8 @@
 
 The execution owner supplies its verified acknowledgement, not caller-authored
 Job strings. This is an internal provider authority boundary, not an ACL service.
-Only root-owned INPUT origins are admitted; a wrapper never adopts another
-read's cause. Deployment settings choose the categories admitted to each sink.
+Each admitted source is projected separately; a wrapper never borrows another
+read's origin. Deployment settings choose the categories admitted to each sink.
 """
 
 from provider_core.container_guard import require_container
@@ -18,10 +18,13 @@ import sys
 import logging
 from pathlib import Path
 import tomllib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from provider_core.conversation_errors import ToolRejected
 
 from nmr_diagnostics import (
     DiagnosticCodec,
-    DiagnosticError,
     DiagnosticSnapshot,
     Sensitive,
     Sensitivity,
@@ -39,6 +42,7 @@ from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_OUTCOME
 
 from provider_core.validation.upstream.nmr.v1.failure_diagnostic import (
     MAX_FAILURE_DIAGNOSTIC_BYTES,
+    canonical_diagnostic,
     require_failure_diagnostic,
 )
 
@@ -383,6 +387,76 @@ def _bounded_text(*, diagnostic_text: str, identity_suffix: str, max_characters:
     return diagnostic_text[:text_character_budget] + omission_marker + identity_suffix
 
 
+def _join_diagnostic_views(views: list[dict]) -> dict:
+    """Join already-admitted trees without merging their source permissions."""
+    nodes = []
+    source_roots = []
+
+    for view in views:
+        offset = len(nodes)
+
+        if offset:
+            source_roots.append(offset)
+
+        for original in view["nodes"]:
+            node = dict(original)
+
+            for relation in ("cause", "context"):
+                if node[relation] is not None:
+                    node[relation] += offset
+
+            node["children"] = [(child + offset) for child in node["children"]]
+            nodes.append(node)
+
+    nodes[0]["children"].extend(source_roots)
+
+    return {"schema_id": "nmr.failure_diagnostic.v1", "root": 0, "nodes": nodes}
+
+
+def _remove_diagnostic_tail(view: dict) -> None:
+    """Remove a tree's last leaf and mark its parent's lost relationship."""
+    removed = len(view["nodes"]) - 1
+    view["nodes"].pop()
+
+    for node in view["nodes"]:
+        for relation in ("cause", "context"):
+            if node[relation] == removed:
+                node[relation] = None
+                node["omitted"] = True
+
+        if removed in node["children"]:
+            node["children"].remove(removed)
+            node["omitted"] = True
+
+
+def _bound_diagnostic_views(views: list[dict]) -> dict:
+    """Prefer admitted source facts over wrapper detail within the v1 budget."""
+    document = _join_diagnostic_views(views)
+
+    while (len(document["nodes"]) > 16) or (len(canonical_diagnostic(document)) > MAX_FAILURE_DIAGNOSTIC_BYTES):
+        # Preserve the primary identity and source roots before technical tails.
+        reduction_order = [views[0], *reversed(views[1:])]
+        reducible = next((view for view in reduction_order if len(view["nodes"]) > 1), None)
+
+        if reducible is not None:
+            _remove_diagnostic_tail(reducible)
+        else:
+            reducible = next((view for view in reduction_order if view["nodes"][0]["message"]), None)
+
+            if reducible is not None:
+                reducible["nodes"][0]["message"].pop()
+                reducible["nodes"][0]["omitted"] = True
+            elif len(views) > 1:
+                views.pop()
+                views[0]["nodes"][0]["omitted"] = True
+            else:
+                raise ValueError("Cannot fit the diagnostic identity within the Job diagnostic budget")
+
+        document = _join_diagnostic_views(views)
+
+    return document
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class AttemptDiagnostic:
     """One occurrence bound to a verified execution's source and provider scope.
@@ -396,6 +470,7 @@ class AttemptDiagnostic:
     failure_snapshot: DiagnosticSnapshot = field(repr=False)
     diagnostic_secrets: tuple[str, ...] = field(repr=False)
     disclosure_settings: DiagnosticSettings = field(repr=False)
+    input_diagnostics: tuple[AttemptDiagnostic, ...] = field(repr=False)
 
     def __init__(
         self,
@@ -404,7 +479,8 @@ class AttemptDiagnostic:
         *,
         diagnostic_secrets: tuple[str, ...] = (),
         reporting: ReportingSettings | None = None,
-    ):
+        input_diagnostics: tuple[AttemptDiagnostic, ...] = (),
+    ) -> None:
         """Use the Attempt's settings for every output of this error report.
 
         Supply settings already loaded for the operation. If none are supplied,
@@ -420,13 +496,41 @@ class AttemptDiagnostic:
             reporting = ReportingSettings.load()
 
         object.__setattr__(self, "disclosure_settings", reporting.diagnostic_categories)
+        require_type(input_diagnostics, tuple)
+
+        for source in input_diagnostics:
+            require_type(source, AttemptDiagnostic)
+            source._require_owner(acknowledged_attempt)
+
+            if source.input_diagnostics:
+                raise ValueError("Input diagnostic branches must be flat source views")
+            if source.disclosure_settings != self.disclosure_settings:
+                raise ValueError("Input diagnostics must use this Attempt's disclosure categories")
+
+        object.__setattr__(self, "input_diagnostics", input_diagnostics)
 
     def _redact(self, diagnostic_text: str) -> str:
         from provider_core.diagnostics import operator_redactor
 
-        return operator_redactor(secrets=self.diagnostic_secrets)(diagnostic_text)
+        source_secrets = tuple(secret for source in self.input_diagnostics for secret in source.diagnostic_secrets)
+        return operator_redactor(secrets=self.diagnostic_secrets + source_secrets)(diagnostic_text)
 
-    def _require_owner(self, acknowledged_attempt: AcknowledgedAttempt):
+    def tool_rejection(self, acknowledged_attempt: AcknowledgedAttempt) -> ToolRejected:
+        """Return correction feedback after the source owner admits Job membership.
+
+        Construct this source view only at the owner that verified the selected
+        input belongs to this Job; an acknowledgement alone cannot prove that.
+        """
+        from provider_core.conversation_errors import ToolRejected
+
+        self._require_owner(acknowledged_attempt)
+
+        if self.input_diagnostics:
+            raise ValueError("Tool correction requires one admitted source diagnostic")
+
+        return ToolRejected._from_admitted_source(self.failure_snapshot, diagnostic_secrets=self.diagnostic_secrets)
+
+    def _require_owner(self, acknowledged_attempt: AcknowledgedAttempt) -> None:
         require_type(acknowledged_attempt, AcknowledgedAttempt)
 
         provided_attempt_identity = (
@@ -468,6 +572,17 @@ class AttemptDiagnostic:
         diagnostic_ref = self.failure_snapshot.occurrence
         identity_suffix = "\n" + f"{diagnostic_ref=}"
         diagnostic_text = self._redact(outcome_summary) + "\n" + diagnostic_details
+        if self.input_diagnostics:
+            source_details = []
+            for source in self.input_diagnostics:
+                source_details.append(render(
+                    source.failure_snapshot.redacted(self._redact),
+                    allowed=self.disclosure_settings.job_categories,
+                    origins=source._origins(),
+                ))
+                if sum(map(len, source_details)) >= maximum_characters:
+                    break
+            diagnostic_text = "\n".join((*source_details, diagnostic_text))
 
         # v1 admits Unicode scalars without NUL. Preserve readable escapes
         # rather than letting malformed authored prose prevent terminalization.
@@ -499,6 +614,18 @@ class AttemptDiagnostic:
         )
 
         diagnostic_document["schema_id"] = "nmr.failure_diagnostic.v1"
+        if self.input_diagnostics:
+            views = [diagnostic_document]
+            for source in self.input_diagnostics[:15]:
+                views.append(project(
+                    source.failure_snapshot.redacted(self._redact),
+                    allowed=self.disclosure_settings.job_categories,
+                    origins=source._origins(),
+                    maximum_bytes=MAX_FAILURE_DIAGNOSTIC_BYTES - 64,
+                ))
+            if len(self.input_diagnostics) > 15:
+                diagnostic_document["nodes"][0]["omitted"] = True
+            diagnostic_document = _bound_diagnostic_views(views)
 
         require_failure_diagnostic(diagnostic_document)
 
@@ -545,6 +672,13 @@ class AttemptDiagnostic:
         report_header = self._redact(f"{diagnostic_ref=}; {job_ref=}; {attempt_ref=}; code={failure_code!r}\n")
         redacted_diagnostic = self.failure_snapshot.redacted(self._redact)
         diagnostic_details = render(redacted_diagnostic, allowed=self.disclosure_settings.operator_categories)
+        if self.input_diagnostics:
+            source_details = []
+            for source in self.input_diagnostics:
+                source_details.append(render(source.failure_snapshot.redacted(self._redact), allowed=self.disclosure_settings.operator_categories))
+                if sum(len(detail.encode("utf-8", errors="backslashreplace")) for detail in source_details) >= maximum_bytes:
+                    break
+            diagnostic_details = "\n".join((*source_details, diagnostic_details))
 
         operator_report_bytes = (
             report_header + self._redact(outcome_summary) + "\n" + diagnostic_details + "\n"

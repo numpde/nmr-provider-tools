@@ -1292,7 +1292,10 @@ class AttemptExecutor:
         # or equality of scientific inputs. This trusts the producer's source
         # attribution; random origin UUIDs are not independent access grants.
         if type(outcome) is AnalysisFailure and self._terminal_diagnostic is None:
-            self._terminal_diagnostic = AttemptDiagnostic(self._record, outcome.error, diagnostic_secrets=self._diagnostic_secrets, reporting=outcome.reporting)
+            self._terminal_diagnostic = AttemptDiagnostic(
+                self._record, outcome.error, diagnostic_secrets=self._diagnostic_secrets,
+                reporting=outcome.reporting, input_diagnostics=outcome.input_diagnostics,
+            )
 
     def _terminal(self):
         reference = self._record.admission.execution_attempt_ref

@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, sensitivity
+from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, sensitivity, snapshot
 
 from provider_core.analysis import AnalysisFailure
 from provider_core.attempt_record import acknowledge_start
@@ -18,6 +18,125 @@ from tests.fakes.outcomes import FailureCode
 
 
 class DiagnosticReportingTests(unittest.TestCase):
+    def test_flat_sources_project_separately_without_foreign_or_secret_values(self):
+        acknowledged = acknowledge_start(record(), admission())
+        reporting = ReportingSettings()
+        credential = "UNLABELLED-SOURCE-KEY-9f31"
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            expected_points, private_value = 128, credential
+            operator_fact = Sensitive("OPERATOR_SOURCE_FIELD", Sensitivity.OPERATOR)
+            external_fact = Sensitive("EXTERNAL_SOURCE_FIELD", Sensitivity.EXTERNAL)
+            secret_fact = Sensitive("SECRET_SOURCE_FIELD", Sensitivity.SECRET)
+            first = snapshot(DiagnosticError(t"{expected_points=}; {private_value=}; {operator_fact=}; {external_fact=}; {secret_fact=}"))
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            member_count = 2
+            second = snapshot(DiagnosticError(t"{member_count=}"))
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            foreign_fact = "FOREIGN_JOB_POINTS_937"
+            foreign = snapshot(DiagnosticError(t"{foreign_fact=}"))
+        first = replace(first, cause=foreign)
+        branches = (
+            AttemptDiagnostic(acknowledged, first, reporting=ReportingSettings(logging_level_name="DEBUG"), diagnostic_secrets=(credential,)),
+            AttemptDiagnostic(acknowledged, second, reporting=reporting),
+        )
+        with sensitivity(Sensitivity.PUBLIC):
+            mirrored_credential = credential
+            primary = snapshot(DiagnosticError(t"Interpretation stopped before science. {mirrored_credential=}"))
+        primary = replace(primary, children=(replace(foreign, occurrence=second.occurrence, origin=second.origin),))
+        outcome = AnalysisFailure(
+            code=FailureCode.INTERPRETER_FAILED, message="Interpretation stopped before science.",
+            error=primary, reporting=reporting, input_diagnostics=branches,
+        )
+        self.assertIs(branches[0], outcome.input_diagnostics[0])
+        bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting, input_diagnostics=outcome.input_diagnostics)
+        document = bound.job_diagnostic(acknowledged)
+        text = bound.job_text(acknowledged, outcome_summary="Primary failure. " + "x" * 768, maximum_characters=768)
+        for surface in (text, json.dumps(document)):
+            self.assertIn("expected_points", surface)
+            self.assertIn("128", surface)
+            self.assertIn("member_count", surface)
+            self.assertNotIn(foreign_fact, surface)
+            self.assertNotIn(credential, surface)
+            for disallowed in ("OPERATOR_SOURCE_FIELD", "EXTERNAL_SOURCE_FIELD", "SECRET_SOURCE_FIELD"):
+                self.assertNotIn(disallowed, surface)
+        self.assertLessEqual(len(text), 768)
+        self.assertIn(outcome.error.occurrence, text)
+        self.assertEqual(outcome.error.occurrence, document["nodes"][0]["occurrence"])
+        self.assertIs(first, branches[0].failure_snapshot)
+        rejection = branches[0].tool_rejection(acknowledged)
+        from nmr_diagnostics import render
+        feedback = render(rejection.retained_diagnostic(), allowed=reporting.diagnostic_categories.model_categories, origins=rejection.input_origins)
+        self.assertIn("expected_points=128", feedback)
+        self.assertNotIn(foreign_fact, feedback)
+        self.assertNotIn(credential, feedback)
+        plain = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting)
+        empty = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting, input_diagnostics=())
+        self.assertEqual(plain.job_text(acknowledged, outcome_summary=outcome.message), empty.job_text(acknowledged, outcome_summary=outcome.message))
+        self.assertEqual(plain.job_diagnostic(acknowledged), empty.job_diagnostic(acknowledged))
+
+    def test_input_sources_reject_other_owners_policies_and_nested_branches(self):
+        acknowledged = acknowledge_start(record(), admission())
+        reporting = ReportingSettings()
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            count = 128
+            source = snapshot(DiagnosticError(t"{count=}"))
+        from tests.fakes.attempts import retained_start
+        other_pending = replace(acknowledged.start, input=replace(acknowledged.start.input, job_ref="job:other"), body=retained_start(job_ref="job:other"))
+        other_job = replace(acknowledged, start=other_pending, admission=replace(acknowledged.admission, job_ref="job:other"))
+        other_attempt = replace(acknowledged, admission=replace(acknowledged.admission, execution_attempt_ref="execution_attempt:sha256:" + "b" * 64))
+        other_scope = replace(acknowledged, start=replace(acknowledged.start, scope=replace(acknowledged.start.scope, generation_id="generation:other")))
+        policies = [ReportingSettings.from_config({"logging": {"level": "INFO"}, "diagnostics": {destination: ["public"]}}) for destination in ("job", "model", "operator")]
+        for owner, policy in [(other_job, reporting), (other_attempt, reporting), (other_scope, reporting), *((acknowledged, policy) for policy in policies)]:
+            with self.subTest(owner=owner, policy=policy):
+                branch = AttemptDiagnostic(owner, source, reporting=policy)
+                with self.assertRaises(ValueError):
+                    AttemptDiagnostic(acknowledged, source, reporting=reporting, input_diagnostics=(branch,))
+                if owner != acknowledged:
+                    with self.assertRaises(ValueError):
+                        branch.tool_rejection(acknowledged)
+        flat = AttemptDiagnostic(acknowledged, source, reporting=reporting)
+        container = AttemptDiagnostic(acknowledged, source, reporting=reporting, input_diagnostics=(flat,))
+        with self.assertRaises(ValueError):
+            AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot prepare input.", error=source, reporting=reporting, input_diagnostics=(container,))
+        with self.assertRaises(ValueError):
+            AttemptDiagnostic(acknowledged, source, reporting=reporting, input_diagnostics=(container,))
+
+    def test_source_branch_does_not_borrow_the_primary_input_origin(self):
+        acknowledged = acknowledge_start(record(), admission())
+        reporting = ReportingSettings()
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            main_count = 11
+            primary = snapshot(DiagnosticError(t"{main_count=}"))
+            foreign_value = "UNADMITTED-PRIMARY-ORIGIN-IN-SOURCE-BRANCH"
+            unrelated = snapshot(DiagnosticError(t"{foreign_value=}"))
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            selected_count = 42
+            selected = snapshot(DiagnosticError(t"{selected_count=}"))
+        selected = replace(selected, cause=unrelated)
+        source = AttemptDiagnostic(acknowledged, selected, reporting=reporting)
+        bound = AttemptDiagnostic(acknowledged, primary, reporting=reporting, input_diagnostics=(source,))
+        for surface in (bound.job_text(acknowledged, outcome_summary="Cannot prepare input."), json.dumps(bound.job_diagnostic(acknowledged))):
+            self.assertIn("main_count", surface)
+            self.assertIn("selected_count", surface)
+            self.assertNotIn(foreign_value, surface)
+
+    def test_many_large_sources_keep_valid_bounded_views_and_truthful_omissions(self):
+        acknowledged = acknowledge_start(record(), admission())
+        reporting = ReportingSettings()
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            long_value = "\U0001f600" * 512
+            source = snapshot(DiagnosticError(t"{long_value=}"))
+        branches = tuple(AttemptDiagnostic(acknowledged, source, reporting=reporting) for _ in range(40))
+        primary = snapshot(DiagnosticError(t"Preparation failed."))
+        primary = replace(primary, children=(source,) * 20)
+        bound = AttemptDiagnostic(acknowledged, primary, reporting=reporting, input_diagnostics=branches)
+        document = bound.job_diagnostic(acknowledged)
+        from provider_core.validation.upstream.nmr.v1.failure_diagnostic import canonical_diagnostic, require_failure_diagnostic
+        require_failure_diagnostic(document)
+        self.assertLessEqual(len(canonical_diagnostic(document)), 4096)
+        self.assertLessEqual(len(document["nodes"]), 16)
+        self.assertTrue(document["nodes"][0]["omitted"])
+
     def test_nested_rejections_preserve_retained_identity_and_permitted_facts(self):
         from dataclasses import dataclass
         from typing import Annotated
@@ -730,3 +849,82 @@ class DiagnosticReportingTests(unittest.TestCase):
         self.assertEqual(1024, len(view))
         self.assertIn(outcome.error.occurrence, view)
         self.assertIn("details omitted", view)
+
+
+class InputDiagnosticCompositionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_selected_codec_failure_reaches_correction_and_terminal_views(self):
+        from dataclasses import dataclass
+        from typing import Annotated
+        from pydantic import Field
+        from provider_core.payload import JsonDataclassCodec, PayloadRejected
+        from provider_core.interpreter_settings import InterpreterSettings
+        from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
+        from tests.fakes.conversation import call, endpoint, interpreter_test_limits
+        from tests.fakes.job_input import facts, response
+
+        @dataclass(frozen=True)
+        class SelectedInput:
+            n_samples: Annotated[int, Field(le=10)]
+
+        raw = b'{"n_samples":1000}'
+        verified = verify_job_input(response(raw), feed=facts(raw))
+        acknowledged = acknowledge_start(replace(record(), input=verified.identity), admission())
+        reporting = ReportingSettings()
+        codec = JsonDataclassCodec(format="test.selected-input.v1", value_type=SelectedInput)
+        try:
+            codec.decode(verified.specification_bytes)
+        except PayloadRejected as rejected:
+            captured = rejected.retained_diagnostic()
+        else:
+            self.fail("The selected-input codec must reject the invalid bound")
+        source = AttemptDiagnostic(acknowledged, captured, reporting=reporting)
+        from copy import deepcopy
+        from unittest.mock import AsyncMock
+        model = endpoint("fixture", call("one", "read", {}), call("two", "read", {}))
+        complete = model.complete
+        requests = []
+
+        async def record_completion(messages, tools, *, not_after):
+            requests.append(deepcopy(messages))
+            return await complete(messages, tools, not_after=not_after)
+
+        model.complete = AsyncMock(side_effect=record_completion)
+        settings = InterpreterSettings(
+            (lambda **grant: model,),
+            policy=interpreter_test_limits() | {
+                "interpretation_budget_seconds": 5,
+                "reject_combined_messages_and_tools_over_bytes": 4096,
+                "end_model_visit_after_turns": 2,
+                "end_model_visit_after_rejections": 2,
+            },
+            secrets=(),
+        )
+        conversation = settings.new_interpreter(reporting=reporting)
+
+        async def read_selected(_name, _arguments, *, not_after):
+            raise source.tool_rejection(acknowledged)
+
+        try:
+            with self.assertRaises(InterpretationFailed) as caught:
+                await conversation.run([], [{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}], read_selected)
+        finally:
+            await conversation.retire()
+        self.assertTrue(conversation.retirement_confirmed)
+        feedback = next(item["content"] for item in requests[1] if item["role"] == "tool")
+        self.assertIn("less than or equal to 10", feedback)
+        self.assertTrue(caught.exception.correction_failures)
+        for correction in caught.exception.correction_failures:
+            self.assertEqual(captured.occurrence, correction[-1].occurrence)
+        outcome = AnalysisFailure(
+            code=FailureCode.INTERPRETER_FAILED, message="Cannot finish interpretation.",
+            error=caught.exception, reporting=reporting, input_diagnostics=(source,),
+        )
+        terminal = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting, input_diagnostics=outcome.input_diagnostics)
+        text = terminal.job_text(acknowledged, outcome_summary=outcome.message, maximum_characters=768)
+        document = terminal.job_diagnostic(acknowledged)
+        self.assertEqual("InterpretationFailed", document["nodes"][0]["error_type"])
+        self.assertEqual(outcome.error.occurrence, document["nodes"][0]["occurrence"])
+        for surface in (text, json.dumps(document)):
+            self.assertIn("less than or equal to 10", surface)
+        self.assertIn(captured.occurrence, json.dumps(document))
+        self.assertIs(captured, source.failure_snapshot)

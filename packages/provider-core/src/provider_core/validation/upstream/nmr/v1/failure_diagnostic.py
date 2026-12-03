@@ -72,12 +72,15 @@ def require_failure_diagnostic(document):
     if type(nodes) is not list or not 1 <= len(nodes) <= 16:
         _reject()
     incoming = [0] * len(nodes)
-    root_origin = nodes[0].get("origin") if type(nodes[0]) is dict else None
+    ancestor_origins = [frozenset() for _ in nodes]
     for index, node in enumerate(nodes):
         if type(node) is not dict or set(node) != {"occurrence", "error_type", "origin", "message", "cause", "context", "children", "omitted"}:
             _reject()
         _identity(node["occurrence"])
         _identity(node["origin"], nullable=True)
+        origins = ancestor_origins[index]
+        if node["origin"] is not None:
+            origins = origins | {node["origin"]}
         if node["error_type"] is not None:
             _text(node["error_type"], 128)
         if type(node["omitted"]) is not bool or type(node["message"]) is not list or len(node["message"]) > 32:
@@ -91,7 +94,7 @@ def require_failure_diagnostic(document):
                 _identity(part["origin"], nullable=True)
                 if part["category"] not in ("public", "input"):
                     _reject()
-                if part["category"] == "input" and (root_origin is None or part["origin"] != root_origin):
+                if part["category"] == "input" and part["origin"] not in origins:
                     _reject()
                 _value(part["value"])
                 _text(part["text"], 512)
@@ -104,6 +107,7 @@ def require_failure_diagnostic(document):
             if type(edge) is not int or not index < edge < len(nodes):
                 _reject()
             incoming[edge] += 1
+            ancestor_origins[edge] = origins
     if incoming != [0] + [1] * (len(nodes) - 1):
         _reject()
     if len(canonical_diagnostic(document)) > MAX_FAILURE_DIAGNOSTIC_BYTES:
