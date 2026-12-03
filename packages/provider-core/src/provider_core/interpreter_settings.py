@@ -32,20 +32,65 @@ def read_interpreter_endpoints(directory, *, read_definition=read_startup_file):
     directory = Path(directory)
     entries = tuple(islice(directory.iterdir(), 33))
     selected = sorted(path for path in entries if path.suffix == ".toml")
-    if len(entries) > 32 or not 1 <= len(selected) <= 4:
+
+    if (len(entries) > 32) or (not (1 <= len(selected) <= 4)):
         raise ValueError("Cannot load interpreter: select one to four TOML endpoints in a directory containing at most 32 entries")
+
     endpoints = []
+
     for path in selected:
         endpoint = tomllib.loads(read_definition(path, maximum_bytes=65536).decode("utf-8"))
+
         for field in ("key_file", "ca_file"):
             if field not in endpoint:
                 continue
+
             reference = endpoint[field]
-            if not isinstance(reference, str) or not reference or Path(reference).name != reference or reference in {".", ".."}:
+
+            if (
+                not isinstance(reference, str) or
+                (not reference) or
+                (Path(reference).name != reference) or
+                (reference in {".", ".."})
+            ):
                 raise ValueError(f"Cannot load interpreter: {field=} must name a sibling file")
+
             endpoint[field] = str(directory / reference)
+
         endpoints.append(dict(configuration_id=path.stem, **endpoint))
+
     return tuple(endpoints)
+
+
+# silent-defaults: allow-contract -- Snapshot owners replace the bounded startup reader with their captured material reader.
+def capture_interpreter_endpoint(endpoint, *, transport, read_material=read_startup_file):
+    """Capture one endpoint's key and trust as an immutable SDK factory.
+
+    Material is read once through the selected reader. Callers may bind a proxy
+    route later; conversation construction validates the final transport grants.
+    """
+    endpoint = dict(endpoint)
+    key_bytes = read_material(endpoint.pop("key_file"), maximum_bytes=16384, secret=True)
+
+    # repo-check: allow-literal-guard-error -- The offending credential bytes must not appear in startup diagnostics.
+    if not key_bytes.isascii():
+        raise ValueError("Cannot configure interpreter: the API key must contain header-safe ASCII text")
+
+    key = key_bytes.decode("ascii").rstrip("\r\n")
+    ca = None
+
+    if "ca_file" in endpoint:
+        ca = read_material(endpoint.pop("ca_file"), maximum_bytes=1048576)
+
+    # silent-defaults: allow-contract -- An omitted reasoning field requests no model reasoning override.
+    # silent-defaults: allow-pop-default -- Missing reasoning requests no override; endpoint fields otherwise go to ChatEndpointSpec.
+    reasoning_effort = endpoint.pop("reasoning_effort", None)
+
+    return ChatEndpointFactory(
+        spec=ChatEndpointSpec(reasoning_effort=reasoning_effort, **endpoint, api_key=key),
+        trust=https_trust(ca, label="interpreter"),
+        **transport,
+    )
 
 
 class ManagedInterpreter(Interpreter):
@@ -134,19 +179,14 @@ class ManagedInterpreter(Interpreter):
         """
         self._stopped.set()
 
-        if (self._retirement_task is None) or (
-            self._retirement_task.done() and not self.retirement_confirmed
-        ):
+        if (self._retirement_task is None) or (self._retirement_task.done() and (not self.retirement_confirmed)):
             self._retirement_task = _start_owned_task(operation=self._settle)
 
         await _join_settlement(task=self._retirement_task)
 
     @property
     def retirement_confirmed(self):
-        return (
-            ((self._run_task is None) or self._run_task.done()) and
-            super().retirement_confirmed
-        )
+        return ((self._run_task is None) or self._run_task.done()) and super().retirement_confirmed
 
 
 class InterpreterSettings:
@@ -185,27 +225,8 @@ class InterpreterSettings:
         secrets = []
 
         for endpoint in configuration["endpoints"]:
-            endpoint = dict(endpoint)
-            key_bytes = read_material(endpoint.pop("key_file"), maximum_bytes=16384, secret=True)
-
-            # repo-check: allow-literal-guard-error -- The offending credential bytes must not appear in startup diagnostics.
-            if not key_bytes.isascii():
-                raise ValueError("Cannot configure interpreter: the API key must contain header-safe ASCII text")
-
-            key = key_bytes.decode("ascii").rstrip("\r\n")
-            ca = None
-
-            if "ca_file" in endpoint:
-                ca = read_material(endpoint.pop("ca_file"), maximum_bytes=1048576)
-
-            # silent-defaults: allow-contract -- An omitted reasoning field requests no model reasoning override.
-            # silent-defaults: allow-pop-default -- Missing reasoning requests no override; endpoint fields otherwise go to ChatEndpointSpec.
-            reasoning_effort = endpoint.pop("reasoning_effort", None)
-
-            factory = ChatEndpointFactory(
-                spec=ChatEndpointSpec(reasoning_effort=reasoning_effort, **endpoint, api_key=key),
-                trust=https_trust(ca, label="interpreter"),
-                **configuration["transport"],
+            factory = capture_interpreter_endpoint(
+                endpoint, transport=configuration["transport"], read_material=read_material,
             )
 
             # Construction checks carrier/transport grants without starting I/O.
@@ -215,7 +236,7 @@ class InterpreterSettings:
             )
 
             factories.append(factory)
-            secrets.append(key)
+            secrets.append(factory.spec.api_key)
 
         policy = dict(configuration["policy"])
 
@@ -223,7 +244,10 @@ class InterpreterSettings:
             # Reserve the carrier envelope inside the selected HTTP request cap.
             policy["reject_combined_messages_and_tools_over_bytes"] = min(
                 policy["reject_combined_messages_and_tools_over_bytes"],
-                *(factory.context_bytes for factory in factories),
+                *(
+                    factory.context_bytes
+                    for factory in factories
+                ),
             )
 
         return cls(tuple(factories), policy=policy, secrets=tuple(secrets))

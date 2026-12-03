@@ -4,12 +4,13 @@ import asyncio
 import base64
 import ssl
 from copy import deepcopy
+from dataclasses import replace
 import unittest
 from unittest.mock import AsyncMock, Mock
 
 from provider_core.api_config import https_trust
 from provider_core.conversation import ConversationRetirementFailed, ToolFinished, ToolRejected
-from provider_core.interpreter_settings import InterpreterSettings
+from provider_core.interpreter_settings import InterpreterSettings, capture_interpreter_endpoint
 from tests.fakes.conversation import call, endpoint, interpreter_test_limits
 
 
@@ -144,7 +145,13 @@ class InterpreterSettingsTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ExceptionGroup) as caught:
             await conversation.run([], TOOLS, prepare_input)
 
-        self.assertTrue(all(isinstance(failure, ConversationRetirementFailed) for failure in caught.exception.exceptions))
+        self.assertTrue(
+            all(
+                isinstance(failure, ConversationRetirementFailed)
+                for failure in caught.exception.exceptions
+            )
+        )
+
         self.assertIs(conversation.accepted_result.value, prepared)
         prepare_input.assert_awaited_once()
 
@@ -157,12 +164,14 @@ class InterpreterSettingsTests(unittest.IsolatedAsyncioTestCase):
             model.retirement_confirmed = True
 
         model.retire.side_effect = recovered_retirement
+
         await conversation.retire()
         self.assertTrue(conversation.retirement_confirmed)
         self.assertIs(conversation.accepted_result.value, prepared)
         prepare_input.assert_awaited_once()
         model.complete.assert_awaited_once()
         successful_retirements = model.retire.await_count
+
         await conversation.retire()
         self.assertEqual(model.retire.await_count, successful_retirements)
 
@@ -177,7 +186,7 @@ class InterpreterSettingsTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ExceptionGroup):
             await conversation.run([], TOOLS, prepare_input)
 
-        started, release = asyncio.Event(), asyncio.Event()
+        (started, release) = (asyncio.Event(), asyncio.Event())
 
         async def recovered_retirement():
             started.set()
@@ -187,6 +196,7 @@ class InterpreterSettingsTests(unittest.IsolatedAsyncioTestCase):
         model.retire = AsyncMock(side_effect=recovered_retirement)
         first = asyncio.create_task(conversation.retire())
         second = asyncio.create_task(conversation.retire())
+
         try:
             await asyncio.wait_for(started.wait(), 1)
             first.cancel()
@@ -263,6 +273,7 @@ class InterpreterSettingsTests(unittest.IsolatedAsyncioTestCase):
                 raise interruption from cleanup_failure
 
         running = asyncio.create_task(conversation.run([], TOOLS, prepare_input))
+
         await started.wait()
         running.cancel()
 
@@ -287,10 +298,29 @@ class InterpreterSettingsTests(unittest.IsolatedAsyncioTestCase):
 
         configuration = {
             "endpoints": [
-                {"configuration_id": "primary", "model": "fixture", "url": "https://example.test/v1/chat/completions", "key_file": "key", "ca_file": "ca"},
-                {"configuration_id": "secondary", "model": "longer-fixture", "url": "https://second.test/v1/chat/completions", "key_file": "second-key", "ca_file": "ca", "reasoning_effort": "low"},
+                {
+                    "configuration_id": "primary",
+                    "model": "fixture",
+                    "url": "https://example.test/v1/chat/completions",
+                    "key_file": "key",
+                    "ca_file": "ca",
+                },
+                {
+                    "configuration_id": "secondary",
+                    "model": "longer-fixture",
+                    "url": "https://second.test/v1/chat/completions",
+                    "key_file": "second-key",
+                    "ca_file": "ca",
+                    "reasoning_effort": "low",
+                },
             ],
-            "transport": {"request_bytes": 8192, "response_bytes": 4096, "error_response_bytes": 1024, "retirement_seconds": 2, "proxy_socket": "/tmp/granted-proxy.sock"},
+            "transport": {
+                "request_bytes": 8192,
+                "response_bytes": 4096,
+                "error_response_bytes": 1024,
+                "retirement_seconds": 2,
+                "proxy_socket": "/tmp/granted-proxy.sock",
+            },
             "policy": policy() | {"reject_combined_messages_and_tools_over_bytes": 8192},
         }
 
@@ -301,7 +331,13 @@ class InterpreterSettingsTests(unittest.IsolatedAsyncioTestCase):
         material.update(key=b"replacement", ca=b"invalid replacement CA")
         configuration["policy"]["connection_timeout_seconds"] = 999
 
-        configuration["transport"].update(proxy_socket="/tmp/replacement.sock", request_bytes=1, response_bytes=1, retirement_seconds=99)
+        configuration["transport"].update(
+            proxy_socket="/tmp/replacement.sock",
+            request_bytes=1,
+            response_bytes=1,
+            retirement_seconds=99
+        )
+
         configuration["endpoints"][0]["model"] = "replacement"
 
         configuration["endpoints"].reverse()
@@ -314,18 +350,64 @@ class InterpreterSettingsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(["captured-key", "other-key"], [carrier.spec.api_key for carrier in carriers])
         self.assertEqual(capture_reads, tuple(reads))
         self.assertEqual(4, len(reads))
-        self.assertEqual(min(service.context_bytes for service in settings.services), conversation.reject_combined_messages_and_tools_over_bytes)
+
+        self.assertEqual(
+            min(
+                service.context_bytes
+                for service in settings.services
+            ),
+            conversation.reject_combined_messages_and_tools_over_bytes,
+        )
 
         for carrier in carriers:
             self.assertEqual("/tmp/granted-proxy.sock", carrier._transport._proxy_socket)
             self.assertEqual(7, carrier._transport._exchange_seconds)
             self.assertEqual(3, carrier._transport._connect_seconds)
             self.assertEqual(2, carrier._transport._retirement_seconds)
-            self.assertEqual((8192, 4096, 1024), (carrier._request_bytes, carrier._response_bytes, carrier._error_response_bytes))
+
+            self.assertEqual(
+                (8192, 4096, 1024),
+                (carrier._request_bytes, carrier._response_bytes, carrier._error_response_bytes)
+            )
+
             self.assertEqual(ca_bytes, base64.b64decode(carrier._transport._trust["materials"][0]["data"]))
             self.assertNotIn("captured-key", repr(carrier.spec))
 
         self.assertNotIn("captured-key", repr(settings))
+
+    def test_endpoint_capture_precedes_route_binding_without_reopening_material(self):
+        definition = {
+            "configuration_id": "primary", "model": "fixture",
+            "url": "https://example.test/v1/chat/completions", "key_file": "key",
+        }
+        transport = {
+            "request_bytes": 8192, "response_bytes": 4096,
+            "error_response_bytes": 1024, "retirement_seconds": 2,
+            "proxy_socket": None,
+        }
+        original = deepcopy((definition, transport))
+        reader = Mock(return_value=b"captured-key\r\n\n")
+        factory = capture_interpreter_endpoint(definition, transport=transport, read_material=reader)
+        reader.assert_called_once_with("key", maximum_bytes=16384, secret=True)
+        reader.side_effect = AssertionError("Captured material must not be reopened")
+        routed = replace(factory, proxy_socket="/tmp/selected-route.sock")
+        carrier = routed(exchange_seconds=7, connect_seconds=3)
+        self.assertEqual("captured-key", carrier.spec.api_key)
+        self.assertEqual("/tmp/selected-route.sock", carrier._transport._proxy_socket)
+        self.assertIsNone(factory.proxy_socket)
+        self.assertEqual(original, (definition, transport))
+        self.assertNotIn("captured-key", repr(factory))
+
+    def test_endpoint_capture_rejects_non_ascii_key_without_exposing_material(self):
+        definition = {
+            "configuration_id": "primary", "model": "fixture",
+            "url": "https://example.test/v1/chat/completions", "key_file": "key",
+        }
+        with self.assertRaises(ValueError) as caught:
+            capture_interpreter_endpoint(
+                definition, transport={}, read_material=Mock(return_value=b"private-key-\xff"),
+            )
+        self.assertNotIn("private-key", str(caught.exception))
 
     def test_invalid_configuration_fails_without_starting_a_model(self):
         factory = Mock()
