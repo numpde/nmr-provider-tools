@@ -1,5 +1,5 @@
 {
-  "install_lock_sha256": "7548252c8ade2e015c7de743c7b94e4272491b07143c99906ca9c85c101f8ef3",
+  "install_lock_sha256": "9c4374dc56d06764348b6311a271d1a9d0511904c8c223e04c839e8dfb0fd7de",
   "runtime_wheels": {
     "annotated_types-0.8.0-py3-none-any.whl": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
     "anyio-4.16.0-py3-none-any.whl": "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026",
@@ -19,7 +19,7 @@
     "typing_extensions-4.16.0-py3-none-any.whl": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
     "typing_inspection-0.4.5-py3-none-any.whl": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
   },
-  "source_revision": "8ba2dcc269acafe62d6f4d16ca9424f2306630d7",
-  "version": "0.14.0",
-  "wheel_sha256": "782ec7e251a43cf16efcdafa661135c3b8666d3d775ad016848b7f5eca2c48f5"
+  "source_revision": "513e369b34426d13cd8ff2a535dcd6d46f6c2ec6",
+  "version": "0.15.0",
+  "wheel_sha256": "ec97493cef9de5e58d6588a52406160c7eeab5df7477598d2931d2a04c6a4cfb"
 }
