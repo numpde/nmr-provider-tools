@@ -66,11 +66,28 @@ Relevant facts about this Job's admitted input must remain available to its auth
 
 These findings need repairs in existing owners and paired composition regressions. They do not justify another reason carrier, permission registry, flattened evidence format or broad disclosure default. Review the SECS early-preparation fallback as another instance of missing source admission: an unresolved selection must remain unattributed, while a verified current-call failure must not lose its established relationship merely because the outer wrapper has none.
 
-**Authorized roadmap: opt-in durable conversation recording.** The user requires a recording flag and a coordinated SDK/API implementation. The [earlier capture map](083_conversation_capture_points.txt) and [archive ownership proposal](084_end_state_boundary_and_preparatory_refactor.txt) provide design context, not persistence; revalidate their capture points against the current SDK before implementation. SDK messages and selected handoff summaries remain transient. The recording feature must retain admitted conversation requests, replies, tool calls, actual feedback, private problem-report explanations and completion/failure/cancellation events as protected evidence. Excluding a private explanation from another model's context must not discard it from an authorized recording. Credential exclusion still applies.
+**Authorized roadmap: provider-side processing and conversation recording.**
+This remains parked behind current error-propagation and rollout repairs. The
+user clarified that recording belongs to SDK/provider and serves operators
+understanding/debugging Job processing, especially interpretation. Prepare a
+recording flag and initially enable it for every Job. A future Job-submitter
+opt-in/out signal, and any API role in it, remain undecided. This does not
+currently require an API transcript store, ingestion route or GUI retrieval.
 
-Capture the recording flag at the operation boundary, default it off, and preserve the active operation's choice. Coordinate the event/identity contract, authenticated ingestion, authorized retrieval, durable acknowledgement, quotas and retention/deletion with the API before enabling provider recording. Distinguish captured, queued, durably acknowledged, partial and unavailable records; process restart or a failed recording sink must not silently produce a supposedly complete transcript. Use the existing conversation and transport/lifetime owners, rather than provider-specific journals or treating the terminal-delivery outbox as a history database. Recording supplies evidence, never authority to replay a model call, rerun science or reopen an Attempt.
+Use the [earlier capture map](083_conversation_capture_points.txt) and
+[ownership proposal](084_end_state_boundary_and_preparatory_refactor.txt) as
+context, not as proof of persistence. Retain admitted requests, replies, tool
+calls, actual correction feedback, model problem explanations and processing
+outcomes as protected evidence. Excluding a claim from a successor model must
+not discard it from the recording. Credentials remain excluded.
 
-Completion requires paired SDK/API tests for flag-off behavior, flag-on success/failure/cancellation, original problem explanations, ordered exchanges and fallback, restart/durable retrieval, duplicate ingestion, bounded storage and recording failure. Test authorized access separately from public Job output and model handoff, with foreign-Job and credential controls. Preserve accepted scientific outcomes and report recording failures independently. No recording code, API contract change or external replay is implemented by this roadmap entry.
+Recording is entirely background-only. Storage failure, latency and exhaustion
+must not block model/tool/scientific work, change an outcome, hold an Attempt or
+cause replay. Bound collection/storage and retention; report gaps, lost events
+and unsealed prefixes truthfully after failure/restart. Prove operator access,
+flag behavior, useful retained explanations, credential exclusion, cancellation,
+restart and unchanged normal outcomes when the sink is unavailable. No recording
+code, API contract change or external replay is implemented by this entry.
 
 Location is part of that context. Preserve available original module, function, line and process-step information in the retained record, distinguishing it from wrapper or decoder locations. A missing remote location remains unknown. Select an appropriate location for each audience: a user may need the failed operation or network stage, while an operator needs the technical call site. A private pathname component should not force the loss of every useful indication of where the failure occurred.
 
@@ -88,7 +105,7 @@ Location is part of that context. Preserve available original module, function, 
 - [ ] **End-to-end proof:** Representative failures pass through actual worker transport, provider handling, retained/API data and rendered output. Assertions verify meaningful information as well as privacy. Cover native and typed errors, mixed or unknown causes, long chains, sensitive values, source ownership and truncation.
 - [ ] **Permitted input survives composition:** A verified same-Job scientific failure retains its numerical facts through `ToolRejected`, `InterpretationFailed`, worker transport and final delivery. Both model correction feedback and the authorized Job reader receive them. Another Job's facts remain excluded. A wrapper with no origin does not erase the already established ownership of its cause.
 - [ ] **Wrapping preserves authority and evidence:** Adding a wrapper or group neither grants previously denied origins nor erases retained diagnostic facts. Ordinary remote errors retain their original type, message, locations and omission flags through forwarding and terminal capture. Actual consumer tests reject dynamic-value promotion into literal text while preserving useful admitted facts.
-- [ ] **Optional durable recording:** When explicitly enabled, an authorized reader can retrieve the admitted conversation and its explanations after process restart, with truthful completeness and recording status. Flag-off work creates no recording. SDK and API agree access, bounds, durable acknowledgement and retention; recording failure preserves the scientific outcome and cannot authorize replay.
+- [ ] **Background recording:** SDK/provider captures protected processing and conversation evidence for operators, behind a flag and initially enabled for all Jobs. Restart, gaps, bounds and retention are explicit. Sink failure or latency has no bearing on normal model/tool/scientific operations or Attempt lifetime. Future API opt-in/out ownership remains undecided.
 
 The proof set must include a failure shaped like the reported MolDeTr case. It must demonstrate that safe known type, step and cause information survives, that private values remain protected, and that the final display provides a useful explanation. The original failed Attempt remains historical evidence; missing facts cannot be repaired by inventing a better-sounding message.
 

@@ -20,6 +20,50 @@ infrastructure that the released shared owner can naturally reproduce while
 preserving its required behavior. It does not mean importing every SDK module,
 forcing version numbers to match, or moving scientific decisions into the SDK.
 
+## Current incident repair and housekeeping — 2026-12-03 19:57 UTC
+
+- [x] Peak's current-Job model reports now reach its terminal text and structured
+  diagnostic. Source `0f8be3a` is pushed and deployed locally; actual installed
+  source hashes match. The message names `input_interpretation` and says
+  “Interpreter reported:” followed by the retained explanation. No separate
+  assessment warning is added. The original typed causes remain; credentials
+  are redacted before display bounds or private chunking, and another Job's
+  claims remain excluded. The SDK remains 0.14.0 for this urgent producer fix.
+  Maintained proof: 273 unit tests, then final 19 AnalysisSession and seven
+  production-composition tests, including relay-delivered FAIL followed by a
+  successful Job. Private report retention remains subject to SDK diagnostic bounds; stderr
+  emission can impose a smaller explicit output bound. This does not implement recording.
+  Acceptance: `nmrpeak-repro/tmp/20261203-195612-691732_deployment/logs/installed-source-acceptance.json`;
+  fresh Hello `19:56:47.0518Z`, zero restarts, other 27 engine records unchanged.
+  The historic failed Attempt is not rewritten and its lost explanation is not
+  inferred. Sibling producer/correction paths remain open below.
+- [x] Apply the existing central cache-GC owner to the local `generic` engine:
+  configured `10GB` reserve / `32GB` maximum / `20GB` free-space floor and an
+  enabled hourly timer. The immediate guarded native collection exited zero
+  and reported 57.86GB reclaimed. No engine restart was performed; scheduled
+  collection reads the file now, while native daemon configuration takes effect
+  at its next planned restart. Science already had its separate bounded policy.
+- [x] Run the existing guarded image-retirement owners on settled clean scopes:
+  Magnet removed four obsolete owned images, SECS removed zero, and Peak removed
+  19. Model assets, volumes, live and selected image references remain protected.
+- [ ] Add one released shared image-retirement owner for Chef/Mol, wire their
+  ordinary successful builds to it and prove bounded repeat use. They currently
+  have no such lane. Positive ownership must survive run-receipt expiry; do not
+  infer it merely from tags or age, duplicate a retirement framework, or extend
+  the first cutover into protected CUDA profiles.
+- [ ] Resolve Net's unfinished-run cleanup barrier at the actual producer and
+  original settlement boundary. Twenty older operations lack retained native
+  retirement evidence; age, partial input capture and an empty current container
+  census do not establish it. One later qualification has its original retirement
+  receipt and terminal test results and can be closed separately. Preserve true
+  uncertainty; prevent known pre-dispatch failures from creating this state.
+- [ ] Restore Ruffer's retained-record compatibility in its own owner. Both tools
+  were run before and after the Peak fix. The checker completes with unrelated
+  findings; the upgraded formatter rejects old finding fields and also failed
+  its new candidate schema on a fresh captured clone. Failed formatting attempts
+  were terminalized and disposable source checkouts removed. No old formatter
+  history was discarded, and no source-format success is claimed for those runs.
+
 ## Quality and completion criteria
 
 The coverage unit is provider × maintained profile/role × responsibility, not
@@ -315,8 +359,9 @@ separate Magnet products need not share names or internal organization.
 Immediate priority: provider refusal containment and useful terminal feedback,
 then the shared diagnostic corrections that unblock their consumers. Run
 independent implementation proposals and regression work in parallel. Recording
-requires its SDK/API contract first; configuration layout and remaining structural
-cleanup must not delay these failure-path repairs.
+is parked behind these repairs. Its SDK/provider contract must keep it entirely
+background-only; any future API opt-in/out role remains undecided. Configuration
+layout and remaining structural cleanup must not delay these failure-path repairs.
 
 - [ ] Prove robust failure handling across all six providers. A declared input
       or interpretation refusal produces an acknowledged terminal Attempt report
@@ -442,20 +487,20 @@ cleanup must not delay these failure-path repairs.
       returned-versus-raised shared-batch retention contract explicitly; it is
       not an established disclosure. Preserve settled resource facts when
       reporting historical cleanup errors.
-- [ ] Implement opt-in durable conversation recording jointly in SDK and API,
-      following [note 139](139_meaningful_error_propagation.md) and the existing
-      [capture map](083_conversation_capture_points.txt). Capture one explicit,
-      default-off flag for each operation. Preserve admitted requests/replies,
-      tool exchanges, actual correction feedback, private problem explanations
-      and lifecycle outcomes as protected evidence independently of model handoff.
-      Agree identities, authenticated ingestion, authorized retrieval, durable
-      acknowledgement, bounds and retention/deletion with the API before enabling
-      consumers. Reuse the existing owners; no per-provider transcript stores or
-      history database inside the terminal outbox. Prove off/on, failure,
-      cancellation, restart, duplicate ingestion, access and credential controls;
-      recording failure must not overwrite an accepted result or authorize replay.
-      Track SDK/API source, released capability, provider adoption and deployed
-      flag separately. Recording remains unimplemented until those proofs exist.
+- [ ] Implement protected provider-side processing/conversation recording through
+      the existing SDK/provider owners, following [note 139](139_meaningful_error_propagation.md)
+      and the [capture map](083_conversation_capture_points.txt). Prepare a flag
+      and initially enable it for all Jobs, as explicitly requested. Operators
+      are the intended readers. Retain admitted requests/replies, tool exchanges,
+      actual correction feedback, problem explanations and processing outcomes;
+      exclude credentials. Recording is background-only: failure, latency or
+      capacity cannot block normal model/tool/scientific work, change an outcome,
+      hold an Attempt or authorize replay. Preserve truthful gaps/incompleteness,
+      bounded storage and retention. A future per-Job/API opt-in/out signal is
+      undecided; no API transcript store or ingestion route is authorized by this
+      item. Prove off/on, sink failure, cancellation, restart, operator access and
+      credential exclusion before claiming implementation. Keep this item parked
+      while the immediate failure propagation and rollout work is incomplete.
 - [ ] Cut over remaining equivalent paths and consumers together; remove old
       implementations and aliases in the same coherent slice.
 - [ ] Verify every applicable uploaded-input path uses SDK and nmr-input ownership
