@@ -1,0 +1,1133 @@
+# Common provider floor: criteria and stocktake
+
+Initial assessment: 2026-12-02; current stocktake updated 2026-12-03. Scope: ChefNMR2, MolDeTr, SECS, Magnet,
+NMRPeak and NMRNet. This checklist tracks the initial assessment and the subsequently authorized
+common-floor implementation. ProArt service changes remain outside scope.
+
+## Verdict
+
+**Partly achieved, not yet fully demonstrated.** The previous host-infrastructure
+cutover is complete within its stated scope. All six use the same released host
+archive, dated workflow records and scheduled cleanup. That is a common
+foundation, not proof of maximal runtime SDK adoption or a uniform repository
+structure. Keep the [completed cutover record](142_provider_cutover_checklist.md) within its original scope;
+do not retroactively interpret its completion as this broader claim.
+
+Uniform means the same responsibility has the same authoritative owner and
+operator contract. Even means an improvement to that shared responsibility
+reaches every applicable provider. Maximal means no provider retains generic
+infrastructure that the released shared owner can naturally reproduce while
+preserving its required behavior. It does not mean importing every SDK module,
+forcing version numbers to match, or moving scientific decisions into the SDK.
+
+## Quality and completion criteria
+
+The coverage unit is provider × maintained profile/role × responsibility, not
+one row per repository. CPU, GPU, test and deployment variants must be classified;
+this assessment does not authorize CUDA changes.
+
+For every criterion, completion requires source evidence, actual consumers and
+focused behavior proof. Import counts, directory names, dependency pins and
+review scores alone do not qualify. Unknown means open, not pass.
+
+| ID | Criterion | Falsifiable completion condition |
+|---|---|---|
+| Q1 | One owner per responsibility | API identity, Job lifecycle, delivery, transport, process retirement and host artifact lifecycle use the applicable shared owner. Any local equivalent is removed or has a specific duty the owner cannot reproduce. |
+| Q2 | Full applicable input integration | SDK owns Upload grants, bounded transfer and byte/resource lifetime; nmr-input owns supported reusable discovery/binding/decoding. Providers own scientific selection and model conversion. Trace a real selected-input path; absence of a decoding duty is explicit N/A. |
+| Q3 | Runtime composition | Endpoint capture, retry state, interpreter construction, execution settings and settlement use released composition APIs wherever behavior fits. No duplicated policies or private SDK internals; unsupported behavior has a reproducible upstream limitation. |
+| Q4 | Failure and lifetime semantics | Cancellation joins the real owner; retirement uncertainty is retained; accepted outcomes survive cleanup failure; retry does not invent settlement. Known pre-dispatch failures do not create permanent unfinished work. |
+| Q5 | Common host workflow | Acquisition, locks, builds, tests and derived artifacts use the same released host machinery, explicit checkout/engine scope and actual output selection. No copied implementation, alternate lookup, stale alias or displaced controller remains on supported paths. |
+| Q6 | Common repository contract | Equivalent declarations, orchestration, Compose, deployment config, tests, durable assets and temporary artifacts have consistent locations and entrypoints. Differences are scientific or deployment requirements, not historical accidents. |
+| Q7 | Output and cleanup contract | Workflow output is date-first under tmp; Make suggestions consume actual successful outputs; active borrowers are protected; cleanup is bounded and scheduled. Durable model assets are outside disposable retention. |
+| Q8 | Configuration and authority | One authority for each input/policy/pin. Runtime configuration stays separate from host build/deployment settings. Credentials are explicit per-provider grants and never reach scientific workers incidentally. |
+| Q9 | Release and rollout parity | Every applicable consumer adopts a shared correction, or has an explicit blocker with a closure test. Record Python version, wheel ABI and caller/worker protocol pairing for each maintained role. Track source, built image and running deployment separately; a source pull is not runtime adoption. |
+| Q10 | Lean maintainability | Thin provider adapters express real scientific differences. No parallel wrappers, mirrored facts, compatibility machinery or tests that merely reproduce implementation. Shared extraction removes total maintenance, not just moves code. |
+| Q11 | Acceptance evidence | Relevant success, malformed input, cancellation, uncertainty, output selection and cleanup boundaries pass focused maintained tests. Independent review inspects the actual diff; unrelated lint and unrun science are explicitly outside claims. |
+| Q12 | Ordinary evolution | A shared policy correction or ordinary new profile is implemented at its owner, then exercised across applicable consumers through the established release path; it does not require editing parallel provider implementations. |
+| Q13 | Honest completion | Every applicable matrix cell is passed or an inherently different/nonapplicable duty is justified. An unimplemented generic duty or SDK blocker remains open, not an exception that counts as complete. Unknown/uninvestigated cells prevent an unqualified maximal-integration claim. A genuine SDK blocker is deferred work, not a green adoption result. |
+
+## Current stocktake
+
+Status: **P** proved in the preceding cutover; **G** concrete gap;
+**R** review required; **D** deferred due to an evidenced SDK limitation;
+**N/A** no corresponding scientific duty identified.
+
+| Provider | Shared host foundation | Runtime composition | nmr-input duty | Repository structure | Deployment qualification |
+|---|---|---|---|---|---|
+| Chef | P: archive 0.14.0 | P for SDK InterpreterSettings and captured reporting; R for remaining duties; CPU runtime SDK 0.14.0 | N/A for current typed/prose boundary | R: closest common Python/Compose pattern with Mol; copies remain | Local SDK 0.14.0 rollout accepted; CUDA intentionally untouched |
+| MolDeTr | P: archive 0.14.0 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; CPU runtime SDK 0.14.0 | P: validated CPU 0.2.5 source-reader/capacity; GPU review open | R: common pattern with Chef, duplicated modules | Local reporting/model checks and atomic config refresh passed; shared-proxy cutover removes the defective private DNS route |
+| SECS | P: archive 0.14.0 | P for managed interpreter composition and configured reporting; R for other adapters; CPU runtime SDK 0.14.0 | P: validated CPU 0.2.5 source-reader/capacity; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Local SDK 0.14.0 mock-index rollout, not full-index qualification |
+| Magnet | P: archive 0.14.0 | P for managed interpreter composition and captured reporting; R for residual duties; CPU runtime SDK 0.14.0 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | Local SDK 0.14.0 rollout accepted; no PA runtime upgrade |
+| NMRPeak | P: archive 0.14.0 | P for managed composition, retained-outcome recovery and captured reporting; R for residual duties; running SDK 0.14.0/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | Local SDK 0.14.0 rollout accepted; earlier six-case science and Transformers applicability evidence retains its original scope |
+| NMRNet | P: archive 0.14.0 | P for managed composition, endpoint capture, readiness and typed reporting; R for residual duties; running SDK 0.14.0/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access, qualified built/local roles; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | Local SDK 0.14.0 and report-worker lifecycle accepted; PA unchanged |
+
+Current host archive and selected local provider runtimes are 0.14.0, consumed
+through ordinary public acquisition. The archive SHA-256 is
+`a6fd5aebe0e43348bac6b132d7d3c774b4dbfa5392132ec8c9b4df73a30879ca`.
+All six current source adoptions are pushed: Chef `8f7bb44`, Mol `12cf921`, SECS
+`8f12b084`, Magnet `034bee45`, Peak `52d7a93`, Net `2917c2d`.
+Release 0.14.0 passed 1395 unit, 18 contract, 340 integration,
+18 rebuilt-package contract and 319 native tests; all nine published artifacts
+passed anonymous readback. Numerical version equality does not establish maximal integration.
+
+The [scoped release and rollout receipt](../tmp/20261203-090913-450116_qualification/qualification.json)
+links the exact provider images, installed source hashes, focused tests and fresh
+accepted Hellos for that earlier scope. Its readback found all 21 then-selected
+provider roles running with zero restarts. The shared-proxy cutover below
+supersedes that topology. ProArt services and protected CUDA were not changed.
+Prior image IDs are unavailable for Chef, Mol and Net, so rollback retention is
+not claimed for those rollouts.
+
+Lifecycle health and Hello alone do not prove upstream model connectivity. Mol's
+private proxy rejected Docker's only resolver, `127.0.0.11`, under its `eth0`
+policy. The local cutover now uses one shared exact-authority CONNECT proxy,
+retaining the explicit local API address and normal DNS for the model endpoint.
+Its SDK 0.15.0 runtime was published, anonymously verified, regularly acquired and
+built before activation. Release qualification passed 1402 unit, 18 contract,
+351 integration, 18 rebuilt-package contract and 319 native tests. Installed
+deployment tests passed, and both configured destinations passed CONNECT plus
+certificate-verified TLS through the same actual Unix route.
+
+All six provider controllers have fresh accepted Hellos and zero restarts on
+their qualified SDK 0.14.0 images; all eleven scientific containers retain their
+identities, images and start times. The four private proxies and their unused
+socket volumes/egress networks are removed. Shared proxy and outbox run SDK
+0.15.0 and report healthy. No new numerical qualification was run, and ProArt was
+unchanged. The [scoped acceptance receipt](../tmp/20261203-122244-953051_qualification/qualification.json)
+records the release, exact images, route checks and per-provider evidence.
+
+The broader error-propagation contract in
+[note 139](139_meaningful_error_propagation.md) also remains
+open; the narrower Job-message proposal is preserved unapplied outside the SDK
+working tree.
+
+The earlier host archive 0.12.4 was published with SHA-256
+`a3a6d99dd36604772657038656dd42a4e439c2646d3d6210073178875942cb31`.
+Chef/Mol adopted its shared weights and acquisition helpers through the public
+updater and deleted their three local copies; Net's host update also verified.
+SECS (`8190701`), Magnet (`56be5ef7`), and Peak (`ebc99aa`) also completed ordinary public updates and independent manifest/diff verification; Net's adoption is `8944963`. All six host source updates are complete, without runtime or ProArt changes. The existing `work.py` and
+`operator.sh` bytes are identical across all six checkouts. Host release
+selection is independent of the runtime ABI pins above.
+
+Deployment preference: publish qualified shared artifacts first, then consume
+them through each repository's regular pinned acquisition/update flow. Do not
+substitute locally injected package or host-helper bytes. Where the maintained
+provider workflow builds images from committed source and acquired releases
+(as NMRNet does), retain that workflow; this preference does not invent a
+separate provider-image publication channel. ProArt remains deferred.
+
+### Concrete remaining questions, with source evidence
+
+1. **Copied host implementation remains.** Chef and Mol have byte-identical
+   `make/build.py` (26,055 bytes, current source hash verified). Their runtime
+   orchestration still overlaps, but is no longer identical: Chef's unnecessary
+   no-source capacity probe has been deleted. Mol and SECS retain real source
+   capacity duties and local probe orchestration. The local weights, acquisition
+   and artifact-fetch copies were removed in favor of released shared owners.
+   Classify the remaining duties as shared implementation, generated declaration,
+   or thin provider adapter; do not create a second provider framework.
+2. **Net interpreter composition is adopted locally.** Current source uses SDK
+   InterpreterSettings and managed conversations. Local deployment acceptance is
+   recorded below. Provider-owned scientific input policy and bounded parser
+   evidence remain local; SDK owns model services, retry timing and retirement.
+3. **The managed retirement blocker is fixed.** Released SDK 0.12.3 retries
+   unconfirmed cleanup on the same held owner. The preserved Peak regression
+   passes in its deployed CPU candidate; local Peak acceptance is recorded
+   below. Do not confuse this resolved contract defect with the broader
+   profile/structure inventory still open.
+4. **Layout convergence is incomplete.** Current roots include `make` in all six,
+   but also `scripts` in Magnet/Peak, `tools` in SECS/Peak/Net, `deployment` beside
+   `deployments` in SECS/Peak, and several dependency/lock conventions. These are
+   census findings, not automatic deletion decisions. Trace live consumers and
+   identify equivalent responsibilities before choosing the common location.
+5. **Physical deployment parity is intentionally incomplete.** ProArt Net retains
+   its old durable asset binds in an explicit deployment overlay. Its services
+   were not upgraded by source synchronization. No claim of uniform running
+   software or physical asset locations across hosts is justified yet.
+
+6. **Net readiness is adopted and proved.** SDK JobService receives the minimum retry delay from the same captured services
+   used for each conversation. The actual `run_provider` consumer proof uses one
+   real TLS 429, observes Hello without discovery during cooldown, observes
+   resumed signed discovery, and completes a fresh conversation on the same
+   captured service. The latest maintained process suite passes 41 tests. No live Job is
+   submitted, and this does not substitute for numerical qualification.
+7. **Profile coverage is not even yet.** SECS `builds/packages-gpu/pyproject.toml:6`
+   and Mol `builds/worker-cuda/pyproject.toml:6` select nmr-input 0.1.0 while
+   their CPU/provider paths now use 0.2.5. This is an
+   explicit unassessed supported-profile difference, not proof that a version bump
+   is safe or necessary. Classify duty, installed ABI and required science proof
+   without modifying the protected CUDA scope.
+
+8. **Net input dependency placement is qualified.** Commit `79ff073` removes
+   nmr-input from API and prediction images. The geometry image and mixed
+   ephemeral test environment declare it explicitly. Shared schemas still import
+   the same archive constants; only reader operations load the decoder. Actual
+   installed-image absence, native ZIP reading and local rollout are proved below.
+
+Managed interpreter adoption is already present in Chef/Mol
+`containers/provider/main.py` (the displaced local interpreter modules are deleted), SECS `src/secs_inference/provider/main.py`,
+and Magnet `magnet_provider/provider_process.py`. The remaining comparison must
+credit those integrations rather than treating all runtime composition as absent.
+
+## Maintained-profile responsibility inventory
+
+The five-provider source census is retained in
+`magnet-deploy/tmp/20261203-001927-596621_assessment/outputs/profile-duties.md`.
+Its version observations describe that assessment time; the current stocktake
+above supersedes those versions. It separates provider, CPU/CUDA scientific,
+benchmark, installer and test duties. The following fills the Net part from
+current source at `db808e7` (docs successor `956fb0a`); these are applicability and owner findings, not new
+scientific qualification results.
+
+| Net maintained profile / role | Applicable owner and consumer | Qualification and remaining boundary |
+|---|---|---|
+| `provider` / API provider | `nmrnet_provider/process.py` composes SDK ProviderClients, JobService, ProviderLifetime and recovery; `session.py` implements scientific AnalysisSession outcomes. `config.py` uses shared descriptor and endpoint-material capture; `runtime.py` retains captured InterpreterSettings across Jobs. | Installed/local SDK 0.12.7 and dependency-placement acceptance is `tmp/20261203-014932-172394_qualification`. The provider owns scientific input interpretation and bounded evidence; that is not a replacement API lifecycle. |
+| Shared API/model proxy | The SDK shared deployment now owns one configured transport for all six providers. Net's captured endpoint factories, API and Upload store bind to the same shared socket; signing credentials remain in the provider. | Qualified SDK 0.15.0 runtime with actual CONNECT/TLS health for both destinations. The former Net `interpreter` proxy container, private socket volume and egress network are removed; this is transport, not a scientific interpreter or Upload decoder. |
+| `provider` / uploaded input | `runtime.py::new_input_preparation` creates SDK JobUploads with explicit API/store transport and recovery. `input_preparation.py` retains selected verified bytes and passes them to the geometry reader. There, `source_contribution.py` calls `upload_archive.py`, whose nmr-input SnapshotAccess/SourceRef enumerates and reads ZIP members. | The actual nmr-input 0.2.5 consumer is the geometry reader, not the API process; tests include `test_nmrnet_upload_session.py`. Native geometry conversion remains local scientific work. No spectral calibration/decoding duty equivalent to Mol/SECS exists. |
+| `worker-cpu` / prediction | `worker_main.py` invokes SDK runner and process_worker; `runtime.py::open_prediction` uses ExecutionSettings.open_process_call. `PredictionContribution` owns NMRNet inference. `compose/inference.yaml` mounts weights/checkpoints read-only. | Python 3.14.10, native SDK 0.12.7; inference scientific lock is separate. Resident prediction uses owner-session lifetime, not the reader operation timeout. Numerical evidence remains the recorded CPU reference qualification, not this source census. |
+| `geometry` / reader and SMILES | One separately locked RDKit image serves two independent native lifetimes. `source_call.py` delegates calls/retirement to SDK ExecutionSettings; `source_contribution.py` owns geometry parsing and conformer generation; its reader path uses nmr-input for archive access. | Two roles are not two dependency profiles. Each has its own socket, scratch, operation budget and healthcheck. No signing/Hello duty in these workers; copied package presence alone does not establish an API duty. |
+| `checker` / contained tests | `containers/checker/Dockerfile`, `tools/container.sh` and `tools/checker.sh` consume pinned dependencies and the released acquisition/native/retention owners. Test source and explicit lane grants remain local. | Checker is a development image, not a provider offering. SDK integration tests acquire their declared test-support dependencies; a checker source pin is not proof of a current installed runtime. Native-image subset selection is qualified separately below. |
+| wheelhouse `inference`, `preparation`, `provider-core` | `tools/wheelhouse.sh` selects declarations for CPU prediction, geometry and provider respectively; SDK acquisition owns the contained worker. | These are build-and-test pool preparations: the provider and inference aggregates include nmr-input for the maintained mixed test environment (`provider_test_environment.py`), not their runtime images. Keeping one preparation avoids a second test-only lock/acquisition path; installed provider/prediction images exclude nmr-input. This is a documented pool superset, not an unused runtime dependency. |
+| wheelhouse `provider-support`, `shared-tool`, lock/compiler utilities | Pinned build/test tools, consumed by repository acquisition and test workflows. Wheelhouse owns resolution/hash/ABI checks; host SDK owns worker retirement. | Tool selections are not provider runtime images. Do not add runtime SDK/input packages only to equalize versions. |
+| baseline preparation/run and parity | `tools/baseline.sh` plus `make/baseline_outputs.py` select a successful preparation once and snapshot it under the run lock; worker-cpu executes scientific preparation/comparisons. | Scientific oracle and thresholds remain local. Current host acceptance does not rerun full numerical science; use the separately recorded CPU reference qualification. |
+| weights/archive download/check/inspect/extract | `tools/container.sh` delegates worker lifetime to SDK acquisition; `tools/artifacts.py` owns fixed archive membership, integrity and extraction. | Installed `data/prepared` payloads are durable scientific inputs; captured workflow inputs/logs have bounded retention. Not an additional API offering. |
+| image build / Wheelhouse report | Net Bash callers capture committed source and actual IID output; SDK native/work owners handle client lifetime and receipts. | `prepare_streamed_inputs` still used a raw Docker report worker when this census ran. Its cutover to acquisition ownership is active; no completion claim yet. |
+| `nmr-localhost` and `nmr-dapp32-com` deployment selections | `make/deploy.sh` and pure `make/deployment.py` supply domain admission and Compose arguments to the released host deployment owner; the two overlays select the same CPU families with host-specific grants. | Net local acceptance is recorded in SDK `tmp/20261203-021524-666759_qualification/qualification.json`. PA retains its explicit old asset binds and services; no PA or GPU qualification is implied. |
+
+Inventory coverage is still open: the combined cells must be checked against each
+maintained entrypoint and linked to its current installed evidence. Protected
+Chef/Mol/SECS GPU incompatibilities remain actual gaps, not justified N/A cells.
+
+### Operator contract review, 2026-12-03
+
+Independent read-only comparison of all six Make front doors found justified
+product differences: Chef/Mol expose four dependency/build profiles; SECS separates
+provider, native and scientific package layers; Magnet exposes separate provider
+variants and E01/E02/G01 products; Peak separates HF/CHF and its benchmark; Net
+separates provider, geometry, prediction and checker. Common target aliases or a
+second cross-repository profile registry would not remove an owner.
+
+The shared contract is input declaration, lock/acquisition, offline build,
+deployment admission, tests and bounded cleanup, with explicit selected outputs
+and truthful failure state. The remaining evolution check is whether each
+selectable profile reaches exactly one owning declaration and its actual image,
+test and deployment consumers. An ordinary profile addition must expose accidental
+duplicate inventories without treating those distinct consumers as duplicates.
+
+Deployment lifetime now has one released owner in host archive 0.12.8.
+Net `db808e7` delegates the lease, probe joins, provider retirement and Compose
+mutations to it; its local Python runtime retains only read-only config/status/logs.
+The five peer adapters are locally accepted against the same released owner.
+The prior Mol pilot `4b2a727` established the effect sequence, and its copied shell
+implementation is being removed during this adoption. Source adoption and local
+acceptance are proved for all six; four remote pushes remain approval-blocked.
+
+The no-receipt native handoff conservatively retains uncertainty. Net's four-role
+configuration checks and Peak's exact image-input admission remain required;
+provider adapters own these domain projections, while the fixed lifecycle stays
+in the archive. The remaining Chef/Mol build owner has the original Python
+subprocess boundary and is being assessed separately; moving that code unchanged
+would centralize rather than fix its cancellation gap.
+
+## Target structural contract
+
+Use one existing shared owner and thin adapters, not a new provider framework.
+The candidate common map is: `make/` for host orchestration and the pinned shared
+archive; `compose/` for service grants; `deployments/<name>/` for selected host
+configuration; one agreed build/dependency declaration convention; provider/model
+packages for scientific code; `tests/` with consistent maintained Make lanes;
+`data/` or an explicitly declared external volume for durable scientific assets;
+`tmp/<UTC-date>-<unique>_<operation>/` for workflow output.
+
+This is a contract to adjudicate against actual consumers, not a blanket rename
+order. Scientific packages, upstream checkouts, model formats and genuinely
+separate Magnet products need not share names or internal organization.
+
+## Ordered completion checklist
+
+- [x] Separate completed host cutover from the broader maximal-integration claim.
+- [x] Define falsifiable quality criteria, evidence rules and honest status labels.
+- [x] Confirm identical released host pins across all six checkouts.
+- [ ] Finish a six-provider, all-maintained-profile responsibility matrix: owner, local adapter, consumer,
+      available released replacement, evidence and exception for every shared duty.
+      Each exception must name its owner, affected profiles, exact missing behavior
+      and the test or release condition that closes it.
+- [ ] Correct stale active documentation (including Net note 028 lifetime status)
+      while preserving historical evidence; document source/runtime state clearly.
+      Net note 028 is corrected with current local acceptance; the six-repo
+      documentation census remains open.
+- [x] Adjudicate Net/Peak interpreter and readiness differences against SDK behavior.
+      Current provider compositions use the released SDK owners; Net prose-only
+      admission and Peak mixed-input admission have separate qualified tests.
+      Protected GPU compatibility remains open in the maintained-profile matrix.
+- [x] Resolve the shared retirement-recovery limitation with its SDK owner and
+      adopt the qualified composition API in all six current local provider roles.
+      Peak retains its accepted-result, single-validation and same-owner cleanup
+      retry regression. This does not qualify the protected GPU role pairs.
+- [ ] Classify copied runtime/capacity/build code; consolidate genuinely generic
+      behavior in the existing released owner and remove the consumer copies.
+- [ ] Agree one minimal structural/Make contract from current best practice;
+      map each equivalent responsibility to it and justify scientific exceptions.
+- [ ] Converge equivalent runtime-configuration layout and mount semantics,
+      starting with the Chef/Mol split between `deployments/<name>/provider.toml`
+      and `deployments/<name>/config/provider.toml`. Use one configuration home
+      and read-only directory binding for equivalent roles, with credentials
+      granted separately. Update Make selection, Compose, preflight, readers and
+      tests together; remove displaced paths without aliases or dual lookup.
+      Prove that atomic replacement reaches the next settings snapshot while an
+      active operation retains its captured policy. Preserve explicit restart
+      requirements for startup-only settings, and use the same file-admission
+      rules in preflight and runtime. Check every maintained deployment variant;
+      unresolved layout drift or refresh behavior remains open.
+- [ ] Make durable logging an automatic responsibility of maintained lanes,
+      starting with SDK `delivery/deployment/{down,proxy/restart,up}` after the
+      active local proxy rollout. Inventory release, acquisition, build, test and
+      deployment counterparts across all six repositories. A normal Make command
+      must create and report its dated log record through the existing shared
+      run/retention owner, without caller-written `>`, `tee`, log paths or one-off
+      wrappers. Keep output visible while running; preserve the command's actual
+      exit status, cancellation and retirement truth, privacy and bounded cleanup.
+      Explicit artifact destinations remain separate from automatic log capture.
+      Completion requires maintained success, pre-dispatch refusal, command
+      failure and interruption tests, plus adoption by every applicable consumer;
+      missing coverage stays open.
+- [ ] Repair propagation of permitted current-Job input facts to both correction
+      feedback and final Job output, following [note 139](139_meaningful_error_propagation.md).
+      Reproduce the MolDeTr `InputArgumentsError` chain through the real worker,
+      `ToolRejected`, `InterpretationFailed`, `AnalysisFailure` and delivery.
+      Use the existing verified Job/call/participant ownership; a missing origin
+      on the outer wrapper must not hide the user's own numerical input facts.
+      Tests must assert useful type, step and exact values at both sinks, while
+      excluding another Job's data and credentials. Cover wrappers, groups,
+      transport and shared batches in maintained lanes. Preserve rejection of
+      invalid or unspecified regions; displaying zeros is not a calibration fix.
+      Review these composed contracts before the final full release gate;
+      isolated renderer tests and aggregate passing counts are insufficient.
+- [ ] Repair the adjacent diagnostic defects grouped in [note 139](139_meaningful_error_propagation.md):
+      wrapper-dependent disclosure authority, lost nested retained snapshots,
+      ordinary remote type/location loss, early string conversion, discarded
+      model explanations or scientific measurements, and inconsistent location
+      filtering. Prevent long summaries from crowding all useful diagnostics out
+      of the bounded Job message. Use existing evidence and ownership paths;
+      remove lossy adapters.
+      Prove the real consumer chains under permitted and excluded categories,
+      with same-Job values useful and foreign-Job data and credentials excluded.
+      The source audit is not an executed reproduction or an observed live leak.
+- [ ] Cut over remaining equivalent paths and consumers together; remove old
+      implementations and aliases in the same coherent slice.
+- [ ] Verify every applicable uploaded-input path uses SDK and nmr-input ownership
+      end to end; document N/A by actual input contract, not provider name alone.
+- [ ] Run focused installed-image and failure/lifetime proofs for each changed
+      boundary; keep scientific results, privacy and accepted-outcome semantics.
+- [ ] Record source/build/runtime adoption separately for fw and ProArt; any PA
+      service cutover is a separate operational scope from this assessment.
+- [ ] Perform a thorough joint unnecessary-barriers audit after the integrated workflows
+      are in place, before final completion. Trace ordinary change, cold setup,
+      build, deployment, cancellation and recovery end to end. Challenge repeated
+      validation, approval steps, manual reconciliation, duplicated state, stale
+      unfinished records, special-case commands and operator chores. Each retained
+      barrier must name the concrete failure it prevents, its authoritative owner
+      and the proof that a simpler automatic path cannot preserve that boundary.
+      Remove redundant barriers at their owner; do not weaken real retirement,
+      identity, privacy or scientific admission. Exercise ordinary success and
+      interrupted recovery to prove low-maintenance operation rather than relying
+      on documentation or review scores. Jointly record removed barriers and the
+      evidence for necessary ones; unresolved babysitting remains open.
+- [ ] Independently audit the completed matrix for remaining duplication and
+      unsupported claims. Close only when every applicable cell is evidenced.
+
+Implementation is authorized and active. Priority is unresolved shared ownership
+and lifecycle gaps, then structural convergence. Completed release and local
+rollout evidence below supersedes the initial assessment; a historical open item
+is not a current blocker unless the current stocktake still identifies it. Do
+not spend effort on cosmetic renames before ownership is settled.
+
+## Joint review
+
+Prepared by the coordinator and independently reviewed with peer session
+`01a23512-f212-70a3-897c-3836721a576e`. The review added all-maintained-profile
+coverage, Mol/SECS GPU input-version differences, shared-module duplication,
+ordinary-evolution proof and a strict distinction between justified nonapplicability
+and blocked adoption. Source inspection and prior qualified receipts support this
+stocktake; no new tests, provider edits, releases or service operations were run.
+
+## Chronological implementation evidence
+
+The entries in this section record the state at each step. Later acceptance
+receipts supersede earlier source-only or pending-release statements; use the
+current stocktake and remaining-work checklist for present status.
+
+- SDK retirement recovery: source commit `c0d8c36c` allows a later explicit call
+  to retry a completed, unconfirmed cleanup task. Concurrent observers still
+  share one task; confirmed cleanup stays cached and the accepted result survives.
+  The installed SDK test lane reproduced the old failure, then passed all 13
+  interpreter-settings tests with the correction. Independent actual-diff audit
+  found no remaining defect. This is source-level closure only: qualified release
+  and applicable provider adoption remain open. Logs are retained under
+  `nmr-provider-tools/release-artifacts/v0.12.3/focused-tests/` as
+  `sdk-retirement-before.log` and `sdk-retirement-after.log`.
+
+### Historical pre-rollout profile inventory (initial source declarations; current deployments below)
+
+| Provider | Maintained roles/profiles | Declared runtime/input boundary |
+|---|---|---|
+| Chef | provider, worker-cpu, worker-cuda, weights-sanitize | CPU/API SDK0.11; CUDA0.7.10 and existing user edit; no spectral input duty; sanitizer is utility |
+| Mol | provider, worker-cpu, worker-cuda, weights-sanitize | CPU/API SDK0.12/input0.2.3; CUDA SDK0.7.10/input0.1.0; GPU parity open |
+| SECS | provider, native, packages-cpu, packages-gpu | CPU/API SDK0.12/input0.2.3; GPU input0.1.0; candidate qualification is not full-index qualification |
+| Magnet | provider-default, provider-proart, runner-e01-cpu, runner-e02-cpu, runner-g01-cpu | SDK0.12; role-specific science; no spectral input duty identified |
+| Peak | provider, nmrpeak_hf_v1-cpu-x86_64, nmrpeak_chf_v1-cpu-x86_64 | SDK0.7.4 API/native pairing; managed recovery adoption pending release |
+| Net | API/checker, preparation, inference and resident provider scientific roles | SDK0.7.7; exact native/dependency declaration mapping under review |
+
+These are declaration facts, not new installed-image proofs. This inventory does
+not complete the full responsibility matrix or authorize CUDA changes.
+
+Current SDK source already provides `JobService.pre_start_delay_seconds`, with
+SDK-owned waiting, stop handling and admission rechecks. Its maintained installed
+`test_job_service.py` suite passes 19 tests, including readiness timing and
+failure cases. Net has since adopted that callback and proved the actual
+consumer wiring with a real-429 cooldown/discovery/recovery test; no local
+dispatcher was introduced.
+
+- Shared artifact owner: source commit `6a682a47` extends the existing public
+  release adapter; 47 maintained source-import/artifact tests pass. Invalid cached
+  bytes, oversized transfers, HTTPS downgrade, FIFO/link refusal and retained
+  cleanup failure causes are covered. Consumer deletion patches are prepared;
+  authenticated release adoption remains open.
+- Release `0.12.3`, source `7ffc2c38`, passed qualification through the maintained
+  `publish/prepare` lane in `nmr-provider-tools/release-artifacts/v0.12.3/`.
+  Qualification passed in 567.772 seconds; all nine artifact hashes and the
+  source revision were rechecked. Publication is in progress, not yet a
+  consumer-qualified or deployed result.
+
+- Release 0.12.3 is public and its archive, wheel and immutable package index
+  were anonymously read back byte-for-byte. Package index revision:
+  `133e7768941ffe91a7405b4b6878aac378e518e6`. Host archive SHA-256:
+  `732e25eec0b20dab8df2e922ccc8c485f6c45ad95d6d750f3bee3ba8ab7a6533`.
+- Five peer host consumers adopted that archive. Chef `4fa0057` and Mol `9d46ab6`
+  remove their downloader copies; their 63/54 operator tests and real cached
+  artifact CLI checks pass. SECS `6368c04`, Magnet `3bfa1e89`, Peak `926f9d8`
+  adopt the same verified host archive. Source was pushed/synced; peer recorded
+  exact before/after equality for 24 ProArt containers. This is host adoption,
+  not a runtime SDK upgrade.
+- **Historical blocker, resolved for the selected CPU deployments below:**
+  Net originally ran Python 3.12.12 and Peak 3.12.16, while SDK 0.12.3 requires
+  Python >=3.14. Both candidates required matching environment and scientific
+  qualification; neither used a Requires-Python bypass. Net retained its
+  scientific family pins except the necessary LMDB cp314 update and qualified
+  advisory fixes. Peak's scientific ABI changes required the exact six-case gate.
+
+### Current source, build and deployment evidence
+
+- Chef `07ad392`, Mol `26f72c1`, SECS `6628b2f`, Magnet `f0b1f7cc`:
+  source pushed and synchronized to ProArt; paired CPU images built and checked;
+  four fw providers activated with SDK 0.12.3, fresh accepted Hellos and zero
+  early restarts. Receipt: `chefnmr2-repro/tmp/20261202-171502-162402_deployment`.
+  SECS remains mock-index. ProArt services and CUDA were unchanged. Four old
+  Chef/Mol image IDs were no longer inspectable: rollback image retention was
+  not proved and is not claimed.
+- Net `a88460c` is pushed and deployed on fw: all five running roles report
+  Python 3.14.10 and SDK 0.12.3, zero early restarts and healthy configured checks.
+  Final images were built from `eff342f`; `a88460c` only adds test fixture
+  corrections to that production source. API accepted Hello at
+  2026-12-02 18:24:33.565253 UTC. Receipt:
+  `nmrnet-repro/tmp/20261202-182357-166194_deployment`.
+  Qualification includes 256 SDK integration tests, 55 interpreter tests,
+  18 interpreter-probe tests, 50 result tests, five actual model parity tests,
+  exact checkpoint-state proof and real native geometry/SMILES checks.
+  Model assets, oracle and tolerances are unchanged. The five old running-image
+  IDs were no longer inspectable before activation; rollback retention is not
+  claimed. Full diagnostic-history publication remains an explicit SDK-bound
+  limitation in note 028, not a completed maximal-integration cell.
+  **User priority is local deployment; all further ProArt work is deferred.**
+- Peak runtime `17c0623` (documentation successor `e2b527e`) is pushed and
+  deployed locally. All three roles run SDK 0.12.3/Python 3.14.10 with zero early
+  restarts; API accepted Hello at 18:24:59.446390 UTC. Exact final image IDs
+  passed the six unchanged scientific cases, including two prose requests.
+  Tests: 271 unit, 121 repository, six contract, four integration; original held
+  outcome/retirement recovery preserved. Receipt:
+  `nmrpeak-repro/tmp/20261202-173036-274233_qualification/qualification.json`.
+  Transformers 4.55.4 has an explicit workload-specific advisory assessment;
+  this is not a claim that the dependency has no advisories. CUDA is unchanged.
+
+### Local-first acceptance
+
+- [x] All six selected CPU providers running on fw with SDK 0.12.3.
+- [x] All 21 provider/worker/proxy containers running, zero restarts, configured
+      health checks healthy at the final readback; all six API directory Hellos
+      accepted. SECS remains the selected mock-index deployment.
+- [x] Final public-state inventory and Hello readback retained in
+      `nmrnet-repro/tmp/20261202-182357-166194_deployment/` as
+      `local-six-providers.json` and `local-six-hellos.txt`.
+- [ ] Broader common-floor checklist above remains open. Local startup is not
+      proof of every maintained profile, all common structure or lossless
+      diagnostic-history publication. ProArt work remains deferred.
+
+### Newly verified input-owner question
+
+Net's molecular coordinate decoding is outside nmr-input's spectral transforms,
+but its bounded ZIP access is not automatically N/A. Current released
+`nmr_input.access.SourceAccess` accepts immutable in-memory snapshots; file
+staging is not required for `scope`/`read`. Net's `upload_archive.py` duplicates
+archive preflight, selection and decompression limits. Exact NUL-name, duplicate,
+CRC, declared/actual length, listing-budget and operational-error semantics are
+being compared before replacing it. Keep this responsibility open until the
+shared owner can preserve the actual consumer contract; do not add a cache
+filesystem simply to make it fit.
+
+First shared correction: nmr-input commit `84cc23d` rejects NUL-containing ZIP
+member names at the common index, before inventory or selection can expose a
+truncated alias. Independent audit corrected an overly broad normalization
+comparison to an exact NUL check. Both installed-wheel and source-rebuild lanes
+passed 126 tests. This is source qualification, not yet a released dependency
+or Net adoption. Commit `5a7327a` adds full-read length equality, with decoded
+bytes charged before rejection so retries cannot evade the scope budget;
+partial streaming reads remain allowed. Independent audit and both 128-test
+package lanes passed. Remaining reuse work includes metadata listing without
+conflating compressed Upload size with expanded-byte discovery budgets, and
+separating pure byte access from required parser scratch ownership. Existing
+scientific discovery limits and explicit scratch locations must remain intact.
+
+nmr-input **0.2.4 is now published** from `e4df30a`, with immutable listing
+`2ed494e` and wheel SHA-256
+`d2587d72de66126eeb256c8057d3e94d3add7b51f23a1a8f5033e5e154a0e3bb`.
+Commit `894454b` supplies scratch-free `SnapshotAccess.members` while retaining
+the existing `SourceAccess` scratch and scientific-scope contract. Release
+qualification repeated 129 tests against both installed wheel and source
+rebuild; the publisher downloaded and compared every uploaded asset before
+publication. Receipt: `nmr-input/tmp/20261202-185602-731875_release`.
+Provider adoption remains open. Net's unsupported ZIP-version and actual
+post-index count refusals still need exact comparison before its local reader
+can be deleted; shared API availability alone is not consumer completion.
+
+Follow-up `10c3dbb` closes those two shared refusals and bounds overflow reads
+to one byte beyond the member/scope budget. Both package lanes passed 132 tests;
+the independent audit is clear. Release 0.2.5 now includes these corrections
+and the public/private diagnostic boundary fix in `cb4af45`; generated index
+`bc2c0e1` is pushed. Its wheel SHA-256 is
+`2bec4f4b5413298f444849ad2714e19200ac6bd6ddcd1cab37d858f55f82a2c7`.
+Both installed-wheel and source-rebuild qualification passed 132 tests. The
+actual Net adapter passed 24 archive tests against that exact wheel before
+publication, then 169 provider tests and 257 installed-provider integration
+tests. Receipt: `nmr-input/tmp/20261202-192009-458871_release`; Net evidence:
+`nmrnet-repro/tmp/20261202-191609-545059_test/logs/`.
+Net source qualification is complete at `47bd000`: the corrected serial
+native-image lane passed 109 tests and the image-workflow lane passed 150,
+including the earlier timing-sensitive checker cases. The final record is
+`nmrnet-repro/tmp/20261202-191609-545059_test/result.json`; prior failed
+attempts remain identifiable in its logs. Regular offline image builds from
+the publicly acquired release passed. All five local Net roles now run SDK
+0.12.3 and nmr-input 0.2.5, with zero early restarts and accepted Hello at
+20:17:02.042839 UTC. Installed provider checks passed all four cases and
+prediction imports passed. Runtime source is `47bd000`, with the test-only
+`652a957` successor; both are pushed. Deployment proof:
+`nmrnet-repro/tmp/20261202-201522-392846_deployment/deployment.json`.
+All 21 local provider containers are running and configured health checks are
+healthy. The other 16 starts predate this rollout; no exact before/after
+comparison is claimed for them. Old Net image IDs became unavailable after
+builds, so rollback-image retention is not claimed. No ProArt changes occurred.
+
+Mol/SECS applicable local CPU adoption is complete: Mol `e3aacb3`, SECS
+`b997e98` (docs successors `de85584` and `1c0a6f7`). The peer recorded
+227 passing installed tests, nmr-input 0.2.5 / SDK 0.12.3 in six running roles,
+zero restarts and accepted Hellos at 19:36:27 and 19:40:07 UTC. SECS is explicitly
+`localhost-mock-index`; an initial wrong full-index selection was stopped and
+recovered through confirmed worker retirement, without deleting volumes or
+weakening guards. Evidence: `secs-repro/tmp/20261202-194128-764138_deployment/deployment.json`.
+Mol's resolver also advanced filelock and MarkupSafe; scientific pins and
+protected CUDA profiles remain unchanged. ProArt was not changed.
+
+### Remaining owner boundaries verified in current callers
+
+- Capacity probes in Chef/Mol/SECS currently use ordinary Python subprocesses.
+  Replacing Docker argv with a nested shell owner alone does not establish
+  cancellation safety: the Python caller can exit before the child finishes
+  retiring its worker. Shared extraction remains open until the caller joins
+  that cleanup on cancellation, with a held-worker test before any deployment
+  stop. The first adapter sketch was rejected, not integrated.
+- Magnet captures interpreter settings separately for each offering. The SDK's
+  single service-wide readiness callback cannot express independent offering
+  cooldowns: minimum admits an unready offering; maximum blocks ready offerings.
+  Chef and Peak also mix typed and prose inputs, so a global prose gate would
+  delay jobs that do not use an interpreter. Peak's `prose_retry_seconds` method
+  has no production caller. These are open admission-granularity questions,
+  not evidence that existing method names prove integration.
+
+### Unnecessary-barriers audit candidates (not yet adjudicated)
+
+- NMRNet's maintained image test lanes select fixed module lists, while the SDK
+  already supports an explicit `TEST_PATTERN` for bounded runs. The last two
+  small image-input corrections required a 109-test, 585-second serial lane;
+  unrelated full-pipe tests had previously suffered contention during parallel
+  runs. Compare the existing selector contracts before adding anything: a
+  common explicit subset must retain the same container grants, owner and
+  retirement proofs, and must never make a subset appear to be whole-suite
+  acceptance. Decide whether the current selection barrier earns its cost.
+
+- Net image cleanup currently refuses 21 older unfinished records, including
+  failed build/test/probe/lock operations. The current qualification and rollout
+  records were correctly closed through the shared owner. Audit whether known
+  pre-dispatch/confirmed-terminal failures are left unfinished and whether each
+  operation actually has the image effects that justify blocking pruning.
+  Preserve real unresolved effects; do not synthesize settlement from age or
+  absent receipt alone. Fix future lifecycle ownership before performing a
+  bounded, evidence-backed reconciliation of the old records.
+- Image IDs recorded before local builds were no longer inspectable immediately
+  before Net rollout despite no successful image-pruning pass. Determine the
+  actual image-store/export behavior and the intended release/rollback contract.
+  Do not claim rollback retention from a recorded ID or a running container.
+
+### Known pre-effect capture failure correction
+
+Net host source `746780d` closes a failed Git/filesystem image capture only after
+its local process owner confirms retirement. Directory creation is inside that
+same owned phase. Partial inputs, diagnostic log and original exit status remain
+available; uncertain capture stays unfinished. The real shared cleanup guard
+accepts the failed record and continues to reject uncertainty. All 11 maintained
+image tests passed, with independent diff/AST audit; Ruffer checker and formatter
+ran before the regression change. Evidence:
+`nmrnet-repro/tmp/20261202-202527-802876_test/result.json`.
+This does not assert that a retired Docker client proves engine-side settlement,
+and it does not reconcile older unfinished runs or change live services.
+
+### Offering readiness implementation (not released or deployed)
+
+SDK source `690fbb4c` adds a per-offering cooldown to `JobOffering`. Ready offerings continue;
+cooled Jobs remain unattempted and are revisited by normal cursor traversal. The
+service-wide gate and original capacity-held page behavior remain unchanged.
+All 23 focused installed service tests passed, including real START ordering,
+two-page cursor recovery, all-cooled pacing and causal shutdown; two independent
+actual-diff audits found no blocker. Mixed-input readiness remains open.
+
+The native-host integration command did not reach tests: maintained examples
+still require SDK 0.11.0 while the candidate is 0.12.4. This is a real regular-flow
+validation barrier, not a passed check. Ruffer formatted/checked the service file;
+both test-file operations were attempted but cannot parse existing Python 3.14
+template strings. Evidence: `nmr-provider-tools/tmp/20261202-203507-975206_test.failed/result.json`.
+
+### Shared build preflight barrier corrected
+
+Chef `3e6c04c` and Mol `36090af` now settle failures in their pure captured-input
+phase before engine dispatch: missing/stale locks, unavailable or corrupt local
+tools, and interrupted local capture. Partial evidence remains; publication
+failure retains both causes. Post-capture engine uncertainty remains unfinished.
+The original source failed the regression; final maintained operator suites
+passed 71/62 tests with independent actual-diff audit. Both Ruffer tools ran;
+unrelated checker findings remain. Evidence:
+`chefnmr2-repro/tmp/20261202-202631-701078_qualification`. No runtime changes.
+
+### Maintained profile inventory refinement
+
+Five-provider source/consumer evidence is recorded in
+`chefnmr2-repro/tmp/20261202-205127-514806_assessment/assessment.json`.
+Protected CUDA compatibility remains genuinely open: Chef's current provider
+expects the newer worker readiness packet while its CUDA SDK emits the older
+packet; Mol's CUDA pins lack current Upload/inspection imports; SECS GPU package
+locks target Python 3.12 while the current package build uses 3.14 and current
+worker code requires newer inspection APIs. These are source compatibility
+findings, not live GPU tests or permission to modify protected profiles.
+Peak's separate benchmark-cu128 and Magnet's CUDA lock targets must remain
+distinct from API offerings and qualified CPU build profiles.
+
+Peak source `ce11587` also corrects the benchmark image entrypoint expectation
+to the actual selected-image Python path. The regression failed before the fix;
+all 23 maintained benchmark tests passed afterward, with independent audit.
+No CUDA environment, model, image build or runtime changed. Evidence:
+`nmrpeak-repro/tmp/20261202-204603-117625_qualification`.
+
+### Exact input-read refusal classification
+
+SDK source `9dddc281` recognizes only the latest retired API failure for the
+exact Job-input GET and analysis-kind query, with the admitted public 404
+`resource_not_found` problem. The API deliberately hides whether the Job is
+missing or inaccessible; the internal `provider_job_not_found` name is not a
+public protocol code. Other responses, stale failures and uncertain transport
+still propagate. All 25 installed API boundary tests passed with independent
+review; existing API AST is unchanged apart from the new predicate. This is
+the API prerequisite, not yet the completed mixed-input discovery integration.
+Evidence: `nmr-provider-tools/tmp/20261202-205407-696791_test/result.json`.
+
+### Regular integration barrier resolved
+
+SDK `39604064` qualifies scratch copies of all four standalone examples against
+the current candidate SDK. Only the exact SDK dependency changes; API extras,
+other metadata, scientific locks and files remain intact. The original strict
+installed dependency checks still run. This removes manual example pin updates
+as a prerequisite for every candidate qualification. A repeated pin in a
+description no longer causes a false refusal.
+
+The regular integration lane passed all 461 tests, including the installed
+examples and native-host tests. The final precise-literal correction then passed
+all 11 focused dependency tests and independent review; the four real example
+projections remain identical. This resolves the previously recorded native-host
+validation barrier for offering readiness. Public release and consumer adoption
+of readiness remain pending, and mixed-input admission is still open. Evidence:
+`nmr-provider-tools/tmp/20261202-204557-903495_test/result.json`.
+
+### Mixed-input readiness released; consumer adoption pending
+
+SDK `293795b1` adds input-specific offering readiness using one bounded serial
+read after capacity admission, with all mutable facts rechecked before START.
+The original verified object transfers to the Attempt; no second input GET or
+payload cache is introduced. Deferred prose does not block typed work on later
+pages. Only the exact settled public not-found input refusal is skipped.
+Other failures preserve the old one-shot input-read contract.
+
+All 28 installed service tests passed, including 51 Jobs over two pages, exact
+input transfer, mutable admission races and held transport cancellation. Two
+independent audits cleared the actual diff. Sessions for eligible Jobs are
+assembled at the original provisional-controller boundary; scientific work
+still requires START. Deferred Jobs do not construct sessions. Evidence:
+`nmr-provider-tools/tmp/20261202-210027-615171_test/result.json`.
+Release 0.12.5 is public from source `ff6d4f90`, with package index
+`8b797a55122482f46b091495ed33aa52517df787`. Exact artifact qualification passed
+1,328 unit, 18 contract, 339 integration, 18 rebuilt-package contract and 303
+native tests. The release owner downloaded and compared uploaded artifacts before
+publication. Evidence: `nmr-provider-tools/release-artifacts/v0.12.5/`.
+Host archive SHA-256 is
+`a4d923dabcbad1fa12520e0512019ac8d9855b2cdb63797640a082dffa82ceab`.
+All six CPU consumers subsequently acquired and deployed this release through
+their maintained workflows. This closes the readiness release adoption slice,
+not the residual generic infrastructure and profile gaps in the matrix.
+
+Net host adoption `6869896` used the normal public updater; the maintained
+verifier and independent comparison of all 133 archived payload entries passed.
+Only release pin and manifest provenance changed in that host slice.
+
+Net runtime adoption `64a3b41` is committed, pushed and deployed locally through
+normal public acquisition, three maintained offline image builds and maintained
+`up DEPLOYMENT=nmr-localhost`. All five running roles report SDK 0.12.5 and
+nmr-input 0.2.5, with zero early restarts; all configured healthchecks are healthy.
+The API accepted Hello at `2026-12-02T21:38:09.541664Z`. The 16 other provider
+containers match their exact pre-rollout public state. Validation: 1 service,
+39 process, 2 runtime-composition, 170 provider-unit and 4 final-image tests pass.
+Net keeps its appropriate existing service-wide callback; no new offering hook
+was needed. Evidence: `nmrnet-repro/tmp/20261202-213032-819735_acquire/`.
+Old image IDs were unavailable after tag rebuilds; rollback availability is not
+claimed. Optional image cleanup still refuses the original unfinished run, which
+remains open in the unnecessary-barriers audit. No ProArt operation occurred.
+
+Later stability observation: Net's provider restarted once at
+`2026-12-02T21:53:22.515922787Z`; the other four Net roles did not restart.
+Its configured fail-fast Hello policy propagated a retired refresh HTTP timeout.
+The released SDK already authorizes fresh current announcements through
+`can_refresh_hello`; Net still rejects that recovery. This is an open consumer
+integration/barrier defect, not a sustained-zero-restart claim. The original
+startup acceptance above remains scoped to its observation time.
+
+Net host-only repository input capture now settles confirmed failures before
+owner mapping or worker dispatch (`34b2870`, pushed). Partial inputs and original
+status remain in `.failed`; unconfirmed local retirement remains unfinished.
+The new regression failed on the prior source, and the final maintained launcher
+suite passed all 151 tests, including actual cancellation and private-cause
+checks. Mandatory Ruffer checks/formatting ran on both affected test files;
+unrelated findings remain, and formatting-only AST equivalence was verified.
+Independent final review cleared the three-file diff. Evidence:
+`nmrnet-repro/tmp/20261202-214158-788212_test/result.json`.
+This does not settle past uncertain workers or replace raw offline worker
+execution; those remain separate lifecycle gaps.
+
+Five-provider readiness adoption was independently handed off with source,
+installed tests and local Hello evidence: Chef `62582b7` (26 tests), Mol
+`e36fca0` (4), SECS `22ea4f8` (70, mock-index), Magnet `dc5c0313`
+(1 contract and 2 integration), and Peak `fcc6c1b` (4 composition, 10 input,
+10 retirement). Their 16 roles reported SDK 0.12.5 and zero early restarts.
+The combined 21-role snapshot correctly records Net's later provider restart;
+it is not an all-zero stability claim. Evidence is retained in each provider's
+`tmp/20261202-213341-*_qualification`, with Peak in
+`tmp/20261202-213637-525733_qualification`. No ProArt operation occurred.
+
+Net Hello recovery correction `d38465a` is pushed. Its actual foreground TLS
+timeout test recovers in the same process before Jobs discovery; heartbeat is
+60 seconds and recovery 2 seconds in the test, distinguishing the two owners.
+A correlated 400 refuses recovery, sends the SDK's empty withdrawal, and exits
+without discovery. All 41 process tests pass; independent diff audit is clear.
+The production binding uses existing recovery maximum 30 seconds and SDK
+`can_refresh_hello`, preserving fresh-snapshot, retirement and Retry-After
+authority. Local image build passed; activation evidence follows separately.
+
+Net correction `d38465a` is now deployed locally. The API accepted Hello at
+`2026-12-02T22:13:25.911897Z`; all five roles are running with zero early restarts
+and configured health checks healthy. Provider and interpreter use image
+`sha256:2e3e0b3427de8b754e27bb825002055ae707bb8d77c86d7f51b2f9013880bfcb`.
+Prediction, reader and smiles preserve their previous IDs and start times.
+This is fresh startup acceptance plus the actual timeout-recovery test, not a
+new long-duration soak. Receipt:
+`nmrnet-repro/tmp/20261202-220440-328753_test/result.json`.
+
+The old Net provider build `20261202-115214-908370_build` is now truthfully
+`.failed`. BuildKit reference `tzvi1zvu9lcksklsbq5qnjnoy` independently proves
+completion and failure against the exact captured input and wheel identities.
+Under the historical owner's same exclusive checkout lease, the reconciliation
+checked current same-UID client command lines and all engine container mounts;
+no owning reference remained. An unnecessary all-process cwd/FD census was
+removed after confirming it inspected unrelated systemd state rather than the
+build owner. Original CLI status remains unknown, original inputs/logs remain,
+and no images were removed. Evidence lives in that run's
+`inputs/engine-settlement.json` and `images.json`. This settles one evidenced
+past operation, not all unfinished operations or the raw offline worker gap.
+
+
+Net's contained-test, probe and archive-worker port is qualified and pushed
+as `3d60d7e`. It routes
+workers through the released acquisition owner and gives test workers their
+explicit numeric execution identity while preserving mapped ownership for
+host-written outputs. The real kernel probe passed with network/root/source
+writes denied and output owner 1000:1000. The acquisition lane passed 77 tests.
+The diagnostic caller run was canceled through its exact owner; it retired its
+worker and published `.failed` with exit 143 at
+`nmrnet-repro/tmp/20261202-230449-351130_test.failed`.
+
+Before deleting Net's displaced raw-worker private-client tests, their missing
+configuration/environment proof was added to the SDK's actual scope tests
+(`ddab442a`, test-only, pushed). All 48 scope tests passed. Net retains its own
+preflight, immutable capture, image inspection, result-publication and probe
+proofs. All 142 final maintained caller tests passed, including exact post-join
+cancellation, retained unknown outcomes and unchanged native signal assertions.
+The durable receipt is `nmrnet-repro/tmp/20261202-222601-873504_test/result.json`.
+Original owner-mapping uncertainty without a run-level retirement receipt stays
+open; this is not a claim that every remaining host workflow is consolidated.
+No runtime or ProArt change is implied by this host-only work.
+
+## Published endpoint reader adoption — 2026-12-02 23:39 UTC
+
+Chef `899d08f`, Mol `c255bab`, and Magnet `bb8f87e4` use the released
+SDK 0.12.6 endpoint reader directly and have deleted their three local scanner
+modules. Ordinary acquisition, installed tests, image builds and local maintained
+activation are complete. Their terminal qualification receipts record:
+
+- Chef: 28 provider tests, native unit tests, actual cold/warm inference,
+  two ordered batches with three entries, and retirement. Fresh Hello
+  23:36:45.317222Z follows the new provider start; the earlier incumbent refresh
+  remains distinguished in the receipt.
+- Mol: 7 provider, 30 normative and 43 adversarial native tests, plus 3 actual
+  model tests. Its existing combined scientific/test image retains the SDK API
+  extra required by real provider/native integration tests. Only the SDK package
+  changed in the final lock; no extra test-image framework was added.
+- Magnet: 4 scientific declaration, 1 contract and 2 integration tests; fresh
+  Hello 23:36:13.477845Z. Provider and both selected CPU runners report 0.12.6.
+
+Evidence: each repository's `tmp/20261202-230903-*_qualification/qualification.json`
+(Chef `293654`, Mol `301257`, Magnet `309852`), including actual runtime versions,
+activation outcome, test scope and limitations. No ProArt or protected CUDA work.
+Net's scanner adoption is also qualified below; Peak/SECS remain open.
+
+## Net shared endpoint reader — source and local runtime closed
+
+Commit `24a95a61b633af5f44b34b5a49c068b19a764b21` is pushed. The published
+SDK 0.12.6 reader now owns directory enumeration, TOML parsing, ordering and
+sibling-reference resolution. Net retains its existing material capture, strict
+key admission, private causes, digest framing and proxy routing. The documented
+SDK directory limits replace Net's former hidden-file exclusion and aggregate
+size cap; no second scanner or fallback remains.
+
+Ordinary public acquisition and offline provider/geometry/prediction builds
+passed. Installed configuration 27, runtime 2 and interpreter-ambiguity 18 tests
+pass; independent source and fixture audits are clear. Maintained local `up`
+returned zero. All five roles report SDK 0.12.6 and zero early restarts; the four
+configured health checks are healthy. The provider has no Docker health check;
+its fresh accepted Hello is `2026-12-02T23:44:37.815387Z`, after startup.
+
+Receipt: `nmrnet-repro/tmp/20261202-233440-175167_qualification/result.json`.
+Scientific pins/assets, credentials, CUDA and ProArt were unchanged. Optional
+image retirement still refuses an older genuinely unresolved test run; no bypass
+or removal was used. Full SDK settings construction and the remaining generic
+host owners are still open, so this does not establish maximal integration.
+
+## Direct SDK factory ownership — Net and SECS follow-up
+
+Net `738db89` deletes the local endpoint carrier and the repeated factory/service
+construction. Config captures SDK `ChatEndpointFactory` objects directly;
+`InterpreterSettings` owns their shared services and managed conversations.
+The existing explicit route admission remains, and routed factory validation
+starts no I/O. The supported SDK constructor handles this captured-factory duty
+without a second material read or a new metadata cache. Net's stricter key
+newline policy remains an explicit policy-parity question, not proof of complete
+uniformity.
+
+All 88 existing configuration/runtime/ambiguity/process tests pass unchanged;
+independent design and actual-diff audits are clear. The committed source is
+pushed, the provider image built, and maintained local activation passed. Fresh
+Hello: `2026-12-02T23:53:01.947328Z`; five roles running with zero early restarts.
+The exact three scientific container IDs, image IDs and start times are unchanged.
+Receipt: `nmrnet-repro/tmp/20261202-234713-551982_qualification/result.json`.
+
+SECS `d6dea49` also uses the canonical SDK reader and `from_config`, deleting its
+local parser, descriptor dataclass and remapping. Its terminal receipt records
+70 provider tests and one isolated end-to-end test, paired CPU builds and
+successful local mock-index activation on SDK 0.12.6. Fresh Hello:
+`2026-12-02T23:48:22.743747Z`. Evidence:
+`secs-repro/tmp/20261202-234042-713436_qualification/qualification.json`.
+Peak composition is still under peer qualification. ProArt and protected CUDA
+remain untouched; the wider host ownership and profile gaps remain open.
+
+## Unfinished-test barrier review — historical ownership not inferred
+
+Net `tmp/20261202-125845-014167_test.in-progress` still blocks optional image
+retirement. A proposed settlement based on the absence of `mapped-owner` was
+rejected: the declared revision `62a1875` explicitly removes that file after
+mapping, so its absence cannot prove that dispatch never happened. That revision
+also predates the dated-run port, leaving the exact worktree owner unrecorded.
+Current code order cannot substitute for historical ownership evidence.
+
+No run status, receipt, image or process was changed. The missing original
+retirement evidence remains open; the current SDK-owned worker path now retains
+an explicit retired receipt and joins its controller before terminal publication.
+This is an identified old-state reconciliation gap, not permission to bypass the
+shared retirement guard or mark the common-floor goal complete.
+
+### Current maintained-profile inventory — 2026-12-03
+
+Independent source review confirms the following profile boundaries. These are source
+inventory results, not additional image or deployment qualification. Every duty still
+requires its behavior/retirement/maintenance evidence before its checklist cell closes.
+
+| Provider | API/native CPU roles | Separate maintained profiles | Remaining generic-owner gap |
+|---|---|---|---|
+| Chef | provider, worker-cpu; SDK 0.12.6 | protected worker-cuda; weights-sanitize; Python 3.13 ANTLR utility | local runtime/build orchestration |
+| Mol | provider, worker-cpu; SDK 0.12.6, nmr-input 0.2.5 | protected worker-cuda, weights-sanitize; both deployment declarations select CPU | overlapping runtime/build and real capacity duties |
+| SECS | provider/native SDK 0.12.6; provider/packages-cpu nmr-input 0.2.5 | packages-gpu is selected by dapp32 declaration; no SDK pin in package images | capacity projection/probe orchestration; GPU ABI/import parity unqualified |
+| Magnet | provider-default/provider-proart; runner-e01/e02/g01-cpu | test image and distinct CUDA lock targets | compare local deployment preflights against shared owner |
+| Peak | provider, HF/CHF CPU; SDK 0.12.6 | test base; independent benchmark-cu128 scientific comparison | local deployment orchestration; benchmark is not an API offering |
+| Net | provider/interpreter, geometry reader/smiles, CPU prediction; SDK 0.12.7 | checker, baseline, weights and acquisition utilities | deployment effects and material policy use shared owners; remaining build/profile duties under comparison |
+
+Chef/Mol build.py remains duplicated; their runtime orchestration still shares generic duties. Chef's no-source capacity probe was subsequently deleted as recorded below.
+SECS shares the capacity responsibility but has different application/staging projections.
+Their ordinary Python subprocess boundary does not yet prove cancellation joins nested
+acquisition cleanup. Centralizing it unchanged would not close that defect.
+
+Upload/spectral decoding is genuinely inapplicable to Chef, Magnet and Peak's current
+typed/prose contracts. Mol and SECS use SDK Upload ownership plus nmr-input spectral
+readers. Net uses nmr-input SnapshotAccess for archives, with local scientific geometry
+parsing; it does not have a spectral-decoder duty. Protected GPU mismatches remain open,
+not scientific N/A or qualified CPU equivalence.
+
+Peak's full endpoint composition cutover is verified from
+`nmrpeak-repro/tmp/20261202-234042-854391_qualification/qualification.json`:
+source `891c559`, dependency commit `b31881b`, 26 interpreter + 4 composition +
+4 actual TLS fallback + 5 event + 7 offline fixture tests, all three CPU roles
+SDK 0.12.6, maintained deployment exit 0 and accepted Hello at
+2026-12-02T23:58:15.710935Z. No new numerical, CUDA or ProArt qualification is claimed.
+
+### Net shared route chooser closure
+
+Commit `87f7e28` removes the duplicated terminal menu/parser and uses the released
+operator chooser. Local explicit-input provenance and interface validation remain
+in a thin adapter. Final maintained lanes passed: 174 wheelhouse, 142 image/launcher,
+and 79 acquisition tests. Independent diff/fixture audit is clear. No live services
+changed. Receipt: `nmrnet-repro/tmp/20261202-235949-815235_qualification/result.json`.
+
+The broader operator-inputs diagnostic run also exposed offline archive retirement
+and package apply/cancellation fixture failures. These paths do not call the chooser;
+their strict assertions remain unchanged and the cause is still open. This is not
+a claim of whole-repository test completion.
+
+### Common deployment checkout lease — all six source callers
+
+Net `d3e6280` joins Chef/Mol and the peer's Magnet `49be872d`, SECS `927cf50`,
+and Peak `d4aa428` on the released `checkout_image_lease`. Local duplicate flock
+implementations are removed. Net's four focused host tests prove actual lock
+contention before effects, exclusive coverage during up/down, original failure
+propagation, release after failure, and retained image-selection admission. Module
+CLI import/help passed. No live deployment or image change was needed.
+
+The peer additionally replaced the three image-retirer lease copies in Magnet
+`8690f619`, Peak `c5f5fd4`, SECS `83bbc5d`, with actual lock/busy/exception proofs;
+SECS's automatic busy disposition remains confined to lease acquisition. Evidence:
+`magnet-deploy/tmp/20261203-001927-596621_assessment/assessment.json` and
+`magnet-deploy/tmp/20261203-002431-747041_qualification/qualification.json`.
+The detailed five-provider duty supplement is the former run's
+`outputs/profile-duties.md`; it supplies applicability evidence without claiming
+new installed-image, GPU or ProArt qualification.
+
+### Offline operator fixture closure
+
+Net `74d5ef1` closes the diagnostic failures recorded above. The complete maintained
+operator-inputs lane passed 80 tests. Archive fixtures now select the actual SDK
+acquisition protocol and prove offline worker grants, exact retirement and empty
+worker state while retaining byte/inode/mode/mtime checks. Two package tests allow
+the existing 20-second preparation budget before injecting cancellation; their
+5-second post-signal joins, statuses, process disappearance and private-config
+removal assertions are unchanged. No production timing or cleanup rule changed.
+Evidence, including the serial red run and final green run:
+`nmrnet-repro/tmp/20261203-002223-626967_qualification/result.json`.
+
+Chef `0321613` removes its source-capacity probe and unconditional-None hook: the
+product has no Upload/source-staging duty. Actual selected-image check-config before
+stop remains. 45 normative + 16 adversarial operator and 28 installed provider tests
+passed; local provider-only activation received Hello at 2026-12-03T00:31:43.479885Z,
+with the scientific worker unchanged. Receipt:
+`chefnmr2-repro/tmp/20261203-002746-172007_qualification/qualification.json`.
+Mol and SECS still have real source-capacity duties; those remain open for common
+ownership and joined cancellation. The rejected generic Python controller was not
+integrated.
+
+### Current shared-owner work — 2026-12-03
+
+SDK source `e21055bd` contains captured endpoint factories (`dad386ae`) and
+preservation of ignored cancellation during native cleanup (`3a561e8a`).
+Focused maintained checks passed: 15 installed SDK unit tests, 49 acquisition
+scope tests and 63 native supervisor tests. Independent actual-diff audits cleared
+both slices. Full v0.12.7 publication qualification is running; this is not yet
+public-release or consumer-adoption evidence. Logs and scoped results are under
+`nmr-provider-tools/tmp/20261203-003854-493069_qualification.in-progress/`.
+
+SECS `8fad850` moves wheelhouse retained-run allocation after local acquisition
+preflight. The original source failed four no-dispatch cases; 8 artifact, 9 retention
+and 8 wheelhouse tests pass after the correction. Dispatched failure still depends
+on the exact retirement receipt, and the narrow mark-active/before-scope cancellation
+window remains conservatively unfinished. No runtime changed. Evidence:
+`secs-repro/tmp/20261203-005137-434319_qualification/qualification.json`.
+
+### Published shared owner 0.12.7 — 2026-12-03
+
+Release source `e21055bd` and generated index `03d69964` are pushed. Exact artifacts
+passed 1,339 unit, 18 contract, 339 integration, 18 rebuilt-contract and 303 native
+tests. Anonymous HTTPS readback of all nine artifacts matched the qualified bytes.
+The archive hash is `fb7651bb4adbcd15646f092bd92048bb80db85e5d486d6740bf8fa0dd96e2b1d`.
+The runtime wheel changes only `interpreter_settings.py`; the other 155 package
+files are byte-identical to 0.12.6. The native cleanup helper in the archive is
+byte-identical to the independently reviewed and tested source.
+
+Evidence: `nmr-provider-tools/tmp/20261203-003854-493069_qualification/result.json`
+and `nmr-provider-tools/release-artifacts/v0.12.7/public-readback/verified.json`.
+This supersedes the preceding publication-pending status. Consumer adoption is
+still separate: Net's regular acquisition and five peer-owned host updates are
+underway; no deployed-adoption claim is made here.
+
+### Six host adoptions and Net material-owner cutover — 2026-12-03
+
+All six source checkouts now pin the same public 0.12.7 host archive. Five peer
+commits are Chef `0cc06f7`, Mol `e27db4f`, SECS `9007e6f`, Magnet `ce4f0ef3`, and
+Peak `fb6dc81`; their HEAD/origin and exact release pin were independently read
+back. These are host source adoptions, not new runtime version claims.
+
+Net `a8af48f` is pushed and locally deployed. It deletes its local endpoint
+material/factory builder in favor of SDK capture, preserving descriptor digest,
+ordering and later route binding. Canonical key endings are explicit in tests
+and documentation. Normal acquisition, 88 installed consumer tests, three offline
+CPU builds and maintained up passed. All five running roles report SDK0.12.7 and
+zero restarts; four configured healthchecks are healthy, while the provider has no
+Docker healthcheck. Accepted Hello at 2026-12-03T01:11:56.852170Z follows provider
+startup at01:11:51.113018Z. No scientific dependency or model asset changed.
+
+Receipt: `nmrnet-repro/tmp/20261203-005507-611701_qualification/result.json`.
+The three predecessor image IDs could not be inspected before up; rollback-image
+retention is not proved. The earlier unfinished test record continues to defer
+optional image pruning, without a guard bypass or any removal. Source/image/live
+adoption is closed for this slice; broader deployment/capacity ownership remains open.
+
+### Bounded Net native-image test selection
+
+Net `d5c6fed` adds explicit `TEST_PATTERN=test_<name>.py` to only
+`make test/repository/native-images`. It selects existing curated cases, including
+class-only restrictions, without widening container grants. Omission retains the
+full lane; invalid, empty, unknown or wrong-lane selections refuse before engine
+work. The retained request records the subset filename. This removes the need to
+rerun unrelated native tests for a small image-port correction.
+
+Independent actual-diff audit is clear. Maintained launcher 145, operator-input
+81, and selected native four cases passed. Ruffer checker and formatter ran before
+Python edits; formatting AST equivalence was verified and unrelated findings were
+left scoped out. Receipt: `nmrnet-repro/tmp/20261203-011728-481630_qualification/result.json`.
+This is a source-only workflow change; no service or scientific image changed.
+
+### Net installer command ownership
+
+Net `d90141e` removes local reconstruction of the released installer's offline
+pip install and consistency-check commands. Net retains its scientific-version
+conflict admission and exact installation-report evidence. The prediction image
+now keeps the canonical installer package through its installation step, matching
+the other images, and removes it with the existing build directory afterward.
+The initial prediction build exposed the previously deleted installer package;
+that failure is retained rather than reported as a successful attempt.
+
+Independent actual-diff and input-closure reviews passed. Eleven provider-image
+and 17 selected inference-input tests passed; all three images built offline
+from the final committed source. This qualifies build-time ownership, not a new
+scientific model result or runtime rollout. Running services remain on their
+previously qualified image IDs. Receipt:
+`nmrnet-repro/tmp/20261203-013428-999873_qualification/result.json`.
+
+The Net profile matrix was independently checked against actual build choices
+and callers. It explicitly places nmr-input archive access in the geometry
+reader, while SDK JobUploads remains owned by the API provider. Dependency
+removal from the other images was subsequently qualified as recorded below.
+
+### Net input dependency placement accepted locally
+
+Net `79ff073` is pushed and locally deployed. The provider and prediction build
+contexts no longer contain the nmr-input lock or wheel. Geometry and the existing
+mixed test environment request that lock explicitly. Eager decoder imports moved
+to the two leaf archive operations; protocol constants, archive admission and
+scientific transformations remain unchanged. No new module, fallback or test-only
+image was introduced.
+
+Independent role/import/capture review passed. Maintained tests: 11 provider-image,
+16 upload, 24 geometry/archive unit, 17 inference-input, four installed-provider
+and eight native-geometry tests (80 total). An additional exact-image offline
+prediction probe proved package absence and real configuration admission, with
+its SDK retirement receipt. All three final images built through ordinary offline
+profiles. Actual five local roles report SDK 0.12.7; only reader/SMILES, sharing
+the geometry image, report nmr-input 0.2.5. All five run with zero restarts; the
+four configured healthchecks are healthy (provider has no healthcheck). Accepted
+Hello `2026-12-03T02:00:42.118738Z` follows the new provider start.
+
+Receipt: `nmrnet-repro/tmp/20261203-014932-172394_qualification/result.json`.
+The prior provider image was not inspectable and the attempted fresh before
+snapshot was not written, so this receipt does not claim rollback-image retention
+or fresh before/after equality. The old unresolved test still blocks optional
+image pruning. No ProArt, CUDA, checkpoint or scientific-lock changes occurred.
+
+### Shared deployment owner: public release qualified, consumer adoption underway
+
+SDK source `c3564ff4` is pushed. Commits `c1d04130` and `476bba22` extract the
+qualified Mol lifecycle into one host owner: same-process Bash cancellation,
+checkout lease, private client, captured Compose, owned offline probes, provider
+census and confirmed retirement, then up/down with retained mutation uncertainty.
+Provider adapters retain Compose composition and scientific admission. The shared
+service projection preserves actual execution restrictions and selected read-only
+assets; external checkpoint volumes are inspected before worker creation and
+mounted without population. Unrepresented protected GPU reservations refuse.
+
+Focused evidence: 15 maintained lifecycle tests, eight service-projection tests,
+nine extracted-archive tests and four actual Net role configuration probes. All
+four real probes returned zero and exact retirement receipts; no running service
+was stopped or changed. Independent lifecycle, grant-projection and release-note
+reviews found no remaining blocker. Runtime package source is byte-unchanged from
+0.12.7. Ruffer checker and formatter ran; unrelated generic-name findings remain.
+
+Release 0.12.8 is public: source `c3564ff4`, package index `d992f124`. Full
+qualification passed 1339 unit, 18 contract, 339 integration, 18 rebuilt-contract
+and 303 native tests; anonymous readback verified all nine exact artifacts.
+Net `db808e7` is pushed and locally accepted after ordinary public acquisition:
+146 maintained image/operator tests passed; four final installed configuration
+probes returned exact retirement receipts, then maintained `make up` returned zero.
+The accepted Hello at `2026-12-03 03:01:25.707523+00` followed the provider start.
+All five roles run with zero restarts; four configured healthchecks are healthy
+(the provider has no healthcheck). Image IDs, four worker states, and all 27 other
+container records are unchanged. The five peer adapters are also locally accepted, with evidence in
+`moldetr-repro/tmp/20261203-021504-393981_assessment/assessment.json`.
+Chef/Mol/SECS/Peak remote pushes remain approval-blocked; Magnet and Net are pushed.
+Runtime package source remains unchanged. Evidence is in
+`nmr-provider-tools/tmp/20261203-021524-666759_qualification/qualification.json`
+and `nmr-provider-tools/release-artifacts/v0.12.8/`.
+
+### Joint deployment-barrier correction
+
+Magnet's former automatic `check-api` performed live signed Jobs discovery in
+addition to startup admission. Its existing `validate-startup` command executes
+the same configuration, credential, offering, Hello-input and SDK-policy admission
+without the remote request. The shared offline deployment probe now uses that
+command; `check-api` remains an explicit operator diagnostic. Fresh accepted Hello
+is verified after startup. This removes remote API availability as a prerequisite
+to safe local deployment without removing credential/configuration validation.
+The first offline `check-api` attempt failed and retired before container census
+or incumbent stop; it is retained as diagnostic evidence, not a successful rollout.
+
+Five-provider receipt counts are Chef58, Mol62, SECS102, Peak2 plus actual three-role
+image admission, and Magnet4 plus actual image admission. Each maintained up
+returned zero, kept image IDs, and recorded a fresh Hello and zero provider
+restarts. Each comparison covers the original neighboring container IDs; root's
+concurrent Net qualification worker is separately identified, not silently omitted
+from a whole-engine equality claim. These facts close shared deployment adoption,
+not duplicated build ownership, capacity-request projection or protected GPU gaps.
