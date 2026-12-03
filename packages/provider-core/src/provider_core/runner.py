@@ -688,7 +688,7 @@ def main(arguments=None):
     parser.add_argument("--socket", type=pathlib.Path, required=True)
     parser.add_argument("--scratch", type=pathlib.Path, required=True)
     parser.add_argument("--status-directory", type=pathlib.Path, required=True)
-    parser.add_argument("--log-level", choices=tuple(logging.getLevelNamesMapping()), default=reporting_settings().level, help="Severity for runner lifecycle logs; scientific workers receive their owner's reporting settings over the startup channel.")
+    parser.add_argument("--log-level", choices=tuple(logging.getLevelNamesMapping()), default=reporting_settings().logging_level_name, help="Severity for runner lifecycle logs; scientific workers receive their owner's reporting settings over the startup channel.")
 
     parser.add_argument(
         "--source-cache",

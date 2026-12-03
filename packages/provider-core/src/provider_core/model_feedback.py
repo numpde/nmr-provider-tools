@@ -124,7 +124,7 @@ class UploadFeedback:
             origins = frozenset() if captured.origin is None else frozenset({captured.origin})
             return {
                 "diagnostic_ref": captured.occurrence,
-                "message": render(admitted, allowed=diagnostic_settings().model, origins=origins),
+                "message": render(admitted, allowed=diagnostic_settings().model_categories, origins=origins),
             }
 
         document = _adapter(value_type=codec.value_type).dump_python(

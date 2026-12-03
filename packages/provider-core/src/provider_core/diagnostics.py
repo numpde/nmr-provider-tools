@@ -134,7 +134,7 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
             # Job-user and model outputs apply their source checks separately.
             from provider_core.diagnostic_reporting import diagnostic_settings
 
-            allowed = diagnostic_settings().operator
+            operator_categories = diagnostic_settings().operator_categories
             # Capture already decided what to retain. The renderer selects what
             # this service report may show, after credential redaction.
             admitted = current.redacted(redact)
@@ -142,7 +142,7 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
             return {
                 "diagnostic_ref": current.occurrence,
                 "exception_type": current.error_type,
-                "message": diagnostic_text(render(admitted, allowed=allowed)),
+                "message": diagnostic_text(render(admitted, allowed=operator_categories)),
             }
 
         if id(current) in seen:

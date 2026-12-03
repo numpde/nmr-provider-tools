@@ -48,7 +48,7 @@ class FailureDiagnosticAdmissionTests(unittest.TestCase):
                 require_failure_diagnostic(document)
 
     def test_worst_unicode_message_plus_full_graph_fits_actual_request_limit(self):
-        message = self.bound.job_text(self.acknowledged, summary="\U0001f600" * 1024, maximum_characters=768)
+        message = self.bound.job_text(self.acknowledged, outcome_summary="\U0001f600" * 1024, maximum_characters=768)
         document = deepcopy(self.document)
         while len(json.dumps(document, separators=(",", ":")).encode()) < 3500:
             document["nodes"][0]["message"].append("x" * 400)

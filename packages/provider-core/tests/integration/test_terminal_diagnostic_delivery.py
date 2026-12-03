@@ -64,7 +64,7 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.diagnostic_ref = selected_failure.error.occurrence
         failure_message = AttemptDiagnostic(acknowledge_start(record(), admission()), selected_failure.error).job_text(
-            acknowledge_start(record(), admission()), summary=failure_message,
+            acknowledge_start(record(), admission()), outcome_summary=failure_message,
         )
         self.encoded_private_evidence = base64.b64encode(selected_failure.evidence.content).decode("ascii")
         diagnostic = AttemptDiagnostic(acknowledge_start(record(), admission()), selected_failure.error)

@@ -17,13 +17,27 @@ import stat
 import sys
 import logging
 
-from nmr_diagnostics import DiagnosticCodec, DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, project, render, sensitivity, snapshot
+from nmr_diagnostics import (
+    DiagnosticCodec,
+    DiagnosticError,
+    DiagnosticSnapshot,
+    Sensitive,
+    Sensitivity,
+    project,
+    render,
+    sensitivity,
+    snapshot,
+)
 
 from provider_core.attempt_record import AcknowledgedAttempt, MAX_EVIDENCE_BYTES, ProtectedEvidence
 from provider_core.diagnostic_text import DEFAULT_LOG_LEVEL, configure_logging, redact_credential_fields
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_OUTCOME_TEXT_CHARACTERS
-from provider_core.validation.upstream.nmr.v1.failure_diagnostic import MAX_FAILURE_DIAGNOSTIC_BYTES, require_failure_diagnostic
+
+from provider_core.validation.upstream.nmr.v1.failure_diagnostic import (
+    MAX_FAILURE_DIAGNOSTIC_BYTES,
+    require_failure_diagnostic,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,9 +51,12 @@ class DiagnosticSettings:
     """
 
     # TODO: what are those defaults?
-    operator: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT, Sensitivity.OPERATOR})
-    job: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})
-    model: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})
+    operator_categories: frozenset[Sensitivity] = frozenset(
+        {Sensitivity.PUBLIC, Sensitivity.INPUT, Sensitivity.OPERATOR}
+    )
+
+    job_categories: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})
+    model_categories: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})
 
     @classmethod
     def from_config(cls, diagnostics_config):
@@ -49,22 +66,31 @@ class DiagnosticSettings:
         literal explanations and diagnostic references can still appear.
         """
 
-        categories = {}
+        destination_categories = {}
 
-        config_allowed_levels = {level.name.lower(): level for level in Sensitivity if level is not Sensitivity.SECRET}
+        config_allowed_levels = {
+            diagnostic_category.name.lower(): diagnostic_category
+            for diagnostic_category in Sensitivity
+            if diagnostic_category is not Sensitivity.SECRET
+        }
 
-        for (destination, names) in diagnostics_config.items():
-            require_type(names, list)
+        for (destination_name, category_names) in diagnostics_config.items():
+            require_type(category_names, list)
 
-            for name in names:
-                require_type(name, str)
+            for category_name in category_names:
+                require_type(category_name, str)
 
-            if unexpected_config_names := (set(names) - set(config_allowed_levels)):
-                raise ValueError(f"{unexpected_config_names=!r}")
+            if not set(category_names).issubset(config_allowed_levels):
+                unexpected_config_names = set(category_names) - config_allowed_levels.keys()
 
-            categories[destination] = frozenset(config_allowed_levels[name] for name in names)
+                raise ValueError(f"{unexpected_config_names=} should be empty; {destination_name=}; {tuple(config_allowed_levels)=}")
 
-        return cls(**categories)
+            destination_categories[destination_name + "_categories"] = frozenset(
+                config_allowed_levels[category_name]
+                for category_name in category_names
+            )
+
+        return cls(**destination_categories)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,27 +101,43 @@ class ReportingSettings:
     credentials or source data; a shared service loads its own document.
     """
 
-    level: str = DEFAULT_LOG_LEVEL
-    diagnostics: DiagnosticSettings = DiagnosticSettings()
+    logging_level_name: str = DEFAULT_LOG_LEVEL
+    diagnostic_categories: DiagnosticSettings = DiagnosticSettings()
 
     @classmethod
-    def from_config(cls, config):
+    def from_config(cls, reporting_config):
         """Read [logging] and [diagnostics] from the selected deployment."""
-        logging_config = config["logging"]
-        if type(logging_config) is not dict or set(logging_config) != {"level"}:
-            raise ValueError("Cannot configure logging: supply exactly logging.level")
-        level = logging_config["level"]
-        if type(level) is not str or level not in logging.getLevelNamesMapping():
-            raise ValueError("Cannot configure logging.level: use a Python logging level name such as DEBUG, INFO, WARNING or ERROR")
-        return cls(level, DiagnosticSettings.from_config(config["diagnostics"]))
+        logging_config = reporting_config["logging"]
+
+        require_type(logging_config, dict)
+
+        if not (set(logging_config) == (logging_field_names := {"level"})):
+            raise ValueError(f"{set(logging_config)=} should match {logging_field_names=}")
+
+        logging_level_name = logging_config["level"]
+
+        require_type(logging_level_name, str)
+
+        if not (logging_level_name in (allowed_logging_levels := logging.getLevelNamesMapping())):
+            raise ValueError(f"{logging_level_name=} should be one of {tuple(allowed_logging_levels)=}")
+
+        return cls(logging_level_name, DiagnosticSettings.from_config(reporting_config["diagnostics"]))
 
     def as_config(self):
         """Serialize settings for a child without transferring credentials."""
+
         return {
-            "logging": {"level": self.level},
+            "logging": {"level": self.logging_level_name},
             "diagnostics": {
-                name: sorted(level.name.lower() for level in getattr(self.diagnostics, name))
-                for name in ("operator", "job", "model")
+                destination_name: sorted(
+                    diagnostic_category.name.lower()
+                    for diagnostic_category in destination_categories
+                )
+                for (destination_name, destination_categories) in (
+                    ("operator", self.diagnostic_categories.operator_categories),
+                    ("job", self.diagnostic_categories.job_categories),
+                    ("model", self.diagnostic_categories.model_categories),
+                )
             },
         }
 
@@ -103,10 +145,11 @@ class ReportingSettings:
 # The entrypoint configures this process before starting provider resources.
 # Providers that do not configure it retain the existing disclosure defaults.
 _settings = ReportingSettings()
+
 _capture_redactor = redact_credential_fields
 
 
-def configure_diagnostics(config, *, secrets=()):
+def configure_diagnostics(diagnostics_config, *, diagnostic_secrets=()):
     """Set this process's disclosure rules and known credential spellings.
 
     Call before provider resources start. This replaces process-wide settings;
@@ -115,25 +158,27 @@ def configure_diagnostics(config, *, secrets=()):
     """
     from provider_core.diagnostics import operator_redactor
 
-    settings = DiagnosticSettings.from_config(config)
-    redactor = operator_redactor(secrets=secrets)
+    configured_categories = DiagnosticSettings.from_config(diagnostics_config)
+    credential_redactor = operator_redactor(secrets=diagnostic_secrets)
 
     global _settings, _capture_redactor
-    _settings = replace(_settings, diagnostics=settings)
-    _capture_redactor = redactor
+    _settings = replace(_settings, diagnostic_categories=configured_categories)
+    _capture_redactor = credential_redactor
 
 
 def diagnostic_settings() -> DiagnosticSettings:
     """Return the current settings; callers cannot mutate the returned value."""
-    return _settings.diagnostics
+
+    return _settings.diagnostic_categories
 
 
 def reporting_settings() -> ReportingSettings:
     """Return the settings inherited by this process's dedicated workers."""
+
     return _settings
 
 
-def configure_reporting(config, *, secrets=()):
+def configure_reporting(reporting_config, *, diagnostic_secrets=()):
     """Apply one deployment policy before starting owned work.
 
     Known credentials stay local to this process. Workers inherit only the
@@ -141,16 +186,17 @@ def configure_reporting(config, *, secrets=()):
     """
     from provider_core.diagnostics import operator_redactor
 
-    settings = ReportingSettings.from_config(config)
-    redactor = operator_redactor(secrets=secrets)
-    configure_logging(settings.level)
+    configured_reporting = ReportingSettings.from_config(reporting_config)
+    credential_redactor = operator_redactor(secrets=diagnostic_secrets)
+
+    configure_logging(configured_reporting.logging_level_name)
 
     global _settings, _capture_redactor
-    _settings = settings
-    _capture_redactor = redactor
+    _settings = configured_reporting
+    _capture_redactor = credential_redactor
 
 
-def _owned_native_details(error):
+def _owned_native_details(reported_failure):
     """Preserve the existing exact SDK owner facts without admitting raw prose.
 
     Operational fields keep their OPERATOR label; the destination settings
@@ -160,33 +206,40 @@ def _owned_native_details(error):
     """
     from provider_core.failure_projection import owned_details
 
-    facts = owned_details(error, include_message=False)
+    failure_facts = owned_details(reported_failure, include_message=False)
 
-    if not facts:
+    if not failure_facts:
         return None
 
-    operational = []
+    operational_facts = []
     source_references = []
 
-    for name, value in facts.items():
-        if (name == "message") or (name.startswith("endpoint_error_") and (name != "endpoint_error_unverified")):
+    for (fact_name, fact_value) in failure_facts.items():
+        if (
+            (fact_name == "message") or
+            (
+                fact_name.startswith("endpoint_error_") and (fact_name != "endpoint_error_unverified")
+            )
+        ):
             continue
 
-        if name in {"job_ref", "execution_attempt_ref"}:
-            source_references.append((name, value))
+        if fact_name in {"job_ref", "execution_attempt_ref"}:
+            source_references.append((fact_name, fact_value))
         else:
-            operational.append((name, value))
+            operational_facts.append((fact_name, fact_value))
 
-    if (not operational) and (not source_references):
+    if (not operational_facts) and (not source_references):
         return None
 
-    operator_facts = Sensitive(tuple(operational), Sensitivity.OPERATOR)
+    operator_facts = Sensitive(tuple(operational_facts), Sensitivity.OPERATOR)
     source_facts = Sensitive(tuple(source_references), Sensitivity.INPUT)
 
     return t"{operator_facts=}; {source_facts=}"
 
 
-def admit_diagnostic(error: BaseException | DiagnosticSnapshot) -> tuple[DiagnosticSnapshot, ProtectedEvidence]:
+def admit_diagnostic(
+    reported_failure: BaseException | DiagnosticSnapshot,
+) -> tuple[DiagnosticSnapshot, ProtectedEvidence]:
     """Capture failure evidence, removing credentials before retaining bytes.
 
     Keep external text if either configured destination needs it. Each output
@@ -196,80 +249,101 @@ def admit_diagnostic(error: BaseException | DiagnosticSnapshot) -> tuple[Diagnos
     explicit unavailable diagnostic. It does not choose another outcome code.
     """
 
-    if not ((type(error) is DiagnosticSnapshot) or isinstance(error, BaseException)):
-        raise TypeError("A diagnostic requires an exception or captured snapshot")
+    if not isinstance(reported_failure, BaseException):
+        require_type(reported_failure, DiagnosticSnapshot)
 
-    captured = None
+    captured_diagnostic = None
 
     try:
         from provider_core.conversation_errors import ToolRejected
         from provider_core.payload import PayloadRejected
 
-        if type(error) is DiagnosticSnapshot:
-            captured = error
-        elif type(error) is PayloadRejected:
+        if type(reported_failure) is DiagnosticSnapshot:
+            captured_diagnostic = reported_failure
+        elif type(reported_failure) is PayloadRejected:
             # Its codec-owned message/ref survives even if native cause capture fails.
-            captured = error._diagnostic
+            captured_diagnostic = reported_failure._diagnostic
 
-            captured = error.retained_diagnostic()
-        elif type(error) is ToolRejected:
-            captured = error.retained_diagnostic()
-        elif isinstance(error, BaseException):
+            captured_diagnostic = reported_failure.retained_diagnostic()
+        elif type(reported_failure) is ToolRejected:
+            captured_diagnostic = reported_failure.retained_diagnostic()
+        elif isinstance(reported_failure, BaseException):
             from provider_core.process_wire import decoded_error_evidence
-            retained = decoded_error_evidence(error)
 
-            if (retained is not None) and (retained.diagnostic is not None):
-                captured = retained.diagnostic
+            remote_evidence = decoded_error_evidence(reported_failure)
+
+            if (remote_evidence is not None) and (remote_evidence.diagnostic is not None):
+                captured_diagnostic = remote_evidence.diagnostic
             else:
                 # The existing exact-type owner registry supplies relationships
                 # such as interpreter visits. No arbitrary attribute graph walks.
                 from provider_core.failure_projection import owned_relationships
 
-                captured = snapshot(
-                    error,
-                    related=lambda current: (child for _, child in owned_relationships(current) if child is not None),
+                captured_diagnostic = snapshot(
+                    reported_failure,
+                    related=lambda related_failure: (
+                        related_cause
+                        for (_, related_cause) in owned_relationships(related_failure)
+                        if related_cause is not None
+                    ),
                     details=_owned_native_details,
                 )
 
         # Decide retention before storing evidence. Output category checks hide
         # values from a reader without destroying the retained diagnostic.
-        captured = captured.redacted(
+        captured_diagnostic = captured_diagnostic.redacted(
             _capture_redactor,
-            drop_external_text=Sensitivity.EXTERNAL not in (_settings.diagnostics.operator | _settings.diagnostics.job | _settings.diagnostics.model),
+            drop_external_text=(
+                Sensitivity.EXTERNAL
+                not in (
+                    _settings.diagnostic_categories.operator_categories
+                    | _settings.diagnostic_categories.job_categories
+                    | _settings.diagnostic_categories.model_categories
+                )
+            ),
         )
-        encoded = DiagnosticCodec().encode(captured)
-        evidence = ProtectedEvidence(DiagnosticCodec.format, encoded)
+
+        encoded_diagnostic = DiagnosticCodec().encode(captured_diagnostic)
+        protected_diagnostic = ProtectedEvidence(DiagnosticCodec.format, encoded_diagnostic)
     except Exception as capture_error:
-        original = captured
+        partial_diagnostic = captured_diagnostic
 
         with sensitivity(Sensitivity.PUBLIC):
             failure_type = Sensitive(type(capture_error).__name__, Sensitivity.OPERATOR)
-            captured = DiagnosticSnapshot.from_message(t"Diagnostic capture unavailable: {failure_type=}")
+            captured_diagnostic = DiagnosticSnapshot.from_message(t"Diagnostic capture unavailable: {failure_type=}")
 
-        captured = replace(captured, omitted=True)
+        captured_diagnostic = replace(captured_diagnostic, omitted=True)
 
-        if (type(original) is DiagnosticSnapshot) and (type(original.occurrence) is str) and re.fullmatch(r"[0-9a-f]{32}", original.occurrence):
-            captured = replace(captured, occurrence=original.occurrence)
+        if (
+            (type(partial_diagnostic) is DiagnosticSnapshot) and
+            (type(partial_diagnostic.occurrence) is str) and
+            re.fullmatch(r"[0-9a-f]{32}", partial_diagnostic.occurrence)
+        ):
+            captured_diagnostic = replace(captured_diagnostic, occurrence=partial_diagnostic.occurrence)
 
-        encoded = DiagnosticCodec().encode(captured)
-        evidence = ProtectedEvidence(DiagnosticCodec.format, encoded)
+        encoded_diagnostic = DiagnosticCodec().encode(captured_diagnostic)
+        protected_diagnostic = ProtectedEvidence(DiagnosticCodec.format, encoded_diagnostic)
 
-    return (captured, evidence)
+    return (captured_diagnostic, protected_diagnostic)
 
 
-def _bounded_text(text: str, *, suffix: str, maximum: int) -> str:
+def _bounded_text(*, diagnostic_text: str, identity_suffix: str, max_characters: int) -> str:
     # Bound only an already-admitted view. The suffix preserves identity and
     # makes output reduction explicit without changing science completeness.
-    if len(text) + len(suffix) <= maximum:
-        return text + suffix
+    if (len(diagnostic_text) + len(identity_suffix)) <= max_characters:
+        return diagnostic_text + identity_suffix
 
-    marker = "\n[diagnostic details omitted]"
-    available = maximum - len(marker) - len(suffix)
+    omission_marker = (
+        "\n"
+        "[diagnostic details omitted]"
+    )
 
-    if not (available >= 0):
-        raise ValueError("Diagnostic output allowance cannot hold its required identity")
+    text_character_budget = max_characters - len(omission_marker) - len(identity_suffix)
 
-    return text[:available] + marker + suffix
+    if not (text_character_budget >= 0):
+        raise ValueError(f"{text_character_budget=} should be nonnegative to retain the diagnostic identity; {max_characters=}")
+
+    return diagnostic_text[:text_character_budget] + omission_marker + identity_suffix
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -281,105 +355,200 @@ class AttemptDiagnostic:
     Reuse against another Job/Attempt is rejected before projection or output.
     """
 
-    record: AcknowledgedAttempt = field(repr=False)
-    error: DiagnosticSnapshot = field(repr=False)
-    secrets: tuple[str, ...] = field(repr=False)
-    settings: DiagnosticSettings = field(repr=False)
+    acknowledged_attempt: AcknowledgedAttempt = field(repr=False)
+    failure_snapshot: DiagnosticSnapshot = field(repr=False)
+    diagnostic_secrets: tuple[str, ...] = field(repr=False)
+    disclosure_settings: DiagnosticSettings = field(repr=False)
 
-    def __init__(self, record: AcknowledgedAttempt, error: DiagnosticSnapshot, *, secrets: tuple[str, ...] = ()):
+    def __init__(
+        self,
+        acknowledged_attempt: AcknowledgedAttempt,
+        failure_snapshot: DiagnosticSnapshot,
+        *,
+        diagnostic_secrets: tuple[str, ...] = (),
+    ):
         """Bind the error and current settings to this verified Attempt.
 
         Later process configuration changes do not alter this report's selected
         destinations. Source ownership is checked again when it is rendered.
         """
-        require_type(record, AcknowledgedAttempt)
-        require_type(error, DiagnosticSnapshot)
-        object.__setattr__(self, "record", record)
-        object.__setattr__(self, "error", error)
-        object.__setattr__(self, "secrets", secrets)
-        object.__setattr__(self, "settings", diagnostic_settings())
+        require_type(acknowledged_attempt, AcknowledgedAttempt)
+        require_type(failure_snapshot, DiagnosticSnapshot)
+        object.__setattr__(self, "acknowledged_attempt", acknowledged_attempt)
+        object.__setattr__(self, "failure_snapshot", failure_snapshot)
+        object.__setattr__(self, "diagnostic_secrets", diagnostic_secrets)
+        object.__setattr__(self, "disclosure_settings", diagnostic_settings())
 
-    def _redact(self, text: str) -> str:
+    def _redact(self, diagnostic_text: str) -> str:
         from provider_core.diagnostics import operator_redactor
 
-        return operator_redactor(secrets=self.secrets)(text)
+        return operator_redactor(secrets=self.diagnostic_secrets)(diagnostic_text)
 
-    def _require_owner(self, record: AcknowledgedAttempt):
-        require_type(record, AcknowledgedAttempt)
-        actual = (record.start.scope, record.start.input.job_ref, record.admission.execution_attempt_ref)
-        expected = (self.record.start.scope, self.record.start.input.job_ref, self.record.admission.execution_attempt_ref)
+    def _require_owner(self, acknowledged_attempt: AcknowledgedAttempt):
+        require_type(acknowledged_attempt, AcknowledgedAttempt)
 
-        if not (actual == expected):
+        provided_attempt_identity = (
+            acknowledged_attempt.start.scope,
+            acknowledged_attempt.start.input.job_ref,
+            acknowledged_attempt.admission.execution_attempt_ref,
+        )
+
+        bound_attempt_identity = (
+            self.acknowledged_attempt.start.scope,
+            self.acknowledged_attempt.start.input.job_ref,
+            self.acknowledged_attempt.admission.execution_attempt_ref,
+        )
+
+        if not (provided_attempt_identity == bound_attempt_identity):
+            # Rejected ownership must not disclose either Attempt's identifiers.
             raise ValueError("Cannot project a diagnostic under another Job, provider or Attempt")
 
     def _origins(self) -> frozenset[str]:
-        return frozenset() if self.error.origin is None else frozenset({self.error.origin})
+        return frozenset() if self.failure_snapshot.origin is None else frozenset({self.failure_snapshot.origin})
 
-    def job_text(self, record: AcknowledgedAttempt, *, summary: str, maximum_characters: int = MAX_OUTCOME_TEXT_CHARACTERS) -> str:
+    def job_text(
+        self,
+        acknowledged_attempt: AcknowledgedAttempt,
+        *,
+        outcome_summary: str,
+        maximum_characters: int = MAX_OUTCOME_TEXT_CHARACTERS,
+    ) -> str:
         """Render retained evidence using the Job categories and source checks."""
-        self._require_owner(record)
-        admitted = self.error.redacted(self._redact)
-        details = render(admitted, allowed=self.settings.job, origins=self._origins())
-        diagnostic_ref = self.error.occurrence
-        suffix = "\n" + f"{diagnostic_ref=}"
-        text = self._redact(summary) + "\n" + details
+        self._require_owner(acknowledged_attempt)
+        redacted_diagnostic = self.failure_snapshot.redacted(self._redact)
+
+        diagnostic_details = render(
+            redacted_diagnostic,
+            allowed=self.disclosure_settings.job_categories,
+            origins=self._origins()
+        )
+
+        diagnostic_ref = self.failure_snapshot.occurrence
+        identity_suffix = "\n" + f"{diagnostic_ref=}"
+        diagnostic_text = self._redact(outcome_summary) + "\n" + diagnostic_details
 
         # v1 admits Unicode scalars without NUL. Preserve readable escapes
         # rather than letting malformed authored prose prevent terminalization.
-        text = "".join((ascii(character)[1:-1] if (character == "\x00") or (0xD800 <= ord(character) <= 0xDFFF) else character) for character in text)
-
-        return _bounded_text(text, suffix=suffix, maximum=min(maximum_characters, MAX_OUTCOME_TEXT_CHARACTERS))
-
-    def job_diagnostic(self, record: AcknowledgedAttempt) -> dict:
-        """Project the same retained evidence into the bounded structured Job view."""
-        self._require_owner(record)
-        admitted = self.error.redacted(self._redact)
-        document = project(
-            admitted, allowed=self.settings.job,
-            origins=self._origins(), maximum_bytes=MAX_FAILURE_DIAGNOSTIC_BYTES - 64,
+        diagnostic_text = "".join(
+            (
+                ascii(text_character)[1:-1]
+                if (text_character == "\x00") or (0xD800 <= ord(text_character) <= 0xDFFF)
+                else text_character
+            )
+            for text_character in diagnostic_text
         )
-        document["schema_id"] = "nmr.failure_diagnostic.v1"
-        require_failure_diagnostic(document)
-        return document
 
-    def unavailable_job_diagnostic(self, record: AcknowledgedAttempt) -> dict:
+        return _bounded_text(
+            diagnostic_text=diagnostic_text,
+            identity_suffix=identity_suffix,
+            max_characters=min(maximum_characters, MAX_OUTCOME_TEXT_CHARACTERS),
+        )
+
+    def job_diagnostic(self, acknowledged_attempt: AcknowledgedAttempt) -> dict:
+        """Project the same retained evidence into the bounded structured Job view."""
+        self._require_owner(acknowledged_attempt)
+        redacted_diagnostic = self.failure_snapshot.redacted(self._redact)
+
+        diagnostic_document = project(
+            redacted_diagnostic,
+            allowed=self.disclosure_settings.job_categories,
+            origins=self._origins(),
+            maximum_bytes=MAX_FAILURE_DIAGNOSTIC_BYTES - 64,
+        )
+
+        diagnostic_document["schema_id"] = "nmr.failure_diagnostic.v1"
+
+        require_failure_diagnostic(diagnostic_document)
+
+        return diagnostic_document
+
+    def unavailable_job_diagnostic(self, acknowledged_attempt: AcknowledgedAttempt) -> dict:
         """Keep outcome identity after the execution owner retains a projection failure."""
-        self._require_owner(record)
-        document = {"schema_id": "nmr.failure_diagnostic.v1", "root": 0, "nodes": [{
-            "occurrence": self.error.occurrence, "error_type": None,
-            "origin": None, "message": ["Structured diagnostic projection unavailable"],
-            "cause": None, "context": None, "children": [], "omitted": True,
-        }]}
-        require_failure_diagnostic(document)
-        return document
+        self._require_owner(acknowledged_attempt)
 
-    def operator_payload(self, record: AcknowledgedAttempt, *, summary: str, code: str, maximum_bytes: int) -> bytes:
-        """Render retained evidence using the operator categories and source checks."""
-        self._require_owner(record)
-        diagnostic_ref = self.error.occurrence
-        job_ref = record.start.input.job_ref
-        attempt_ref = record.admission.execution_attempt_ref
-        header = self._redact(f"{diagnostic_ref=}; {job_ref=}; {attempt_ref=}; {code=}\n")
-        admitted = self.error.redacted(self._redact)
-        details = render(admitted, allowed=self.settings.operator)
-        payload = (header + self._redact(summary) + "\n" + details + "\n").encode("utf-8", errors="backslashreplace")
+        diagnostic_document = {
+            "schema_id": "nmr.failure_diagnostic.v1",
+            "root": 0,
+            "nodes": [
+                {
+                    "occurrence": self.failure_snapshot.occurrence,
+                    "error_type": None,
+                    "origin": None,
+                    "message": ["Structured diagnostic projection unavailable"],
+                    "cause": None,
+                    "context": None,
+                    "children": [],
+                    "omitted": True,
+                }
+            ],
+        }
 
-        if len(payload) <= maximum_bytes:
-            return payload
+        require_failure_diagnostic(diagnostic_document)
 
-        suffix = b"\n[diagnostic details omitted]\n"
-        available = maximum_bytes - len(suffix)
+        return diagnostic_document
 
-        if not (available >= len(header.encode("utf-8"))):
-            raise ValueError("Diagnostic output allowance cannot hold its required identity")
+    def operator_payload(
+        self,
+        acknowledged_attempt: AcknowledgedAttempt,
+        *,
+        outcome_summary: str,
+        failure_code: str,
+        maximum_bytes: int
+    ) -> bytes:
+        """Render retained evidence using the operator's configured categories."""
+        self._require_owner(acknowledged_attempt)
+        diagnostic_ref = self.failure_snapshot.occurrence
+        job_ref = acknowledged_attempt.start.input.job_ref
+        attempt_ref = acknowledged_attempt.admission.execution_attempt_ref
+        report_header = self._redact(f"{diagnostic_ref=}; {job_ref=}; {attempt_ref=}; code={failure_code!r}\n")
+        redacted_diagnostic = self.failure_snapshot.redacted(self._redact)
+        diagnostic_details = render(redacted_diagnostic, allowed=self.disclosure_settings.operator_categories)
 
-        return payload[:available].decode("utf-8", errors="ignore").encode("utf-8") + suffix
+        operator_report_bytes = (
+            report_header + self._redact(outcome_summary) + "\n" + diagnostic_details + "\n"
+        ).encode("utf-8", errors="backslashreplace")
 
-    def emit_operator(self, record: AcknowledgedAttempt, *, summary: str, code: str) -> None:
+        if len(operator_report_bytes) <= maximum_bytes:
+            return operator_report_bytes
+
+        omission_suffix = (
+            b"\n"
+            b"[diagnostic details omitted]\n"
+        )
+
+        report_byte_budget = maximum_bytes - len(omission_suffix)
+
+        if not (report_byte_budget >= len(report_header.encode("utf-8"))):
+            raise ValueError(f"{report_byte_budget=} should hold the diagnostic identity; {len(report_header.encode('utf-8'))=}")
+
+        return (
+            operator_report_bytes[:report_byte_budget].decode("utf-8", errors="ignore").encode("utf-8")
+            + omission_suffix
+        )
+
+    def emit_operator(
+        self,
+        acknowledged_attempt: AcknowledgedAttempt,
+        *,
+        outcome_summary: str,
+        failure_code: str
+    ) -> None:
         """Use the existing bounded stderr owner independently of log verbosity."""
         from provider_core.diagnostics import write_notice
 
-        descriptor = sys.stderr.fileno()
-        maximum_bytes = os.fpathconf(descriptor, "PC_PIPE_BUF") if stat.S_ISFIFO(os.fstat(descriptor).st_mode) else MAX_EVIDENCE_BYTES
+        operator_notice_fd = sys.stderr.fileno()
 
-        write_notice(self.operator_payload(record, summary=summary, code=code, maximum_bytes=maximum_bytes))
+        maximum_bytes = (
+            os.fpathconf(operator_notice_fd, "PC_PIPE_BUF")
+            if stat.S_ISFIFO(os.fstat(operator_notice_fd).st_mode)
+            else MAX_EVIDENCE_BYTES
+        )
+
+        write_notice(
+            self.operator_payload(
+                acknowledged_attempt,
+                outcome_summary=outcome_summary,
+                failure_code=failure_code,
+                maximum_bytes=maximum_bytes,
+            )
+        )

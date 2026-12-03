@@ -1292,7 +1292,7 @@ class AttemptExecutor:
         # or equality of scientific inputs. This trusts the producer's source
         # attribution; random origin UUIDs are not independent access grants.
         if type(outcome) is AnalysisFailure and self._terminal_diagnostic is None:
-            self._terminal_diagnostic = AttemptDiagnostic(self._record, outcome.error, secrets=self._diagnostic_secrets)
+            self._terminal_diagnostic = AttemptDiagnostic(self._record, outcome.error, diagnostic_secrets=self._diagnostic_secrets)
 
     def _terminal(self):
         reference = self._record.admission.execution_attempt_ref
@@ -1304,14 +1304,14 @@ class AttemptExecutor:
             if not self._diagnostic_emitted:
                 self._diagnostic_emitted = True
                 try:
-                    self._terminal_diagnostic.emit_operator(self._record, summary=self._outcome.message, code=self._outcome.code.value)
+                    self._terminal_diagnostic.emit_operator(self._record, outcome_summary=self._outcome.message, failure_code=self._outcome.code.value)
                 except Exception as diagnostic_error:
                     if self._delivery_diagnostic_failure is None:
                         self._delivery_diagnostic_failure = diagnostic_error
             # ASCII JSON can expand one Unicode scalar to twelve bytes. Reserve
             # room for the complete 4 KiB graph and request identities under
             # the API's unchanged 16 KiB body limit.
-            message = self._terminal_diagnostic.job_text(self._record, summary=self._outcome.message, maximum_characters=768)
+            message = self._terminal_diagnostic.job_text(self._record, outcome_summary=self._outcome.message, maximum_characters=768)
             try:
                 diagnostic = self._terminal_diagnostic.job_diagnostic(self._record)
             except Exception as projection_error:
@@ -1321,9 +1321,9 @@ class AttemptExecutor:
                 if self._delivery_diagnostic_failure is None:
                     self._delivery_diagnostic_failure = captured_projection_error
                 try:
-                    AttemptDiagnostic(self._record, captured_projection_error, secrets=self._diagnostic_secrets).emit_operator(
-                        self._record, summary="Cannot project structured diagnostic " + self._outcome.error.occurrence,
-                        code=self._outcome.code.value,
+                    AttemptDiagnostic(self._record, captured_projection_error, diagnostic_secrets=self._diagnostic_secrets).emit_operator(
+                        self._record, outcome_summary="Cannot project structured diagnostic " + self._outcome.error.occurrence,
+                        failure_code=self._outcome.code.value,
                     )
                 except Exception:
                     # The original projection failure remains retained even

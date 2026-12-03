@@ -21,7 +21,7 @@ class DiagnosticReportingTests(unittest.TestCase):
         outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot interpret input", error=original)
         acknowledged = acknowledge_start(record(), admission())
         bound = AttemptDiagnostic(acknowledged, outcome.error)
-        operator = bound.operator_payload(acknowledged, summary=outcome.message, code=outcome.code.value, maximum_bytes=4096).decode()
+        operator = bound.operator_payload(acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096).decode()
         self.assertIn("failed_model_visits", operator)
         self.assertIn("correction_locations", operator)
         self.assertIn("[7, 11]", operator)
@@ -33,7 +33,7 @@ class DiagnosticReportingTests(unittest.TestCase):
 
         outcome = self.outcome()
         acknowledged = acknowledge_start(record(), admission())
-        bound = AttemptDiagnostic(acknowledged, outcome.error, secrets=("UNLABELLED-CONFIGURED-CREDENTIAL",))
+        bound = AttemptDiagnostic(acknowledged, outcome.error, diagnostic_secrets=("UNLABELLED-CONFIGURED-CREDENTIAL",))
         document = bound.job_diagnostic(acknowledged)
         encoded = canonical_diagnostic(document)
         self.assertEqual(outcome.error.occurrence, document["nodes"][0]["occurrence"])
@@ -82,7 +82,7 @@ class DiagnosticReportingTests(unittest.TestCase):
             outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot decode input as UTF-8.", error=error)
             acknowledged = acknowledge_start(record(), admission())
             bound = AttemptDiagnostic(acknowledged, outcome.error)
-            operator = bound.operator_payload(acknowledged, summary=outcome.message, code=outcome.code.value, maximum_bytes=4096).decode()
+            operator = bound.operator_payload(acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096).decode()
 
             self.assertNotIn("PRIVATE", operator)
             self.assertNotIn(b"PRIVATE", outcome.evidence.content)
@@ -103,9 +103,9 @@ class DiagnosticReportingTests(unittest.TestCase):
     def test_useful_job_view_and_operator_view_share_occurrence(self):
         outcome = self.outcome()
         acknowledged = acknowledge_start(record(), admission())
-        bound = AttemptDiagnostic(acknowledged, outcome.error, secrets=("UNLABELLED-CONFIGURED-CREDENTIAL",))
-        public = bound.job_text(acknowledged, summary=outcome.message)
-        private = bound.operator_payload(acknowledged, summary=outcome.message, code=outcome.code.value, maximum_bytes=4096).decode()
+        bound = AttemptDiagnostic(acknowledged, outcome.error, diagnostic_secrets=("UNLABELLED-CONFIGURED-CREDENTIAL",))
+        public = bound.job_text(acknowledged, outcome_summary=outcome.message)
+        private = bound.operator_payload(acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096).decode()
 
         for view in (public, private):
             self.assertIn("expected_points=128", view)
@@ -123,7 +123,7 @@ class DiagnosticReportingTests(unittest.TestCase):
         other = replace(acknowledged, admission=replace(acknowledged.admission, execution_attempt_ref="execution_attempt:sha256:" + "b" * 64))
 
         with self.assertRaises(ValueError):
-            bound.job_text(other, summary="Cannot decode spectrum.")
+            bound.job_text(other, outcome_summary="Cannot decode spectrum.")
 
     def test_foreign_read_cause_is_not_adopted_by_outer_scope(self):
         with sensitivity(Sensitivity.INPUT):
@@ -137,7 +137,7 @@ class DiagnosticReportingTests(unittest.TestCase):
         outer.__cause__ = foreign
         outcome = AnalysisFailure(code=FailureCode.INPUT_REJECTED, message="Cannot decode spectrum.", error=outer)
         acknowledged = acknowledge_start(record(), admission())
-        view = AttemptDiagnostic(acknowledged, outcome.error).job_text(acknowledged, summary=outcome.message)
+        view = AttemptDiagnostic(acknowledged, outcome.error).job_text(acknowledged, outcome_summary=outcome.message)
 
         self.assertIn("128", view)
         self.assertIn("Caused by", view)
@@ -165,8 +165,8 @@ class DiagnosticReportingTests(unittest.TestCase):
         outcome = AnalysisFailure(code=FailureCode.INTERPRETER_FAILED, message="Cannot interpret input.", error=native)
         acknowledged = acknowledge_start(record(), admission())
         bound = AttemptDiagnostic(acknowledged, outcome.error)
-        operator = bound.operator_payload(acknowledged, summary=outcome.message, code=outcome.code.value, maximum_bytes=4096).decode()
-        public = bound.job_text(acknowledged, summary=outcome.message)
+        operator = bound.operator_payload(acknowledged, outcome_summary=outcome.message, failure_code=outcome.code.value, maximum_bytes=4096).decode()
+        public = bound.job_text(acknowledged, outcome_summary=outcome.message)
 
         for useful in ("http_status", "503", "request:fixture"):
             self.assertIn(useful, operator)
@@ -235,7 +235,7 @@ class DiagnosticReportingTests(unittest.TestCase):
         self.assertEqual("PayloadRejected", outcome.error.error_type)
         self.assertEqual("ValidationError", outcome.error.cause.error_type)
         acknowledged = acknowledge_start(record(), admission())
-        job_text = AttemptDiagnostic(acknowledged, outcome.error).job_text(acknowledged, summary=outcome.message)
+        job_text = AttemptDiagnostic(acknowledged, outcome.error).job_text(acknowledged, outcome_summary=outcome.message)
 
         for view in (job_text, render(correction, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}), origins=frozenset({correction.origin}))):
             self.assertIn("n_samples", view)
@@ -278,7 +278,7 @@ class DiagnosticReportingTests(unittest.TestCase):
 
         self.assertEqual(rejection.error.occurrence, outcome.error.occurrence)
         acknowledged = acknowledge_start(record(), admission())
-        view = AttemptDiagnostic(acknowledged, outcome.error).job_text(acknowledged, summary=outcome.message)
+        view = AttemptDiagnostic(acknowledged, outcome.error).job_text(acknowledged, outcome_summary=outcome.message)
 
         self.assertIn("expected_points=128", view)
         self.assertIn("got_points=127", view)
@@ -301,7 +301,7 @@ class DiagnosticReportingTests(unittest.TestCase):
     def test_reduction_preserves_occurrence_and_reports_omission(self):
         outcome = self.outcome()
         acknowledged = acknowledge_start(record(), admission())
-        view = AttemptDiagnostic(acknowledged, outcome.error).job_text(acknowledged, summary="x" * 2000)
+        view = AttemptDiagnostic(acknowledged, outcome.error).job_text(acknowledged, outcome_summary="x" * 2000)
 
         self.assertEqual(1024, len(view))
         self.assertIn(outcome.error.occurrence, view)

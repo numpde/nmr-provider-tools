@@ -168,8 +168,8 @@ async def _exchange(request_message, cancellation):
 
         # These headers already belong to this HTTP exchange. No unrelated
         # provider credential is included in the inherited settings document.
-        secrets = tuple(value for name, value in http_request.headers.items() if name.lower() in {"authorization", "proxy-authorization", "x-api-key", "api-key"})
-        configure_reporting(request_message["reporting"], secrets=secrets)
+        request_credential_values = (header_value for header_name, header_value in http_request.headers.items() if header_name.lower() in {"authorization", "proxy-authorization", "x-api-key", "api-key"})
+        configure_reporting(request_message["reporting"], diagnostic_secrets=request_credential_values)
         trust = restore_trust(request_message["trust"], directory=request_message["trust_directory"])
 
         transport = HttpTransport(

@@ -542,7 +542,7 @@ class ToolConversation:
 
         captured = rejection.retained_diagnostic().redacted(operator_redactor(secrets=self._secrets))
         origins = rejection.input_origins
-        return render(captured, allowed=diagnostic_settings().model, origins=origins)
+        return render(captured, allowed=diagnostic_settings().model_categories, origins=origins)
 
     def _correct_turn(self, calls, rejection):
         reason = self.correction_text(rejection)
