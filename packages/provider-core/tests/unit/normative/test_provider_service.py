@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from provider_core.job_service import serve_provider
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.lifetime import ProviderLifetime
 
 
@@ -119,7 +120,7 @@ class ProviderServiceTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(phases, ["started", "served", "retired"])
 
-    async def test_startup_operator_report_keeps_remote_facts_without_job_or_credential_grants(self):
+    async def test_startup_operator_report_honors_restricted_categories_and_redacts_credentials(self):
         from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, sensitivity, snapshot
         from provider_core.process_wire import frame, decode_frame
 
@@ -156,7 +157,11 @@ class ProviderServiceTests(unittest.IsolatedAsyncioTestCase):
 
             with self.assertLogs("provider_core.job_service", level="ERROR") as output, self.assertRaises(type(received)) as caught:
                 await serve_provider(lifetime=lifetime, resources=resources(), new_service=new_service,
-                    diagnostic_secrets=("UNLABELLED-STARTUP-CREDENTIAL",))
+                    diagnostic_secrets=("UNLABELLED-STARTUP-CREDENTIAL",),
+                    load_reporting=lambda: ReportingSettings.from_config({
+                        "logging": {"level": "INFO"},
+                        "diagnostics": {"operator": ["public", "operator"]},
+                    }))
 
             self.assertIs(received, caught.exception)
             self.assertEqual([True], retired)

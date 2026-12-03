@@ -89,7 +89,7 @@ async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service, 
                         reporting=load_reporting(),
                     )
 
-                    # diagnostic-flow: allow-eager-diagnostic-log-serialization -- This operator sink emits the bounded credential-redacted projection without a Job INPUT grant; proof=packages/provider-core/tests/unit/normative/test_provider_service.py::ProviderServiceTests.test_startup_operator_report_keeps_remote_facts_without_job_or_credential_grants
+                    # diagnostic-flow: allow-eager-diagnostic-log-serialization -- The configured operator categories select visible facts after credential redaction; proof=packages/provider-core/tests/unit/normative/test_provider_service.py::ProviderServiceTests.test_startup_operator_report_honors_restricted_categories_and_redacts_credentials
                     log.error("Provider startup failed; diagnostic=%s", diagnostic.decode("utf-8"))
                 except Exception as reporting:
                     raise BaseExceptionGroup(

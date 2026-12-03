@@ -23,7 +23,7 @@ from provider_core.conversation import ConversationRetirementFailed, ToolRejecte
 from provider_core.execution import ExecutionFailed
 from provider_core.failure_projection import owned_details, owned_relationships
 from provider_core.diagnostics import failure_evidence
-from provider_core.diagnostic_reporting import admit_diagnostic
+from provider_core.diagnostic_reporting import ReportingSettings, admit_diagnostic
 from provider_core.response_json import ResponseRejected, read_document
 from provider_core.validation.upstream.nmr.v1.attempt_response import read_attempt
 from provider_core.hosting import OperationRef
@@ -119,6 +119,10 @@ class CoreFailureProjectionTests(unittest.TestCase):
             failure,
             secrets=(configured_secret,),
             describe_owner=lambda error, text, window: {"worker": captured},
+            reporting=ReportingSettings.from_config({
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": ["public", "operator"]},
+            }),
         )
 
         self.assertEqual(captured.occurrence, projected["worker"]["diagnostic_ref"])
@@ -170,9 +174,12 @@ class CoreFailureProjectionTests(unittest.TestCase):
         self.assertIn("unfinished", evidence["message"])
         self.assertIn("without replaying", evidence["message"])
 
-    def test_local_payload_rejection_keeps_identity_without_an_input_grant(self):
+    def test_local_payload_rejection_keeps_identity_when_operator_input_is_disabled(self):
         error = PayloadRejected("Missing formula; token=private-token", code=PayloadRejected.Code.INVALID_VALUE)
-        projected = failure_evidence(error, secrets=())
+        projected = failure_evidence(error, secrets=(), reporting=ReportingSettings.from_config({
+            "logging": {"level": "INFO"},
+            "diagnostics": {"operator": ["public", "operator"]},
+        }))
 
         self.assertEqual(error.retained_diagnostic().occurrence, projected["diagnostic"]["diagnostic_ref"])
         self.assertNotIn("Missing formula", projected["diagnostic"]["message"])
