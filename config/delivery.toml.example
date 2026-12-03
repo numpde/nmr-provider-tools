@@ -12,28 +12,28 @@ gid = 12347
 # Seconds allowed separately to read an intake request and send its reply.
 request_seconds = 30
 
-[api_proxy]
-# Maximum number of simultaneous forwarding connections.
-max_connections = 32
+[proxy]
+# One forwarding owner and Unix socket serve every listed API/model destination.
+max_connections = 64
 # Starts at 50% of active capacity and reaches this delay at 100%.
 max_admission_delay_seconds = 7
 # ready starts the oldest connection whose delay has elapsed; fifo keeps arrival order.
 admission_order = "ready"
-# Proxy diagnostic verbosity.
 log_level = "INFO"
-# CONNECT destinations the proxy may contact.
-allowed_authorities = ["api.example.invalid:443"]
+# One aggregate readiness budget for all destinations (at most 30 seconds).
+health_timeout_seconds = 10
+health_interval_seconds = 30
 
-# Mapped mode uses an explicit IPv4 address through the host interface.
-# For local mode also provide network_id; for external mode remove addresses
-# and provide resolver_file. See note 020 for the route and socket ownership.
-[api_proxy.route]
-# Select explicitly mapped addresses.
-mode = "mapped"
-# Host network interface for outbound traffic.
-interface = "eth0"
-# Frozen address for each admitted hostname.
-addresses = ["api.example.invalid=192.0.2.1"]
+# Ordinary destinations use system DNS, routing and public certificate trust.
+[proxy.destinations."api.openai.com:443"]
+
+# An optional connect address changes routing while TLS still verifies the authority.
+[proxy.destinations."api.example.invalid:443"]
+connect_address = "192.0.2.1"
+# Optional public CA file: use its canonical absolute host path. Deployment grants
+# that exact file read-only at the same container path; never select a key or credential.
+# Replacing the CA file requires a managed proxy restart to refresh its file bind.
+ca_file = "/absolute/operator/path/api-ca.pem"
 
 [outbox]
 # Item limits include held work. Byte limits count terminal request bodies,

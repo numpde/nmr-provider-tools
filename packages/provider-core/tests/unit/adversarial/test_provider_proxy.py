@@ -16,7 +16,15 @@ from unittest.mock import MagicMock, patch
 
 from provider_core import bound_http_proxy, provider_proxy
 from provider_core.adapters.dns import encode_dns_name
-from provider_core.provider_proxy import ServicePolicy, ServiceProxyHandler, ServiceProxyServer, ServiceRefused, socket_grant
+
+from provider_core.provider_proxy import (
+    ServicePolicy,
+    ServiceProxyHandler,
+    ServiceProxyServer,
+    ServiceRefused,
+    socket_grant,
+)
+
 from provider_core.validation.upstream.dns import DNSNameRejected, DNSResponseRejected
 from tests.fakes.proxy_logs import capture_proxy_logs
 
@@ -45,12 +53,10 @@ class ServiceProxyRefusalTests(unittest.TestCase):
                         bound_http_proxy,
                         "receive_headers",
                         return_value=(
-                            (
-                                b"CONNECT private.example:443 HTTP/1.1\r\n"
+                            (b"CONNECT private.example:443 HTTP/1.1\r\n"
                                 b"Authorization: PRIVATE_KEY\r\n"
-                                b"\r\n"
-                            ),
-                            b""
+                                b"\r\n"),
+                            b"",
                         ),
                     ),
                     patch.object(bound_http_proxy, "_dns_servers", return_value=("192.0.2.53",)),
@@ -134,6 +140,85 @@ class ServiceProxyRefusalTests(unittest.TestCase):
             self.assertNotIn("PRIVATE", errors)
             self.assertNotIn("private.example", errors)
 
+    def test_authority_structure_refuses_uri_components_and_noncanonical_grants_before_transport(self):
+        refused_authorities = (
+            ("", "host"),
+            (":443", "host"),
+            ("api.example", "port"),
+            ("api.example:", "port"),
+            ("api.example:0", "port"),
+            ("api.example:-1", "port"),
+            ("api.example:65536", "port"),
+            ("api.example:PRIVATE_PORT", "port"),
+            ("api.example:0443", "port"),
+            ("api.example:+443", "port"),
+            ("API.example:443", "host"),
+            ("api_example:443", "host"),
+            ("api.exämple:443", "host"),
+            ("[::1]:443", "host"),
+            ("[::1", "host"),
+            ("https://api.example:443", "forbidden"),
+            ("//api.example:443", "forbidden"),
+            ("PRIVATE_USER:PRIVATE_TOKEN@api.example:443", "forbidden"),
+            ("api.example:443/PRIVATE_PATH", "forbidden"),
+            ("api.example:443?PRIVATE_QUERY", "forbidden"),
+            ("api.example:443#PRIVATE_FRAGMENT", "forbidden"),
+            ("api.example:443?", "forbidden"),
+            ("api.example:443#", "forbidden"),
+            ("\tapi.example:443", "whitespace"),
+            ("api.example:443\n", "whitespace"),
+            ("api.example:443 ", "whitespace"),
+            ("a" * 64 + ".example:443", "DNS labels"),
+        )
+
+        with (
+            patch.object(bound_http_proxy, "connect_bound") as connect_destination,
+            patch.object(bound_http_proxy, "resolve_ipv4_bound") as resolve_destination,
+        ):
+            for (authority_text, refused_field) in refused_authorities:
+                with self.subTest(field=refused_field):
+                    with self.assertRaises(ServiceRefused) as refused:
+                        ServicePolicy.admit("external", [authority_text], [])
+
+                    self.assertIn(refused_field, str(refused.exception))
+                    self.assertNotIn("PRIVATE", str(refused.exception))
+
+            connect_destination.assert_not_called()
+            resolve_destination.assert_not_called()
+
+    def test_authority_port_refusal_preserves_native_cause_without_echoing_private_token(self):
+        with self.assertRaises(ServiceRefused) as refused:
+            ServicePolicy.admit("external", ["api.example:PRIVATE_PORT"], [])
+
+        self.assertIsInstance(refused.exception.__cause__, ValueError)
+        self.assertIn("PRIVATE_PORT", str(refused.exception.__cause__))
+        self.assertNotIn("PRIVATE_PORT", str(refused.exception))
+        self.assertIn("port", str(refused.exception))
+
+    def test_authority_refusals_reach_the_real_formatter_without_credential_or_native_cause_leaks(self):
+        for (authority_text, expected_reason) in (
+            ("private-host.example", "explicit port is missing"),
+            ("private-host.example:PRIVATE_PORT", "decimal TCP port"),
+            ("PRIVATE_USER:PRIVATE_TOKEN@private-host.example:443", "user information"),
+        ):
+            with self.subTest(reason=expected_reason):
+                with self.assertRaises(ServiceRefused) as refused:
+                    ServicePolicy.admit("external", [authority_text], [])
+
+                operator_output = io.StringIO()
+
+                with capture_proxy_logs(operator_output):
+                    bound_http_proxy.log_failure("Configured proxy destination admission", refused.exception)
+
+                formatted_output = operator_output.getvalue()
+
+                self.assertIn("Configured proxy destination admission", formatted_output)
+                self.assertIn("ServiceRefused", formatted_output)
+                self.assertIn(expected_reason, formatted_output)
+
+                for private_component in ("PRIVATE_PORT", "PRIVATE_USER", "PRIVATE_TOKEN", "private-host.example"):
+                    self.assertNotIn(private_component, formatted_output)
+
     def test_policy_refuses_ambiguity_and_incomplete_or_extra_local_mappings(self):
         for (mode, authorities, addresses) in (
             ("external", [], []),
@@ -152,6 +237,72 @@ class ServiceProxyRefusalTests(unittest.TestCase):
         ):
             with self.subTest(mode=mode, authorities=authorities), self.assertRaises(ServiceRefused):
                 ServicePolicy.admit(mode, authorities, addresses)
+
+    def test_live_destination_contract_refuses_legacy_ambiguous_or_unsafe_authority(self):
+        proxy_table = (
+            '[proxy]\n'
+            'max_connections=2\n'
+            'log_level="INFO"\n'
+        )
+
+        destination_table = '[proxy.destinations."api.example:443"]\n'
+
+        refusal_cases = {
+            "legacy source": '[api_proxy]\n'
+            'max_connections=2\n'
+            'log_level="INFO"\n'
+            'allowed_authorities=["api.example:443"]\n',
+            "unlisted field": proxy_table + destination_table + 'password="PRIVATE"\n',
+            "nonliteral address": proxy_table + destination_table + 'connect_address="host-gateway"\n',
+            "relative public CA": proxy_table + destination_table + 'ca_file="relative.pem"\n',
+            "nontext public CA": proxy_table + destination_table + 'ca_file=true\n',
+            "noncanonical authority": proxy_table + '[proxy.destinations."API.example:443"]\n',
+            "zero health budget": proxy_table + 'health_timeout_seconds=0\n' + destination_table,
+            "oversize health budget": proxy_table + 'health_timeout_seconds=31\n' + destination_table,
+            "boolean health budget": proxy_table + 'health_timeout_seconds=true\n' + destination_table,
+            "nonfinite health budget": proxy_table + 'health_timeout_seconds=inf\n' + destination_table,
+            "zero health interval": proxy_table + 'health_interval_seconds=0\n' + destination_table,
+            "oversize health interval": proxy_table + 'health_interval_seconds=3601\n' + destination_table,
+        }
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            config_path = pathlib.Path(temporary_directory) / "proxy.toml"
+
+            for (refusal_case, configuration_text) in refusal_cases.items():
+                with self.subTest(refusal_case=refusal_case):
+                    config_path.write_text(configuration_text)
+
+                    with self.assertRaises(ValueError):
+                        provider_proxy.LiveProxyConfiguration(config_path).read()
+
+    def test_live_destination_count_is_bounded_without_losing_deny_all_revocation(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            config_path = pathlib.Path(temporary_directory) / "proxy.toml"
+
+            proxy_table = (
+                '[proxy]\n'
+                'max_connections=2\n'
+                'log_level="INFO"\n'
+                '[proxy.destinations]\n'
+            )
+
+            for destination_count in (0, 64, 65):
+                with self.subTest(destination_count=destination_count):
+                    config_path.write_text(
+                        proxy_table
+                        + "".join(
+                            f'[proxy.destinations."host-{destination_index}.example:443"]\n'
+                            for destination_index in range(destination_count)
+                        )
+                    )
+
+                    if destination_count <= 64:
+                        admitted_settings = provider_proxy.LiveProxyConfiguration(config_path).read()
+
+                        self.assertEqual(destination_count, len(admitted_settings.policy.destinations))
+                    else:
+                        with self.assertRaises(ValueError):
+                            provider_proxy.LiveProxyConfiguration(config_path).read()
 
     def test_local_route_has_no_dns_fallback_when_the_frozen_address_fails(self):
         policy = ServicePolicy.admit("local", ["api.example:443"], ["api.example=192.0.2.1"])
@@ -247,7 +398,12 @@ class ServiceProxyRefusalTests(unittest.TestCase):
             try:
                 with (
                     patch.object(socket, "socket", side_effect=acquire),
-                    patch.object(bound_http_proxy.ProxyServer, "server_bind", side_effect=bind_then_fail, autospec=True),
+                    patch.object(
+                        bound_http_proxy.ProxyServer,
+                        "server_bind",
+                        side_effect=bind_then_fail,
+                        autospec=True
+                    ),
                     patch.object(ServiceProxyServer, "server_activate") as activate,
                     self.assertRaises(PermissionError),
                 ):
@@ -262,7 +418,10 @@ class ServiceProxyRefusalTests(unittest.TestCase):
 
     def test_invalid_interface_has_an_owned_diagnostic_before_socket_or_readiness(self):
         with tempfile.TemporaryDirectory() as directory:
-            (proxy_socket_path, readiness_path) = (pathlib.Path(directory) / "proxy.sock", pathlib.Path(directory) / "ready")
+            (proxy_socket_path, readiness_path) = (
+                pathlib.Path(directory) / "proxy.sock",
+                pathlib.Path(directory) / "ready",
+            )
 
             argv = [
                 "provider_proxy",
@@ -306,10 +465,18 @@ class ServiceProxyRefusalTests(unittest.TestCase):
 
     def _filesystem_refusal(self):
         with tempfile.TemporaryDirectory() as directory:
-            (proxy_socket_path, readiness_path) = (pathlib.Path(directory) / "proxy.sock", pathlib.Path(directory) / "ready")
+            (proxy_socket_path, readiness_path) = (
+                pathlib.Path(directory) / "proxy.sock",
+                pathlib.Path(directory) / "ready",
+            )
+
             primary = PermissionError(13, "PRIVATE_PATH")
 
-            with patch.object(pathlib.Path, "lstat", side_effect=primary), self.assertRaises(ServiceRefused) as caught, socket_grant(proxy_socket_path, readiness_path):
+            with (
+                patch.object(pathlib.Path, "lstat", side_effect=primary),
+                self.assertRaises(ServiceRefused) as caught,
+                socket_grant(proxy_socket_path, readiness_path),
+            ):
                 pass
 
             return (caught.exception, primary)
@@ -352,12 +519,10 @@ class ServiceProxyRefusalTests(unittest.TestCase):
                     bound_http_proxy,
                     "receive_headers",
                     return_value=(
-                        (
-                            b"CONNECT api.example:443 HTTP/1.1\r\n"
-                            b"\r\n"
-                        ),
+                        (b"CONNECT api.example:443 HTTP/1.1\r\n"
+                        b"\r\n"),
                         b""
-                    )
+                    ),
                 ),
                 patch.object(bound_http_proxy, "connect_bound", side_effect=failure),
                 capture_proxy_logs(errors),

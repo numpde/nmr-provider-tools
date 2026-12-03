@@ -33,7 +33,7 @@ from provider_core.failure_projection import owned_details
 from provider_core.transport import require_unix_socket_path
 from provider_core.provider_proxy import LiveProxyConfiguration
 from provider_core.shared_delivery_config import SharedDeliveryConfiguration
-from provider_core.validation.upstream.docker_ids import is_full_image_id, is_full_network_id
+from provider_core.validation.upstream.docker_ids import is_full_image_id
 from provider_core.startup_file import read_startup_file
 from provider_core.tools import require_absolute_path, require_positive_number
 from provider_core.type_requirements import require_type
@@ -277,9 +277,7 @@ def render(definition, source, image, checksum):
 
         owned_volume_roots.append(("ipc", binding.ipc_volume, "/volumes/ipc-" + ipc_key))
 
-        delivery_service["volumes"].extend(
-            (_volume(binding.ipc_volume, "/ipc/" + ipc_key), api_route.client_mount)
-        )
+        delivery_service["volumes"].extend((_volume(binding.ipc_volume, "/ipc/" + ipc_key), api_route.client_mount))
 
         delivery_service["depends_on"].update(api_route.client_depends_on)
 
@@ -290,9 +288,7 @@ def render(definition, source, image, checksum):
         if field in binding.api
     }
 
-    delivery_service["volumes"].extend(
-        _bind(trust_path, "/grants" + trust_path) for trust_path in sorted(trust_paths)
-    )
+    delivery_service["volumes"].extend(_bind(trust_path, "/grants" + trust_path) for trust_path in sorted(trust_paths))
 
     volume_initializer = _service(image, "provider_core.delivery_main", definition, 10)
 
@@ -302,7 +298,10 @@ def render(definition, source, image, checksum):
         cap_add=["CHOWN"],
         entrypoint=[CORE_PYTHON, "-I", "-B", "/opt/provider-tools/delivery_deployment.py"],
         command=["initialize", "--uid", str(definition.uid), "--gid", str(definition.gid)],
-        volumes=[_volume(volume, target) for (kind, volume, target) in owned_volume_roots],
+        volumes=[
+            _volume(volume, target)
+            for (kind, volume, target) in owned_volume_roots
+        ],
     )
 
     for (kind, volume, target) in owned_volume_roots:
@@ -318,27 +317,25 @@ def render(definition, source, image, checksum):
     }
 
 
-def render_shared(path, source, image):
+def render_shared(
+    path: str | os.PathLike[str],
+    source: str | os.PathLike[str],
+    image: str,
+) -> dict[str, dict[str, object]]:
     """Project the one operator file into independently managed proxy and outbox projects."""
 
     if not is_full_image_id(image):
         raise DeliveryDeploymentRejected(f"Shared deployment requires {reprlib.repr(image)=} to be an immutable image ID.")
 
     try:
-        operator_definition = tomllib.loads(
-            read_startup_file(path, maximum_bytes=65536).decode("utf-8")
-        )
+        operator_definition = tomllib.loads(read_startup_file(path, maximum_bytes=65536).decode("utf-8"))
 
         host = operator_definition["deployment"]
-        route = operator_definition["api_proxy"]["route"]
-
         project = host["project"]
         uid = host["uid"]
         proxy_uid = host["proxy_uid"]
         gid = host["gid"]
         request_seconds = host["request_seconds"]
-        mode = route["mode"]
-        interface = route["interface"]
 
         require_type(project, str)
 
@@ -362,30 +359,13 @@ def render_shared(path, source, image):
 
         require_positive_number(request_seconds)
 
-        if not (mode in ("local", "mapped", "external")):
-            raise ValueError
+        proxy_settings = LiveProxyConfiguration(path).read()
 
-        require_type(interface, str)
-
-        LiveProxyConfiguration(path, mode).read()
         SharedDeliveryConfiguration(path).read()
-
-        if mode == "local":
-
-            network_id = route["network_id"]
-
-            require_type(network_id, str)
-
-            if not is_full_network_id(route["network_id"]):
-                raise ValueError
-
-        # silent-defaults: allow-contract -- Only external mode grants a resolver file.
-        resolver = _require_mount_path(route["resolver_file"]) if mode == "external" else None
-    except (KeyError, TypeError, ValueError, UnicodeError, RecursionError, OverflowError):
+    except (KeyError, TypeError, ValueError, UnicodeError, RecursionError, OverflowError) as cause:
         raise DeliveryDeploymentRejected(
-            "Shared deployment settings require the documented host, route, "
-            "proxy and outbox inputs."
-        ) from None
+            "Cannot render shared deployment: settings require the documented deployment, proxy destinations and outbox inputs."
+        ) from cause
 
     source = _require_mount_path(source)
     config_path = "/settings/" + source.name
@@ -396,12 +376,9 @@ def render_shared(path, source, image):
 
     proxy_owner = SimpleNamespace(uid=proxy_uid, gid=gid, project=project + "-proxy")
     proxy_service = _service(image, "provider_core.provider_proxy", proxy_owner, 15)
+    proxy_service["pids_limit"] = 128
 
     proxy_service["command"] = [
-        "--mode",
-        mode,
-        "--interface",
-        interface,
         "--socket",
         "/route/proxy.sock",
         "--ready-file",
@@ -428,26 +405,30 @@ def render_shared(path, source, image):
             "-I",
             "-B",
             "-m",
-            "provider_core.process_status",
-            "/run/status.json",
-            "proxy",
+            "provider_core.provider_proxy",
+            "health",
+            "--socket",
+            "/route/proxy.sock",
+            "--live-config",
+            config_path,
+            "--status-directory",
+            "/run",
         ],
-        "interval": "5s",
-        "timeout": "2s",
+        "interval": f"{proxy_settings.health_interval_seconds:g}s",  # machine-string: Compose parses this duration in seconds.
+        "timeout": f"{proxy_settings.health_timeout_seconds + 5:g}s",  # machine-string: Docker needs the admitted health budget plus five seconds for process cleanup.
         "retries": 3,
     }
 
-    networks = {}
+    proxy_service["network_mode"] = "host"
 
-    if mode == "local":
-        del proxy_service["network_mode"]
-        proxy_service["networks"] = ["api"]
-        networks["api"] = {"external": True, "name": route["network_id"]}
-    else:
-        proxy_service["network_mode"] = "host"
-
-    if resolver is not None:
-        proxy_service["volumes"].append(_bind(resolver, "/etc/resolv.conf"))
+    for ca_path in sorted(
+        {
+            _require_mount_path(destination.ca_file)
+            for destination in proxy_settings.policy.destinations
+            if destination.ca_file is not None
+        }
+    ):
+        proxy_service["volumes"].append(_bind(ca_path, str(ca_path)))
 
     proxy_initializer = _service(image, "provider_core.deployment_route", proxy_owner, 10)
 
@@ -462,7 +443,6 @@ def render_shared(path, source, image):
     proxy_project = {
         "name": project + "-proxy",
         "services": {"proxy": proxy_service, "init": proxy_initializer},
-        "networks": networks,
         "volumes": {proxy_volume: {"name": proxy_volume}},
     }
 
@@ -606,9 +586,7 @@ async def health(definition):
         return_exceptions=True,
     )
 
-    intake_failures = [
-        intake_result for intake_result in intake_results if isinstance(intake_result, BaseException)
-    ]
+    intake_failures = [intake_result for intake_result in intake_results if isinstance(intake_result, BaseException)]
 
     # repo-check: allow-literal-guard-error -- Original per-binding intake failures provide the group's evidence
     if intake_failures:
@@ -747,7 +725,8 @@ if __name__ == "__main__":
             json.dumps(
                 failure_evidence(error, secrets=(), describe_owner=_details),
                 separators=(",", ":"),
-            ) + "\n"
+            )
+            + "\n"
         )
 
         raise SystemExit(2) from None

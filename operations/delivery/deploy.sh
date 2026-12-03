@@ -168,28 +168,10 @@ if [[ $action == proxy-restart ]]; then
         || { refuse 'the existing proxy must have one exact container identity.'; exit 2; }
     proxy_id=${proxy_identifiers[0]}
     delivery_inspect_running_proxy_socket "$operation_directory/proxy-owner" "$proxy_id"
-    cmp -s "$operation_directory/proxy-owner" <(printf '%s|true|%s|%s\n' "$proxy_id" "$proxy_project" "$project-proxy-socket") \
-        || { refuse 'the running proxy does not own the expected shared socket volume.'; exit 2; }
-    delivery_inspect_proxy_restart_grants "$operation_directory/proxy-grants" "$proxy_id"
-    # The selected settings directory may intentionally move; other fixed grants stay the same.
-    jq -e --slurpfile actual "$operation_directory/proxy-grants" '
-        (.services.proxy | [.user, .command, (.network_mode // "")] ) as $expected |
-        $actual[0][0] == $expected[0] and $actual[0][1] == $expected[1] and
-        ($expected[2] == "" or $actual[0][2] == $expected[2]) and ($actual[0][3] | type == "string")
-    ' "$operation_directory/proxy.json" > /dev/null \
-        || { refuse 'the running proxy has different fixed grants; inspect it before replacement.'; exit 2; }
-    expected_network=$(jq -r '.networks.api.name // empty' "$operation_directory/proxy.json")
-    if [[ -n $expected_network ]]; then
-        delivery_inspect_container_networks "$operation_directory/proxy-networks" "$proxy_id"
-        [[ $(cat "$operation_directory/proxy-networks") == "$expected_network" ]] \
-            || { refuse 'the running proxy has a different network; inspect it before replacement.'; exit 2; }
-    fi
-    expected_resolver=$(jq -r '.services.proxy.volumes[] | select(.target == "/etc/resolv.conf") | .source' "$operation_directory/proxy.json")
-    if [[ -n $expected_resolver ]]; then
-        delivery_inspect_proxy_resolver "$operation_directory/proxy-resolver" "$proxy_id"
-        [[ $(cat "$operation_directory/proxy-resolver") == "$expected_resolver" ]] \
-            || { refuse 'the running proxy has a different resolver; inspect it before replacement.'; exit 2; }
-    fi
+    delivery_inspect_proxy_grants "$operation_directory/proxy-grants" "$proxy_id"
+    delivery_proxy_replacement_fields_match "$operation_directory/proxy-owner" "$operation_directory/proxy-grants" \
+        "$operation_directory/proxy.json" "$proxy_id" "$proxy_project" "$project-proxy-socket" \
+        || { refuse 'the incumbent proxy executable, numeric identity or read-only settings grant differs; inspect it before replacement.'; exit 2; }
     delivery_inspect_volume_name "$operation_directory/socket-volume" "$project-proxy-socket"
     cmp -s "$operation_directory/socket-volume" <(printf '%s\n' "$project-proxy-socket") \
         || { refuse 'the existing proxy socket volume could not be confirmed.'; exit 2; }
@@ -226,35 +208,16 @@ if [[ $action == up ]]; then
             --project-name "$proxy_project" --project-directory / --file "$operation_directory/proxy.json" \
             up --detach --no-build --pull never --wait --wait-timeout 120
     else
-        delivery_list_healthy_service_containers "$operation_directory/proxy-running" "$proxy_project" proxy
+        delivery_list_running_service_containers "$operation_directory/proxy-running" "$proxy_project" proxy
         mapfile -t proxy_running < "$operation_directory/proxy-running"
-        [[ ${#proxy_running[@]} == 1 ]] || { refuse 'the existing independent proxy is not uniquely healthy; leave it unchanged and inspect it.'; exit 2; }
-        delivery_inspect_proxy_socket_owner "$operation_directory/proxy-owner" "${proxy_running[0]}"
-        IFS= read -r existing_proxy_owner < "$operation_directory/proxy-owner"
-        [[ $existing_proxy_owner == "$proxy_project|$project-proxy-socket" ]] \
-            || { refuse 'the existing proxy does not own the expected shared socket; leave it unchanged and inspect the deployment.'; exit 2; }
-        delivery_inspect_proxy_reuse_grants "$operation_directory/proxy-grants" "${proxy_running[0]}"
-        jq -e --slurpfile actual "$operation_directory/proxy-grants" '
-            (.services.proxy | [.user, .command, (.network_mode // ""),
-                (.volumes[] | select(.target == "/settings") | .source), (.group_add // [])] ) as $expected |
-            $actual[0][0] == $expected[0] and $actual[0][1] == $expected[1] and
-            ($expected[2] == "" or $actual[0][2] == $expected[2]) and $actual[0][3] == $expected[3] and
-            ($actual[0][4] // []) == $expected[4]
-        ' "$operation_directory/proxy.json" > /dev/null \
-            || { refuse 'the running proxy has different fixed grants; leave it unchanged and inspect the deployment.'; exit 2; }
-        expected_resolver=$(jq -r '.services.proxy.volumes[] | select(.target == "/etc/resolv.conf") | .source' "$operation_directory/proxy.json")
-        if [[ -n $expected_resolver ]]; then
-            delivery_inspect_proxy_resolver "$operation_directory/proxy-resolver" "${proxy_running[0]}"
-            IFS= read -r existing_resolver < "$operation_directory/proxy-resolver"
-            [[ $existing_resolver == "$expected_resolver" ]] \
-                || { refuse 'the running proxy has a different resolver grant; leave it unchanged and inspect the deployment.'; exit 2; }
-        fi
-        expected_network=$(jq -r '.networks.api.name // empty' "$operation_directory/proxy.json")
-        if [[ -n $expected_network ]]; then
-            delivery_inspect_container_networks "$operation_directory/proxy-networks" "${proxy_running[0]}"
-            [[ $(cat "$operation_directory/proxy-networks") == "$expected_network" ]] \
-                || { refuse 'the running proxy uses a different network; leave it unchanged and inspect the deployment.'; exit 2; }
-        fi
+        [[ ${#proxy_running[@]} == 1 ]] || { refuse 'the existing independent proxy is not uniquely running; leave it unchanged and inspect it.'; exit 2; }
+        delivery_inspect_running_proxy_socket "$operation_directory/proxy-owner" "${proxy_running[0]}"
+        delivery_inspect_proxy_grants "$operation_directory/proxy-grants" "${proxy_running[0]}"
+        delivery_proxy_reuse_fields_match "$operation_directory/proxy-owner" "$operation_directory/proxy-grants" \
+            "$operation_directory/proxy.json" "${proxy_running[0]}" "$proxy_project" "$project-proxy-socket" \
+            || { refuse "the running proxy's fixed grants or healthcheck differ; review delivery/deployment/proxy/restart with the selected settings before retrying outbox up."; exit 2; }
+        delivery_inspect_proxy_liveness "$operation_directory/proxy-liveness" "${proxy_running[0]}" "$proxy_identity" \
+            || { refuse 'the existing proxy process is not live; leave the outbox unchanged and inspect the proxy.'; exit 2; }
     fi
     project_containers
     if [[ ${#daemon_identifiers[@]} != 0 ]]; then

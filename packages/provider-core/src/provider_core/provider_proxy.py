@@ -1,13 +1,14 @@
-"""Serve a private CONNECT route for explicitly granted service authorities.
+"""Serve one private CONNECT route for exact API and model authorities.
 
-The host supplies admitted configuration authorities and, for a named internal
-network, its observed member addresses. This process does not discover peers or
-claim those observations remain current. TLS authenticates the original name in
-the controller. The host must retire this exact container after controller drain;
-closing a daemon-thread listener does not establish tunnel retirement.
+Each destination grants its canonical host and port, optionally with an observed
+IPv4 address. Unmapped names use the system route; a failed mapped connection
+never falls back to DNS. Client TLS still authenticates the original name. The
+health command separately verifies that identity through the actual Unix route,
+without credentials or an HTTP request.
 
-Header, thread, device-bound DNS/TCP and relay owners are reused from
-provider_core.bound_http_proxy (its pinned Magnet/SECS sources are documented there).
+The host must retire this exact container after controller drain; closing a
+listener does not establish tunnel retirement. Header, thread, DNS/TCP and relay
+owners are reused from provider_core.bound_http_proxy.
 """
 
 from provider_core.container_guard import require_container
@@ -17,36 +18,42 @@ require_container()
 import argparse
 import fcntl
 import ipaddress
+import json
 import logging
 import os
 import re
 import reprlib
 import select
 import socket
+import ssl
 import stat
 import sys
 import time
 import tomllib
 import pathlib
 from collections import deque
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from http import HTTPStatus
+from typing import Literal, NotRequired, Self, TypedDict
+from urllib.parse import urlsplit
 
 from provider_core import bound_http_proxy
 from provider_core.adapters import http_proxy
 from provider_core.diagnostic_text import CredentialRedactingFormatter, OperatorNote
-from provider_core.tools import require_absolute_path, require_nonnegative_number
+from provider_core.startup_file import read_startup_file
+from provider_core.tools import require_absolute_path, require_nonnegative_number, require_positive_number
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream.dns import read_dns_labels
 from provider_core.validation.upstream.http_proxy import read_port
 
 
-def _proxy_routine_record(record):
+def _proxy_routine_record(record: logging.LogRecord) -> bool:
     return (record.name == "provider_core.proxy") or (record.levelno >= logging.WARNING)
 
 
-def _configure_proxy_logging(level):
+def _configure_proxy_logging(level: str) -> None:
     """Keep this proxy's routine logs and the existing dependency WARNING floor.
 
     Ports nmrnet_provider/runtime_logging.py at 765958643bd3371bc908218d09caaa73fcb406a4.
@@ -70,39 +77,149 @@ class ServiceRefused(ValueError):
     """A request or configuration violates the proxy's local authority policy."""
 
 
-def authority_parts(authority):
-    """Admit the exact ASCII host:port representation emitted by configuration."""
-    (host, separator, port_text) = authority.rpartition(":")
+def authority_parts(authority: str) -> tuple[str, int]:
+    """Parse authority structure without accepting URL normalization as a grant.
 
-    if not (separator):
-        raise ServiceRefused(f"{reprlib.repr(authority)=} should include a port separator")
+    The CONNECT wire parser is intentionally separate: configured grants require
+    the existing lower-case ASCII name profile and exact decimal port spelling.
+    """
 
-    expected_host_pattern = r"[a-z0-9][a-z0-9.-]*"
+    # repo-check: allow-literal-guard-error -- An authority can contain pasted credentials; identify the forbidden character class without echoing it.
+    if not all(
+        (not (character.isspace() or (ord(character) < 32) or (ord(character) == 127)))
+        for character in authority
+    ):
+        raise ServiceRefused(
+            OperatorNote(
+                "Cannot admit service proxy authority: whitespace and control characters are forbidden; use host:port, for example api.openai.com:443."
+            )
+        )
 
-    if not re.fullmatch(expected_host_pattern, host):
-        raise ServiceRefused(f"{reprlib.repr(host)=} should match {expected_host_pattern=}")
+    try:
+        parsed_authority = urlsplit(
+            f"//{authority}",  # machine-string: urlsplit recognizes an authority only after the URI network-location prefix.
+        )
+    except ValueError as cause:
+        raise ServiceRefused(
+            OperatorNote(
+                "Cannot admit service proxy host: its URI host structure is invalid; use an unbracketed lower-case ASCII DNS name or IPv4 address."
+            )
+        ) from cause
+
+    # repo-check: allow-literal-guard-error -- URI components may contain credentials or private paths; disclose only which grammar is supported.
+    if not (
+        (not parsed_authority.scheme) and
+        (not parsed_authority.path) and
+        (not parsed_authority.query) and
+        (not parsed_authority.fragment) and
+        (parsed_authority.username is None) and
+        (parsed_authority.password is None) and
+        ("?" not in authority) and
+        ("#" not in authority)
+    ):
+        raise ServiceRefused(
+            OperatorNote(
+                "Cannot admit service proxy authority: schemes, user information, paths, queries, and fragments are forbidden; use only host:port."
+            )
+        )
+
+    host = parsed_authority.hostname
+
+    # repo-check: allow-literal-guard-error -- The missing host needs an example, not an echo of an untrusted authority.
+    if not (host is not None):
+        raise ServiceRefused(
+            OperatorNote(
+                "Cannot admit service proxy host: the host is missing; use host:port, for example api.openai.com:443."
+            )
+        )
+
+    try:
+        port = parsed_authority.port
+    except ValueError as cause:
+        raise ServiceRefused(
+            OperatorNote(
+                "Cannot admit service proxy port: use a decimal TCP port between 1 and 65535, for example api.openai.com:443."
+            )
+        ) from cause
+
+    # repo-check: allow-literal-guard-error -- The port is absent, so the canonical example supplies useful evidence without disclosing the host.
+    if not (port is not None):
+        raise ServiceRefused(
+            OperatorNote(
+                "Cannot admit service proxy port: an explicit port is missing; use host:port, for example api.openai.com:443."
+            )
+        )
+
+    try:
+        read_port(str(port))
+    except ValueError as cause:
+        raise ServiceRefused(
+            OperatorNote(f"Cannot admit service proxy port: {port = } must be between 1 and 65535.")
+        ) from cause
+
+    # repo-check: allow-literal-guard-error -- Invalid hosts and pasted authorities may be private; name the admitted spelling rather than rendering them.
+    if not (
+        re.fullmatch(r"[a-z0-9][a-z0-9.-]*", host) and
+        parsed_authority.netloc.isascii() and
+        (parsed_authority.netloc == parsed_authority.netloc.lower())
+    ):
+        raise ServiceRefused(
+            OperatorNote(
+                "Cannot admit service proxy host: use the exact lower-case ASCII DNS name or IPv4 address; IPv6 and normalized spellings are not granted."
+            )
+        )
 
     try:
         read_dns_labels(host)
-        port = read_port(port_text)
     except (UnicodeError, ValueError) as cause:
-        raise ServiceRefused(OperatorNote("Cannot admit service proxy authority: its DNS name or port is malformed.")) from cause
+        raise ServiceRefused(
+            OperatorNote(
+                "Cannot admit service proxy host: DNS labels must contain 1 to 63 bytes and the complete name must not exceed 253 bytes."
+            )
+        ) from cause
 
-    if not (port_text == (expected_port_text := str(port))):
-        raise ServiceRefused(f"{reprlib.repr(port_text)=} should match {expected_port_text=}")
+    canonical_authority = f"{host}:{port}"  # machine-string: Exact CONNECT authority comparison requires host:port without expression labels.
+
+    # repo-check: allow-literal-guard-error -- Noncanonical port text is untrusted; explain decimal spelling without echoing the authority.
+    if not (authority == canonical_authority):
+        raise ServiceRefused(
+            OperatorNote(
+                "Cannot admit service proxy port: use its canonical decimal spelling without signs or leading zeros, for example api.openai.com:443."
+            )
+        )
 
     return (host, port)
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceDestination:
+    """One exact CONNECT grant, optional address, and public health trust."""
+
+    authority: tuple[str, int]
+    connect_address: str | None = None
+    ca_file: pathlib.Path | None = None
+
+    @property
+    def authority_text(self) -> str:
+        (host, port) = self.authority
+
+        return (
+            f"{host}:{port}"  # machine-string: CONNECT requires host:port authority syntax without expression labels.
+        )
 
 
 @dataclass(frozen=True, slots=True)
 class ServicePolicy:
     """Exact destination grant and optional frozen local address projection."""
 
-    authorities: frozenset[tuple[str, int]]
-    addresses: tuple[tuple[str, str], ...]
+    destinations: tuple[ServiceDestination, ...]
+
+    @property
+    def authorities(self) -> frozenset[tuple[str, int]]:
+        return frozenset(destination.authority for destination in self.destinations)
 
     @classmethod
-    def admit(cls, mode, authorities, addresses):
+    def admit(cls, mode: str, authorities: Sequence[str], addresses: Sequence[str]) -> Self:
         expected_modes = ("local", "mapped", "external")
 
         if not (mode in expected_modes):
@@ -124,7 +241,9 @@ class ServicePolicy:
             try:
                 address = str(ipaddress.IPv4Address(address_text))
             except ipaddress.AddressValueError:
-                raise ServiceRefused(OperatorNote("Cannot configure local service proxy: each peer requires a literal IPv4 address.")) from None
+                raise ServiceRefused(
+                    OperatorNote("Cannot configure local service proxy: each peer requires a literal IPv4 address.")
+                ) from None
 
             if not (separator):
                 raise ServiceRefused(f"{reprlib.repr(address_assignment)=} should include an address separator")
@@ -148,9 +267,10 @@ class ServicePolicy:
         if (mode in ("local", "mapped")) and (mapped.keys() != (expected_hosts := {host for (host, _) in admitted})):
             raise ServiceRefused(f"{reprlib.repr(set(mapped))=} should match {reprlib.repr(expected_hosts)=}")
 
-        return cls(admitted, tuple(sorted(mapped.items())))
+        # repo-check: allow-tuple-generator -- Fixed CLI grants become an immutable destination inventory retained by active tunnel handlers.
+        return cls(tuple(ServiceDestination(authority, mapped.get(authority[0])) for authority in sorted(admitted)))
 
-    def destination(self, header):
+    def destination(self, header: bytes) -> tuple[str, str, int, bytes]:
         if not header.startswith(expected_start := b"CONNECT "):
             raise ServiceRefused(f"Request header does not have {expected_start=}.")
 
@@ -162,18 +282,29 @@ class ServicePolicy:
             if authority_parts(target) != (host, port):
                 raise ValueError
         except (UnicodeError, ValueError) as cause:
-            raise ServiceRefused(OperatorNote("Cannot admit service proxy request: the CONNECT authority is malformed.")) from cause
+            raise ServiceRefused(
+                OperatorNote("Cannot admit service proxy request: the CONNECT authority is malformed.")
+            ) from cause
 
         if not ((host, port) in self.authorities):
-            raise ServiceRefused(OperatorNote("Cannot forward service proxy request: its destination is outside the configured authority grant."))
+            raise ServiceRefused(
+                OperatorNote(
+                    "Cannot forward service proxy request: its destination is outside the configured authority grant."
+                )
+            )
 
         return destination
 
-    def connect(self, host, port, interface):
+    def connect(self, host: str, port: int, interface: str) -> socket.socket:
         """Explicit addresses use the existing literal shortcut, with no DNS fallback."""
-        address = dict(self.addresses)[host] if self.addresses else host
 
-        return bound_http_proxy.connect_bound(address, port, interface)
+        for destination in self.destinations:
+            if destination.authority == (host, port):
+                address = destination.connect_address if destination.connect_address is not None else host
+
+                return bound_http_proxy.connect_bound(address, port, interface)
+
+        raise ServiceRefused("Cannot connect service proxy destination: its exact authority is not granted.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,16 +314,18 @@ class LiveProxySettings:
     log_level: str
     max_admission_delay_seconds: float
     admission_order: str
+    health_timeout_seconds: float
+    health_interval_seconds: float
 
 
 class LiveProxyConfiguration:
     """Read the host-owned proxy settings and apply changes between accepts."""
 
-    def __init__(self, path, mode):
-        (self.path, self.mode) = (path, mode)
+    def __init__(self, path: str | os.PathLike[str]) -> None:
+        self.path = path
         self.next_poll = 0.0
 
-    def read(self):
+    def read(self) -> LiveProxySettings:
         descriptor = os.open(self.path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
 
         try:
@@ -220,76 +353,174 @@ class LiveProxyConfiguration:
         except RecursionError:
             raise ServiceRefused(OperatorNote("Proxy configuration is too deeply nested.")) from None
 
-        proxy_fields = proxy_configuration.get("api_proxy")
+        # repo-check: allow-literal-guard-error -- Name the removed section without rendering host-owned configuration contents.
+        if not ("api_proxy" not in proxy_configuration):
+            raise ServiceRefused(
+                OperatorNote(
+                    "Cannot configure the shared proxy: replace the old api_proxy section with proxy.destinations."
+                )
+            )
+
+        proxy_fields = proxy_configuration.get("proxy")
 
         require_type(proxy_fields, dict, error_factory=ServiceRefused)
+
+        allowed_fields = {
+            "destinations",
+            "max_connections",
+            "log_level",
+            "max_admission_delay_seconds",
+            "admission_order",
+            "health_timeout_seconds",
+            "health_interval_seconds",
+        }
+
+        # repo-check: allow-literal-guard-error -- Unknown configuration keys are untrusted and may contain private material.
+        if not (proxy_fields.keys() <= allowed_fields):
+            raise ServiceRefused(OperatorNote("Cannot configure the shared proxy: the proxy section contains unrecognized fields."))
 
         max_connections = proxy_fields.get("max_connections")
         log_level = proxy_fields.get("log_level")
 
-        # silent-defaults: allow-contract -- Existing settings gain the seven-second ramp when the runtime is updated.
+        # silent-defaults: allow-contract -- Existing finite admission ramp and ready-first order remain the shared proxy defaults.
         max_admission_delay_seconds = proxy_fields.get("max_admission_delay_seconds", 7.0)
 
-        # silent-defaults: allow-contract -- Existing settings use the ready-first order when the runtime is updated.
+        # silent-defaults: allow-contract -- Ready-first admission keeps independent authorities progressing.
         admission_order = proxy_fields.get("admission_order", "ready")
 
-        authorities = proxy_fields.get("allowed_authorities")
+        # silent-defaults: allow-contract -- One ten-second aggregate health budget covers every configured destination.
+        health_timeout_seconds = proxy_fields.get("health_timeout_seconds", 10.0)
+
+        # silent-defaults: allow-contract -- Docker drives upstream readiness checks every thirty seconds unless configured otherwise.
+        health_interval_seconds = proxy_fields.get("health_interval_seconds", 30.0)
 
         require_type(max_connections, int, error_factory=ServiceRefused)
 
         if max_connections <= 0:
-            raise ServiceRefused(f"{max_connections=} should be positive")
+            raise ServiceRefused(OperatorNote(f"Cannot configure shared proxy capacity: {max_connections = } must be positive."))
 
-        try:
-            require_nonnegative_number(max_admission_delay_seconds)
-        except (TypeError, ValueError, OverflowError) as cause:
-            raise ServiceRefused(OperatorNote("Cannot configure max_admission_delay_seconds")) from cause
+        for (timing_field, timing_value, requirement, timing_bound) in (
+            (
+                "max_admission_delay_seconds",
+                max_admission_delay_seconds,
+                require_nonnegative_number,
+                "finite and nonnegative",
+            ),
+            ("health_timeout_seconds", health_timeout_seconds, require_positive_number, "finite and positive"),
+            ("health_interval_seconds", health_interval_seconds, require_positive_number, "finite and positive"),
+        ):
+            try:
+                requirement(timing_value)
+            except (TypeError, ValueError, OverflowError) as cause:
+                raise ServiceRefused(
+                    OperatorNote(f"Cannot configure shared proxy timing: {timing_field = } must be {timing_bound = }.")
+                ) from cause
 
         if not (max_admission_delay_seconds <= bound_http_proxy.HEADER_SECONDS):
-            raise ServiceRefused(f"{max_admission_delay_seconds=} should be at most {bound_http_proxy.HEADER_SECONDS=}")
+            raise ServiceRefused(
+                OperatorNote(
+                    f"Cannot configure proxy admission: {max_admission_delay_seconds = } exceeds the header deadline."
+                )
+            )
 
-        expected_admission_orders = ("ready", "fifo")
+        if not (health_timeout_seconds <= 30):
+            raise ServiceRefused(
+                OperatorNote(
+                    f"Cannot configure proxy health: {health_timeout_seconds = } exceeds the thirty-second aggregate budget limit."
+                )
+            )
 
-        if not (admission_order in expected_admission_orders):
-            raise ServiceRefused(f"{admission_order=} should be in {expected_admission_orders=}")
+        if not (health_interval_seconds <= 3600):
+            raise ServiceRefused(
+                OperatorNote(
+                    f"Cannot configure proxy health: {health_interval_seconds = } exceeds the one-hour interval limit."
+                )
+            )
 
-        expected_log_levels = ("INFO", "DEBUG", "WARNING")
+        # repo-check: allow-literal-guard-error -- Report the supported schema choices without echoing an untrusted configuration value.
+        if not (admission_order in ("ready", "fifo")):
+            raise ServiceRefused(OperatorNote("Cannot configure proxy admission: admission_order must be ready or fifo."))
 
-        if not (log_level in expected_log_levels):
-            raise ServiceRefused(f"{log_level=} should be in {expected_log_levels=}")
+        # repo-check: allow-literal-guard-error -- An invalid log-level value may contain accidentally supplied private data.
+        if not (log_level in ("INFO", "DEBUG", "WARNING")):
+            raise ServiceRefused(OperatorNote("Cannot configure proxy logging: log_level must be INFO, DEBUG, or WARNING."))
 
-        require_type(authorities, list, error_factory=ServiceRefused)
+        configured = proxy_fields.get("destinations")
 
-        for authority in authorities:
-            require_type(authority, str, error_factory=ServiceRefused)
+        require_type(configured, dict, error_factory=ServiceRefused)
 
-        # silent-defaults: allow-contract -- External routes need no mapped address table.
-        route = proxy_fields.get("route", {})  # silent-defaults: allow-empty-get -- External routes need no mapping table.
+        if not ((destination_count := len(configured)) <= 64):
+            raise ServiceRefused(
+                OperatorNote(
+                    f"Cannot configure shared proxy destinations: {destination_count = } exceeds the limit of 64 exact authorities."
+                )
+            )
 
-        require_type(route, dict, error_factory=ServiceRefused)
+        destinations = []
 
-        # silent-defaults: allow-contract -- External routes have no mapped addresses.
-        addresses = route.get("addresses", [])  # silent-defaults: allow-empty-get -- External routes have no mapped addresses.
+        for (authority_text, fields) in configured.items():
+            authority = authority_parts(authority_text)
 
-        require_type(addresses, list, error_factory=ServiceRefused)
+            require_type(fields, dict, error_factory=ServiceRefused)
 
-        for route_address in addresses:
-            require_type(route_address, str, error_factory=ServiceRefused)
+            # repo-check: allow-literal-guard-error -- Unknown destination keys are untrusted and need not be disclosed to explain the permitted schema.
+            if not (fields.keys() <= {"connect_address", "ca_file"}):
+                raise ServiceRefused(
+                    OperatorNote(
+                        "Cannot configure a proxy destination: only connect_address and ca_file are permitted."
+                    )
+                )
 
-        if (self.mode == "external") and addresses:
-            raise ServiceRefused(f"{reprlib.repr(addresses)=} should be empty for {self.mode=}")
+            connect_address = fields.get("connect_address")
 
-        hosts = {authority_parts(authority)[0] for authority in authorities}
+            if connect_address is not None:
+                require_type(connect_address, str, error_factory=ServiceRefused)
 
-        selected = (addresses if self.mode == "external" else
-                    [address for address in addresses if address.partition("=")[0] in hosts])
+                try:
+                    connect_address = str(ipaddress.IPv4Address(connect_address))
+                except ipaddress.AddressValueError as cause:
+                    raise ServiceRefused(
+                        OperatorNote(
+                            "Cannot configure a proxy destination: connect_address must be a literal IPv4 address."
+                        )
+                    ) from cause
 
-        policy = (ServicePolicy.admit(self.mode, authorities, selected) if authorities
-                  else ServicePolicy(frozenset(), ()))
+                try:
+                    literal_host = ipaddress.IPv4Address(authority[0])
+                except ipaddress.AddressValueError:
+                    literal_host = None
 
-        return LiveProxySettings(policy, max_connections, log_level, max_admission_delay_seconds, admission_order)
+                # repo-check: allow-literal-guard-error -- Explain the literal-address mismatch without disclosing deployment routing addresses.
+                if not ((literal_host is None) or (str(literal_host) == connect_address)):
+                    raise ServiceRefused(
+                        OperatorNote(
+                            "Cannot configure a literal proxy authority: connect_address must match its host address."
+                        )
+                    )
 
-    def apply(self, server, settings):
+            ca_file = fields.get("ca_file")
+
+            if ca_file is not None:
+                require_type(ca_file, str, error_factory=ServiceRefused)
+                ca_file = pathlib.Path(ca_file)
+
+                # repo-check: allow-literal-guard-error -- A host-owned trust path may be private; its required absolute form explains the refusal.
+                if not ca_file.is_absolute():
+                    raise ServiceRefused(OperatorNote("Cannot configure proxy health trust: ca_file must be an absolute container path."))
+
+            destinations.append(ServiceDestination(authority, connect_address, ca_file))
+
+        return LiveProxySettings(
+            ServicePolicy(tuple(destinations)),
+            max_connections,
+            log_level,
+            max_admission_delay_seconds,
+            admission_order,
+            health_timeout_seconds,
+            health_interval_seconds,
+        )
+
+    def apply(self, server: "ServiceProxyServer", settings: LiveProxySettings) -> None:
         server.policy = settings.policy
 
         server._slots.set_limit(settings.max_connections)
@@ -298,7 +529,7 @@ class LiveProxyConfiguration:
 
         logging.getLogger("provider_core.proxy").setLevel(settings.log_level)
 
-    def refresh(self, server):
+    def refresh(self, server: "ServiceProxyServer") -> None:
         now = time.monotonic()
 
         if now < self.next_poll:
@@ -312,7 +543,10 @@ class LiveProxyConfiguration:
             (
                 logging
                 .getLogger("provider_core.proxy")
-                .warning("Cannot reload proxy settings: %s Retaining the current settings.", error)
+                .warning(
+                    "Cannot reload proxy settings: %s Retaining the current settings.",
+                    error
+                )
             )
 
             return
@@ -320,7 +554,10 @@ class LiveProxyConfiguration:
             (
                 logging
                 .getLogger("provider_core.proxy")
-                .warning("Cannot reload proxy settings; retaining current settings", exc_info=error)
+                .warning(
+                    "Cannot reload proxy settings; retaining current settings",
+                    exc_info=error
+                )
             )
 
             return
@@ -329,19 +566,22 @@ class LiveProxyConfiguration:
 
 
 class ServiceProxyHandler(bound_http_proxy.ProxyHandler):
-    def destination(self, header):
+    server: "ServiceProxyServer"
+
+    def destination(self, header: bytes) -> tuple[str, str, int, bytes]:
         self.policy = self.server.policy
 
         return self.policy.destination(header)
 
-    def connect(self, host, port):
+    def connect(self, host: str, port: int) -> socket.socket:
         return self.policy.connect(host, port, self.server.outbound_interface)
 
-    def admission_reply(self, error):
+    def admission_reply(self, error: BaseException) -> bytes:
         if isinstance(error, ServiceRefused):
             return http_proxy.closing_response(HTTPStatus.FORBIDDEN)
 
         return super().admission_reply(error)
+
 
 class ServiceProxyServer(bound_http_proxy.ProxyServer):
     """Reuse bounded workers/relay on an exclusively created Unix listener."""
@@ -350,7 +590,16 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
     request_handler = ServiceProxyHandler
 
     # silent-defaults: allow-contract -- Existing private proxy callers retain their private socket unless a shared grant is requested.
-    def __init__(self, path, interface, policy, *, status_directory, live_configuration=None, shared_socket=False):
+    def __init__(
+        self,
+        path: pathlib.Path,
+        interface: str,
+        policy: ServicePolicy,
+        *,
+        status_directory: pathlib.Path,
+        live_configuration: LiveProxyConfiguration | None = None,
+        shared_socket: bool = False,
+    ) -> None:
         from provider_core.process_status import ProcessStatus
 
         self.policy = policy
@@ -358,7 +607,7 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
         self.shared_socket = shared_socket
         self.max_admission_delay_seconds = 0.0
         self.admission_order = "ready"
-        self.pending = deque()
+        self.pending: deque[tuple[float, float, socket.socket, str | bytes]] = deque()
 
         super().__init__(str(path), interface)
 
@@ -370,7 +619,7 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
             self.server_close()
             raise
 
-    def service_actions(self):
+    def service_actions(self) -> None:
         self.process_status.refresh("ready")
 
         if self.live_configuration is not None:
@@ -378,7 +627,7 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
 
         self._start_waiting()
 
-    def process_request(self, request, client_address):
+    def process_request(self, request: socket.socket, client_address: str | bytes) -> None:
         if (self.live_configuration is None) and (not self.shared_socket):
             return super().process_request(request, client_address)
 
@@ -409,7 +658,7 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
         self.pending.append((ready_at, ready_at + bound_http_proxy.HEADER_SECONDS, request, client_address))
         self._start_waiting()
 
-    def _start_waiting(self):
+    def _start_waiting(self) -> None:
         poller = select.poll()
 
         for (_, _, client_socket, _) in self.pending:
@@ -436,7 +685,7 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
 
             self._start_reserved(client_socket, client_address)
 
-    def _start_reserved(self, client_socket, client_address):
+    def _start_reserved(self, client_socket: socket.socket, client_address: str | bytes) -> None:
         try:
             self.start_reserved_request(client_socket, client_address)
         except BaseException as error:
@@ -447,7 +696,7 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
 
             self.handle_error(client_socket, client_address)
 
-    def server_close(self):
+    def server_close(self) -> None:
         while self.pending:
             (_, _, client_socket, _) = self.pending.popleft()
 
@@ -455,7 +704,7 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
 
         super().server_close()
 
-    def server_bind(self):
+    def server_bind(self) -> None:
         # Birth must be private too: a crash before a later chmod would leave
         # a stale public socket that the restart owner must refuse to remove.
         # silent-defaults: allow-contract -- Socket birth mode follows the explicit private or shared grant.
@@ -468,7 +717,12 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
 
 
 @contextmanager
-def socket_grant(path, ready, *, socket_group_id=None):
+def socket_grant(
+    path: str | os.PathLike[str],
+    ready: str | os.PathLike[str],
+    *,
+    socket_group_id: int | None = None,
+) -> Iterator[pathlib.Path]:
     """Hold exclusive directory ownership before replacing retired private leaves.
 
     Directory flock follows provider_workers_open's held-parent pattern at
@@ -501,7 +755,7 @@ def socket_grant(path, ready, *, socket_group_id=None):
                 raise ServiceRefused(f"{socket_path_bytes=} should be at most {max_socket_path_bytes=}")
 
             parent = path.parent.lstat()
-            shared = socket_group_id is not None
+            shared = (socket_group_id is not None)
 
             if shared:
                 require_type(
@@ -540,7 +794,12 @@ def socket_grant(path, ready, *, socket_group_id=None):
             descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
             held = os.fstat(descriptor)
 
-            if (held.st_dev, held.st_ino, held.st_uid, held.st_mode) != (parent.st_dev, parent.st_ino, parent.st_uid, parent.st_mode):
+            if (held.st_dev, held.st_ino, held.st_uid, held.st_mode) != (
+                parent.st_dev,
+                parent.st_ino,
+                parent.st_uid,
+                parent.st_mode,
+            ):
                 raise ServiceRefused(
                     f"{(held.st_dev, held.st_ino, held.st_uid, held.st_mode)=} "
                     f"should match {(parent.st_dev, parent.st_ino, parent.st_uid, parent.st_mode)=}"
@@ -549,7 +808,9 @@ def socket_grant(path, ready, *, socket_group_id=None):
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
-                raise ServiceRefused(OperatorNote("Cannot start service proxy: another proxy owns this private route directory.")) from error
+                raise ServiceRefused(
+                    OperatorNote("Cannot start service proxy: another proxy owns this private route directory.")
+                ) from error
 
             retired = []
 
@@ -575,7 +836,10 @@ def socket_grant(path, ready, *, socket_group_id=None):
                     raise ServiceRefused(f"{leaf=}: {observed.st_gid=} should match {socket_group_id=}")
 
                 if leaf == ready:
-                    with os.fdopen(os.open(leaf.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=descriptor), "rb") as receipt:
+                    with os.fdopen(
+                        os.open(leaf.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=descriptor),
+                        "rb"
+                    ) as receipt:
                         expected_receipt = b"ready\n"
 
                         if (ready_receipt := receipt.read(7)) != expected_receipt:
@@ -592,7 +856,9 @@ def socket_grant(path, ready, *, socket_group_id=None):
                 f"Cannot start service proxy: private filesystem grant admission failed with {cause_type = } and {error.errno = }."
             ) from error
         except UnicodeError as error:
-            raise ServiceRefused(OperatorNote("Cannot start service proxy: its Unix path must be valid UTF-8.")) from error
+            raise ServiceRefused(
+                OperatorNote("Cannot start service proxy: its Unix path must be valid UTF-8.")
+            ) from error
 
         yield pathlib.Path("/proc/self/fd") / str(descriptor)
     finally:
@@ -600,71 +866,237 @@ def socket_grant(path, ready, *, socket_group_id=None):
             os.close(descriptor)
 
 
-def main():
+class DestinationHealth(TypedDict):
+    """Safe per-authority facts emitted by the health command."""
+
+    authority: str
+    status: NotRequired[Literal["ready", "failed", "unchecked"]]
+    connect_status: NotRequired[int]
+    phase: NotRequired[Literal["trust", "unix_connect", "connect", "tls"]]
+    error_type: NotRequired[str]
+
+
+class ProxyLiveness(TypedDict):
+    """Local status-file admission, independent of upstream TLS readiness."""
+
+    status: Literal["ready", "failed"]
+    error_type: NotRequired[str]
+
+
+class ProxyHealth(TypedDict):
+    """The health command's public JSON result."""
+
+    ready: bool
+    liveness: ProxyLiveness
+    destinations: list[DestinationHealth]
+
+
+def _health_destination(
+    destination: ServiceDestination,
+    socket_path: str | os.PathLike[str],
+    deadline: float,
+) -> DestinationHealth:
+    """Verify one original TLS identity, retaining only safe protocol phase facts."""
+    destination_health: DestinationHealth = {"authority": destination.authority_text}
+    phase: Literal["trust", "unix_connect", "connect", "tls"] = "trust"
+
+    try:
+        if destination.ca_file is None:
+            context = ssl.create_default_context()
+        else:
+            ca_bytes = read_startup_file(destination.ca_file, maximum_bytes=1024 * 1024)
+            context = ssl.create_default_context(cadata=ca_bytes.decode("ascii"))
+
+        phase = "unix_connect"
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+            channel.settimeout(bound_http_proxy._remaining(deadline, "health socket connection"))
+            channel.connect(str(socket_path))
+            phase = "connect"
+            authority = destination.authority_text
+
+            connect_request = (
+                (
+                    f"CONNECT {authority} HTTP/1.1\r\n"
+                    f"Host: {authority}\r\n"
+                    f"\r\n"  # machine-string: HTTP CONNECT request bytes require authority syntax without expression labels.
+                ).encode("ascii")
+            )
+
+            channel.settimeout(bound_http_proxy._remaining(deadline, "health CONNECT write"))
+            channel.sendall(connect_request)
+            (header, remainder) = bound_http_proxy.receive_headers(channel, deadline=deadline)
+            response = header.split(b"\r\n", 1)[0].split(b" ", 2)
+
+            if (len(response) >= 2) and (response[0] in (b"HTTP/1.0", b"HTTP/1.1")):
+                status_token = response[1]
+
+                if (len(status_token) == 3) and status_token.isdigit() and (100 <= int(status_token) <= 599):
+                    destination_health["connect_status"] = int(status_token)
+
+            connect_status = destination_health.get("connect_status")
+
+            if not ((connect_status == 200) and (not remainder)):
+                received_tunnel_bytes = len(remainder)
+
+                raise ServiceRefused(
+                    OperatorNote(
+                        f"Cannot verify proxy destination: {connect_status = } must be 200 and {received_tunnel_bytes = } must be zero before TLS."
+                    )
+                )
+
+            phase = "tls"
+
+            channel.settimeout(bound_http_proxy._remaining(deadline, "health TLS handshake"))
+
+            with context.wrap_socket(channel, server_hostname=destination.authority[0]):
+                bound_http_proxy._remaining(deadline, "health TLS verification")
+
+        destination_health["status"] = "ready"
+    except (OSError, ValueError, UnicodeError) as error:
+        destination_health.update(status="failed", phase=phase, error_type=type(error).__name__)
+
+    return destination_health
+
+
+def health(
+    settings_path: str | os.PathLike[str],
+    socket_path: str | os.PathLike[str],
+    status_directory: str | os.PathLike[str],
+) -> ProxyHealth:
+    """Report bounded upstream TLS readiness separately from local process liveness.
+
+    No credential, HTTP request, or model invocation crosses the resulting tunnel.
+    A failed destination does not hide later results; expiry marks the unattempted
+    tail explicitly. CA files configure this probe, never client TLS policy.
+    """
+    from provider_core.process_status import check_status
+
+    settings = LiveProxyConfiguration(settings_path).read()
+    deadline = time.monotonic() + settings.health_timeout_seconds
+
+    try:
+        check_status(pathlib.Path(status_directory) / "status.json", "proxy")
+        liveness: ProxyLiveness = {"status": "ready"}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        liveness = {"status": "failed", "error_type": type(error).__name__}
+
+    destination_results: list[DestinationHealth] = []
+
+    for destination in settings.policy.destinations:
+        destination_health: DestinationHealth = {"authority": destination.authority_text}
+
+        if time.monotonic() >= deadline:
+            destination_health["status"] = "unchecked"
+        else:
+            destination_health = _health_destination(destination, socket_path, deadline)
+
+        destination_results.append(destination_health)
+
+    ready = (
+        (liveness["status"] == "ready") and
+        bool(destination_results) and
+        all(
+            (destination_health["status"] == "ready")
+            for destination_health in destination_results
+        )
+    )
+
+    return {"ready": ready, "liveness": liveness, "destinations": destination_results}
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
 
-    parser.add_argument("--interface", required=True)
-    parser.add_argument("--mode", choices=("local", "mapped", "external"), required=True)
+    # Omitted subcommand preserves the fixed-route serving CLI; health is explicit.
+    parser.add_argument("command", nargs="?", choices=("serve", "health"), default="serve")
+
+    parser.add_argument("--interface")
+    parser.add_argument("--mode", choices=("local", "mapped", "external"))
     parser.add_argument("--authority", action="append")
     parser.add_argument("--address", action="append")
     parser.add_argument("--socket", type=pathlib.Path, required=True)
-    parser.add_argument("--ready-file", type=pathlib.Path, required=True)
+    parser.add_argument("--ready-file", type=pathlib.Path)
     parser.add_argument("--status-directory", type=pathlib.Path, required=True)
     parser.add_argument("--log-level", choices=("INFO", "DEBUG", "WARNING"))
     parser.add_argument("--live-config", type=pathlib.Path)
     parser.add_argument("--socket-group-id", type=int)
     args = parser.parse_args()
 
-    if (args.live_config is None) and ((not args.authority) or (not args.log_level)):
-        parser.error("private routes require --authority and --log-level")
+    if not (args.command == "serve"):
+        if args.live_config is None:
+            parser.error("health requires --live-config")
 
-    if (args.live_config is not None) and ((args.authority is not None) or (args.log_level is not None)):
-        parser.error("live routes take authorities and log level from --live-config")
+        try:
+            health_report = health(args.live_config, args.socket, args.status_directory)
+        except (OSError, ValueError, UnicodeError) as error:
+            health_report = {
+                "ready": False,
+                "liveness": {"status": "failed", "error_type": type(error).__name__},
+                "destinations": [],
+            }
 
-    if (args.live_config is not None) and (args.address is not None):
-        parser.error("live routes take address mappings from --live-config")
+        print(json.dumps(health_report, separators=(",", ":")))
 
-    # Startup errors need the same formatter before live settings can supply
-    # their chosen log level. This initial level affects only configuration.
+        # silent-defaults: allow-contract -- CLI success means all configured TLS destinations and local liveness passed; every other result exits one.
+        raise SystemExit(0 if health_report["ready"] else 1)
+
+    if args.ready_file is None:
+        parser.error("serving requires --ready-file")
+
+    if args.live_config is None:
+        if (not args.authority) or (not args.log_level) or (args.mode is None) or (args.interface is None):
+            parser.error("fixed routes require --mode, --interface, --authority, and --log-level")
+    elif any((cli_override is not None) for cli_override in (args.authority, args.log_level, args.address, args.mode)):
+        parser.error("live routes take exact destinations and logging from --live-config, without --mode")
+
+    if (args.live_config is not None) and (args.interface not in (None, "system")):
+        parser.error("live routes use the system network route")
+
     _configure_proxy_logging("WARNING")
 
     try:
-        # Omitted --address supplies no mappings. External mode requires none;
-        # local mode still requires complete coverage in ServicePolicy.admit.
-        addresses = args.address
-
-        if addresses is None:
-            addresses = ()
-
         live = None
 
         if args.live_config is None:
+            # Omitted --address supplies no mappings. External mode requires none;
+            # local mode still requires complete coverage in ServicePolicy.admit.
+            addresses = args.address
+
+            if addresses is None:
+                addresses = ()
+
             policy = ServicePolicy.admit(args.mode, args.authority, addresses)
+
+            interface = args.interface
 
             _configure_proxy_logging(args.log_level)
         else:
+            # repo-check: allow-literal-guard-error -- The configuration path is private; state its required absolute form without rendering it.
             if not args.live_config.is_absolute():
-                raise ServiceRefused(f"{args.live_config=} must be an absolute path.")
+                raise ServiceRefused(OperatorNote("Cannot start shared proxy: --live-config must be an absolute path."))
 
-            live = LiveProxyConfiguration(args.live_config, args.mode)
+            live = LiveProxyConfiguration(args.live_config)
             settings = live.read()
             policy = settings.policy
+            interface = "system"
 
             _configure_proxy_logging(settings.log_level)
 
-        bound_http_proxy.require_interface(args.interface)
+        if interface != "system":
+            bound_http_proxy.require_interface(interface)
 
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, args.interface.encode() + b"\0")
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode() + b"\0")
 
         with socket_grant(args.socket, args.ready_file, socket_group_id=args.socket_group_id) as parent:
             with ServiceProxyServer(
                 parent / args.socket.name,
-                args.interface,
+                interface,
                 policy,
                 status_directory=args.status_directory,
                 live_configuration=live,
-                shared_socket=args.socket_group_id is not None
+                shared_socket=(args.socket_group_id is not None),
             ) as server:
                 if live is not None:
                     live.apply(server, settings)

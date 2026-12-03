@@ -27,33 +27,33 @@ class ServiceProxyTests(unittest.TestCase):
             replacement = pathlib.Path(directory) / "replacement.toml"
 
             settings_path.write_text(
-                '[api_proxy]\n'
+                '[proxy]\n'
                 'max_connections = 2\n'
                 'log_level = "INFO"\n'
-                'allowed_authorities = ["api.example:443"]\n'
-                '[api_proxy.route]\n'
-                'addresses = ["api.example=192.0.2.1"]\n'
+                '[proxy.destinations."api.example:443"]\n'
+                'connect_address = "192.0.2.1"\n'
             )
 
-            live = provider_proxy.LiveProxyConfiguration(settings_path, "mapped")
+            live = provider_proxy.LiveProxyConfiguration(settings_path)
             initial = live.read()
 
             self.assertEqual(initial.max_admission_delay_seconds, 7)
             self.assertEqual(initial.admission_order, "ready")
+            self.assertEqual(10, initial.health_timeout_seconds)
+            self.assertEqual(30, initial.health_interval_seconds)
             server = SimpleNamespace(policy=initial.policy, _slots=bound_http_proxy.ConnectionAdmission(2))
 
             self.assertTrue(server._slots.acquire())
             self.assertTrue(server._slots.acquire())
 
             replacement.write_text(
-                '[api_proxy]\n'
+                '[proxy]\n'
                 'max_connections = 1\n'
                 'max_admission_delay_seconds = 3\n'
                 'admission_order = "fifo"\n'
                 'log_level = "DEBUG"\n'
-                'allowed_authorities = ["other.example:443"]\n'
-                '[api_proxy.route]\n'
-                'addresses = ["other.example=192.0.2.2"]\n'
+                '[proxy.destinations."other.example:443"]\n'
+                'connect_address = "192.0.2.2"\n'
             )
 
             replacement.replace(settings_path)
@@ -67,7 +67,7 @@ class ServiceProxyTests(unittest.TestCase):
                 server._slots.release()
                 self.assertFalse(server._slots.acquire())
                 logger.return_value.setLevel.assert_called_once_with("DEBUG")
-                settings_path.write_text("[api_proxy\n")
+                settings_path.write_text("[proxy\n")
                 live.next_poll = 0
 
                 live.refresh(server)
@@ -77,10 +77,10 @@ class ServiceProxyTests(unittest.TestCase):
                 logger.return_value.warning.reset_mock()
 
                 settings_path.write_text(
-                    '[api_proxy]\n'
+                    '[proxy]\n'
                     'max_connections = 0\n'
                     'log_level = "INFO"\n'
-                    'allowed_authorities = ["api.example:443"]\n'
+                    '[proxy.destinations."api.example:443"]\n'
                 )
 
                 live.next_poll = 0
@@ -89,14 +89,11 @@ class ServiceProxyTests(unittest.TestCase):
                 self.assertIn("max_connections", str(logger.return_value.warning.call_args.args[1]))
 
                 settings_path.write_text(
-                    '[api_proxy]\n'
+                    '[proxy]\n'
                     'max_connections = 2\n'
-                    'max_admission_delay_seconds = '
-                    + '9' * 400 + (
-                        '\n'
+                    'max_admission_delay_seconds = ' + '9' * 400 + ('\n'
                         'log_level = "INFO"\n'
-                        'allowed_authorities = []\n'
-                    )
+                        '[proxy.destinations]\n')
                 )
 
                 live.next_poll = 0
@@ -106,10 +103,8 @@ class ServiceProxyTests(unittest.TestCase):
                 self.assertIn("max_admission_delay_seconds", str(logger.return_value.warning.call_args.args[1]))
 
                 settings_path.write_text(
-                    (
-                        '[api_proxy]\n'
-                        'max_connections = '
-                    ) + '[' * 2000 + '1' + ']' * 2000,
+                    ('[proxy]\n'
+                        'max_connections = ') + '[' * 2000 + '1' + ']' * 2000,
                 )
 
                 live.next_poll = 0
@@ -125,11 +120,77 @@ class ServiceProxyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 live.read()
 
+    def test_one_live_socket_selects_mapped_or_dns_route_by_exact_authority(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            config_path = pathlib.Path(temporary_directory) / "proxy.toml"
+
+            config_path.write_text(
+                '[proxy]\n'
+                'max_connections=8\n'
+                'log_level="INFO"\n'
+                '[proxy.destinations."api.example:443"]\n'
+                'connect_address="192.0.2.1"\n'
+                'ca_file="/public/api-ca.pem"\n'
+                '[proxy.destinations."model.example:443"]\n'
+                '[proxy.destinations."api.example:8443"]\n'
+                'connect_address="192.0.2.2"\n'
+                '[proxy.destinations."123:9443"]\n'
+                'connect_address="192.0.2.3"\n'
+            )
+
+            admitted_settings = provider_proxy.LiveProxyConfiguration(config_path).read()
+
+            self.assertEqual(
+                [("api.example", 443), ("model.example", 443), ("api.example", 8443), ("123", 9443)],
+                [
+                    destination_entry.authority
+                    for destination_entry in admitted_settings.policy.destinations
+                ],
+            )
+
+            self.assertEqual(pathlib.Path("/public/api-ca.pem"), admitted_settings.policy.destinations[0].ca_file)
+            self.assertIsNone(admitted_settings.policy.destinations[1].connect_address)
+
+            with patch.object(bound_http_proxy, "connect_bound") as connect_destination:
+                admitted_settings.policy.connect("api.example", 443, "system")
+                admitted_settings.policy.connect("model.example", 443, "system")
+                admitted_settings.policy.connect("api.example", 8443, "system")
+                admitted_settings.policy.connect("123", 9443, "system")
+
+            self.assertEqual(
+                [
+                    ("192.0.2.1", 443, "system"),
+                    ("model.example", 443, "system"),
+                    ("192.0.2.2", 8443, "system"),
+                    ("192.0.2.3", 9443, "system"),
+                ],
+                [
+                    destination_entry.args
+                    for destination_entry in connect_destination.call_args_list
+                ],
+            )
+
+    def test_authority_grammar_preserves_explicit_port_bounds_and_host_spelling(self):
+        for (authority_text, expected_parts) in (
+            ("api.example:1", ("api.example", 1)),
+            ("api.example:65535", ("api.example", 65535)),
+            ("192.0.2.1:443", ("192.0.2.1", 443)),
+            ("123:9443", ("123", 9443)),
+        ):
+            with self.subTest(authority=authority_text):
+                self.assertEqual(expected_parts, provider_proxy.authority_parts(authority_text))
+
     def test_admission_ramp_waits_without_reserving_a_worker_and_bounds_queue(self):
         policy = ServicePolicy.admit("external", ["api.example:443"], [])
 
         with tempfile.TemporaryDirectory() as directory:
-            with ServiceProxyServer(pathlib.Path(directory) / "proxy.sock", "lo", policy, status_directory=pathlib.Path(directory), shared_socket=True) as server:
+            with ServiceProxyServer(
+                pathlib.Path(directory) / "proxy.sock",
+                "lo",
+                policy,
+                status_directory=pathlib.Path(directory),
+                shared_socket=True,
+            ) as server:
                 server._slots.set_limit(4)
                 server.max_admission_delay_seconds = 7
 
@@ -162,7 +223,13 @@ class ServiceProxyTests(unittest.TestCase):
         policy = ServicePolicy.admit("external", ["api.example:443"], [])
 
         with tempfile.TemporaryDirectory() as directory:
-            with ServiceProxyServer(pathlib.Path(directory) / "proxy.sock", "lo", policy, status_directory=pathlib.Path(directory), shared_socket=True) as server:
+            with ServiceProxyServer(
+                pathlib.Path(directory) / "proxy.sock",
+                "lo",
+                policy,
+                status_directory=pathlib.Path(directory),
+                shared_socket=True,
+            ) as server:
                 server._slots.set_limit(1)
                 server.max_admission_delay_seconds = 7
 
@@ -190,7 +257,13 @@ class ServiceProxyTests(unittest.TestCase):
         policy = ServicePolicy.admit("external", ["api.example:443"], [])
 
         with tempfile.TemporaryDirectory() as directory:
-            with ServiceProxyServer(pathlib.Path(directory) / "proxy.sock", "lo", policy, status_directory=pathlib.Path(directory), shared_socket=True) as server:
+            with ServiceProxyServer(
+                pathlib.Path(directory) / "proxy.sock",
+                "lo",
+                policy,
+                status_directory=pathlib.Path(directory),
+                shared_socket=True,
+            ) as server:
                 server._slots.set_limit(4)
                 server.max_admission_delay_seconds = 7
 
@@ -200,7 +273,10 @@ class ServiceProxyTests(unittest.TestCase):
                 (first, first_peer) = socket.socketpair()
                 (second, second_peer) = socket.socketpair()
 
-                with patch("provider_core.provider_proxy.time.monotonic", return_value=100), patch.object(server, "start_reserved_request") as start:
+                with (
+                    patch("provider_core.provider_proxy.time.monotonic", return_value=100),
+                    patch.object(server, "start_reserved_request") as start,
+                ):
                     server.process_request(first, "")
 
                     for _ in range(3):
@@ -220,7 +296,13 @@ class ServiceProxyTests(unittest.TestCase):
         policy = ServicePolicy.admit("external", ["api.example:443"], [])
 
         with tempfile.TemporaryDirectory() as directory:
-            with ServiceProxyServer(pathlib.Path(directory) / "proxy.sock", "lo", policy, status_directory=pathlib.Path(directory), shared_socket=True) as server:
+            with ServiceProxyServer(
+                pathlib.Path(directory) / "proxy.sock",
+                "lo",
+                policy,
+                status_directory=pathlib.Path(directory),
+                shared_socket=True,
+            ) as server:
                 server._slots.set_limit(4)
                 server.max_admission_delay_seconds = 7
                 server.admission_order = "fifo"
@@ -231,7 +313,10 @@ class ServiceProxyTests(unittest.TestCase):
                 (first, first_peer) = socket.socketpair()
                 (second, second_peer) = socket.socketpair()
 
-                with patch("provider_core.provider_proxy.time.monotonic", return_value=100), patch.object(server, "start_reserved_request") as start:
+                with (
+                    patch("provider_core.provider_proxy.time.monotonic", return_value=100),
+                    patch.object(server, "start_reserved_request") as start,
+                ):
                     server.process_request(first, "")
 
                     for _ in range(3):
@@ -241,7 +326,10 @@ class ServiceProxyTests(unittest.TestCase):
                     start.assert_not_called()
                     self.assertEqual(len(server.pending), 2)
 
-                with patch("provider_core.provider_proxy.time.monotonic", return_value=107), patch.object(server, "start_reserved_request") as start:
+                with (
+                    patch("provider_core.provider_proxy.time.monotonic", return_value=107),
+                    patch.object(server, "start_reserved_request") as start,
+                ):
                     server._start_waiting()
                     self.assertEqual([call.args[0] for call in start.call_args_list], [first, second])
 
@@ -257,7 +345,13 @@ class ServiceProxyTests(unittest.TestCase):
         policy = ServicePolicy.admit("external", ["api.example:443"], [])
 
         with tempfile.TemporaryDirectory() as directory:
-            with ServiceProxyServer(pathlib.Path(directory) / "proxy.sock", "lo", policy, status_directory=pathlib.Path(directory), shared_socket=True) as server:
+            with ServiceProxyServer(
+                pathlib.Path(directory) / "proxy.sock",
+                "lo",
+                policy,
+                status_directory=pathlib.Path(directory),
+                shared_socket=True,
+            ) as server:
                 server._slots.set_limit(4)
                 server.max_admission_delay_seconds = 7
 
@@ -266,7 +360,10 @@ class ServiceProxyTests(unittest.TestCase):
 
                 clients = []
 
-                with patch("provider_core.provider_proxy.time.monotonic", return_value=100), patch.object(server, "start_reserved_request") as start:
+                with (
+                    patch("provider_core.provider_proxy.time.monotonic", return_value=100),
+                    patch.object(server, "start_reserved_request") as start,
+                ):
                     for _ in range(4):
                         (owned, peer) = socket.socketpair()
 
@@ -296,7 +393,7 @@ class ServiceProxyTests(unittest.TestCase):
             settings_path = pathlib.Path(directory) / "settings.toml"
 
             os.mkfifo(settings_path)
-            live = provider_proxy.LiveProxyConfiguration(settings_path, "external")
+            live = provider_proxy.LiveProxyConfiguration(settings_path)
 
             with self.assertRaisesRegex(ValueError, "regular file"):
                 live.read()
@@ -305,14 +402,12 @@ class ServiceProxyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             settings_path = pathlib.Path(directory) / "settings.toml"
 
-            settings_path.write_text(
-                '[api_proxy]\n'
+            settings_path.write_text('[proxy]\n'
                 'max_connections = 2\n'
                 'log_level = "INFO"\n'
-                'allowed_authorities = []\n'
-            )
+                '[proxy.destinations]\n')
 
-            settings = provider_proxy.LiveProxyConfiguration(settings_path, "external").read()
+            settings = provider_proxy.LiveProxyConfiguration(settings_path).read()
 
             with self.assertRaises(provider_proxy.ServiceRefused):
                 settings.policy.destination(
@@ -321,16 +416,15 @@ class ServiceProxyTests(unittest.TestCase):
                 )
 
             settings_path.write_text(
-                '[api_proxy]\n'
+                '[proxy]\n'
                 'max_connections = 2\n'
                 'log_level = "INFO"\n'
-                'allowed_authorities = []\n'
-                '[api_proxy.route]\n'
-                'addresses = ["invalid"]\n'
+                '[proxy.destinations."api.example:443"]\n'
+                'connect_address = "invalid"\n'
             )
 
             with self.assertRaises(provider_proxy.ServiceRefused):
-                provider_proxy.LiveProxyConfiguration(settings_path, "external").read()
+                provider_proxy.LiveProxyConfiguration(settings_path).read()
 
     def test_admitted_connection_uses_one_route_policy_across_reload(self):
         old = ServicePolicy.admit("mapped", ["api.example:443"], ["api.example=192.0.2.1"])
@@ -409,11 +503,19 @@ logging.getLogger('dependency').warning('dependency-warning')
 
         with tempfile.TemporaryDirectory() as directory:
             with (
-                patch("provider_core.process_status.ProcessStatus.refresh", side_effect=OSError("authored status failure")),
+                patch(
+                    "provider_core.process_status.ProcessStatus.refresh",
+                    side_effect=OSError("authored status failure")
+                ),
                 patch.object(ServiceProxyServer, "server_close", observe_close),
                 self.assertRaises(OSError),
             ):
-                ServiceProxyServer(pathlib.Path(directory) / "proxy.sock", "lo", policy, status_directory=pathlib.Path(directory))
+                ServiceProxyServer(
+                    pathlib.Path(directory) / "proxy.sock",
+                    "lo",
+                    policy,
+                    status_directory=pathlib.Path(directory)
+                )
 
         self.assertEqual(closed, [-1])
 
@@ -442,7 +544,7 @@ logging.getLogger('dependency').warning('dependency-warning')
                 "--status-directory",
                 directory,
                 "--log-level",
-                "INFO"
+                "INFO",
             ]
 
             def stop(child):
@@ -551,7 +653,10 @@ logging.getLogger('dependency').warning('dependency-warning')
                 self.assertEqual(readiness_path.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(proxy_socket_path.stat().st_mode & 0o777, 0o600)
 
-            with patch.object(provider_proxy.sys, "argv", argv), patch.object(ServiceProxyServer, "serve_forever", observe_ready):
+            with (
+                patch.object(provider_proxy.sys, "argv", argv),
+                patch.object(ServiceProxyServer, "serve_forever", observe_ready),
+            ):
                 provider_proxy.main()
 
     def test_live_config_cli_starts_before_a_log_level_is_available_on_the_command_line(self):
@@ -562,18 +667,14 @@ logging.getLogger('dependency').warning('dependency-warning')
             settings = root / "settings.toml"
 
             settings.write_text(
-                '[api_proxy]\n'
+                '[proxy]\n'
                 'max_connections=2\n'
                 'log_level="INFO"\n'
-                'allowed_authorities=["api.example:443"]\n'
+                '[proxy.destinations."api.example:443"]\n'
             )
 
             argv = [
                 "provider_proxy",
-                "--interface",
-                "lo",
-                "--mode",
-                "external",
                 "--socket",
                 str(root / "proxy.sock"),
                 "--ready-file",
@@ -584,7 +685,13 @@ logging.getLogger('dependency').warning('dependency-warning')
                 str(settings),
             ]
 
-            with patch.object(provider_proxy.sys, "argv", argv), patch.object(ServiceProxyServer, "serve_forever"):
+            def observe_route(observed_proxy):
+                self.assertEqual("system", observed_proxy.outbound_interface)
+
+            with (
+                patch.object(provider_proxy.sys, "argv", argv),
+                patch.object(ServiceProxyServer, "serve_forever", observe_route),
+            ):
                 provider_proxy.main()
 
             self.assertEqual((root / "ready").read_bytes(), b"ready\n")
@@ -622,7 +729,12 @@ logging.getLogger('dependency').warning('dependency-warning')
             (outbound, peer) = socket.socketpair()
 
             with patch.object(bound_http_proxy, "connect_bound", return_value=outbound) as connect:
-                with ServiceProxyServer(proxy_socket_path, "lo", policy, status_directory=pathlib.Path(directory)) as server:
+                with ServiceProxyServer(
+                    proxy_socket_path,
+                    "lo",
+                    policy,
+                    status_directory=pathlib.Path(directory)
+                ) as server:
                     worker = threading.Thread(target=server.handle_request)
 
                     worker.start()

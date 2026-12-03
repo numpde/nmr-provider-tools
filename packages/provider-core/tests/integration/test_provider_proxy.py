@@ -36,7 +36,7 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
                         "analysis_kind_ref": kind,
                         "has_provider_execution_attempt": False,
                         "next_cursor": None,
-                        "jobs": []
+                        "jobs": [],
                     },
                 )
                 .encode()
@@ -47,7 +47,13 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
                 root = pathlib.Path(directory)
                 policy = ServicePolicy.admit("mapped", [urlsplit(peer.origin).netloc], ["127.0.0.1=127.0.0.1"])
 
-                with ServiceProxyServer(root / "proxy.sock", "lo", policy, status_directory=root, shared_socket=True) as server:
+                with ServiceProxyServer(
+                    root / "proxy.sock",
+                    "lo",
+                    policy,
+                    status_directory=root,
+                    shared_socket=True
+                ) as server:
                     server._slots.set_limit(1)
                     server.max_admission_delay_seconds = 0.2
 
@@ -61,9 +67,9 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
                             trust=peer.trust,
                             exchange_seconds=2,
                             retirement_seconds=1,
-                            proxy_socket=str(root / "proxy.sock")
+                            proxy_socket=str(root / "proxy.sock"),
                         ),
-                        peer.origin
+                        peer.origin,
                     )
 
                     try:
@@ -106,7 +112,13 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
             with tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
 
-                with ServiceProxyServer(root / "proxy.sock", "lo", policy, status_directory=root, shared_socket=True) as server:
+                with ServiceProxyServer(
+                    root / "proxy.sock",
+                    "lo",
+                    policy,
+                    status_directory=root,
+                    shared_socket=True
+                ) as server:
                     server._slots.set_limit(1)
                     server.max_admission_delay_seconds = 0.3
 
@@ -121,10 +133,8 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
                         started = asyncio.get_running_loop().time()
 
                         writer.write(
-                            (
-                                f"CONNECT api.example:{port} HTTP/1.1\r\n"
-                                f"\r\n"
-                            ).encode(),
+                            (f"CONNECT api.example:{port} HTTP/1.1\r\n"
+                                f"\r\n").encode(),
                         )
 
                         await writer.drain()
@@ -174,22 +184,21 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
             replacement = root / "replacement.toml"
 
             def configuration(host):
-                return ((
-                    f'[api_proxy]\n'
+                return (
+                    f'[proxy]\n'
                     f'max_connections = 4\n'
                     f'log_level = "INFO"\n'
-                    f'allowed_authorities = ["{host}:{port}"]\n'
-                    f'[api_proxy.route]\n'
-                    f'addresses = ["{host}=127.0.0.1"]\n'
-                ))
+                    f'[proxy.destinations."{host}:{port}"]\n'
+                    f'connect_address = "127.0.0.1"\n'
+                )
 
             settings_path.write_text(configuration("first.example"))
-            live = LiveProxyConfiguration(settings_path, "mapped")
+            live = LiveProxyConfiguration(settings_path)
             initial = live.read()
 
             with ServiceProxyServer(
                 root / "proxy.sock",
-                "lo",
+                "system",
                 initial.policy,
                 status_directory=root,
                 live_configuration=live
@@ -206,10 +215,8 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
                     writers.append(writer)
 
                     writer.write(
-                        (
-                            f"CONNECT first.example:{port} HTTP/1.1\r\n"
-                            f"\r\n"
-                        ).encode(),
+                        (f"CONNECT first.example:{port} HTTP/1.1\r\n"
+                            f"\r\n").encode(),
                     )
 
                     await writer.drain()
@@ -242,10 +249,8 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
                     writers.append(refused_writer)
 
                     refused_writer.write(
-                        (
-                            f"CONNECT first.example:{port} HTTP/1.1\r\n"
-                            f"\r\n"
-                        ).encode(),
+                        (f"CONNECT first.example:{port} HTTP/1.1\r\n"
+                            f"\r\n").encode(),
                     )
 
                     await refused_writer.drain()
@@ -266,10 +271,8 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
                     writers.append(new_writer)
 
                     new_writer.write(
-                        (
-                            f"CONNECT second.example:{port} HTTP/1.1\r\n"
-                            f"\r\n"
-                        ).encode(),
+                        (f"CONNECT second.example:{port} HTTP/1.1\r\n"
+                            f"\r\n").encode(),
                     )
 
                     await new_writer.drain()
@@ -315,7 +318,12 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
 
             with (
                 tempfile.TemporaryDirectory() as directory,
-                ObservedProxy(pathlib.Path(directory) / "proxy.sock", "lo", policy, status_directory=pathlib.Path(directory)) as server,
+                ObservedProxy(
+                    pathlib.Path(directory) / "proxy.sock",
+                    "lo",
+                    policy,
+                    status_directory=pathlib.Path(directory)
+                ) as server,
             ):
                 listener = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
 
@@ -329,7 +337,11 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
                 )
 
                 try:
-                    with patch.object(bound_http_proxy, "_dns_servers", side_effect=AssertionError("local route attempted DNS")):
+                    with patch.object(
+                        bound_http_proxy,
+                        "_dns_servers",
+                        side_effect=AssertionError("local route attempted DNS")
+                    ):
                         response = await transport.exchange(
                             httpx.Request(
                                 "POST",

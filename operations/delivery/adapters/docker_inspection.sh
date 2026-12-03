@@ -18,6 +18,11 @@ delivery_list_project_service_containers() {
         --filter "label=com.docker.compose.project=$2" --filter "label=com.docker.compose.service=$3"
 }
 
+delivery_list_running_service_containers() {
+    operation_metadata "$1" ps --quiet --no-trunc --filter "label=com.docker.compose.project=$2" \
+        --filter "label=com.docker.compose.service=$3" --filter 'status=running'
+}
+
 delivery_list_healthy_service_containers() {
     operation_metadata "$1" ps --quiet --no-trunc --filter "label=com.docker.compose.project=$2" \
         --filter "label=com.docker.compose.service=$3" --filter 'health=healthy'
@@ -37,12 +42,12 @@ delivery_inspect_container_image() {
 
 delivery_inspect_running_proxy_socket() {
     operation_metadata "$1" inspect --type container --format \
-        '{{.Id}}|{{.State.Running}}|{{index .Config.Labels "org.nmr-provider-tools.delivery"}}|{{range .Mounts}}{{if eq .Destination "/route"}}{{.Name}}{{end}}{{end}}' "$2"
+        '{{.Id}}|{{.State.Running}}|{{index .Config.Labels "org.nmr-provider-tools.delivery"}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{range .Mounts}}{{if eq .Destination "/route"}}{{.Name}}{{end}}{{end}}' "$2"
 }
 
-delivery_inspect_proxy_socket_owner() {
-    operation_metadata "$1" inspect --type container --format \
-        '{{index .Config.Labels "org.nmr-provider-tools.delivery"}}|{{range .Mounts}}{{if eq .Destination "/route"}}{{.Name}}{{end}}{{end}}' "$2"
+delivery_inspect_proxy_liveness() {
+    operation_call 'check the shared proxy process status' 30 stdio "${engine[@]}" exec --user "$3" "$2" \
+        /opt/provider-core/environment/bin/python -I -B -m provider_core.process_status /run/status.json proxy > "$1" 2>&1
 }
 
 delivery_inspect_proxy_image_socket() {
@@ -50,23 +55,9 @@ delivery_inspect_proxy_image_socket() {
         '{{.Image}}|{{range .Mounts}}{{if eq .Destination "/route"}}{{.Name}}{{end}}{{end}}' "$2"
 }
 
-delivery_inspect_proxy_restart_grants() {
+delivery_inspect_proxy_grants() {
     operation_metadata "$1" inspect --type container --format \
-        '[{{json .Config.User}},{{json .Config.Cmd}},{{json .HostConfig.NetworkMode}},{{range .Mounts}}{{if eq .Destination "/settings"}}{{json .Source}}{{end}}{{end}}]' "$2"
-}
-
-delivery_inspect_proxy_reuse_grants() {
-    operation_metadata "$1" inspect --type container --format \
-        '[{{json .Config.User}},{{json .Config.Cmd}},{{json .HostConfig.NetworkMode}},{{range .Mounts}}{{if eq .Destination "/settings"}}{{json .Source}}{{end}}{{end}},{{json .HostConfig.GroupAdd}}]' "$2"
-}
-
-delivery_inspect_proxy_resolver() {
-    operation_metadata "$1" inspect --type container --format \
-        '{{range .Mounts}}{{if eq .Destination "/etc/resolv.conf"}}{{.Source}}{{end}}{{end}}' "$2"
-}
-
-delivery_inspect_container_networks() {
-    operation_metadata "$1" inspect --type container --format '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{"\n"}}{{end}}' "$2"
+        '{"user":{{json .Config.User}},"entrypoint":{{json .Config.Entrypoint}},"command":{{json .Config.Cmd}},"network_mode":{{json .HostConfig.NetworkMode}},"groups":{{json .HostConfig.GroupAdd}},"mounts":{{json .Mounts}},"healthcheck":{{json .Config.Healthcheck}}}' "$2"
 }
 
 delivery_inspect_volume_name() {

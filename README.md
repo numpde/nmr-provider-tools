@@ -36,6 +36,11 @@ existing proxy running. `make delivery/deployment/proxy/restart DOCKER_CONTEXT=s
 updates the proxy separately. Status, logs, and down use `PROJECT` from the
 settings file so they remain available for recovery without a prepared image.
 
+An existing proxy can serve the outbox when its local process is live and its
+fixed grants match the selected deployment. A model endpoint outage does not
+block outbox startup or repair. Creating or replacing the proxy still requires
+all configured endpoint health checks to pass.
+
 The acquisition owner also accepts an upstream `http://`, `socks5://` or
 `socks5h://` URL through `acquisition_set_route`. The shared gateway owns that
 connection; workers keep their isolated loopback HTTP proxy and cannot fall
@@ -72,13 +77,34 @@ unknown, not an empty queue, and queue status does not prove API acceptance.
 
 The shared proxy delays new connections as its forwarding slots fill: no
 intentional delay through 50% occupancy, rising linearly to seven seconds at
-100%. Change `api_proxy.max_admission_delay_seconds` in the same settings file
+100%. Change `proxy.max_admission_delay_seconds` in the same settings file
 to adjust the maximum for new connections, from zero (no ramp) to 30 seconds.
 Waiting is bounded and consumes the caller's existing timeout, so sustained
 overload can still fail a connection.
-`api_proxy.admission_order` selects `ready` (the default, start the oldest
+`proxy.admission_order` selects `ready` (the default, start the oldest
 connection whose delay has elapsed) or `fifo` (preserve arrival order, even
 when an earlier connection's delay holds up others). Both settings reload live.
+
+One shared proxy process and socket serve every authority in
+`[proxy.destinations."authority:port"]`, including API and model services.
+Destinations use the host's normal DNS and routing. An optional
+`connect_address` selects an address while preserving the authority for TLS;
+`ca_file` selects an exact public CA file mounted read-only at the same absolute
+path. Do not select keys or credentials. Replacing a CA file requires the
+managed proxy restart command to refresh that individual file bind; it does
+not require copying certificates or changing provider configuration.
+
+The proxy's Docker healthcheck checks every configured destination through its
+actual Unix socket and verifies destination TLS within the single aggregate
+`proxy.health_timeout_seconds` budget (ten seconds by default, at most thirty).
+`proxy.health_interval_seconds` sets its schedule (thirty seconds by default).
+Changing the health budget or schedule requires a managed proxy restart so the
+Docker healthcheck matches the selected settings. A ready status requires all
+destinations to pass. Process liveness remains a
+separate observation; outbox health still describes local intake, not remote
+API acceptance. The proxy reads the destination inventory from the same
+settings file, so health has no separately maintained endpoint list.
+
 
 
 ## Updating checked-in bootstrap source
