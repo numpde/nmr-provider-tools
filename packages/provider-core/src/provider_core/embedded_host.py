@@ -19,7 +19,17 @@ from uuid import uuid4
 from weakref import WeakSet
 
 from provider_core.async_runner_session import await_original
-from provider_core.contribution import CallBinding, ImplementationBinding, IsolationRequirement, NoInput, ResourceRequirement, ref
+from provider_core.diagnostic_reporting import ReportingSettings
+
+from provider_core.contribution import (
+    CallBinding,
+    ImplementationBinding,
+    IsolationRequirement,
+    NoInput,
+    ResourceRequirement,
+    ref,
+)
+
 from provider_core.scientific import AssetAccess, NoAssets, Contribution, HostedContribution
 
 from provider_core.hosting import (
@@ -85,8 +95,6 @@ class InProcessExecutionHost:
         Byte and state budgets cover currently owned work; they do not impose
         a memory limit on caller-held handles. Time allowances are in seconds.
         """
-        from provider_core.diagnostic_reporting import ReportingSettings
-
         self.load_reporting = ReportingSettings.load if load_reporting is None else load_reporting
 
         for (name, capacity) in (
@@ -125,7 +133,12 @@ class InProcessExecutionHost:
         self.retirement_seconds = retirement_seconds
 
         self.residents = {
-            allocation.name: _Resident(host_identity=self.identity, name=allocation.name, binding=allocation.binding, assets=allocation.assets)
+            allocation.name: _Resident(
+                host_identity=self.identity,
+                name=allocation.name,
+                binding=allocation.binding,
+                assets=allocation.assets
+            )
             for allocation in allocations
         }
 
@@ -225,6 +238,7 @@ class InProcessExecutionHost:
             raise TypeError(f"{callable(constructor)=} should be True")
 
         allocation_name = uuid4().hex
+
         hosted = HostedContribution(
             contribution=None,
             contribution_type=contribution_type,
@@ -327,10 +341,20 @@ class InProcessExecutionHost:
         *,
         allocations: frozenset[AllocationRef],
         retain_results: bool = True,
+        reporting: ReportingSettings | None = None,
     ) -> InProcessAnalysisExecutor:
-        """Reserve exact allocation handles under a new analysis identity."""
+        """Reserve exact allocation handles under a new analysis identity.
 
-        return self._open_analysis(allocations=allocations, analysis_id=uuid4().hex, retain_results=retain_results)
+        Supplied reporting settings are retained unchanged for the analysis;
+        omission loads this host's current settings once after admission checks.
+        """
+
+        return self._open_analysis(
+            allocations=allocations,
+            analysis_id=uuid4().hex,
+            retain_results=retain_results,
+            reporting=reporting,
+        )
 
     def _open_analysis(
         self,
@@ -338,6 +362,7 @@ class InProcessExecutionHost:
         allocations: frozenset[AllocationRef],
         analysis_id: str,
         retain_results: bool,
+        reporting: ReportingSettings | None = None,
     ) -> InProcessAnalysisExecutor:
         """Reserve exact handles under the caller's supplied analysis identity."""
         require_running_loop(self.loop)
@@ -371,7 +396,9 @@ class InProcessExecutionHost:
 
         (min_analysis_id_characters, max_analysis_id_characters) = (1, 160)
 
-        if not (min_analysis_id_characters <= (analysis_id_characters := len(analysis_id)) <= max_analysis_id_characters):
+        if not (
+            min_analysis_id_characters <= (analysis_id_characters := len(analysis_id)) <= max_analysis_id_characters
+        ):
             raise ValueError(f"{analysis_id_characters=} should be between {min_analysis_id_characters=} and {max_analysis_id_characters=}")
 
         if not (allocations):
@@ -397,11 +424,17 @@ class InProcessExecutionHost:
             if not (resident.retired is False):
                 raise CapacityUnavailable(f"{resident.retired=} should be False for {resident.name=}")
 
+        if reporting is None:
+            reporting = self.load_reporting()
+
+        require_type(reporting, ReportingSettings)
+
         analysis_executor = InProcessAnalysisExecutor(
             execution_host=self,
             analysis_id=analysis_id,
             residents=selected_residents,
             retain_results=retain_results,
+            reporting=reporting,
         )
 
         self.analyses[analysis_id] = analysis_executor
@@ -448,7 +481,10 @@ class InProcessExecutionHost:
             if analysis_cleanup.failures:
                 raise BaseExceptionGroup(
                     f"{resident.reference=} reported analysis cleanup failures",
-                    [failure.cause for failure in analysis_cleanup.failures],
+                    [
+                        failure.cause
+                        for failure in analysis_cleanup.failures
+                    ],
                 )
 
         if not (resident.analysis is None):
@@ -466,12 +502,15 @@ class InProcessExecutionHost:
         if (resident.initialization_abandoned) and (not resident.initialization_failure_observed):
             initialization_failure = resident.initialization.exception()
 
-            if (initialization_failure is not None) and (initialization_failure is not resident.initialization_limit_failure):
+            if (
+                (initialization_failure is not None) and
+                (
+                    initialization_failure is not resident.initialization_limit_failure
+                )
+            ):
                 failures.append(initialization_failure)
 
-        resident.join_task = self.loop.create_task(
-            asyncio.to_thread(resident.executor.shutdown, wait=True)
-        )
+        resident.join_task = self.loop.create_task(asyncio.to_thread(resident.executor.shutdown, wait=True))
 
         await asyncio.shield(resident.join_task)
 
@@ -497,10 +536,7 @@ class InProcessExecutionHost:
             self.retiring = True
             self.retirement = _Cleanup(self.retirement_seconds)
 
-            retirements = [
-                self.retire_allocation(resident.reference)
-                for resident in self.residents.values()
-            ]
+            retirements = [self.retire_allocation(resident.reference) for resident in self.residents.values()]
 
             self.retirement.start(lambda: self._retire(retirements))
 
@@ -524,16 +560,21 @@ class InProcessAnalysisExecutor:
     invocation submission use the same admission and operation owners.
     """
 
-    def __init__(self, *, execution_host, analysis_id: str, residents, retain_results):  # repo-check: allow-identifier-type -- Host-scoped analysis token; InProcessExecutionHost._open_analysis checks its length.
+    def __init__(
+        self,
+        *,
+        execution_host,
+        analysis_id: str,
+        residents,
+        retain_results,
+        reporting: ReportingSettings,
+    ):  # repo-check: allow-identifier-type -- Host-scoped analysis token; InProcessExecutionHost._open_analysis checks its length.
         self.host = execution_host
         self.identity = analysis_id
-        self.reporting = execution_host.load_reporting()
+        self.reporting = reporting
         self.retain_results = retain_results
 
-        self.science = {
-            resident.name: _ScientificAnalysis(resident)
-            for resident in residents
-        }
+        self.science = {resident.name: _ScientificAnalysis(resident) for resident in residents}
 
         self.reservations = frozenset(
             ReservationRef(
@@ -758,7 +799,6 @@ class InProcessAnalysisExecutor:
 
         return operation
 
-
     def _reservation_refusal(self, *, reservation):
         if reservation not in self.reservations:
             return NotAdmitted(
@@ -790,21 +830,16 @@ class InProcessAnalysisExecutor:
 
         scientific_analysis = self.science[reservation.allocation]
 
-        if (
-            (scientific_analysis.failure is not None) or
-            (scientific_analysis.resident.failure is not None)
-        ):
+        if (scientific_analysis.failure is not None) or (scientific_analysis.resident.failure is not None):
             return NotAdmitted(
                 code=AdmissionCode.UNAVAILABLE,
                 message="The original scientific initialization failed and remains owned.",
             )
 
-        if (
-            invocation.target.name not in {
-                exported_call.description.name
-                for exported_call in scientific_analysis.resident.binding._calls
-            }
-        ):
+        if invocation.target.name not in {
+            exported_call.description.name
+            for exported_call in scientific_analysis.resident.binding._calls
+        }:
             return NotAdmitted(
                 code=AdmissionCode.INVALID_REQUEST,
                 message="The selected scientific call is not registered.",
@@ -858,7 +893,6 @@ class InProcessAnalysisExecutor:
 
         return state_owners
 
-
     def request_stop(self) -> None:
         """Refuse further science and request stops without disposing retained results.
 
@@ -887,7 +921,10 @@ class InProcessAnalysisExecutor:
             self.request_stop()
 
             cleanup_overdue_flag_seconds = min(
-                (operation.invocation.policy.cleanup_overdue_flag_seconds for operation in self.operations.values()),
+                (
+                    operation.invocation.policy.cleanup_overdue_flag_seconds
+                    for operation in self.operations.values()
+                ),
                 default=self.host.retirement_seconds,
             )
 
@@ -933,7 +970,10 @@ class InProcessAnalysisExecutor:
                             operation._release_capacity()
 
         if cleanup_failures:
-            raise BaseExceptionGroup(f"{self.identity=} reported scientific analysis cleanup failures", cleanup_failures)
+            raise BaseExceptionGroup(
+                f"{self.identity=} reported scientific analysis cleanup failures",
+                cleanup_failures
+            )
 
         if not self.retain_results:
             for operation in list(self.operations.values()):
@@ -950,7 +990,6 @@ class InProcessAnalysisExecutor:
         self.observed_operations.clear()
         self.states.clear()
         del self.host.analyses[self.identity]
-
 
     def _dispose_science(self, allocation_name, scientific_analysis):
         cleanup_failures = []

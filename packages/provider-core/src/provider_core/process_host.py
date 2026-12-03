@@ -23,6 +23,7 @@ from uuid import uuid4
 from provider_core._embedded_support import EMBEDDED_CAPABILITIES, _CleanupState, _require_supported_binding
 from provider_core.async_runner_session import AsyncRunnerSession, await_original
 from provider_core.contribution import ResourceRequirement
+from provider_core.diagnostic_reporting import ReportingSettings
 
 from provider_core.hosting import (
     _require_positive_capacity,
@@ -49,7 +50,14 @@ from provider_core.hosting import (
 )
 
 from provider_core.process_wire import MAX_PAYLOAD_BYTES, RemoteScienceError, decoded_error_evidence, frame, receive
-from provider_core.runner_session import OriginalWorkerExit, RunnerSession, RunnerStartupStopped, RunnerStartupUnavailable
+
+from provider_core.runner_session import (
+    OriginalWorkerExit,
+    RunnerSession,
+    RunnerStartupStopped,
+    RunnerStartupUnavailable,
+)
+
 from provider_core.scientific import Contribution, HostedContribution
 from provider_core.tools import require_nonnegative_number, require_positive_number, require_running_loop
 from provider_core.type_requirements import require_instance, require_type
@@ -85,7 +93,9 @@ class _Channel:
 
         try:
             if not (self.failure is None):
-                raise RemoteScienceError(f"Cannot reuse the scientific channel after {type(self.failure)=}") from self.failure
+                raise RemoteScienceError(
+                    f"Cannot reuse the scientific channel after {type(self.failure)=}"
+                ) from self.failure
 
             remaining = deadline - time.monotonic()
 
@@ -182,7 +192,7 @@ class ProcessSourceWorkspace:
 
     @property
     def has_pending(self):
-        return self._pending_task is not None
+        return (self._pending_task is not None)
 
     @property
     def pending(self):
@@ -199,7 +209,12 @@ class ProcessSourceWorkspace:
         if message["action"] == "source_close":
             if not (self.analysis.closed and self.analysis.forgotten and (self.host.active_analysis is None)):
                 raise CapacityUnavailable("Source workspace closes only after its analysis is forgotten")
-        elif (message["action"] == "source_abort") and self.analysis.closed and self.analysis.forgotten and (self.host.active_analysis is None):
+        elif (
+            (message["action"] == "source_abort") and
+            self.analysis.closed and
+            self.analysis.forgotten and
+            (self.host.active_analysis is None)
+        ):
             pass  # Original-file cleanup remains available after reader retirement.
         elif not ((self.analysis.closed is False) and (self.host.active_analysis is self.analysis)):
             raise CapacityUnavailable("Source operation requires its original open analysis")
@@ -440,10 +455,18 @@ class ProcessSourceFileWriter:
         if not (self.pending is False):
             raise RemoteScienceError("The original source request must settle before another file operation")
 
-        if not ((self.name is not None) and (self.finished is False) and (self.workspace.closed is False) and (self.workspace.uncertain is False)):
+        if not (
+            (self.name is not None) and
+            (self.finished is False) and
+            (self.workspace.closed is False) and
+            (self.workspace.uncertain is False)
+        ):
             raise RemoteScienceError("The native source writer is not available for a store response")
 
-        if not ((self.workspace.analysis.closed is False) and (self.workspace.host.active_analysis is self.workspace.analysis)):
+        if not (
+            (self.workspace.analysis.closed is False) and
+            (self.workspace.host.active_analysis is self.workspace.analysis)
+        ):
             raise CapacityUnavailable("The native source writer requires its original open analysis")
 
         if not (time.monotonic() < self.workspace.expires_at):
@@ -490,7 +513,11 @@ class ProcessSourceFileWriter:
             require_type(value["byte_length"], int, error_factory=ValueError)
             require_type(value["content_hash"], str, error_factory=ValueError)
 
-            if not ((value['name'] == self.name) and (value['byte_length'] == self.expected_bytes) and (value['content_hash'] == self.expected_hash)):
+            if not (
+                (value['name'] == self.name) and
+                (value['byte_length'] == self.expected_bytes) and
+                (value['content_hash'] == self.expected_hash)
+            ):
                 raise ValueError("Source file receipt differs from its admitted identity")
 
             return value
@@ -550,7 +577,6 @@ class ProcessSourceFileWriter:
             accept=_acknowledged,
             on_success=retain_abort,
         )
-
 
 
 async def _join_originals(tasks):
@@ -677,7 +703,9 @@ class _ProcessOperation:
             observed = replace(
                 observed,
                 failures=(*observed.failures, Failure("backend", self.communication_failure)),
-                resources=ResourceState.RELEASED if observed.resources is ResourceState.RELEASED else ResourceState.UNKNOWN,
+                resources=ResourceState.RELEASED
+                if observed.resources is ResourceState.RELEASED
+                else ResourceState.UNKNOWN,
             )
 
         exited = host._worker_exited
@@ -688,13 +716,19 @@ class _ProcessOperation:
             observed = replace(
                 observed,
                 finished=True,
-                result_state=ResultState.RELEASED if observed.result_state is ResultState.AVAILABLE else observed.result_state,
-                resources=ResourceState.RELEASED if (host.retired or (observed.resources is ResourceState.RELEASED)) else ResourceState.UNKNOWN,
+                result_state=ResultState.RELEASED
+                if observed.result_state is ResultState.AVAILABLE
+                else observed.result_state,
+                resources=ResourceState.RELEASED
+                if (host.retired or (observed.resources is ResourceState.RELEASED))
+                else ResourceState.UNKNOWN,
             )
 
         if (
             (self.stop_requested_at is not None) and
-            ((observed.stop_requested_at is None) or (self.stop_requested_at < observed.stop_requested_at))
+            (
+                (observed.stop_requested_at is None) or (self.stop_requested_at < observed.stop_requested_at)
+            )
         ):
             observed = replace(observed, stop_requested=True, stop_requested_at=self.stop_requested_at)
 
@@ -702,7 +736,9 @@ class _ProcessOperation:
             self.observation = observed
         elif (
             (replace(observed, revision=self.observation.revision) != self.observation) or
-            (self.observation.revision < observed.revision)
+            (
+                self.observation.revision < observed.revision
+            )
         ):
             self.observation = replace(observed, revision=max(observed.revision, self.observation.revision + 1))
 
@@ -761,11 +797,7 @@ class _ProcessOperation:
         return self._snapshot()
 
     def _barriers(self):
-        return tuple(
-            control.task
-            for control in (self.analysis.cleanup, self.release)
-            if control is not None
-        )
+        return tuple(control.task for control in (self.analysis.cleanup, self.release) if control is not None)
 
     def _pending(self):
         return (*self.read_tasks, *((self.observation_task,) if self.observation_task is not None else ()))
@@ -825,12 +857,7 @@ class _ProcessOperation:
             except TimeoutError:
                 return self._snapshot()
 
-            if (
-                (after is None) or
-                (after != observed.revision) or
-                observed.finished or
-                (loop.time() >= deadline)
-            ):
+            if (after is None) or (after != observed.revision) or observed.finished or (loop.time() >= deadline):
                 return observed
 
             current = observed
@@ -944,10 +971,10 @@ class _ProcessOperation:
 
 
 class _ProcessAnalysis:
-    def __init__(self, host):
+    def __init__(self, host, *, reporting: ReportingSettings):
         self.host = host
         self.identity = uuid4().hex
-        self.reporting = host.load_reporting()
+        self.reporting = reporting
 
         self.reservation_ref = ReservationRef(
             host=host.identity,
@@ -978,13 +1005,19 @@ class _ProcessAnalysis:
             return NotAdmitted(AdmissionCode.CLOSED, f"Cannot submit with {self.closed=} or {self.host.retiring=}")
 
         if invocation.reservation != self.reservation_ref:
-            return NotAdmitted(AdmissionCode.INVALID_REFERENCE, f"{reprlib.repr(invocation.reservation)=} ≠ {self.reservation_ref=}")
+            return NotAdmitted(
+                AdmissionCode.INVALID_REFERENCE,
+                f"{reprlib.repr(invocation.reservation)=} ≠ {self.reservation_ref=}"
+            )
 
-        if (
-            (invocation.target.binding_id, invocation.target.binding_revision) !=
-            (self.reservation_ref.binding_id, self.reservation_ref.binding_revision)
+        if (invocation.target.binding_id, invocation.target.binding_revision) != (
+            self.reservation_ref.binding_id,
+            self.reservation_ref.binding_revision,
         ):
-            return NotAdmitted(AdmissionCode.INVALID_REQUEST, f"Binding of {reprlib.repr(invocation.target)=} should match {self.reservation_ref=}")
+            return NotAdmitted(
+                AdmissionCode.INVALID_REQUEST,
+                f"Binding of {reprlib.repr(invocation.target)=} should match {self.reservation_ref=}",
+            )
 
         existing = self.operations.get(invocation.operation_id)
 
@@ -995,7 +1028,10 @@ class _ProcessAnalysis:
             return existing
 
         if self.host._worker_exited:
-            return NotAdmitted(AdmissionCode.CLOSED, f"{self.host._worker_exited=} prevents admitting {invocation.operation_id=}")
+            return NotAdmitted(
+                AdmissionCode.CLOSED,
+                f"{self.host._worker_exited=} prevents admitting {invocation.operation_id=}"
+            )
 
         largest_payload_byte_requirement = max(
             invocation.policy.reject_encoded_input_over_bytes,
@@ -1004,7 +1040,10 @@ class _ProcessAnalysis:
         )
 
         if not (largest_payload_byte_requirement <= MAX_PAYLOAD_BYTES):
-            return NotAdmitted(AdmissionCode.UNSUPPORTED, f"{largest_payload_byte_requirement=} should not exceed {MAX_PAYLOAD_BYTES=}")
+            return NotAdmitted(
+                AdmissionCode.UNSUPPORTED,
+                f"{largest_payload_byte_requirement=} should not exceed {MAX_PAYLOAD_BYTES=}"
+            )
 
         request_frame = frame({"action": "submit", "invocation": invocation})
         operation = _ProcessOperation(self, invocation, acknowledged=False)
@@ -1064,7 +1103,10 @@ class _ProcessAnalysis:
             self.closed = True
 
             seconds = min(
-                (operation.invocation.policy.cleanup_overdue_flag_seconds for operation in self.operations.values()),
+                (
+                    operation.invocation.policy.cleanup_overdue_flag_seconds
+                    for operation in self.operations.values()
+                ),
                 default=self.host.retirement_seconds,
             )
 
@@ -1102,7 +1144,7 @@ class _ProcessAnalysis:
         self.forgotten = True
 
         for operation in self.operations.values():
-            operation.detached = operation._snapshot().result_state is not ResultState.AVAILABLE
+            operation.detached = (operation._snapshot().result_state is not ResultState.AVAILABLE)
 
         self.host._release_analysis(self)
 
@@ -1134,9 +1176,8 @@ class ProcessExecutionHost:
         retirement_seconds: float,
         load_reporting=None,
     ):
-        from provider_core.diagnostic_reporting import ReportingSettings
-
         self.load_reporting = ReportingSettings.load if load_reporting is None else load_reporting
+
         for (capacity_name, capacity) in (
             ("input_bytes", input_bytes),
             ("result_bytes", result_bytes),
@@ -1271,7 +1312,17 @@ class ProcessExecutionHost:
         def accept(ready):
             require_type(ready, dict, error_factory=ValueError)
 
-            if not (set(ready) == (expected_readiness_fields := {"allocation", "binding_revision", "process_id", "source_cache_available"})):
+            if not (
+                set(ready)
+                == (
+                    expected_readiness_fields := {
+                        "allocation",
+                        "binding_revision",
+                        "process_id",
+                        "source_cache_available",
+                    }
+                )
+            ):
                 raise ValueError(f"{reprlib.repr(set(ready))=} ≠ {expected_readiness_fields=}")
 
             require_type(ready["allocation"], AllocationRef)
@@ -1371,7 +1422,18 @@ class ProcessExecutionHost:
         return await asyncio.shield(task)
 
     # silent-defaults: allow-contract -- Ordinary analyses retain result handles after closure; typed calls release them
-    def open_analysis(self, *, allocations: frozenset[AllocationRef], retain_results: bool = True):
+    def open_analysis(
+        self,
+        *,
+        allocations: frozenset[AllocationRef],
+        retain_results: bool = True,
+        reporting: ReportingSettings | None = None,
+    ):
+        """Reserve this host's allocation for one analysis.
+
+        Supplied reporting settings are retained unchanged for the analysis;
+        omission loads this host's current settings once after admission checks.
+        """
         require_running_loop(self.loop)
         require_type(retain_results, bool)
 
@@ -1388,7 +1450,9 @@ class ProcessExecutionHost:
             raise CapacityUnavailable(f"{self.channel=} should be connected before opening an analysis")
 
         if not (self.channel.failure is None):
-            raise CapacityUnavailable(f"Cannot open an analysis after {type(self.channel.failure)=}") from self.channel.failure
+            raise CapacityUnavailable(
+                f"Cannot open an analysis after {type(self.channel.failure)=}"
+            ) from self.channel.failure
 
         if not (self.session.retirement is None):
             raise CapacityUnavailable(f"{reprlib.repr(self.session.retirement)=} should be None before opening an analysis")
@@ -1399,7 +1463,12 @@ class ProcessExecutionHost:
         if not (allocations == (expected_allocations := frozenset({self.hosted.allocation}))):
             raise ValueError(f"{reprlib.repr(allocations)=} ≠ {reprlib.repr(expected_allocations)=}")
 
-        analysis = _ProcessAnalysis(self)
+        if reporting is None:
+            reporting = self.load_reporting()
+
+        require_type(reporting, ReportingSettings)
+
+        analysis = _ProcessAnalysis(self, reporting=reporting)
         self.active_analysis = analysis
 
         def accept(reservation):
@@ -1409,7 +1478,15 @@ class ProcessExecutionHost:
             return reservation
 
         try:
-            self._exchange({"action": "open_analysis", "analysis": analysis.identity, "retain_results": retain_results, "reporting": analysis.reporting.as_config()}, accept=accept)
+            self._exchange(
+                {
+                    "action": "open_analysis",
+                    "analysis": analysis.identity,
+                    "retain_results": retain_results,
+                    "reporting": analysis.reporting.as_config(),
+                },
+                accept=accept,
+            )
         except BaseException as cause:
             # A possibly acquired remote reservation remains host-owned even
             # though the caller has not received its analysis handle.
@@ -1674,7 +1751,10 @@ class ProcessExecutionHost:
 
         no_worker = (
             (setup is None) or
-            ((not self.session.control_connected) and isinstance(self.native.setup_failure, (RunnerStartupStopped, RunnerStartupUnavailable)))
+            (
+                (not self.session.control_connected) and
+                isinstance(self.native.setup_failure, (RunnerStartupStopped, RunnerStartupUnavailable))
+            )
         )
 
         if not no_worker:
@@ -1741,7 +1821,10 @@ class ProcessExecutionHost:
         # Classify its terminal evidence, not the earlier pending snapshot.
         no_worker = (
             (self.native.setup is None) or
-            ((not self.session.control_connected) and isinstance(self.native.setup_failure, (RunnerStartupStopped, RunnerStartupUnavailable)))
+            (
+                (not self.session.control_connected) and
+                isinstance(self.native.setup_failure, (RunnerStartupStopped, RunnerStartupUnavailable))
+            )
         )
 
         self.retired = no_worker or ((receipt is not None) and receipt.scratch_released)
@@ -1750,7 +1833,10 @@ class ProcessExecutionHost:
             record("worker", RemoteScienceError(f"Scientific worker exited with {receipt.returncode=}"))
 
         if not self.retired:
-            record("native_retirement", RemoteScienceError("Scientific worker or scratch retirement remains unconfirmed"))
+            record(
+                "native_retirement",
+                RemoteScienceError("Scientific worker or scratch retirement remains unconfirmed")
+            )
 
         try:
             self.session.close()

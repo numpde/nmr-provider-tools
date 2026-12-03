@@ -13,6 +13,7 @@ from typing import cast
 
 from provider_core.contribution import CallBinding, NoInput, ref
 from provider_core.contribution_errors import CallRejected
+from provider_core.diagnostic_reporting import ReportingSettings
 
 from provider_core.hosting import (
     AdmissionCode,
@@ -62,6 +63,8 @@ class AnalysisCalls:
     The host and hosted contribution remain externally owned. This object owns
     the single analysis and closes it without retiring a settled warm host. Call
     methods cannot exchange state handles in this first shared composition.
+    Supplied reporting settings are retained unchanged for that analysis;
+    omission loads the host's current settings once when the analysis opens.
     """
 
     def __init__(
@@ -70,6 +73,7 @@ class AnalysisCalls:
         host: ProcessExecutionHost,
         contribution: HostedContribution,
         operation_policy: OperationPolicy,
+        reporting: ReportingSettings | None = None,
     ) -> None:
         require_type(host, ProcessExecutionHost)
         require_type(contribution, HostedContribution)
@@ -82,6 +86,7 @@ class AnalysisCalls:
         self._analysis = host.open_analysis(
             allocations=frozenset({contribution.allocation}),
             retain_results=False,
+            reporting=reporting,
         )
 
         self._serial = asyncio.Lock()
@@ -113,7 +118,13 @@ class AnalysisCalls:
         """Return a completed call error only if its waiter never received it."""
         call = self._last
 
-        if (call is None) or call.failure_reported or (call.task is None) or (not call.task.done()) or call.task.cancelled():
+        if (
+            (call is None) or
+            call.failure_reported or
+            (call.task is None) or
+            (not call.task.done()) or
+            call.task.cancelled()
+        ):
             return None
 
         return call.task.exception()
@@ -123,7 +134,13 @@ class AnalysisCalls:
         """Whether the original backend confirms calculation missed its start window."""
         call = self._last
 
-        if (call is None) or (call.submission is None) or (call.task is None) or (not call.task.done()) or call.task.cancelled():
+        if (
+            (call is None) or
+            (call.submission is None) or
+            (call.task is None) or
+            (not call.task.done()) or
+            call.task.cancelled()
+        ):
             return False
 
         if not isinstance(call.task.exception(), StartDeadlineExpired):
@@ -176,7 +193,9 @@ class AnalysisCalls:
 
             if (
                 (previous is not None) and
-                (not ((previous.released_successfully()) or (self._permits_next_call(previous))))
+                (
+                    not ((previous.released_successfully()) or (self._permits_next_call(previous)))
+                )
             ):
                 failure = self.last_failure
 

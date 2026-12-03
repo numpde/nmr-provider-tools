@@ -30,13 +30,25 @@ from provider_core.hosting import (
     observe_cleanup,
     observe_completion,
 )
+
 from provider_core.process_host import (
     ProcessExecutionHost,
     _Channel,
     _ProcessAnalysis,
     _ProcessOperation,
 )
-from provider_core.process_wire import MAX_PAYLOAD_BYTES, RemoteScienceError, decode_frame, frame, receive, receive_async, send, send_async
+
+from provider_core.process_wire import (
+    MAX_PAYLOAD_BYTES,
+    RemoteScienceError,
+    decode_frame,
+    frame,
+    receive,
+    receive_async,
+    send,
+    send_async,
+)
+
 from provider_core.runner_session import Retirement, RunnerSession
 from provider_core.scientific import Contribution, HostedContribution, operation
 
@@ -115,6 +127,7 @@ class ProcessHostTests(unittest.IsolatedAsyncioTestCase):
 class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="scientific-host-channel-")
+
         self.session = RunnerSession(
             Path(self.temporary.name) / "unused.sock",
             role="scientific-test",
@@ -122,6 +135,7 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
             startup_seconds=2,
             retirement_seconds=2,
         )
+
         self.host = ProcessExecutionHost(
             session=self.session,
             input_bytes=4096,
@@ -131,8 +145,10 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
             initialization_seconds=2,
             retirement_seconds=2,
         )
+
         (self.parent_science_socket, self.peer_science_socket) = socket.socketpair()
         self.host.channel = _Channel(self.parent_science_socket)
+
         self.host.hosted = HostedContribution(
             contribution=None,
             contribution_type=DeclaredScience,
@@ -140,8 +156,11 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
             allocation_name="test-allocation",
             requirements=frozenset(),
         )
-        self.analysis = _ProcessAnalysis(self.host)
+
+        self.analysis = _ProcessAnalysis(self.host, reporting=self.host.load_reporting())
+
         self.host.active_analysis = self.analysis
+
         self.invocation = Invocation(
             target=self.host.hosted.reference(method=DeclaredScience.calculate),
             payload=b'{"value": 1}',
@@ -210,6 +229,7 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
             self.invocation,
             policy=replace(self.invocation.policy, reject_encoded_result_over_bytes=MAX_PAYLOAD_BYTES + 1),
         )
+
         refusal = self.analysis.submit(unsupported)
 
         self.assertIs(expr1=NotAdmitted, expr2=type(refusal))
@@ -262,6 +282,7 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
         # This socket test supplies native evidence only to exercise projection;
         # the actual-child lifecycle suite separately owns the retirement proof.
         self.session.retirement = Retirement(returncode=-9, scratch_released=True, reason="exited")
+
         self.host.retired = True
         retired = await original.observe(after=uncertain.revision, wait_seconds=1)
 
@@ -342,6 +363,7 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
         # Native receipt and completion of the parent's own I/O joins are
         # separate facts. Only their host owner publishes final retirement.
         self.host.retired = True
+
         retired = await original.observe(after=exited.revision, wait_seconds=0)
 
         self.assertIs(expr1=ResourceState.RELEASED, expr2=retired.resources)
@@ -372,6 +394,7 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
         # The embedded executor can adopt scientific output before encoding
         # completes and its event-loop completion callback advances the revision.
         succeeded = replace(pending, dispatch=DispatchState.STARTED, outcome=Outcome.SUCCEEDED)
+
         observed_success = original._publish(succeeded)
 
         self.assertIs(expr1=Outcome.SUCCEEDED, expr2=observed_success.outcome)
@@ -398,7 +421,10 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
 
         self.host.channel.fail(transport_failure)
         unavailable = await original.observe(after=None, wait_seconds=0)
-        late = original._publish(replace(repeated_reply, revision=repeated_reply.revision + 1, resources=ResourceState.RELEASED))
+
+        late = original._publish(
+            replace(repeated_reply, revision=repeated_reply.revision + 1, resources=ResourceState.RELEASED)
+        )
 
         self.assertIs(expr1=Outcome.SUCCEEDED, expr2=late.outcome)
         self.assertEqual(first=unavailable.failures, second=late.failures)
@@ -459,6 +485,7 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
         original = _ProcessOperation(self.analysis, self.invocation, acknowledged=True)
         self.analysis.operations[self.invocation.operation_id] = original
         result_ref = ResultRef(original.reference, "known-result")
+
         completed = Observation(
             operation=original.reference,
             target=self.invocation.target,
@@ -477,11 +504,13 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
             allowance_expired=False,
             resources=ResourceState.OCCUPIED,
         )
+
         original._publish(completed)
 
         # Hold an original reply while both cleanup owners are created. Their
         # ordering must drain that exchange without making it wait for them.
         earlier_observer = asyncio.create_task(original.observe(after=None, wait_seconds=5))
+
         worker_command = await asyncio.wait_for(receive_async(self.peer_science_socket), timeout=5)
 
         self.assertEqual(first="observe", second=worker_command["action"])
@@ -617,6 +646,7 @@ class ProcessOwnershipTests(unittest.IsolatedAsyncioTestCase):
             await observer
 
         result_ref = ResultRef(original.reference, "known-result")
+
         completed = Observation(
             operation=original.reference,
             target=self.invocation.target,
