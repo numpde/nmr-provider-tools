@@ -3,7 +3,7 @@
 The execution owner supplies its verified acknowledgement, not caller-authored
 Job strings. This is an internal provider authority boundary, not an ACL service.
 Only root-owned INPUT origins are admitted; a wrapper never adopts another
-read's cause. Unknown external prose stays explicitly unavailable on channels.
+read's cause. Deployment settings choose the categories admitted to each sink.
 """
 
 from provider_core.container_guard import require_container
@@ -25,12 +25,74 @@ from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_OUTCOME
 from provider_core.validation.upstream.nmr.v1.failure_diagnostic import MAX_FAILURE_DIAGNOSTIC_BYTES, require_failure_diagnostic
 
 
+@dataclass(frozen=True, slots=True)
+class DiagnosticSettings:
+    """Choose the details operators and Job readers may see in this process.
+
+    Categories describe the contents of a value; they are not increasing
+    verbosity levels. Selecting INPUT still requires the output boundary to
+    establish which source the reader may access. SECRET is never rendered.
+    """
+
+    operator: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT, Sensitivity.OPERATOR})
+    job: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})
+
+    @classmethod
+    def from_config(cls, config):
+        """Read both destination lists, rejecting unknown names and secrets.
+
+        An empty list hides classified values for that destination; code-owned
+        literal explanations and diagnostic references can still appear.
+        """
+        if type(config) is not dict or set(config) != {"operator", "job"}:
+            raise ValueError("Cannot configure diagnostics: supply exactly operator and job category lists")
+
+        categories = {}
+        allowed = {level.name.lower(): level for level in Sensitivity if level is not Sensitivity.SECRET}
+
+        for destination, names in config.items():
+            if type(names) is not list or any(type(name) is not str or name not in allowed for name in names):
+                raise ValueError(f"Cannot configure diagnostics.{destination}: use a list containing public, input, operator or external; secrets cannot be enabled")
+            categories[destination] = frozenset(allowed[name] for name in names)
+
+        return cls(**categories)
+
+
+# The entrypoint configures this process before starting provider resources.
+# Providers that do not configure it retain the existing disclosure defaults.
+_settings = DiagnosticSettings()
+_capture_redactor = redact_credential_fields
+
+
+def configure_diagnostics(config, *, secrets=()):
+    """Set this process's disclosure rules and known credential spellings.
+
+    Call before provider resources start. This replaces process-wide settings;
+    it is not a per-Job override or a synchronized live-reload operation.
+    Invalid configuration leaves the previous settings and redactor intact.
+    """
+    from provider_core.diagnostics import operator_redactor
+
+    settings = DiagnosticSettings.from_config(config)
+    redactor = operator_redactor(secrets=secrets)
+
+    global _settings, _capture_redactor
+    _settings = settings
+    _capture_redactor = redactor
+
+
+def diagnostic_settings() -> DiagnosticSettings:
+    """Return the current settings; callers cannot mutate the returned value."""
+    return _settings
+
+
 def _owned_native_details(error):
     """Preserve the existing exact SDK owner facts without admitting raw prose.
 
-    Provider operational fields are not public Job facts. Source identities in
-    a native wrapper remain INPUT without an invented source origin. Endpoint
-    text and old message strings can contain mixed data, so they stay external.
+    Operational fields keep their OPERATOR label; the destination settings
+    decide whether to show them. Source references keep their INPUT label
+    without inventing an origin. Endpoint response text is excluded here;
+    ordinary exception arguments are captured separately as EXTERNAL.
     """
     from provider_core.failure_projection import owned_details
 
@@ -61,8 +123,11 @@ def _owned_native_details(error):
 
 
 def admit_diagnostic(error: BaseException | DiagnosticSnapshot) -> tuple[DiagnosticSnapshot, ProtectedEvidence]:
-    """Capture once, release native frames, and freeze channel-admitted bytes.
+    """Capture failure evidence, removing credentials before retaining bytes.
 
+    Keep external text if either configured destination needs it. Each output
+    later applies its own category list, so retaining a value does not publish
+    it to every reader. Already discarded text cannot be recovered here.
     Capture failure supplements an already-declared scientific outcome with an
     explicit unavailable diagnostic. It does not choose another outcome code.
     """
@@ -102,7 +167,10 @@ def admit_diagnostic(error: BaseException | DiagnosticSnapshot) -> tuple[Diagnos
                     details=_owned_native_details,
                 )
 
-        captured = captured.redacted(redact_credential_fields, drop_external_text=True)
+        captured = captured.redacted(
+            _capture_redactor,
+            drop_external_text=Sensitivity.EXTERNAL not in (_settings.operator | _settings.job),
+        )
         encoded = DiagnosticCodec().encode(captured)
         evidence = ProtectedEvidence(DiagnosticCodec.format, encoded)
     except Exception as capture_error:
@@ -150,13 +218,20 @@ class AttemptDiagnostic:
     record: AcknowledgedAttempt = field(repr=False)
     error: DiagnosticSnapshot = field(repr=False)
     secrets: tuple[str, ...] = field(repr=False)
+    settings: DiagnosticSettings = field(repr=False)
 
     def __init__(self, record: AcknowledgedAttempt, error: DiagnosticSnapshot, *, secrets: tuple[str, ...] = ()):
+        """Bind the error and current settings to this verified Attempt.
+
+        Later process configuration changes do not alter this report's selected
+        destinations. Source ownership is checked again when it is rendered.
+        """
         require_type(record, AcknowledgedAttempt)
         require_type(error, DiagnosticSnapshot)
         object.__setattr__(self, "record", record)
         object.__setattr__(self, "error", error)
         object.__setattr__(self, "secrets", secrets)
+        object.__setattr__(self, "settings", diagnostic_settings())
 
     def _redact(self, text: str) -> str:
         from provider_core.diagnostics import operator_redactor
@@ -177,8 +252,8 @@ class AttemptDiagnostic:
     def job_text(self, record: AcknowledgedAttempt, *, summary: str, maximum_characters: int = MAX_OUTCOME_TEXT_CHARACTERS) -> str:
         """Produce the existing v1 API's useful, bounded source-authorized view."""
         self._require_owner(record)
-        admitted = self.error.redacted(self._redact, drop_external_text=True)
-        details = render(admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}), origins=self._origins())
+        admitted = self.error.redacted(self._redact, drop_external_text=Sensitivity.EXTERNAL not in self.settings.job)
+        details = render(admitted, allowed=self.settings.job, origins=self._origins())
         diagnostic_ref = self.error.occurrence
         suffix = "\n" + f"{diagnostic_ref=}"
         text = self._redact(summary) + "\n" + details
@@ -192,9 +267,9 @@ class AttemptDiagnostic:
     def job_diagnostic(self, record: AcknowledgedAttempt) -> dict:
         """Freeze the same occurrence as an admitted, bounded API view."""
         self._require_owner(record)
-        admitted = self.error.redacted(self._redact, drop_external_text=True)
+        admitted = self.error.redacted(self._redact, drop_external_text=Sensitivity.EXTERNAL not in self.settings.job)
         document = project(
-            admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}),
+            admitted, allowed=self.settings.job,
             origins=self._origins(), maximum_bytes=MAX_FAILURE_DIAGNOSTIC_BYTES - 64,
         )
         document["schema_id"] = "nmr.failure_diagnostic.v1"
@@ -219,8 +294,8 @@ class AttemptDiagnostic:
         job_ref = record.start.input.job_ref
         attempt_ref = record.admission.execution_attempt_ref
         header = self._redact(f"{diagnostic_ref=}; {job_ref=}; {attempt_ref=}; {code=}\n")
-        admitted = self.error.redacted(self._redact, drop_external_text=True)
-        details = render(admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT, Sensitivity.OPERATOR}), origins=self._origins())
+        admitted = self.error.redacted(self._redact, drop_external_text=Sensitivity.EXTERNAL not in self.settings.operator)
+        details = render(admitted, allowed=self.settings.operator, origins=self._origins())
         payload = (header + self._redact(summary) + "\n" + details + "\n").encode("utf-8", errors="backslashreplace")
 
         if len(payload) <= maximum_bytes:

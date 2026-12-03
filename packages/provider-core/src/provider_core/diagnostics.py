@@ -130,17 +130,21 @@ def _failure_evidence(error, *, secrets, describe_owner, owner_relationships, di
             current, _ = admit_diagnostic(current)
 
         if type(current) is DiagnosticSnapshot:
-            # Service/shutdown logging has provider authority but no current
-            # Job/source grant. Retained correction snapshots have no native
-            # traceback attributes and must not be fed to the old walker.
-            admitted = current.redacted(redact, drop_external_text=True)
+            # Startup and Job-discovery reports have no verified Job/source
+            # binding. Enabling input details in the deployment does not give
+            # these reports access to a Job's scientific data. AttemptDiagnostic
+            # handles reports tied to a verified Attempt and its source origin.
+            from provider_core.diagnostic_reporting import diagnostic_settings
+
+            allowed = diagnostic_settings().operator - {Sensitivity.INPUT}   # TODO: why
+            admitted = current.redacted(redact, drop_external_text=Sensitivity.EXTERNAL not in allowed)
 
             origins = frozenset() if current.origin is None else frozenset({current.origin})
 
             return {
                 "diagnostic_ref": current.occurrence,
                 "exception_type": current.error_type,
-                "message": diagnostic_text(render(admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.OPERATOR}), origins=origins)),
+                "message": diagnostic_text(render(admitted, allowed=allowed, origins=origins)),
             }
 
         if id(current) in seen:
