@@ -4,65 +4,40 @@ from tools.container_guard import require_container
 
 require_container()
 
-import re
 import tempfile
 import unittest
 import pathlib
 
+from host.tools.release_notes import WRAP_GUIDANCE, release_note_findings
+
 from . import sources
 
 
-_GUIDANCE = "Keep each paragraph or list item on one source line; remove hard wrapping."
-_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
-_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
-_SEPARATOR = re.compile(r"^ {0,3}(?:[-*_][ \t]*){3,}$|^ {0,3}=+[ \t]*$")
-_LIST_ITEM = re.compile(r"^[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+\S")
-
-
 def wrapped_lines(source: str) -> list[int]:
-    """Locate continuations, excluding headings, separate items and fenced code."""
-    findings = []
-    previous = None
-    fence = None
-
-    for (number, line) in enumerate(source.splitlines(), 1):
-        if fence is not None:
-            marker = fence[0]
-
-            if re.fullmatch(rf"[ \t]*{re.escape(marker)}{{{len(fence)},}}[ \t]*", line):
-                fence = None
-
-            continue
-
-        opening = _FENCE.match(line)
-
-        if opening:
-            fence = opening.group(1)
-            previous = None
-        elif (not line.strip()) or (_HEADING.match(line)) or (_SEPARATOR.match(line)):
-            previous = None
-        elif _LIST_ITEM.match(line):
-            previous = "item"
-        else:
-            if previous is not None:
-                findings.append(number)
-
-            previous = "paragraph"
-
-    return findings
+    """Select wrapping findings from the same check used before publication."""
+    return [number for number, message in release_note_findings(source) if message == WRAP_GUIDANCE]
 
 
 def scan_release_notes(root: pathlib.Path) -> list[str]:
     """Return file:line diagnostics for every matching release note."""
 
     return [
-        f"{release_note_path.relative_to(root).as_posix()}:{number}: {_GUIDANCE}"
+        f"{release_note_path.relative_to(root).as_posix()}:{number}: {message}"
         for release_note_path in sorted((root / "notes").glob("*_release_v*.md"))
-        for number in wrapped_lines(release_note_path.read_text(encoding="utf-8"))
+        for number, message in release_note_findings(release_note_path.read_text(encoding="utf-8"))
     ]
 
 
 class ReleaseNotesTests(unittest.TestCase):
+    def test_invalid_markdown_reports_the_affected_line(self):
+        for source, expected_lines in (
+            ("# Release\n\n```python\nunclosed code\n", [3]),
+            ("# Release\n\nTrailing whitespace. \n", [3]),
+            ("\n", [1]),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(expected_lines, [number for number, _ in release_note_findings(source)])
+
     def test_detects_each_wrapped_paragraph_and_list_item(self):
         source = (
             "A paragraph starts here\n"
@@ -92,7 +67,7 @@ class ReleaseNotesTests(unittest.TestCase):
             "\n"
             "```python\n"
             "Multi-line code\n"
-            "two more lines\n"
+            "two more lines  \n"
             "- Not a Markdown item\n"
             "```\n"
             "\n"
@@ -134,7 +109,7 @@ class ReleaseNotesTests(unittest.TestCase):
             )
 
             self.assertEqual(
-                [f"notes/new_release_v9.8.7.md:4: {_GUIDANCE}"],
+                [f"notes/new_release_v9.8.7.md:4: {WRAP_GUIDANCE}"],
                 scan_release_notes(root),
             )
 

@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import pathlib
@@ -70,6 +71,7 @@ class PublicationTests(unittest.TestCase):
             "operations/release/publish.sh",
             "host/adapters/github_publication.sh",
             "host/tools/inference_native.sh",
+            "host/tools/release_notes.py",
             "host/tools/wheelhouse_path.sh",
             "host/validation/upstream/github_release.sh",
         ):
@@ -143,7 +145,7 @@ class PublicationTests(unittest.TestCase):
             ["bash", str(self.root / "operations/release/publish.sh"), action],
             cwd=self.root,
             env={
-                "PATH": str(self.bin) + os.pathsep + os.defpath,
+                "PATH": os.pathsep.join((str(self.bin), str(pathlib.Path(sys.executable).parent), os.defpath)),
                 "TMPDIR": str(self.root),
                 "TAG_INPUT_ORIGIN": "command line",
                 "TAG_INPUT": "v0.2.0",
@@ -172,6 +174,17 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(self.note.read_bytes(), (self.root / "prepared/release-notes.md").read_bytes())
         self.assertEqual(9, len(list((self.root / "prepared/artifacts").iterdir())))
         self.assertNotIn("gh ", self.trace.read_text())
+
+    def test_prepare_rejects_wrapped_release_notes(self):
+        (self.root / "prepared").mkdir(mode=0o700)
+        (self.root / "pool").mkdir()
+        self.note.write_text("# Release\n\nWrapped paragraph\ncontinued here\n")
+
+        publisher_process = self.run_publisher("publish", "prepare")
+
+        self.assertNotEqual(0, publisher_process.returncode)
+        self.assertIn(f"{self.note}:4:", publisher_process.stderr)
+        self.assertNotIn("make ", self.trace.read_text())
 
     def test_prepare_missing_output_explains_how_to_create_a_private_destination(self):
         publisher_process = self.run_publisher(

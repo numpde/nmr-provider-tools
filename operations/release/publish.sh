@@ -115,6 +115,7 @@ shopt -s nullglob
 notes=("$root"/notes/*_release_"$tag".md)
 [[ ${#notes[@]} == 1 && -f ${notes[0]} && ! -L ${notes[0]} ]] \
     || fail 'Write exactly one authored notes/NNN_release_vX.Y.Z.md for this tag before committing the release source.'
+native 'release note checks' 30 python3 -B "$root/host/tools/release_notes.py" "${notes[0]}"
 wheel=$distribution-$version-py3-none-any.whl
 sdist=$distribution-$version.tar.gz
 lock=provider_core-$version-install.lock
