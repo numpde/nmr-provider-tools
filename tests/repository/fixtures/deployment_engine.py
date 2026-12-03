@@ -37,6 +37,8 @@ while args and (args[0] in ('--config', '--host')):
     args = args[2:]
 
 failure = os.environ.get('TEST_FAILURE')
+if args[:2] == ['volume', 'inspect'] and failure == 'volume':
+    sys.exit(7)
 
 if args[0] == 'compose':
     if 'config' in args:

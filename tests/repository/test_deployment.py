@@ -47,6 +47,8 @@ source "$root/make/bootstrap/acquisition/tools/deployment.sh"
 deployment_compose_argv() { printf 'compose\0--project-directory\0%s\0' "$1" > "$3"; }
 deployment_admit() {
     [[ ! -v GIT_DIR && ! -v GIT_WORK_TREE && ! -v GIT_CONFIG_COUNT ]]
+    for name in projection native config; do : > "$3/inputs/$name.volumes"; done
+    if [[ ${TEST_FAILURE-} == volume ]]; then printf 'missing-checkpoint\0' > "$3/inputs/config.volumes"; fi
     deployment_probe projection
     deployment_probe native
     deployment_probe config
@@ -331,3 +333,12 @@ esac
         request = json.loads((self.run_directory() / 'inputs/request.json').read_text())
 
         self.assertEqual('0' * 40, request['revision'])
+
+    def test_missing_external_volume_refuses_before_worker_creation(self):
+        result = self.execute(TEST_FAILURE='volume')
+        self.assertEqual(7, result.returncode, result.stderr)
+        self.assertEqual(['projection', 'native'], (self.root / 'probes').read_text().splitlines())
+        self.assertTrue(self.run_directory().name.endswith('.failed'))
+        self.assertFalse(any(word in command for command in self.commands() for word in ('ps', 'stop', 'up')))
+        inspection = next(command for command in self.commands() if 'volume' in command)
+        self.assertEqual('missing-checkpoint', inspection[-1])

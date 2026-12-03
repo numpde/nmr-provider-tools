@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # The adapter supplies Compose arguments and admission, never stop/up/down.
+# It defines deployment_compose_argv(root, deployment, output) and
+# deployment_admit(root, rendered, run, endpoint, revision). Admission uses the
+# plan, image inspection and probe helpers; the fixed lifecycle remains here.
 # Call deployment_run directly: an if/&& context disables Bash's failure exit.
 deployment_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
@@ -11,7 +14,7 @@ deployment_images() {
     local output=$1
     shift
     _deployment_client image inspect --format \
-        '{"id":{{json .Id}},"user":{{json .Config.User}},"labels":{{json .Config.Labels}},"os":{{json .Os}},"architecture":{{json .Architecture}}}' \
+        '{"id":{{json .Id}},"user":{{json (index .Config "User")}},"labels":{{json (index .Config "Labels")}},"os":{{json .Os}},"architecture":{{json .Architecture}}}' \
         "$@" > "$output"
 }
 
@@ -23,6 +26,11 @@ deployment_volumes() {
 
 deployment_probe() {
     local name=$1 status=0
+    local -a volumes
+    mapfile -d '' -t volumes < "$run/inputs/$name.volumes"
+    if [[ ${#volumes[@]} != 0 ]]; then
+        deployment_volumes "$run/logs/$name.volumes" "${volumes[@]}"
+    fi
     probe_pending=true
     if controller_native 'offline deployment preflight' untimed stdio \
         bash "$deployment_tools/deployment_probe.sh" "$bundle" "$endpoint" \
