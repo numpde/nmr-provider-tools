@@ -117,7 +117,7 @@ class SharedDeliveryService(DeliveryService):
             if changed:
                 worker.policy_changed.set()
 
-        self.on_notice.set_level(settings.log_level)
+        self.on_notice.configure_reporting(settings.reporting)
 
     def _reload(self):
         if (self.live_configuration is None) or (time.monotonic() < self.next_reload):

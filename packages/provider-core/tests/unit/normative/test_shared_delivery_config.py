@@ -18,11 +18,87 @@ from provider_core.shared_delivery_config import SharedDeliveryConfiguration
 from provider_core.shared_delivery_ipc import SharedDeliverySocket
 from provider_core.shared_delivery_service import SharedDeliveryService
 from provider_core import delivery_discard
+from provider_core import delivery_main
+from provider_core.delivery_logging import DeliveryNotices
+from provider_core.diagnostic_reporting import DiagnosticSettings, ReportingSettings
 from tests.fakes.credential import document, encoded
 from tests.fakes.delivery import outcome
 
 
 class SharedDeliveryConfigurationTests(unittest.TestCase):
+    def write_settings(self, path, diagnostics=""):
+        path.write_text('[outbox]\nprovider_items=2\nprovider_bytes=8192\ntotal_items=4\ntotal_bytes=16384\nretry_initial_seconds=1\nretry_max_seconds=5\nlog_level="INFO"\n' + diagnostics)
+
+    def test_one_document_captures_severity_and_disclosure_without_ambient_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "operator.toml"
+            self.write_settings(path)
+            defaults = SharedDeliveryConfiguration(path).read()
+            self.assertEqual(DiagnosticSettings(), defaults.reporting.diagnostic_categories)
+            self.write_settings(path, '[logging]\nlevel="ERROR"\n[diagnostics]\noperator=["public"]\n')
+            with patch.object(ReportingSettings, "load", side_effect=AssertionError("Ambient settings read")):
+                restricted = SharedDeliveryConfiguration(path).read()
+            self.assertEqual("INFO", restricted.reporting.logging_level_name)
+            self.assertEqual(["public"], restricted.reporting.as_config()["diagnostics"]["operator"])
+            self.assertNotEqual(defaults.reporting, restricted.reporting)
+            for diagnostics in ('[diagnostics]\noperator=["secret"]\n', '[diagnostics]\noperator="public"\n'):
+                self.write_settings(path, diagnostics)
+                with self.subTest(diagnostics=diagnostics), self.assertRaises(ValueError):
+                    SharedDeliveryConfiguration(path).read()
+            self.write_settings(path)
+            path.write_text('diagnostics=[]\n' + path.read_text())
+            with self.assertRaises(ValueError):
+                SharedDeliveryConfiguration(path).read()
+
+    def test_startup_source_failure_reports_once_using_named_emergency_policy(self):
+        output = io.StringIO()
+        arguments = ["delivery_main", "--shared-config", "/missing/shared.toml", "--state-directory", "/state", "--socket", "/run/delivery.sock", "--proxy-socket", "/run/proxy.sock", "--request-seconds", "1", "--status-directory", "/run/status"]
+        with patch("sys.argv", arguments), contextlib.redirect_stderr(output), patch.object(SharedDeliveryConfiguration, "read", side_effect=ValueError("PRIVATE_SOURCE_CONTENT")) as read, patch.object(ReportingSettings, "load", side_effect=AssertionError("Recursive settings read")):
+            status = delivery_main.main()
+        self.assertEqual(1, status)
+        self.assertEqual(1, read.call_count)
+        document = json.loads(output.getvalue())
+        self.assertEqual("emergency", document["reporting_policy"])
+        self.assertEqual("ValueError", document["failure"]["exception_type"])
+        self.assertNotIn("PRIVATE_SOURCE_CONTENT", output.getvalue())
+
+    def test_reload_refusal_uses_last_good_disclosure_and_preserves_queue_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            path = root / "operator.toml"
+            self.write_settings(path, '[diagnostics]\noperator=["public"]\n')
+            live = SharedDeliveryConfiguration(path)
+            settings = live.read()
+            output = io.StringIO()
+            notices = DeliveryNotices(output, secrets=(), reporting=settings.reporting)
+            self.addCleanup(notices.close)
+            service = SharedDeliveryService(root / "state", limits=settings.limits, socket=SharedDeliverySocket(root / "delivery.sock", None), proxy_socket=root / "proxy.sock", ipc_io_timeout_seconds=1, retry_initial_seconds=1, retry_max_seconds=5, on_notice=notices, diagnostic_status=notices.status, live_configuration=live)
+            path.write_text('[diagnostics]\noperator=["secret"]\n')
+            with patch.object(live, "read", wraps=live.read) as read, patch.object(ReportingSettings, "load", side_effect=AssertionError("Recursive settings read")):
+                service._reload()
+            self.assertEqual(1, read.call_count)
+            self.assertIs(settings.reporting, notices.reporting)
+            self.assertEqual(settings.limits, service.limits)
+            self.assertEqual("delivery_reload_failed", json.loads(output.getvalue())["event"])
+            self.assertNotIn("secret", output.getvalue())
+
+    def test_constructor_refusal_keeps_emergency_marker_and_public_only_policy_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "operator.toml"
+            self.write_settings(path, '[diagnostics]\noperator=["public","input","operator","external"]\n')
+            output = io.StringIO()
+            arguments = ["delivery_main", "--shared-config", str(path), "--state-directory", "/state", "--socket", "/run/delivery.sock", "--proxy-socket", "/run/proxy.sock", "--request-seconds", "1", "--status-directory", "/run/status"]
+            failure = RuntimeError("PRIVATE_CONSTRUCTOR_DETAILS")
+            failure.add_note("PRIVATE_CONSTRUCTOR_NOTE")
+            with patch("sys.argv", arguments), contextlib.redirect_stderr(output), patch.object(delivery_main, "SharedDeliveryService", side_effect=failure) as construct, patch.object(ReportingSettings, "load", side_effect=AssertionError("Recursive settings read")):
+                status = delivery_main.main()
+            self.assertEqual(1, status)
+            construct.assert_called_once()
+            document = json.loads(output.getvalue())
+            self.assertEqual("emergency", document["reporting_policy"])
+            self.assertEqual("RuntimeError", document["failure"]["exception_type"])
+            self.assertNotIn("PRIVATE_CONSTRUCTOR", output.getvalue())
+
     def test_operator_can_inspect_held_legacy_rows_using_shared_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

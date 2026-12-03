@@ -1,4 +1,8 @@
-"""Read the outbox portion of the shared operator settings file."""
+"""Capture outbox policy and canonical disclosure from one operator document.
+
+outbox.log_level selects notice severity. An omitted diagnostics section uses
+the SDK's documented category defaults; a malformed section refuses the read.
+"""
 
 from provider_core.container_guard import require_container
 
@@ -11,6 +15,7 @@ from dataclasses import dataclass
 
 from provider_core.delivery_store import QueueLimits
 from provider_core.delivery_worker import require_delivery_retry_settings
+from provider_core.diagnostic_reporting import DiagnosticSettings, ReportingSettings
 from provider_core.type_requirements import require_type
 
 
@@ -19,7 +24,7 @@ class SharedDeliverySettings:
     limits: QueueLimits
     retry_initial_seconds: float
     retry_max_seconds: float
-    log_level: str
+    reporting: ReportingSettings
 
 
 class SharedDeliveryConfiguration:
@@ -72,7 +77,15 @@ class SharedDeliveryConfiguration:
 
             if not (log_level in (expected_log_levels := ("INFO", "DEBUG", "WARNING"))):
                 raise ValueError(f"log_level should be one of {expected_log_levels=}")
+
+            # Outbox severity has its own existing selector; disclosure uses the
+            # canonical diagnostics section from these same captured bytes.
+            diagnostics = operator_settings.get("diagnostics", {})
+            reporting = ReportingSettings(
+                logging_level_name=log_level,
+                diagnostic_categories=DiagnosticSettings.from_config(diagnostics),
+            )
         except (KeyError, TypeError, ValueError, UnicodeError, RecursionError, OverflowError) as cause:
             raise ValueError(f"Cannot read outbox settings from {self.path=}") from cause
 
-        return SharedDeliverySettings(queue_limits, retry_initial_seconds, retry_max_seconds, log_level)
+        return SharedDeliverySettings(queue_limits, retry_initial_seconds, retry_max_seconds, reporting)

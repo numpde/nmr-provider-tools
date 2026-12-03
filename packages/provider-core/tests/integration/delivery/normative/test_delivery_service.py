@@ -15,6 +15,7 @@ from unittest.mock import patch
 from provider_core.delivery_client import DeliveryClient, DeliveryEndpoint, DeliveryUnavailable
 from provider_core.delivery_ipc import DeliveryInbox
 from provider_core.delivery_logging import DeliveryNotices
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.delivery_service import DeliveryBinding, DeliveryService
 from provider_core.delivery_store import DeliveryQueue, QueueLimits
 from provider_core.transport import HttpTransport
@@ -287,7 +288,7 @@ class DeliveryServiceTests(unittest.IsolatedAsyncioTestCase):
                 failure_message="SCIENTIFIC_PAYLOAD_NEEDLE"
             )
         ) as peer:
-            notices = DeliveryNotices(BrokenStream(), secrets=())
+            notices = DeliveryNotices(BrokenStream(), secrets=(), reporting=ReportingSettings())
 
             self.addCleanup(notices.close)
             (service, endpoint) = self.service(peer)
@@ -342,7 +343,7 @@ class DeliveryServiceTests(unittest.IsolatedAsyncioTestCase):
             second = DeliveryEndpoint(peer.origin, "provider:other", bad_parent / "http.sock")
             other_api = api(HttpTransport(trust=peer.trust, exchange_seconds=1, retirement_seconds=0.2), peer.origin)
             output = io.StringIO()
-            notices = DeliveryNotices(output, secrets=())
+            notices = DeliveryNotices(output, secrets=(), reporting=ReportingSettings())
 
             self.addCleanup(notices.close)
 

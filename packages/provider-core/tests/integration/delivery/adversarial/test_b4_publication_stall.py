@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.delivery_ipc import DeliveryInbox
 from provider_core.delivery_logging import DeliveryNotices
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.delivery_store import DeliveryQueue, QueueLimits
 from provider_core.delivery_worker import DeliveryWorker
 from provider_core.transport import HttpTransport
@@ -225,7 +226,7 @@ class PublicationStorageStallTests(unittest.IsolatedAsyncioTestCase):
                 return super().write(text)
 
         output = FailFirstWrite()
-        diagnostic_sink = DeliveryNotices(output, secrets=())
+        diagnostic_sink = DeliveryNotices(output, secrets=(), reporting=ReportingSettings())
 
         self.addCleanup(diagnostic_sink.close)
 

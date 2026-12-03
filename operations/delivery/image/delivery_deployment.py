@@ -28,6 +28,7 @@ from provider_core.deployment_binding import BindingDefinitionRejected, parse_de
 from provider_core.delivery_client import DeliveryClient, DeliveryEndpoint
 from provider_core.deployment_route import NamedRouteVolume, RouteProjectionRejected, render_api_route
 from provider_core.diagnostics import failure_evidence
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.failure_projection import owned_details
 from provider_core.transport import require_unix_socket_path
 from provider_core.provider_proxy import LiveProxyConfiguration
@@ -174,6 +175,7 @@ def daemon_configuration(definition):
         "retry_max_seconds": definition.retry_max_seconds,
         "limits": definition.limits,
         "bindings": [],
+        "reporting": ReportingSettings().as_config(),
     }
 
     listeners = admit_listeners(definition)

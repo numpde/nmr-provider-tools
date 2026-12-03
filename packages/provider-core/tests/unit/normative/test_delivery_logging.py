@@ -5,17 +5,105 @@ import io
 import json
 import unittest
 import os
+from unittest.mock import patch
 
 from provider_core.api_errors import ApiFailure
 from provider_core.delivery_logging import DeliveryNotices
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.delivery_worker import DeliveryWorkerFailed
 from provider_core.transport import HttpResponse
 
 
 class DeliveryLoggingTests(unittest.TestCase):
+    def policy(self, *categories, level="INFO"):
+        return ReportingSettings.from_config({"logging": {"level": level}, "diagnostics": {"operator": list(categories)}})
+
+    def test_notice_fields_and_failure_details_use_the_service_snapshot(self):
+        output = io.StringIO()
+        settings = self.policy("public")
+        notices = DeliveryNotices(output, secrets=(), reporting=settings)
+        self.addCleanup(notices.close)
+        failure = RuntimeError("EXTERNAL_MESSAGE")
+        failure.add_note("EXTERNAL_NOTE")
+        with patch.object(ReportingSettings, "load", side_effect=AssertionError("Notice reread settings")):
+            notices(failure, {
+                "event": "delivery_retry", "job_ref": "job:PRIVATE_INPUT", "retry_seconds": 3,
+                "unreviewed_extension": "EXTERNAL_FACT", "operation": "fail",
+            })
+        document = json.loads(output.getvalue())
+        self.assertEqual("delivery_retry", document["event"])
+        self.assertEqual("fail", document["operation"])
+        self.assertEqual("RuntimeError", document["failure"]["exception_type"])
+        self.assertNotIn("job_ref", document)
+        self.assertNotIn("retry_seconds", document)
+        self.assertNotIn("EXTERNAL", output.getvalue())
+        self.assertIs(settings, notices.reporting)
+
+    def test_input_operator_and_external_permissions_are_independent(self):
+        for category, expected in (("input", {"job_ref", "body_sha256"}), ("operator", {"provider_ref", "retry_seconds"}), ("external", {"extension"})):
+            with self.subTest(category=category):
+                output = io.StringIO()
+                notices = DeliveryNotices(output, secrets=(), reporting=self.policy(category))
+                self.addCleanup(notices.close)
+                notices(None, {"event": "delivery_retry", "job_ref": "job:input", "body_sha256": "sha256:input", "provider_ref": "provider:example", "retry_seconds": 1, "extension": "external"})
+                self.assertEqual(expected, set(json.loads(output.getvalue())))
+
+    def test_reconfiguration_changes_disclosure_and_severity_together(self):
+        output = io.StringIO()
+        notices = DeliveryNotices(output, secrets=(), reporting=self.policy("public", "input"))
+        self.addCleanup(notices.close)
+        notices(None, {"event": "before", "job_ref": "job:first"})
+        notices.configure_reporting(self.policy("public", level="WARNING"))
+        admitted_logger, admitted_policy = notices.logger, notices.reporting
+        with self.assertRaises(TypeError):
+            notices.configure_reporting({"logging_level_name": "INFO"})
+        self.assertIs(admitted_logger, notices.logger)
+        self.assertIs(admitted_policy, notices.reporting)
+        notices(None, {"event": "suppressed_success"})
+        notices(RuntimeError("PRIVATE"), {"event": "after", "job_ref": "job:second"})
+        notices.configure_reporting(self.policy("public", "input"))
+        notices(None, {"event": "restored_success", "job_ref": "job:third"})
+        before, after, restored = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual("job:first", before["job_ref"])
+        self.assertEqual("after", after["event"])
+        self.assertNotIn("job_ref", after)
+        self.assertEqual("restored_success", restored["event"])
+        self.assertEqual("job:third", restored["job_ref"])
+        self.assertNotIn("suppressed_success", output.getvalue())
+
+    def test_external_disclosure_still_redacts_each_sink_secrets_before_bounding(self):
+        output = io.StringIO()
+        notices = DeliveryNotices(output, secrets=("PROVIDER_ONE_KEY", "PROVIDER_TWO_KEY"), reporting=self.policy("public", "external"))
+        self.addCleanup(notices.close)
+        failure = RuntimeError("PROVIDER_ONE_KEY")
+        failure.add_note("PROVIDER_TWO_KEY token=PRIVATE_TOKEN")
+        notices(failure, {"event": "delivery_failed", "extension": "PROVIDER_TWO_KEY"})
+        self.assertIn("[redacted]", output.getvalue())
+        for secret in ("PROVIDER_ONE_KEY", "PROVIDER_TWO_KEY", "PRIVATE_TOKEN"):
+            self.assertNotIn(secret, output.getvalue())
+        self.assertLessEqual(len(output.getvalue().encode()), 65537)
+
+    def test_oversized_unreviewed_fact_refuses_output_without_affecting_delivery(self):
+        output = io.StringIO()
+        notices = DeliveryNotices(output, secrets=(), reporting=self.policy("public", "external"))
+        self.addCleanup(notices.close)
+        notices(None, {"event": "delivery_published", "extension": "x" * 131072})
+        self.assertEqual("", output.getvalue())
+        self.assertEqual(1, notices.status()["output_failures"])
+
+    def test_non_scalar_unreviewed_fact_is_retained_as_output_failure(self):
+        output = io.StringIO()
+        notices = DeliveryNotices(output, secrets=(), reporting=self.policy("public", "external"))
+        self.addCleanup(notices.close)
+        notices(None, {"event": "delivery_published", "extension": {"secret": "PRIVATE"}})
+        self.assertEqual("", output.getvalue())
+        self.assertEqual(1, notices.status()["output_failures"])
+        self.assertIn("delivery notice", str(notices.latest_failure[2]))
+        self.assertNotIn("PRIVATE", str(notices.latest_failure[2]))
+
     def _large_log_record(self):
         output = io.StringIO()
-        notices = DeliveryNotices(output, secrets=())
+        notices = DeliveryNotices(output, secrets=(), reporting=ReportingSettings())
 
         self.addCleanup(notices.close)
         failures = []
@@ -67,7 +155,7 @@ class DeliveryLoggingTests(unittest.TestCase):
             def flush(self):
                 pass
 
-        notices = DeliveryNotices(BrokenStream(), secrets=("PRIVATE_SECRET",))
+        notices = DeliveryNotices(BrokenStream(), secrets=("PRIVATE_SECRET",), reporting=ReportingSettings())
 
         self.addCleanup(notices.close)
         notices(None, {"event": "delivery_published", "provider_ref": "provider:example"})
@@ -89,7 +177,7 @@ class DeliveryLoggingTests(unittest.TestCase):
     @unittest.skipIf(os.environ.get("PRIVACY_TESTS", "1") == "0", "Privacy tests disabled")
     def test_known_credentials_and_credential_fields_are_redacted_before_stream_output(self):
         output = io.StringIO()
-        notices = DeliveryNotices(output, secrets=("PRIVATE_SECRET",))
+        notices = DeliveryNotices(output, secrets=("PRIVATE_SECRET",), reporting=ReportingSettings())
 
         self.addCleanup(notices.close)
 

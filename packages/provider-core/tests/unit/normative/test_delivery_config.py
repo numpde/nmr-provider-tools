@@ -3,14 +3,31 @@
 import tempfile
 import unittest
 import pathlib
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from provider_core.delivery_config import load_delivery_service
+from provider_core.delivery_config import DeliveryConfigurationRejected
+from provider_core.diagnostic_reporting import ReportingSettings
 from tests.fakes.delivery_config import DeliveryConfigFiles
 from tests.fakes.delivery import healthy_diagnostics
 
 
 class DeliveryConfigurationTests(unittest.TestCase):
+    def test_frozen_service_requires_and_applies_its_explicit_reporting_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            files = DeliveryConfigFiles(directory)
+            notices = Mock()
+            with patch.object(ReportingSettings, "load", side_effect=AssertionError("Ambient settings read")):
+                load_delivery_service(files.configuration_path, on_notice=notices, diagnostic_status=healthy_diagnostics)
+            settings = notices.configure_reporting.call_args.args[0]
+            self.assertEqual("INFO", settings.logging_level_name)
+            self.assertEqual(ReportingSettings(), settings)
+            for malformed in (b'', b'[reporting]\n', b'[reporting]\nlogging={level="INFO"}\ndiagnostics=[]\n'):
+                files.configuration_path.write_bytes(files.raw.replace(b'[reporting.logging]\nlevel = "INFO"\n[reporting.diagnostics]\n', malformed))
+                with self.subTest(malformed=malformed), self.assertRaises(DeliveryConfigurationRejected):
+                    load_delivery_service(files.configuration_path, on_notice=notices, diagnostic_status=healthy_diagnostics)
+            self.assertEqual(1, notices.configure_reporting.call_count)
+
     def test_original_api_grant_and_explicit_proxy_create_only_unstarted_owners(self):
         with tempfile.TemporaryDirectory() as directory:
             files = DeliveryConfigFiles(directory, socket_group_id=65532)

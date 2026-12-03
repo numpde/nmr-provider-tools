@@ -14,9 +14,11 @@ import asyncio
 import os
 import sys
 import pathlib
+import logging
 
 from provider_core.delivery_config import DeliveryConfigurationRejected, load_delivery_service
 from provider_core.delivery_logging import DeliveryNotices
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.shared_delivery_config import SharedDeliveryConfiguration
 from provider_core.shared_delivery_ipc import SharedDeliverySocket
 from provider_core.shared_delivery_service import SharedDeliveryService
@@ -58,8 +60,9 @@ def main():
         parser.error("shared delivery requires absolute configuration, state and status directories, both socket paths and request deadline")
 
     os.umask(0o077)
-    notices = DeliveryNotices(sys.stderr, secrets=())
+    notices = DeliveryNotices(sys.stderr, secrets=(), reporting=ReportingSettings.emergency())
     service = None
+    configuration_captured = False
 
     try:
         if options.config is not None:
@@ -82,7 +85,9 @@ def main():
                 live_configuration=live,
                 status_directory=options.status_directory
             )
+            notices.configure_reporting(settings.reporting)
 
+        configuration_captured = True
         asyncio.run(_serve_delivery(service, notices))
 
         return 0
@@ -94,8 +99,10 @@ def main():
             failure,
             {
                 "event": "delivery_failed",
+                "reporting_policy": "configured" if configuration_captured else "emergency",
                 "retirement_confirmed": (service is None) or service.retirement_confirmed,
-            }
+            },
+            severity=logging.WARNING if configuration_captured else logging.ERROR,
         )
 
         if isinstance(failure, KeyboardInterrupt):

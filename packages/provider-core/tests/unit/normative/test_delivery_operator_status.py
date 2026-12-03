@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from provider_core.delivery_handoff import DeliveryHandoff
 from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.delivery_logging import DeliveryNotices
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.delivery_store import DeliveryQueue, QueueLimits
 from provider_core.process_status import check_status
 from provider_core.shared_delivery_client import SharedDeliveryClient
@@ -71,9 +72,9 @@ class QueueObservationTests(unittest.TestCase):
             self.assertIsNone(summary)
             self.assertIs(type(safe_failure), sqlite3.OperationalError)
             stream = io.StringIO()
-            notices = DeliveryNotices(stream, secrets=())
+            notices = DeliveryNotices(stream, secrets=(), reporting=ReportingSettings())
 
-            notices.set_level("WARNING")
+            notices.configure_reporting(ReportingSettings(logging_level_name="WARNING"))
             notices(safe_failure, {"event": "delivery_overview_failed"})
             self.assertIn("delivery_overview_failed", stream.getvalue())
             self.assertIn("OperationalError", stream.getvalue())
@@ -108,9 +109,9 @@ class ServiceObservationTests(unittest.IsolatedAsyncioTestCase):
                 (root / name).mkdir(mode=0o700)
 
             stream = io.StringIO()
-            notices = DeliveryNotices(stream, secrets=())
+            notices = DeliveryNotices(stream, secrets=(), reporting=ReportingSettings())
 
-            notices.set_level("WARNING")
+            notices.configure_reporting(ReportingSettings(logging_level_name="WARNING"))
 
             service = SharedDeliveryService(
                 root / "state",

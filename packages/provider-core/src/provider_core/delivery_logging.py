@@ -12,11 +12,14 @@ from provider_core.container_guard import require_container
 
 require_container()
 
-import json
 import logging
 import sys
 
-from provider_core.diagnostics import failure_evidence, operator_redactor
+from nmr_diagnostics import Sensitivity
+
+from provider_core.diagnostics import failure_evidence_json, operator_redactor
+from provider_core.diagnostic_reporting import ReportingSettings
+from provider_core.type_requirements import require_type
 
 
 class _DeliveryStreamHandler(logging.StreamHandler):
@@ -29,42 +32,85 @@ class _DeliveryStreamHandler(logging.StreamHandler):
 
 
 class DeliveryNotices:
-    """Keep delivery independent of log output; retain only its latest failure."""
+    """Project one service's captured policy, independent of its providers' Jobs.
 
-    def __init__(self, stream, *, secrets):
+    Event extensions require EXTERNAL permission until their meaning is reviewed.
+    Output is redacted before the existing encoder's 64 KiB record bound; a
+    refusal changes diagnostic health, never queue or publication ownership.
+    """
+
+    def __init__(self, stream, *, secrets, reporting):
         self.secrets = tuple(secrets)
         self.redact = operator_redactor(secrets=self.secrets)
         self.handler = _DeliveryStreamHandler(stream)
 
         self.handler.setFormatter(logging.Formatter("%(message)s"))
-        self.logger = logging.Logger("provider_core.delivery", logging.INFO)
-
-        self.logger.propagate = False
-
-        self.logger.addHandler(self.handler)
+        self.logger = None
         (self.output_failures, self.latest_failure) = (0, None)
+        self.configure_reporting(reporting)
 
     def _failed(self, failure, facts, output_failure):
         self.output_failures += 1
         self.latest_failure = (failure, facts, output_failure)
 
-    def set_level(self, level):
-        self.logger.setLevel(level)
+    def configure_reporting(self, reporting):
+        """Replace severity and disclosure together on the service loop."""
+        require_type(reporting, ReportingSettings)
+        # This isolated Logger is outside logging's global registry, whose
+        # setLevel cache invalidation therefore cannot refresh it on reload.
+        logger = logging.Logger("provider_core.delivery", reporting.logging_level_name)
+        logger.propagate = False
+        logger.addHandler(self.handler)
+        if self.logger is not None:
+            self.logger.removeHandler(self.handler)
+        self.logger = logger
+        self.reporting = reporting
 
-    def __call__(self, failure, facts):
+    def __call__(self, failure, facts, *, severity=None):
         # All callers emit on the service loop; StreamHandler owns serialized
         # writes. Serialization/output failure affects diagnostics, never the
         # API receipt, queue transaction or another publication decision.
         try:
-            event_fields = {fact_name: (self.redact(fact_value) if type(fact_value) is str else fact_value) for (fact_name, fact_value) in facts.items()}
+            event_fields = {}
+            allowed = self.reporting.diagnostic_categories.operator_categories
+
+            for fact_name, fact_value in facts.items():
+                if fact_name in {"event", "operation", "reporting_policy", "retirement_confirmed"}:
+                    category = Sensitivity.PUBLIC
+                elif fact_name in {"job_ref", "execution_attempt_ref", "source_ref", "upload_ref", "body_sha256"}:
+                    category = Sensitivity.INPUT
+                elif fact_name in {
+                    "api_origin", "provider_ref", "binding_count", "count", "failure_type",
+                    "publication_wait_seconds", "api_receipt_received", "alert_after_seconds",
+                    "retry_seconds", "replayed", "recovered", "socket_path", "durable_enqueue_confirmed",
+                }:
+                    category = Sensitivity.OPERATOR
+                else:
+                    # Unknown extensions have no reviewed operational meaning.
+                    category = Sensitivity.EXTERNAL
+
+                if category not in allowed:
+                    continue
+
+                if type(fact_value) not in (str, bool, int, float, type(None)):
+                    raise TypeError("Cannot log delivery notice: event facts must be scalar values.")
+
+                event_fields[fact_name] = self.redact(fact_value) if type(fact_value) is str else fact_value
 
             if failure is not None:
-                event_fields["failure"] = failure_evidence(failure, secrets=self.secrets)
+                event_fields["failure"] = failure
+
+            encoded = failure_evidence_json(
+                event_fields, secrets=self.secrets, maximum_bytes=65536, reporting=self.reporting,
+            )
 
             self.handler.last_failure = None
-            log = self.logger.warning if failure is not None else self.logger.info
+            # Source-admission failures use ERROR; ordinary delivery failures
+            # retain their established WARNING severity.
+            if severity is None:
+                severity = logging.WARNING if failure is not None else logging.INFO
 
-            log("%s", json.dumps(event_fields, allow_nan=False, separators=(",", ":")))
+            self.logger.log(severity, "%s", encoded.decode("utf-8"))
 
             if self.handler.last_failure is not None:
                 self._failed(failure, facts, self.handler.last_failure)

@@ -22,6 +22,7 @@ from provider_core.api_config import api_settings
 from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.delivery_service import MAX_BINDINGS, DeliveryBinding, DeliveryService
 from provider_core.delivery_store import QueueLimits
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.startup_file import StartupFileRejected, read_startup_file
 from provider_core.tools import require_absolute_path
 from provider_core.type_requirements import require_type
@@ -91,6 +92,7 @@ def load_delivery_service(path, *, on_notice, diagnostic_status):
             "retry_max_seconds",
             "limits",
             "bindings",
+            "reporting",
         },
         "configuration"
     )
@@ -115,7 +117,8 @@ def load_delivery_service(path, *, on_notice, diagnostic_status):
     try:
         # Only existing code-owned admission errors cross this translation.
         # TOML parsing is outside it so parser excerpts never become messages.
-        return DeliveryService(
+        reporting = ReportingSettings.from_config(service_configuration["reporting"])
+        service = DeliveryService(
             require_absolute_path(service_configuration["state_directory"]),
             limits=QueueLimits(**service_configuration["limits"]),
             # repo-check: allow-tuple-generator -- Freeze the completely admitted binding set before constructing its service.
@@ -126,9 +129,11 @@ def load_delivery_service(path, *, on_notice, diagnostic_status):
             on_notice=on_notice,
             diagnostic_status=diagnostic_status,
         )
+        on_notice.configure_reporting(reporting)
+        return service
     except DeliveryConfigurationRejected:
         raise
     except OverflowError as cause:
         raise DeliveryConfigurationRejected("time limits must fit the runtime's finite seconds representation.", cause=cause) from None
-    except (TypeError, ValueError) as cause:
+    except (KeyError, TypeError, ValueError) as cause:
         raise DeliveryConfigurationRejected("Cannot admit the delivery configuration.", cause=cause) from None

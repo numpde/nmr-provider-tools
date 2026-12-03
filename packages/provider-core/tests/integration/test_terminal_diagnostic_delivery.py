@@ -23,6 +23,7 @@ from provider_core.attempt_record import acknowledge_start
 from provider_core.diagnostic_reporting import AttemptDiagnostic
 from provider_core.delivery_client import DeliveryClient, DeliveryEndpoint
 from provider_core.delivery_logging import DeliveryNotices
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.delivery_service import DeliveryBinding, DeliveryService
 from provider_core.delivery_store import QueueLimits
 from provider_core.ownership import AttemptClaims
@@ -81,7 +82,7 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
             fail_response(failure_code=selected_failure.code.value, failure_message=failure_message, failure_diagnostic=expected_graph),
         ]
         log_stream = io.StringIO()
-        notices = DeliveryNotices(log_stream, secrets=())
+        notices = DeliveryNotices(log_stream, secrets=(), reporting=ReportingSettings())
         self.addCleanup(notices.close)
 
         async with api_tls_peer("success", response_bodies=replies) as peer:

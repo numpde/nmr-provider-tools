@@ -100,7 +100,7 @@ class SharedDeliveryServiceTests(unittest.IsolatedAsyncioTestCase):
                     (retry, published) = (asyncio.Event(), asyncio.Event())
 
                     class Notices:
-                        def set_level(self, _level):
+                        def configure_reporting(self, _reporting):
                             pass
 
                         def __call__(self, _error, facts):

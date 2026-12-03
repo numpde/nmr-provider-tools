@@ -23,6 +23,9 @@ state_directory = {json.dumps(str(self.root / "state"))}
 request_seconds = 1
 retry_initial_seconds = 0.01
 retry_max_seconds = 0.1
+[reporting.logging]
+level = "INFO"
+[reporting.diagnostics]
 [limits]
 provider_items = 4
 provider_bytes = 16384
