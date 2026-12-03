@@ -46,6 +46,48 @@ review scores alone do not qualify. Unknown means open, not pass.
 | Q12 | Ordinary evolution | A shared policy correction or ordinary new profile is implemented at its owner, then exercised across applicable consumers through the established release path; it does not require editing parallel provider implementations. |
 | Q13 | Honest completion | Every applicable matrix cell is passed or an inherently different/nonapplicable duty is justified. An unimplemented generic duty or SDK blocker remains open, not an exception that counts as complete. Unknown/uninvestigated cells prevent an unqualified maximal-integration claim. A genuine SDK blocker is deferred work, not a green adoption result. |
 
+## Propagate each improvement through its actual consumers
+
+Assess each correction by responsibility, rather than assuming a fix in one
+repository applies everywhere or belongs in the SDK. Use this checklist and its
+existing evidence matrix; do not add a second registry or provider framework.
+
+For every specific improvement, record:
+
+1. **Authoritative owner:** SDK runtime, nmr-input, shared host machinery or a
+   provider's scientific/product adapter. Move generic behavior to its existing
+   shared owner; keep genuinely different scientific requirements local.
+2. **Applicability:** inspect all six providers and each affected maintained role.
+   Name its actual callsite and normal test lane, or give an evidenced reason
+   the path is absent/nonapplicable. Uninvestigated, blocked and unqualified
+   profiles remain open. An old pin is not scientific nonapplicability.
+3. **Permanent regression:** place the test in the owning repository's normally
+   discovered suite. Shared mechanisms run in installed SDK qualification;
+   provider tests exercise the actual Session below its classification boundary.
+   Do not replace the provider with a ready-made failure, import another repo's
+   private test fixtures, or leave the only proof in an optional manual lane.
+4. **Separate adoption proofs:** source commit and acquired release; qualified
+   image and installed dependency/caller-worker contract; deployed identity and
+   acceptance evidence. A release PASS is not provider adoption, and an image
+   build is not deployed behavior. Mark a pending rollout explicitly.
+
+The improvement is complete across consumers only when every affected row has
+its proof. SDK publication may precede provider adoption under the existing
+release workflow; it must not silently close those consumer rows. Preserve the
+regression in routine release/upgrade tests so that a later refactor or pin bump
+cannot remove it without failing the relevant contract. Remove displaced copies
+in the same cutover instead of leaving parallel implementations to drift.
+
+Current concrete applicability, from bounded active-CPU source inspection:
+
+| Improvement | Owning boundary | Cross-provider result and remaining gate |
+|---|---|---|
+| Declared interpreter refusal becomes terminal feedback | SDK owns Attempt/retirement/delivery; each binding owns its reviewed outcome classification | Chef, Mol and Magnet already map shared interpreter refusals. Peak `1556376` adds its missing mapping with 17 native-session and seven composition tests, including durable refusal handoff followed by valid Job completion. SECS and Net have operational propagation paths that need an explicit neutral interpretation-failure policy and actual Session regressions; their existing codes must not falsely label exhaustion as invalid scientific input. All-six conformance remains open. |
+| Unknown output-property warning excludes arbitrary input/credential text | Net's local warning; SDK retains ordinary logging/redaction mechanics | Net `b30db43` fixes the reached sink, with 50 maintained tests and a real-formatter RED/GREEN regression. No analogous sink was found in the inspected Chef, Mol, SECS, Magnet or Peak provider-input paths; this is a bounded finding, not a claim about all dependencies. Do not copy the warning patch into five unrelated paths or add a shared warning framework. |
+| Scientific constraints and real nullability are visible to models | SDK codecs own structural schema generation; nmr-input owns shared source-selection schemas; providers own model vocabularies | Chef genuinely permits arbitrary multiplicity strings. Mol's codecs express finite choices and nullable archive members; SECS uses nmr-input's selection schema. Magnet's schemas remain role-specific. Peak's finite multiplicity vocabulary needs inline discovery without inventing missing data; Net's hand-built schemas need their own acceptance checks, with no further concrete defect established by this pass. Test emitted tools against the actual constructors rather than imposing Peak's vocabulary elsewhere. |
+| Public failure-reader contract survives SDK upgrades | SDK owns the wire-reader API; consumers own their callsites | The long-standing `read_fail_body` contract returns code, message and optional diagnostic. Peak's new composition test uses all three; `a84033e` source-ports the one stale installed scientific-service peer caller to the same contract. No callers were found in the other five maintained trees. The full installed scientific fault branch remains intentionally unrun for this source-only port; no compatibility layer is needed. |
+| Typed evidence, source admission, capture bounds and original remote locations survive composition | SDK and nmr-diagnostics | All six selected provider error chains use these shared owners. Repair and release there, then run the affected real-provider chains at their selected installed versions. Isolated SDK tests or matching version numbers cannot close the six consumer proofs. |
+
 ## Current stocktake
 
 Status: **P** proved in the preceding cutover; **G** concrete gap;
@@ -64,8 +106,11 @@ Status: **P** proved in the preceding cutover; **G** concrete gap;
 Current host archive and selected local provider runtimes are 0.14.0, consumed
 through ordinary public acquisition. The archive SHA-256 is
 `a6fd5aebe0e43348bac6b132d7d3c774b4dbfa5392132ec8c9b4df73a30879ca`.
-All six current source adoptions are pushed: Chef `8f7bb44`, Mol `12cf921`, SECS
-`8f12b084`, Magnet `034bee45`, Peak `52d7a93`, Net `2917c2d`.
+All six current committed source adoptions are pushed: Chef `8f7bb44`, Mol `12cf921`, SECS
+`8f12b084`, Magnet `034bee45`, Peak `a84033e`, Net `b30db43`. Peak's running
+runtime correction is `1556376`; `a84033e` changes only its installed test peer.
+The Peak and Net runtime corrections retain SDK 0.14.0 and are qualified
+separately below.
 Release 0.14.0 passed 1395 unit, 18 contract, 340 integration,
 18 rebuilt-package contract and 319 native tests; all nine published artifacts
 passed anonymous readback. Numerical version equality does not establish maximal integration.

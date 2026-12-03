@@ -96,9 +96,29 @@ The proof set must include a failure shaped like the reported MolDeTr case. It m
 
 SDK 0.15.0's shared-proxy rollout does not repair the wrapped-input or correction-feedback defects above. They remain open against this contract.
 
-The first focused source correction is Net `b30db43`: unknown output properties
-now produce a fixed warning. The maintained result lane reproduced the old
-disclosure through the real formatter, then passed all 50 tests after the fix
-([final receipt](../../nmrnet-repro/tmp/20261203-160315-086823_test/result.json)).
-That commit is pushed; this evidence does not establish built-image or deployed
-adoption. Other diagnostic findings and the recording feature remain open.
+The first focused correction is Net `b30db43`: unknown output properties now
+produce a fixed warning. The maintained result lane reproduced the old disclosure
+through the real formatter, then passed all 50 tests after the fix
+([test receipt](../../nmrnet-repro/tmp/20261203-160315-086823_test/result.json)).
+Ordinary offline build and maintained local deployment selected image
+`sha256:7119b039e02668ad7396f64a31a3daa6c451392baca42a238a9edf37c6cd5c80`.
+Installed source matches the committed file, SDK remains 0.14.0, and a fresh Hello
+was accepted after startup
+([local acceptance](../../nmrnet-repro/tmp/20261203-163906-740756_deployment/logs/installed-source-acceptance.json)).
+
+Peak `1556376` repairs declared interpretation-outcome classification using the
+offering's existing failure policy. Seventeen native-session tests cover the
+original types/causes, captured policy and secrets, cancellation and uncertainty.
+Seven composition tests include a real local TLS model refusal, durable FAIL
+handoff, then valid next-Job completion through the same service and fake native
+allocation. This is relay acceptance, not backend API publication proof. The
+ordinary built/local image is
+`sha256:5963db9e5ba9f6007af309aaa25f67375f01c8e4e56a5cb9aa67316f1ab8be2b`;
+installed source matches the commit, SDK remains 0.14.0, and a fresh Hello follows
+startup
+([local acceptance](../../nmrpeak-repro/tmp/20261203-163739-792250_deployment/logs/installed-source-acceptance.json)).
+Both corrections are pushed. The other 17 baseline containers retained their
+identity, image, start time, restart count and running state across these two
+local provider updates. No live test Job or external model replay was submitted.
+Historical stranded Attempts were not rewritten. The all-six conformance gate,
+other diagnostic findings, schema-discovery correction and recording remain open.
