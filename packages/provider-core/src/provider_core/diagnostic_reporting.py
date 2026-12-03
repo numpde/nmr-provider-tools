@@ -68,6 +68,7 @@ class DiagnosticSettings:
         An empty list hides classified values for that destination; code-owned
         literal explanations and diagnostic references can still appear.
         """
+        require_type(diagnostics_config, dict)
 
         destination_categories = {}
 
@@ -109,6 +110,26 @@ class ReportingSettings:
     logging_namespaces: tuple[tuple[str, str], ...] = ()
 
     @classmethod
+    def emergency(cls):
+        """Report an unavailable settings source without assuming its policy.
+
+        Use only when the operation has no successfully captured settings.
+        The report must identify this emergency policy and propagate the
+        original settings failure. Public diagnostic text and failure identity
+        remain visible; operator, input and external details do not. Supplied
+        credentials still pass through the normal redaction owner.
+        """
+
+        return cls(
+            logging_level_name="ERROR",
+            diagnostic_categories=DiagnosticSettings(
+                operator_categories=frozenset({Sensitivity.PUBLIC}),
+                job_categories=frozenset(),
+                model_categories=frozenset(),
+            ),
+        )
+
+    @classmethod
     def load(cls, source: Path | None = None):
         """Read current settings for the next operation.
 
@@ -136,7 +157,7 @@ class ReportingSettings:
         if ("level" not in logging_config) or (set(logging_config) - {"level", "namespaces"}):
             raise ValueError(
                 f"Cannot load logging settings with {tuple(logging_config)=}; "
-                "level is required and namespaces is the only optional field."
+                f"level is required and namespaces is the only optional field."
             )
 
         logging_level_name = logging_config["level"]

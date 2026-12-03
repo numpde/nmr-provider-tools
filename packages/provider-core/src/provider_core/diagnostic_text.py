@@ -90,87 +90,122 @@ class CredentialRedactingFormatter(logging.Formatter):
 
     Native args, free-form notes and traceback source lines can contain request
     data. Keep their original objects on the LogRecord without emitting them.
+    This fixed bootstrap policy is independent of DiagnosticSettings: ordinary
+    exc_info has no operation-bound disclosure authority. Rich diagnostic text
+    requires an explicit operation snapshot and the runtime operator projection.
     """
 
     def formatException(self, exc_info):
         if exc_info[1] is None:
             return "[exception unavailable]"
+
         lines = []
         seen = set()
-        remaining = 16384
-        omitted = False
 
-        def emit(text):
-            nonlocal remaining, omitted
+        def emit(text, budget):
+            (remaining, omitted) = budget
             text = redact_credential_fields(text)
-            if len(text) + 1 > remaining:
+
+            if (len(text) + 1) > remaining:
                 if not omitted:
                     lines.append("[diagnostic details omitted]")
-                    omitted = True
-                return
-            lines.append(text)
-            remaining -= len(text) + 1
 
-        def append(error, relation=""):
+                return (remaining, True)
+
+            lines.append(text)
+
+            return (remaining - len(text) - 1, omitted)
+
+        def append(error, budget, relation=""):
             if (id(error) in seen) or (len(seen) >= 32):
-                emit("[exception details omitted]")
-                return
+                return emit("[exception details omitted]", budget)
+
             seen.add(id(error))
             kind = type(error)
+
             # Unknown exception properties must not execute while reporting.
             args = BaseException.args.__get__(error, kind)
+
             summary = relation + kind.__name__
+
             if (kind in vars(builtins).values()) and isinstance(error, OSError):
                 code = error.errno
+
                 if (type(code) is int) and (code in errno.errorcode):
                     summary += f": [Errno {code}] {os.strerror(code)}"
+
             if (len(args) == 1) and (type(args[0]) is OperatorNote):
                 owned = redact_credential_fields(args[0])
                 summary += ": " + owned[:2048]
+
                 if len(owned) > 2048:
                     summary += " [message text omitted]"
-            elif args and not ((kind in vars(builtins).values()) and isinstance(error, OSError) and type(error.errno) is int):
+            elif (
+                (args) and
+                (
+                    not ((kind in vars(builtins).values()) and isinstance(error, OSError) and (type(error.errno) is int))
+                )
+            ):
                 summary += ": [unreviewed message withheld]"
-            emit(summary)
+
+            budget = emit(summary, budget)
             trace = BaseException.__traceback__.__get__(error, kind)
+
             for _ in range(8):
                 if trace is None:
                     break
+
                 code = trace.tb_frame.f_code
                 filename = redact_credential_fields(code.co_filename)
                 function = redact_credential_fields(code.co_name)
-                emit(f"  at {filename[:512]}:{trace.tb_lineno} in {function[:256]}")
-                if len(filename) > 512 or len(function) > 256:
-                    emit("[location text omitted]")
+
+                budget = emit(f"  at {filename[:512]}:{trace.tb_lineno} in {function[:256]}", budget)
+
+                if (len(filename) > 512) or (len(function) > 256):
+                    budget = emit("[location text omitted]", budget)
+
                 trace = trace.tb_next
+
             if trace is not None:
-                emit("[traceback locations omitted]")
+                budget = emit("[traceback locations omitted]", budget)
+
             state = BaseException.__dict__["__dict__"].__get__(error, kind)
             notes = state.get("__notes__", ())
+
             for note in notes[:8] if type(notes) in (tuple, list) else ():
                 if type(note) is OperatorNote:
-                    emit(note)
+                    budget = emit(note, budget)
+
             cause = BaseException.__cause__.__get__(error, kind)
             context = BaseException.__context__.__get__(error, kind)
+
             if cause is not None:
-                append(cause, "Cause: ")
+                budget = append(cause, budget, "Cause: ")
             elif (not BaseException.__suppress_context__.__get__(error, kind)) and (context is not None):
-                append(context, "Context: ")
+                budget = append(context, budget, "Context: ")
+
             if isinstance(error, BaseExceptionGroup):
                 for child in error.exceptions[:32]:
                     if len(seen) >= 32:
-                        emit("[exception details omitted]")
-                        break
-                    append(child, "Member: ")
+                        budget = emit("[exception details omitted]", budget)
 
-        append(exc_info[1])
+                        break
+
+                    budget = append(child, budget, "Member: ")
+
+            return budget
+
+        append(exc_info[1], (16384, False))
+
         return "\n".join(lines)
 
     def format(self, record):
         projected = copy.copy(record)
         projected.exc_text = None
         rendered = redact_credential_fields(super().format(projected))
-        return rendered if len(rendered) <= 16384 else rendered[:16384] + "\n[diagnostic details omitted]"
+
+        return rendered if len(rendered) <= 16384 else rendered[:16384] + ("\n"
+            "[diagnostic details omitted]")
 
 
 def require_logging_namespaces(namespaces):
@@ -180,6 +215,7 @@ def require_logging_namespaces(namespaces):
     dots delimit nonempty segments. Whitespace and nonprinting names cannot
     identify a configured namespace. The reserved root uses logging.level.
     """
+
     if isinstance(namespaces, Mapping):
         namespaces = namespaces.items()
 
@@ -192,12 +228,18 @@ def require_logging_namespaces(namespaces):
 
         if (
             (namespace == "root") or
-            any(not segment for segment in namespace.split(".")) or
-            any(character.isspace() or not character.isprintable() for character in namespace)
+            any(
+                (not segment)
+                for segment in namespace.split(".")
+            ) or
+            any(
+                (character.isspace() or not character.isprintable())
+                for character in namespace
+            )
         ):
             raise ValueError(
                 f"Cannot configure logging threshold for {namespace=!r}; "
-                "use nonempty dotted names without whitespace; logging.level controls the reserved root logger."
+                f"use nonempty dotted names without whitespace; logging.level controls the reserved root logger."
             )
 
         if not isinstance(namespace_level, str):
@@ -228,6 +270,7 @@ class _NamespaceLoggingHandler(logging.StreamHandler):
 
     def configure_namespaces(self, namespaces):
         self.default_threshold = logging.getLogger().level
+
         thresholds = []
         previous_levels = []
 
@@ -235,9 +278,11 @@ class _NamespaceLoggingHandler(logging.StreamHandler):
             namespace_logger = logging.getLogger(namespace)
             previous_level = namespace_logger.level
             threshold = logging.getLevelNamesMapping()[namespace_level]
+
             # NOTSET normally inherits an ancestor's level. Here it explicitly
             # requests every enabled severity; the handler still owns the floor.
             namespace_logger.setLevel(max(1, threshold))
+
             thresholds.append((namespace, threshold))
             previous_levels.append((namespace_logger, previous_level, namespace_logger.level))
 
@@ -250,6 +295,7 @@ class _NamespaceLoggingHandler(logging.StreamHandler):
         for (namespace, namespace_threshold) in self.namespace_thresholds:
             if (record.name == namespace) or record.name.startswith(namespace + "."):
                 threshold = namespace_threshold
+
                 break
 
         return (record.levelno >= threshold) and super().filter(record)
@@ -260,6 +306,7 @@ class _NamespaceLoggingHandler(logging.StreamHandler):
                 namespace_logger.setLevel(previous_level)
 
         self.previous_levels = ()
+
         super().close()
 
 
@@ -283,10 +330,13 @@ def configure_logging(level, *, namespaces=()):
     """
     configured_namespaces = require_logging_namespaces(namespaces)
     handler = _NamespaceLoggingHandler()
+
     # Let the standard handler validate the root level before replacing any
     # current process configuration. The handler's actual floor is per record.
     handler.setLevel(level)
+
     default_threshold = handler.level
+
     handler.setLevel(logging.NOTSET)
     handler.setFormatter(CredentialRedactingFormatter("%(asctime)s %(levelname)s %(name)s pid=%(process)d %(message)s"))
     logging.basicConfig(level=default_threshold, handlers=[handler], force=True)

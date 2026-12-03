@@ -25,7 +25,7 @@ from provider_core.attempt_record import MAX_EVIDENCE_BYTES, RecoveryScope, Star
 from provider_core.attempt_shutdown import drain_attempts
 from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy
 from provider_core.diagnostics import failure_evidence, failure_evidence_json
-from provider_core.diagnostic_reporting import admit_diagnostic
+from provider_core.diagnostic_reporting import ReportingSettings, admit_diagnostic
 
 from provider_core.execution import (
     ConditionRecovery,
@@ -51,7 +51,49 @@ from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 log = logging.getLogger(__name__)
 
 
-async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service, diagnostic_secrets, load_reporting=None):
+def _operation_reporting(reporting, *, load_reporting, diagnostic_secrets, operation):
+    """Capture before effects; a failed source never authorizes default policy."""
+
+    try:
+        if reporting is None:
+            reporting = load_reporting()
+
+        require_type(reporting, ReportingSettings)
+
+        return reporting
+    except Exception as original:
+        try:
+            diagnostic = failure_evidence_json(
+                original,
+                secrets=diagnostic_secrets,
+                maximum_bytes=MAX_EVIDENCE_BYTES,
+                reporting=ReportingSettings.emergency(),
+            )
+
+            # diagnostic-flow: allow-eager-diagnostic-log-serialization -- The explicitly marked emergency sink admits PUBLIC facts only and redacts supplied secrets before byte bounding; proof=packages/provider-core/tests/unit/normative/test_service_reporting.py::ServiceReportingTests.test_initial_settings_failure_is_reported_once_without_starting_resources
+            log.error(
+                "Provider %s reporting settings unavailable; restricted emergency diagnostic=%s",
+                operation,
+                diagnostic.decode("utf-8"),
+            )
+        except Exception as output_failure:
+            raise ExceptionGroup(
+                "Provider reporting settings and emergency output failed",
+                [original, output_failure],
+            ) from None
+
+        raise
+
+
+async def serve_provider(
+    *,
+    lifetime: ProviderLifetime,
+    resources,
+    new_service,
+    diagnostic_secrets,
+    load_reporting=None,
+    reporting=None,
+):
     """Keep provider exclusion through service settlement and resource retirement.
 
     resources yields the provider's started resources; new_service receives them
@@ -61,40 +103,57 @@ async def serve_provider(*, lifetime: ProviderLifetime, resources, new_service, 
     diagnostic_secrets and no Job INPUT grant. The original error propagates.
     Any failure retains exclusion until process exit, as unconfirmed retirement
     must not permit another provider to acquire the same work.
+
+    Capture startup settings before entering resources, or reuse the supplied
+    snapshot. Startup reporting never rereads the source. An initial settings
+    failure uses an explicitly marked PUBLIC-only emergency report and then
+    propagates; it does not start resources under replacement settings.
     """
-    from provider_core.diagnostic_reporting import ReportingSettings
 
     if load_reporting is None:
         load_reporting = ReportingSettings.load
 
+    diagnostic_secrets = tuple(diagnostic_secrets)
     stopping = asyncio.Event()
 
     with termination_signals(stopping.set):
         lifetime.open()
 
         service = None
+        startup_reporting = None
 
         try:
+            startup_reporting = _operation_reporting(
+                reporting,
+                load_reporting=load_reporting,
+                diagnostic_secrets=diagnostic_secrets,
+                operation="startup",
+            )
+
             async with resources as started:
                 service = new_service(started, stopping=stopping)
 
                 await service.serve()
         except BaseException as original:
-            if (service is None) and not isinstance(original, asyncio.CancelledError):
+            if (
+                (service is None) and
+                (startup_reporting is not None) and
+                not isinstance(original, asyncio.CancelledError)
+            ):
                 try:
                     diagnostic = failure_evidence_json(
                         original,
                         secrets=diagnostic_secrets,
                         maximum_bytes=MAX_EVIDENCE_BYTES,
-                        reporting=load_reporting(),
+                        reporting=startup_reporting,
                     )
 
                     # diagnostic-flow: allow-eager-diagnostic-log-serialization -- The configured operator categories select visible facts after credential redaction; proof=packages/provider-core/tests/unit/normative/test_provider_service.py::ProviderServiceTests.test_startup_operator_report_honors_restricted_categories_and_redacts_credentials
                     log.error("Provider startup failed; diagnostic=%s", diagnostic.decode("utf-8"))
-                except Exception as reporting:
+                except Exception as output_failure:
                     raise BaseExceptionGroup(
                         "Provider startup and diagnostic output failed",
-                        [original, reporting]
+                        [original, output_failure]
                     ) from None
 
             raise
@@ -143,6 +202,7 @@ class JobOffering:
 
     # silent-defaults: allow-contract -- Existing offerings have no offering-specific cooldown; the service-wide gate remains independent.
     pre_start_delay_seconds: Callable[[], float] | None = None
+
     # silent-defaults: allow-contract -- Without input-specific admission, AttemptController keeps ownership of its normal input read.
     input_pre_start_delay_seconds: Callable[[bytes], float] | None = None
 
@@ -192,6 +252,7 @@ class JobService:
         maximum_preparations=1,
         diagnostic_secrets=(),
         load_reporting=None,
+        reporting=None,
     ):
         """Retain the API clients and forward the supplied Attempt policies.
 
@@ -199,6 +260,10 @@ class JobService:
         new_hello_retry_policy receives the actual Hello API; its callback runs
         only after that API's original exchange retires. A fail-fast callback
         raises the received failure rather than returning a delay.
+
+        Capture one service reporting snapshot before constructing API clients,
+        or reuse the supplied snapshot. Discovery and shutdown reports use it
+        unchanged; each Attempt retains its separately captured settings.
         """
 
         if not callable(new_hello_retry_policy):
@@ -227,10 +292,14 @@ class JobService:
         if not (maximum_preparations >= 1):
             raise ValueError(f"Cannot configure preparation concurrency: {maximum_preparations=} must be positive")
 
-        from provider_core.diagnostic_reporting import ReportingSettings
-
-        self.load_reporting = ReportingSettings.load if load_reporting is None else load_reporting
         self.diagnostic_secrets = tuple(diagnostic_secrets)
+
+        self.reporting = _operation_reporting(
+            reporting,
+            load_reporting=ReportingSettings.load if load_reporting is None else load_reporting,
+            diagnostic_secrets=self.diagnostic_secrets,
+            operation="service",
+        )
 
         if (pre_start_delay_seconds is not None) and (not callable(pre_start_delay_seconds)):
             raise TypeError("pre_start_delay_seconds must be callable or None")
@@ -342,7 +411,7 @@ class JobService:
 
         # todo: Review endpoint diagnostic disclosure and log retention; redaction
         # removes supplied secrets and credential fields, not every private value.
-        diagnostic = failure_evidence(cause, secrets=self.diagnostic_secrets, reporting=self.load_reporting())
+        diagnostic = failure_evidence(cause, secrets=self.diagnostic_secrets, reporting=self.reporting)
 
         # diagnostic-flow: allow-eager-diagnostic-log-serialization -- This operator sink encodes the already bounded and secret-redacted evidence graph; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_shutdown_report_preserves_redacted_original_failure_graph
         log.error(f"Provider operation failed; diagnostic={json.dumps(diagnostic, ensure_ascii=True)}")
@@ -395,8 +464,14 @@ class JobService:
                     if not self.api.can_retry_job_discovery(error):
                         raise
 
-                    reporting = self.load_reporting()
-                    (captured, _) = admit_diagnostic(error, reporting=reporting, diagnostic_secrets=self.diagnostic_secrets)
+                    reporting = self.reporting
+
+                    (captured, _) = admit_diagnostic(
+                        error,
+                        reporting=reporting,
+                        diagnostic_secrets=self.diagnostic_secrets
+                    )
+
                     diagnostic = failure_evidence(captured, secrets=self.diagnostic_secrets, reporting=reporting)
 
                     # diagnostic-flow: allow-eager-diagnostic-log-serialization -- Project once at the operator sink after removing foreign prose and configured secrets; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo
@@ -426,6 +501,7 @@ class JobService:
                     # Keep this bounded page and its current entry while capacity
                     # is held by science, retirement or delivery. Do not lose its tail.
                     verified_input = None
+
                     while True:
                         # Re-read readiness after awaits, then recheck mutable
                         # admission facts before constructing or starting a controller.
@@ -447,6 +523,7 @@ class JobService:
                             self.claims.require_capacity(terminal_bytes=131072, input_bytes=job.input.input_byte_length)
                         except LiveCapacityFull:
                             verified_input = None
+
                             if not self.claims.live_owners():
                                 raise
 
@@ -459,19 +536,26 @@ class JobService:
                             if offering.input_pre_start_delay_seconds is not None:
                                 if verified_input is None:
                                     verified_input = await self._read_selected_input(offering, job.input)
+
                                     if verified_input is None:
                                         break
+
                                     # Reading may yield: recheck stop, host, ownership,
                                     # capacity and offering readiness before START.
                                     continue
+
                                 delay = require_nonnegative_number(
                                     offering.input_pre_start_delay_seconds(verified_input.specification_bytes)
                                 )
+
                                 if delay > 0:
                                     readiness_blocked = True
+
                                     break
+
                             await self.start_job(offering, job.input, attempts, preverified_input=verified_input)
                             break
+
                     verified_input = None
 
                 if offering.host not in self.unavailable_hosts:
@@ -505,12 +589,15 @@ class JobService:
         """Keep the bounded pre-admission read under the service's API owner."""
 
         kind = offering.announcement.analysis_kind_ref
+
         try:
             return await self.api.job_input(feed, analysis_kind_ref=kind, owner=self)
         except ApiFailure as failure:
             await self.api.retire(owner=self)
+
             if self.api.job_input_is_unavailable(failure, feed=feed, analysis_kind_ref=kind):
                 return None
+
             raise
 
     # silent-defaults: allow-contract -- Only input-specific readiness supplies an already verified read; ordinary Attempts read their own input.
