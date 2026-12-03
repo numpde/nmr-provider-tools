@@ -52,6 +52,62 @@ def roundtrip(sdk_value):
 
 
 class ProcessWireTests(unittest.TestCase):
+    def test_ordinary_values_and_unclassified_failures_do_not_load_reporting(self):
+        from provider_core.diagnostic_reporting import ReportingSettings
+
+        with patch.object(ReportingSettings, "load", side_effect=OSError("unreadable reporting source")) as load:
+            encoded = frame({"values": [None, True, 12, 1.5, "text", b"bytes", ("tuple",)], "failure": RuntimeError("ordinary")})
+            received = decode_frame(encoded[4:])
+
+        load.assert_not_called()
+        self.assertEqual([None, True, 12, 1.5, "text", b"bytes", ("tuple",)], received["values"])
+        self.assertIs(type(received["failure"]), RuntimeError)
+
+    def test_classified_siblings_and_causes_share_one_loaded_reporting_snapshot(self):
+        from nmr_diagnostics import DiagnosticError
+        from provider_core.diagnostic_reporting import ReportingSettings, admit_diagnostic
+
+        selected_reporting = ReportingSettings(logging_level_name="DEBUG")
+        first_failure = DiagnosticError(t"First classified failure")
+        second_failure = DiagnosticError(t"Second classified failure")
+        causal_failure = RuntimeError("outer")
+        causal_failure.__cause__ = DiagnosticError(t"Classified cause")
+
+        with patch.object(ReportingSettings, "load", side_effect=[selected_reporting, AssertionError("policy reloaded")]) as load:
+            with patch("provider_core.diagnostic_reporting.admit_diagnostic", wraps=admit_diagnostic) as capture:
+                frame([first_failure, {"failure": second_failure}, causal_failure])
+
+        load.assert_called_once_with()
+        self.assertEqual(3, capture.call_count)
+        for captured in capture.call_args_list:
+            self.assertIs(selected_reporting, captured.kwargs["reporting"])
+
+    def test_explicit_reporting_snapshot_is_not_loaded_or_replaced(self):
+        from nmr_diagnostics import DiagnosticError
+        from provider_core.diagnostic_reporting import ReportingSettings, admit_diagnostic
+
+        selected_reporting = ReportingSettings(logging_level_name="WARNING")
+
+        with patch.object(ReportingSettings, "load", side_effect=OSError("source became unreadable")) as load:
+            with patch("provider_core.diagnostic_reporting.admit_diagnostic", wraps=admit_diagnostic) as capture:
+                frame([DiagnosticError(t"First"), DiagnosticError(t"Second")], reporting=selected_reporting)
+
+        load.assert_not_called()
+        self.assertEqual(2, capture.call_count)
+        for captured in capture.call_args_list:
+            self.assertIs(selected_reporting, captured.kwargs["reporting"])
+
+    def test_required_reporting_source_failure_propagates_without_default_capture(self):
+        from nmr_diagnostics import DiagnosticError
+        from provider_core.diagnostic_reporting import ReportingSettings
+
+        original_failure = OSError("reporting source failed")
+        with patch.object(ReportingSettings, "load", side_effect=original_failure) as load:
+            with self.assertRaises(OSError) as failed:
+                frame(["ordinary first", DiagnosticError(t"Capture requires policy")])
+
+        self.assertIs(original_failure, failed.exception)
+        load.assert_called_once_with()
 
     def test_classified_failure_keeps_occurrence_facts_and_never_duplicates_foreign_prose(self):
         from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, render, sensitivity, snapshot
@@ -61,7 +117,7 @@ class ProcessWireTests(unittest.TestCase):
             pass
 
         with sensitivity(Sensitivity.INPUT, independent=True):
-            expected_points, got_points = 128, 127
+            (expected_points, got_points) = (128, 127)
             location = Sensitive("/private/operator/source", Sensitivity.OPERATOR)
             secret = Sensitive("WIRE-SECRET-CANARY", Sensitivity.SECRET)
 
@@ -85,26 +141,40 @@ class ProcessWireTests(unittest.TestCase):
         self.assertEqual(original.occurrence, retained.occurrence)
         self.assertEqual(original.origin, retained.origin)
         self.assertTrue(retained.locations)
-        admitted, _ = admit_diagnostic(received)
+        (admitted, _) = admit_diagnostic(received)
 
         self.assertEqual(original.occurrence, admitted.occurrence)
         operator = render(admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.OPERATOR}))
 
         self.assertIn("/private/operator/source", operator)
         self.assertNotIn("expected_points=128", operator)
-        scientific = render(admitted, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}), origins=frozenset({admitted.origin}))
+
+        scientific = render(
+            admitted,
+            allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}),
+            origins=frozenset({admitted.origin})
+        )
 
         self.assertIn("expected_points=128", scientific)
         self.assertIn("got_points=127", scientific)
-        forwarded, _ = admit_diagnostic(roundtrip(received))
+        (forwarded, _) = admit_diagnostic(roundtrip(received))
 
         self.assertEqual(original.occurrence, forwarded.occurrence)
         self.assertEqual(retained.locations, forwarded.locations)
         from provider_core.conversation_errors import ToolRejected
+
         rejection = ToolRejected(received)
 
         self.assertEqual(frozenset(), rejection.input_origins)
-        self.assertNotIn("expected_points=128", render(rejection.error, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}), origins=rejection.input_origins))
+
+        self.assertNotIn(
+            "expected_points=128",
+            render(
+                rejection.error,
+                allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}),
+                origins=rejection.input_origins,
+            ),
+        )
 
     def test_nested_classified_builtin_families_and_control_codes_survive(self):
         from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, snapshot
@@ -128,14 +198,21 @@ class ProcessWireTests(unittest.TestCase):
             except StartupRefused as outer:
                 outer_ref = snapshot(outer).occurrence
 
-                received = roundtrip(ExceptionGroup("independent control outcomes", [
-                    outer, CallRejected(code="select_source", message="Select a source."), StartDeadlineExpired("Admission expired."),
-                ]))
+                received = roundtrip(
+                    ExceptionGroup(
+                        "independent control outcomes",
+                        [
+                            outer,
+                            CallRejected(code="select_source", message="Select a source."),
+                            StartDeadlineExpired("Admission expired."),
+                        ],
+                    )
+                )
 
         self.assertIs(type(received.exceptions[0]), RuntimeError)
         self.assertIs(type(received.exceptions[0].__cause__), FileNotFoundError)
-        captured, _ = admit_diagnostic(received.exceptions[0])
-        inner, _ = admit_diagnostic(received.exceptions[0].__cause__)
+        (captured, _) = admit_diagnostic(received.exceptions[0])
+        (inner, _) = admit_diagnostic(received.exceptions[0].__cause__)
 
         self.assertEqual(outer_ref, captured.occurrence)
         self.assertEqual(inner_ref, inner.occurrence)
@@ -171,7 +248,10 @@ class ProcessWireTests(unittest.TestCase):
         failed = RuntimeError("later geometry failed")
         failed.__cause__ = cause
 
-        failed.add_note('failed_geometry=2; completed_request_sha256=["abc123"]; artifact_id=report-1; token=private-token')
+        failed.add_note(
+            'failed_geometry=2; completed_request_sha256=["abc123"]; artifact_id=report-1; token=private-token'
+        )
+
         cleanup = OSError("cleanup failed")
         received = decode_frame(frame(ExceptionGroup("work and cleanup", [failed, cleanup]))[4:])
         evidence = decoded_error_evidence(received.exceptions[0])
@@ -198,7 +278,15 @@ class ProcessWireTests(unittest.TestCase):
         decoded = decode_frame(encoded[4:])
         notes = [decoded_error_evidence(failure) for failure in decoded.exceptions]
 
-        self.assertLessEqual(a=sum(len(note) for evidence in notes for note in evidence.notes), b=MAX_FAILURE_NOTE_CHARACTERS)
+        self.assertLessEqual(
+            a=sum(
+                len(note)
+                for evidence in notes
+                for note in evidence.notes
+            ),
+            b=MAX_FAILURE_NOTE_CHARACTERS
+        )
+
         self.assertTrue(expr=any(evidence.notes_omitted for evidence in notes))
         self.assertEqual(first=len(failures), second=len(decoded.exceptions))
 
@@ -230,7 +318,12 @@ class ProcessWireTests(unittest.TestCase):
             measurement: int
 
         foreign_outcome = Enum("Outcome", {"SUCCEEDED": Outcome.SUCCEEDED.value}, module="provider_fixture")
-        unregistered_outcome = Enum("UnregisteredOutcome", {"SUCCEEDED": Outcome.SUCCEEDED.value}, module="provider_fixture")
+
+        unregistered_outcome = Enum(
+            "UnregisteredOutcome",
+            {"SUCCEEDED": Outcome.SUCCEEDED.value},
+            module="provider_fixture"
+        )
 
         for wire_candidate in [
             foreign_outcome.SUCCEEDED,
@@ -409,7 +502,10 @@ class ProcessWireTests(unittest.TestCase):
 
             operation_failure = RuntimeError("Child operation failed")
             operation_failure.__cause__ = child_failure
-            encoded = frame(ExceptionGroup("Child and cleanup failures", [operation_failure, OSError("Cleanup failed")]))
+
+            encoded = frame(
+                ExceptionGroup("Child and cleanup failures", [operation_failure, OSError("Cleanup failed")])
+            )
 
         received_group = decode_frame(encoded[4:])
         received = received_group.exceptions[0].__cause__
@@ -442,6 +538,7 @@ class ProcessWireTests(unittest.TestCase):
     def test_child_traceback_limits_keep_innermost_frames_and_mark_omissions(self):
         for filename_length in (MAX_TRACEBACK_LOCATION_CHARACTERS, MAX_TRACEBACK_LOCATION_CHARACTERS + 1):
             with self.subTest(filename_length=filename_length):
+
                 def child_recursive_calculation(depth):
                     if depth:
                         child_recursive_calculation(depth - 1)
@@ -449,7 +546,10 @@ class ProcessWireTests(unittest.TestCase):
                         raise RuntimeError("Deep child failure")
 
                 filename = "s" * filename_length
-                child_recursive_calculation.__code__ = child_recursive_calculation.__code__.replace(co_filename=filename)
+
+                child_recursive_calculation.__code__ = child_recursive_calculation.__code__.replace(
+                    co_filename=filename
+                )
 
                 try:
                     child_recursive_calculation(MAX_TRACEBACK_FRAMES + 4)
@@ -480,12 +580,33 @@ class ProcessWireTests(unittest.TestCase):
 
     def test_remote_traceback_notes_render_location_controls_as_literal_text(self):
         wire_failure = json.loads(frame(RuntimeError("Child failure"))[4:])
-        wire_failure["frames"] = [{"file": "child\ncalculation.py", "function": "worker\x1b[31m", "line": 12}]
+
+        wire_failure["frames"] = [
+            {
+            "file": "child\n"
+            "calculation.py",
+            "function": "worker\x1b[31m",
+            "line": 12
+        }
+        ]
+
         received = decode_frame(json.dumps(wire_failure).encode("ascii"))
         note = "\n".join(received.__notes__)
 
-        self.assertEqual(first=("child\ncalculation.py", "worker\x1b[31m", 12), second=decoded_error_evidence(received).frames[0])
-        self.assertNotIn(member="child\ncalculation.py", container=note)
+        self.assertEqual(
+            first=(
+                "child\n"
+                "calculation.py",
+                "worker\x1b[31m",
+                12
+            ),
+            second=decoded_error_evidence(received).frames[0]
+        )
+
+        self.assertNotIn(member="child\n"
+            "calculation.py",
+            container=note)
+
         self.assertNotIn(member="\x1b", container=note)
         self.assertIn(member=r"child\ncalculation.py", container=note)
         self.assertIn(member=r"worker\x1b[31m", container=note)
@@ -555,7 +676,10 @@ class ProcessWireTests(unittest.TestCase):
         for _ in range(MAX_FAILURE_DEPTH):
             failure = ExceptionGroup(
                 "Independent failure " * MAX_DIAGNOSTIC_CHARACTERS,
-                [failure] + [OSError("Cleanup failed") for _ in range(MAX_FAILURE_NODES)],
+                [failure] + [
+                    OSError("Cleanup failed")
+                    for _ in range(MAX_FAILURE_NODES)
+                ],
             )
 
             failure.__cause__ = RuntimeError("Group cause " * MAX_DIAGNOSTIC_CHARACTERS)
@@ -636,7 +760,10 @@ class ProcessWireTests(unittest.TestCase):
         self.assertIn(member="Diagnostic text omitted", container="\n".join(received.__notes__))
 
         self.assertEqual(
-            first=tuple((location["file"], location["function"], location["line"]) for location in locations),
+            first=tuple(
+                (location["file"], location["function"], location["line"])
+                for location in locations
+            ),
             second=evidence.frames,
         )
 

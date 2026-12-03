@@ -70,6 +70,8 @@ class AnalysisFailure:
     selected member to its wire string; arbitrary runtime exceptions stay separate.
     Pass settings already chosen for the operation. Otherwise, load them once
     here. Use the same settings when capturing and publishing this failure.
+    Independent protected evidence is retained exactly when supplied. It does
+    not replace the typed diagnostic or grant permission to publish those bytes.
     """
 
     code: ErrorCode
@@ -79,18 +81,31 @@ class AnalysisFailure:
 
     reporting: ReportingSettings = field(repr=False)
 
-    def __init__(self, *, code: ErrorCode, message: LiteralString, error: BaseException | DiagnosticSnapshot, reporting: ReportingSettings | None = None, diagnostic_secrets=()):
+    def __init__(
+        self,
+        *,
+        code: ErrorCode,
+        message: LiteralString,
+        error: BaseException | DiagnosticSnapshot,
+        reporting: ReportingSettings | None = None,
+        diagnostic_secrets=(),
+        evidence: ProtectedEvidence | None = None,
+    ):
         require_instance(code, ErrorCode)
         require_failure_code(code.value)
         require_type(message, str)
+        if evidence is not None:
+            require_type(evidence, ProtectedEvidence)
+
         if reporting is None:
             reporting = ReportingSettings.load()
 
-        captured, evidence = admit_diagnostic(error, reporting=reporting, diagnostic_secrets=diagnostic_secrets)
+        (captured, diagnostic_evidence) = admit_diagnostic(error, reporting=reporting, diagnostic_secrets=diagnostic_secrets)
+
         object.__setattr__(self, "code", code)
         object.__setattr__(self, "message", message)
         object.__setattr__(self, "error", captured)
-        object.__setattr__(self, "evidence", evidence)
+        object.__setattr__(self, "evidence", diagnostic_evidence if evidence is None else evidence)
         object.__setattr__(self, "reporting", reporting)
 
 
@@ -100,12 +115,14 @@ class ObservedWorkerCrash(DiagnosticError, RuntimeError):
     Construction does not authorize FAIL. Core must still admit this exact
     Attempt, phase and owner before selecting a report. Cause and evidence are
     protected diagnostics; public wording uses only the phase and exit status.
+    The operation supplies its reporting snapshot and secrets at construction;
+    publication inherits them without loading another policy.
     """
 
     class Code(ErrorCode):
         WORKER_CRASHED = auto()
 
-    def __init__(self, acknowledged, *, phase, owner, runner, evidence, cause):
+    def __init__(self, acknowledged, *, phase, owner, runner, evidence, cause, reporting: ReportingSettings, diagnostic_secrets):
         require_type(acknowledged, AcknowledgedAttempt)
 
         if not (phase in (expected_phases := ("preparing", "running"))):
@@ -117,6 +134,7 @@ class ObservedWorkerCrash(DiagnosticError, RuntimeError):
         require_type(runner, RunnerSession)
 
         require_type(evidence, ProtectedEvidence)
+        require_type(reporting, ReportingSettings)
 
         if cause is not None:
             require_instance(cause, BaseException)
@@ -129,24 +147,38 @@ class ObservedWorkerCrash(DiagnosticError, RuntimeError):
         (self.acknowledged, self.phase, self.owner) = (acknowledged, phase, owner)
         (self.runner, self.native_exit) = (runner, original_worker_exit)
         (self.evidence, self.cause) = (evidence, cause)
+        self.reporting = reporting
+        self.diagnostic_secrets = tuple(diagnostic_secrets)
 
         with sensitivity(Sensitivity.PUBLIC):
             worker_returncode = original_worker_exit.returncode
             worker_role = Sensitive(original_worker_exit.role, Sensitivity.OPERATOR)
             worker_generation = Sensitive(original_worker_exit.generation, Sensitivity.OPERATOR)
             worker_operation = Sensitive(original_worker_exit.operation, Sensitivity.OPERATOR)
-            super().__init__(t"{worker_returncode=} during {phase=}; {worker_role=}; {worker_generation=}; {worker_operation=}")
+
+            super().__init__(
+                t"{worker_returncode=} during {phase=}; {worker_role=}; {worker_generation=}; {worker_operation=}"
+            )
+
         self.__cause__ = cause
 
     @classmethod
-    def from_session(cls, acknowledged, *, phase, owner, runner, evidence, cause):
-        return cls(acknowledged, phase=phase, owner=owner, runner=runner, evidence=evidence, cause=cause)
+    def from_session(cls, acknowledged, *, phase, owner, runner, evidence, cause, reporting: ReportingSettings, diagnostic_secrets):
+        """Retain the operation's policy and secrets with its observed exit."""
+        return cls(
+            acknowledged, phase=phase, owner=owner, runner=runner, evidence=evidence, cause=cause,
+            reporting=reporting, diagnostic_secrets=diagnostic_secrets,
+        )
 
     def public_failure(self):
+        """Capture the admitted crash using its original operation settings."""
         return AnalysisFailure(
             code=self.Code.WORKER_CRASHED,
             message="Worker exited unexpectedly without a verified scientific result.",
             error=self,
+            reporting=self.reporting,
+            diagnostic_secrets=self.diagnostic_secrets,
+            evidence=self.evidence,
         )
 
 

@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from provider_core.analysis import ObservedWorkerCrash
 from provider_core.attempt_record import ProtectedEvidence
+from provider_core.diagnostic_reporting import ReportingSettings
 from tests.fakes.live_analysis import LiveSession
 from tests.fakes.runner import worker_pid
 
@@ -19,6 +20,8 @@ class CrashingSession(LiveSession):
         self.claimed_owner = self
         self.clone_acknowledgement = False
         self.interrupt_first = False
+        self.reporting = ReportingSettings()
+        self.diagnostic_secrets = ()
 
         (self.begin_crash, self.crash_ready) = (asyncio.Event(), asyncio.Event())
 
@@ -48,6 +51,8 @@ class CrashingSession(LiveSession):
             runner=self.native,
             evidence=ProtectedEvidence("fixture.crash.v1", b"observed original native exit"),
             cause=EOFError("PRIVATE_SCIENTIFIC_CONTEXT"),
+            reporting=self.reporting,
+            diagnostic_secrets=self.diagnostic_secrets,
         )
 
         self.crash_ready.set()

@@ -18,6 +18,7 @@ from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
+from functools import cache
 import json
 import reprlib
 import socket
@@ -67,7 +68,7 @@ MAX_FAILURE_NOTE_CHARACTERS = 32768
 MAX_DIAGNOSTIC_CHARACTERS = 2048
 MAX_TRACEBACK_FRAMES = 8
 MAX_TRACEBACK_LOCATION_CHARACTERS = 512
-MAX_TRACEBACK_LINE = (2 ** 31) - 1
+MAX_TRACEBACK_LINE = (2**31) - 1
 
 
 class RemoteScienceError(RuntimeError):
@@ -151,10 +152,13 @@ def decoded_error_evidence(failure: BaseException) -> _DecodedErrorEvidence | No
     kind = type(failure)
 
     if not (
-        (kind is RemoteScienceError)
-        or (kind is BaseExceptionGroup)
-        or (kind is ExceptionGroup)
-        or any(kind is admitted_type for admitted_type in _ERRORS.values())
+        (kind is RemoteScienceError) or
+        (kind is BaseExceptionGroup) or
+        (kind is ExceptionGroup) or
+        any(
+            (kind is admitted_type)
+            for admitted_type in _ERRORS.values()
+        )
     ):
         return None
 
@@ -191,7 +195,7 @@ def exception_notes(failure: BaseException) -> tuple[tuple[str, ...], bool]:
         return ((), True)
 
     retained = []
-    omitted = len(notes) > MAX_EXCEPTION_NOTES
+    omitted = (len(notes) > MAX_EXCEPTION_NOTES)
 
     for note in notes[:MAX_EXCEPTION_NOTES]:
         if (type(note) is str) and (len(note) <= MAX_DIAGNOSTIC_CHARACTERS):
@@ -215,10 +219,10 @@ def _pack_traceback(failure: BaseException) -> dict:
         current = current.tb_next
 
         if not (
-            (0 < len(file) <= MAX_TRACEBACK_LOCATION_CHARACTERS)
-            and (0 < len(function) <= MAX_TRACEBACK_LOCATION_CHARACTERS)
-            and (type(line) is int)
-            and (0 < line <= MAX_TRACEBACK_LINE)
+            (0 < len(file) <= MAX_TRACEBACK_LOCATION_CHARACTERS) and
+            (0 < len(function) <= MAX_TRACEBACK_LOCATION_CHARACTERS) and
+            (type(line) is int) and
+            (0 < line <= MAX_TRACEBACK_LINE)
         ):
             frames_omitted = True
 
@@ -232,9 +236,21 @@ def _pack_traceback(failure: BaseException) -> dict:
     return {"frames": list(frames), "frames_omitted": frames_omitted}
 
 
-def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list[int], remaining_note_characters: list[int], protected_graph: bool, reporting) -> dict:
+def _pack_error(
+    failure: BaseException,
+    *,
+    seen: frozenset[int],
+    remaining: list[int],
+    remaining_note_characters: list[int],
+    protected_graph: bool,
+    load_reporting,
+) -> dict:
     retained = decoded_error_evidence(failure)
-    original_type = retained.original_type if retained is not None else f"{type(failure).__module__}.{type(failure).__qualname__}"  # machine-string: The wire original_type field and reconstructed remote_type retain a dotted Python type identity
+
+    original_type = (
+        retained.original_type if retained is not None else f"{type(failure).__module__}.{type(failure).__qualname__}"
+    )  # machine-string: The wire original_type field and reconstructed remote_type retain a dotted Python type identity
+
     original_type = _diagnostic_text(original_type)
     limited = (id(failure) in seen) or (len(seen) >= MAX_FAILURE_DEPTH) or (remaining[0] == 0)
 
@@ -263,11 +279,20 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
         name = "group"
 
     from provider_core.payload import PayloadRejected
+
     diagnostic = None
 
-    if (isinstance(failure, DiagnosticError) or (type(failure) is PayloadRejected) or ((retained is not None) and (retained.diagnostic is not None))) and (not protected_graph):
+    if (
+        (
+            isinstance(failure, DiagnosticError) or
+            (type(failure) is PayloadRejected) or
+            ((retained is not None) and (retained.diagnostic is not None))
+        ) and
+        (not protected_graph)
+    ):
         from provider_core.diagnostic_reporting import admit_diagnostic
-        diagnostic, evidence = admit_diagnostic(failure, reporting=reporting)
+
+        (diagnostic, evidence) = admit_diagnostic(failure, reporting=load_reporting())
 
     attach_diagnostic = (diagnostic is not None) and (not protected_graph)
     protected_graph = protected_graph or (diagnostic is not None)
@@ -284,8 +309,11 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
     if protected_graph:
         # The snapshot is authoritative. Duplicating native args/notes beside
         # it would undo classification and re-open withheld foreign text.
-        message = (render(diagnostic, allowed=frozenset({Sensitivity.PUBLIC}), origins=frozenset())
-                   if diagnostic is not None else type(failure).__name__)
+        message = (
+            render(diagnostic, allowed=frozenset({Sensitivity.PUBLIC}), origins=frozenset())
+            if diagnostic is not None
+            else type(failure).__name__
+        )
     elif isinstance(failure, (CallRejected, BaseExceptionGroup)):
         message = failure.message
     else:
@@ -329,7 +357,16 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
         causes = []
 
         for child in failure.exceptions:
-            causes.append(_pack_error(child, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph, reporting=reporting))
+            causes.append(
+                _pack_error(
+                    child,
+                    seen=seen,
+                    remaining=remaining,
+                    remaining_note_characters=remaining_note_characters,
+                    protected_graph=protected_graph,
+                    load_reporting=load_reporting,
+                )
+            )
 
             if remaining[0] == 0:
                 if len(causes) < len(failure.exceptions):
@@ -350,19 +387,48 @@ def _pack_error(failure: BaseException, *, seen: frozenset[int], remaining: list
         error_fields["causes"] = causes
 
     if failure.__cause__ is not None:
-        error_fields["cause"] = _pack_error(failure.__cause__, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph, reporting=reporting)
+        error_fields["cause"] = _pack_error(
+            failure.__cause__,
+            seen=seen,
+            remaining=remaining,
+            remaining_note_characters=remaining_note_characters,
+            protected_graph=protected_graph,
+            load_reporting=load_reporting,
+        )
     elif (failure.__context__ is not None) and (not failure.__suppress_context__):
-        error_fields["context"] = _pack_error(failure.__context__, seen=seen, remaining=remaining, remaining_note_characters=remaining_note_characters, protected_graph=protected_graph, reporting=reporting)
+        error_fields["context"] = _pack_error(
+            failure.__context__,
+            seen=seen,
+            remaining=remaining,
+            remaining_note_characters=remaining_note_characters,
+            protected_graph=protected_graph,
+            load_reporting=load_reporting,
+        )
 
     return error_fields
 
 
 def pack(sdk_value: object, *, reporting=None) -> object:
-    """Convert one bounded SDK value using one reporting policy for its graph."""
-    from provider_core.diagnostic_reporting import ReportingSettings
+    """Encode a graph, loading one policy only if classified capture needs it.
 
-    if reporting is None:
-        reporting = ReportingSettings.load()
+    Supplied settings are used unchanged. Ordinary values and unclassified
+    failures do not read a reporting source.
+    """
+
+    @cache
+    def load_reporting():
+        if reporting is not None:
+            return reporting
+
+        from provider_core.diagnostic_reporting import ReportingSettings
+
+        return ReportingSettings.load()
+
+    return _pack(sdk_value, load_reporting=load_reporting)
+
+
+def _pack(sdk_value: object, *, load_reporting) -> object:
+    """Share the original encoding's lazy policy across nested values."""
 
     if (sdk_value is None) or (type(sdk_value) in (str, bool, int, float)):
         return sdk_value
@@ -384,7 +450,14 @@ def pack(sdk_value: object, *, reporting=None) -> object:
         return {"enum": enum_name, "value": sdk_value.value}
 
     if isinstance(sdk_value, BaseException):
-        return _pack_error(sdk_value, seen=frozenset(), remaining=[MAX_FAILURE_NODES], remaining_note_characters=[MAX_FAILURE_NOTE_CHARACTERS], protected_graph=False, reporting=reporting)
+        return _pack_error(
+            sdk_value,
+            seen=frozenset(),
+            remaining=[MAX_FAILURE_NODES],
+            remaining_note_characters=[MAX_FAILURE_NOTE_CHARACTERS],
+            protected_graph=False,
+            load_reporting=load_reporting,
+        )
 
     if is_dataclass(sdk_value) and not isinstance(sdk_value, type):
         record_name = type(sdk_value).__name__
@@ -397,23 +470,23 @@ def pack(sdk_value: object, *, reporting=None) -> object:
         return {
             "record": record_name,
             "fields": {
-                member.name: pack(getattr(sdk_value, member.name), reporting=reporting)
+                member.name: _pack(getattr(sdk_value, member.name), load_reporting=load_reporting)
                 for member in fields(sdk_value)
                 if member.init
             },
         }
 
     if isinstance(sdk_value, tuple):
-        return {"tuple": [pack(element, reporting=reporting) for element in sdk_value]}
+        return {"tuple": [_pack(element, load_reporting=load_reporting) for element in sdk_value]}
 
     if isinstance(sdk_value, Mapping):
         for mapping_key in sdk_value:
             require_type(mapping_key, str)
 
-        return {"mapping": {key: pack(field_value, reporting=reporting) for (key, field_value) in sdk_value.items()}}
+        return {"mapping": {key: _pack(field_value, load_reporting=load_reporting) for (key, field_value) in sdk_value.items()}}
 
     if isinstance(sdk_value, list):
-        return [pack(element, reporting=reporting) for element in sdk_value]
+        return [_pack(element, load_reporting=load_reporting) for element in sdk_value]
 
     raise TypeError(f"{type(sdk_value)=} has no scientific process encoding")
 
@@ -468,12 +541,25 @@ def unpack(wire_value: object) -> object:
 
     if "error" in wire_value:
         # The sender can append explicit limit markers beyond its retained-node budget.
-        return _unpack_error(wire_value, depth=0, remaining_failure_nodes=[2 * MAX_FAILURE_NODES], remaining_note_characters=[MAX_FAILURE_NOTE_CHARACTERS], inherited_diagnostic=None)
+        return _unpack_error(
+            wire_value,
+            depth=0,
+            remaining_failure_nodes=[2 * MAX_FAILURE_NODES],
+            remaining_note_characters=[MAX_FAILURE_NOTE_CHARACTERS],
+            inherited_diagnostic=None,
+        )
 
     raise ValueError(f"{reprlib.repr(set(wire_value))=} should identify a scientific process record")
 
 
-def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: list[int], remaining_note_characters: list[int], inherited_diagnostic: DiagnosticSnapshot | None) -> BaseException:
+def _unpack_error(
+    error_fields: dict,
+    *,
+    depth: int,
+    remaining_failure_nodes: list[int],
+    remaining_note_characters: list[int],
+    inherited_diagnostic: DiagnosticSnapshot | None,
+) -> BaseException:
     if not (depth <= MAX_FAILURE_DEPTH):
         raise ValueError(f"{depth=} should not exceed {MAX_FAILURE_DEPTH=}")
 
@@ -559,7 +645,11 @@ def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: li
         if not (set(location) == (expected_location_fields := {"file", "function", "line"})):
             raise ValueError(f"{reprlib.repr(set(location))=} ≠ {expected_location_fields=}")
 
-        (traceback_file, traceback_function, traceback_line) = (location["file"], location["function"], location["line"])
+        (traceback_file, traceback_function, traceback_line) = (
+            location["file"],
+            location["function"],
+            location["line"],
+        )
 
         require_type(traceback_file, str, error_factory=ValueError)
 
@@ -586,10 +676,16 @@ def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: li
 
         # repo-check: allow-tuple-generator -- Retain reconstructed child failures for both the exception group and its immutable evidence
         group_failures = tuple(
-            _unpack_error(cause, depth=depth + 1, remaining_failure_nodes=remaining_failure_nodes,
-                          remaining_note_characters=remaining_note_characters,
-                          inherited_diagnostic=diagnostic.children[index] if (diagnostic is not None) and (index < len(diagnostic.children)) else None)
-            for index, cause in enumerate(error_fields["causes"])
+            _unpack_error(
+                cause,
+                depth=depth + 1,
+                remaining_failure_nodes=remaining_failure_nodes,
+                remaining_note_characters=remaining_note_characters,
+                inherited_diagnostic=diagnostic.children[index]
+                if (diagnostic is not None) and (index < len(diagnostic.children))
+                else None,
+            )
+            for (index, cause) in enumerate(error_fields["causes"])
         )
 
         failure = BaseExceptionGroup(error_fields["message"], group_failures)
@@ -620,20 +716,38 @@ def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: li
         failure.add_note(_diagnostic_text("\n".join(note_lines)))
 
     if "cause" in error_fields:
-        failure.__cause__ = _unpack_error(error_fields["cause"], depth=depth + 1, remaining_failure_nodes=remaining_failure_nodes, remaining_note_characters=remaining_note_characters, inherited_diagnostic=None if diagnostic is None else diagnostic.cause)
+        failure.__cause__ = _unpack_error(
+            error_fields["cause"],
+            depth=depth + 1,
+            remaining_failure_nodes=remaining_failure_nodes,
+            remaining_note_characters=remaining_note_characters,
+            inherited_diagnostic=None if diagnostic is None else diagnostic.cause,
+        )
     elif "context" in error_fields:
-        failure.__context__ = _unpack_error(error_fields["context"], depth=depth + 1, remaining_failure_nodes=remaining_failure_nodes, remaining_note_characters=remaining_note_characters, inherited_diagnostic=None if diagnostic is None else diagnostic.context)
+        failure.__context__ = _unpack_error(
+            error_fields["context"],
+            depth=depth + 1,
+            remaining_failure_nodes=remaining_failure_nodes,
+            remaining_note_characters=remaining_note_characters,
+            inherited_diagnostic=None if diagnostic is None else diagnostic.context,
+        )
 
     failure._process_error_evidence = _DecodedErrorEvidence(
         kind=error_kind,
         original_type=error_fields["original_type"],
         message=error_fields["message"],
         code=error_fields["code"] if "code" in error_fields else None,
-        frames=tuple((location["file"], location["function"], location["line"]) for location in frames),
+        frames=tuple(
+            (location["file"], location["function"], location["line"])
+            for location in frames
+        ),
         frames_omitted=frames_omitted,
         notes=tuple(notes),
         notes_omitted=notes_omitted,
-        causes=tuple(child._process_error_evidence for child in group_failures),
+        causes=tuple(
+            child._process_error_evidence
+            for child in group_failures
+        ),
         cause=failure.__cause__._process_error_evidence if failure.__cause__ is not None else None,
         context=failure.__context__._process_error_evidence if failure.__context__ is not None else None,
         diagnostic=diagnostic,
@@ -643,7 +757,16 @@ def _unpack_error(error_fields: dict, *, depth: int, remaining_failure_nodes: li
 
 
 def frame(sdk_value: object, *, reporting=None) -> bytes:
-    encoded_message = json.dumps(pack(sdk_value, reporting=reporting), ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("ascii")
+    encoded_message = (
+        json
+        .dumps(
+            pack(sdk_value, reporting=reporting),
+            ensure_ascii=True,
+            separators=(",", ":"),
+            allow_nan=False
+        )
+        .encode("ascii")
+    )
 
     if not (len(encoded_message) <= MAX_FRAME_BYTES):
         raise ValueError(f"Scientific message {len(encoded_message)=} should not exceed {MAX_FRAME_BYTES=}")
