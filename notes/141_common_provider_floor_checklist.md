@@ -313,6 +313,28 @@ separate Magnet products need not share names or internal organization.
       Prove the real consumer chains under permitted and excluded categories,
       with same-Job values useful and foreign-Job data and credentials excluded.
       The source audit is not an executed reproduction or an observed live leak.
+- [ ] Close the extended source-audit findings in note 139: silent note reduction,
+      incompatible capture/codec literal limits, late activation or ignored
+      namespace settings in delivery reporting, raw output-property names in
+      logs, lost SECS empty-result evidence, uncontained CLI reporting failures,
+      and Peak event-reporting failures with no observing owner. Decide the
+      returned-versus-raised shared-batch retention contract explicitly; it is
+      not an established disclosure. Preserve settled resource facts when
+      reporting historical cleanup errors.
+- [ ] Implement opt-in durable conversation recording jointly in SDK and API,
+      following [note 139](139_meaningful_error_propagation.md) and the existing
+      [capture map](083_conversation_capture_points.txt). Capture one explicit,
+      default-off flag for each operation. Preserve admitted requests/replies,
+      tool exchanges, actual correction feedback, private problem explanations
+      and lifecycle outcomes as protected evidence independently of model handoff.
+      Agree identities, authenticated ingestion, authorized retrieval, durable
+      acknowledgement, bounds and retention/deletion with the API before enabling
+      consumers. Reuse the existing owners; no per-provider transcript stores or
+      history database inside the terminal outbox. Prove off/on, failure,
+      cancellation, restart, duplicate ingestion, access and credential controls;
+      recording failure must not overwrite an accepted result or authorize replay.
+      Track SDK/API source, released capability, provider adoption and deployed
+      flag separately. Recording remains unimplemented until those proofs exist.
 - [ ] Cut over remaining equivalent paths and consumers together; remove old
       implementations and aliases in the same coherent slice.
 - [ ] Verify every applicable uploaded-input path uses SDK and nmr-input ownership
