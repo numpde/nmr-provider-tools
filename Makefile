@@ -97,10 +97,10 @@ override export TEST_WORKERS_INPUT := 1
 ifeq ($(origin TEST_WORKERS),command line)
 override TEST_WORKERS_INPUT := $(value TEST_WORKERS)
 ifneq ($(words $(MAKECMDGOALS)),1)
-$(error TEST_WORKERS requires exactly one SDK unit, package-test or release-preparation target)
+$(error TEST_WORKERS requires exactly one SDK unit, package-test, release-preparation or aggregate tests target)
 endif
-ifeq ($(filter $(MAKECMDGOALS),tests/unit/provider-core tests/package publish/prepare),)
-$(error TEST_WORKERS applies only to tests/unit/provider-core, tests/package or publish/prepare)
+ifeq ($(filter $(MAKECMDGOALS),tests/unit/provider-core tests/package publish/prepare tests),)
+$(error TEST_WORKERS applies only to tests/unit/provider-core, tests/package, publish/prepare or tests)
 endif
 endif
 

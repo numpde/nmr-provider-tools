@@ -84,8 +84,7 @@ class _AsyncioDiagnosticObserver(logging.Handler):
             detail = ": " + details[0][:160]
 
         diagnostic = _AsyncioDiagnosticError(
-            f"Unowned asyncio ERROR: {message[:180]} ({kind}{detail}); "
-            f"origin {record.pathname}:{record.lineno}"
+            f"Unowned asyncio ERROR: {message[:180]} ({kind}{detail}); origin {record.pathname}:{record.lineno}"
         )
 
         if cause is not None:
@@ -182,7 +181,7 @@ class _FailureSummaryResult(unittest.TextTestResult):
             components = pathlib.Path(frame.filename).parts
 
             if "tests" in components:
-                location = "/".join(components[components.index("tests"):]) + f":{frame.lineno}"
+                location = "/".join(components[components.index("tests") :]) + f":{frame.lineno}"
 
                 break
 
@@ -220,7 +219,7 @@ class _FailureSummaryResult(unittest.TextTestResult):
                 str(test),
                 "(no traceback)",
                 "UnexpectedSuccess",
-                "A test marked as an expected failure passed."
+                "A test marked as an expected failure passed.",
             )
         )
 
@@ -251,12 +250,14 @@ def _modules(suite):
     """Keep module fixtures together; each module belongs to exactly one worker."""
 
     modules = {}
+
     for test in suite:
         if isinstance(test, unittest.TestSuite):
-            for module, identities in _modules(test).items():
+            for (module, identities) in _modules(test).items():
                 modules.setdefault(module, []).extend(identities)
         else:
             modules.setdefault(type(test).__module__, []).append(test.id())
+
     return modules
 
 
@@ -264,21 +265,29 @@ def _run_module(module, identities, selection, stopping):
     """Run the existing installed-package reporter in an isolated process group."""
 
     started = time.monotonic()
+
     if stopping.is_set():
-        return module, 1, 0, "Module cancelled before launch\n"
+        return (module, 1, 0, "Module cancelled before launch\n")
+
     with tempfile.TemporaryFile(mode="w+t") as output:
         process = subprocess.Popen(
             [sys.executable, "-I", "-B", __file__, selection, "--module", module, *identities],
-            stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
         )
+
         try:
             status = 1
+
             while not stopping.is_set():
-                if time.monotonic() - started >= 300:
+                if (time.monotonic() - started) >= 300:
                     print(f"Module {module} exceeded its 300-second budget", file=output)
                     break
+
                 try:
                     status = process.wait(timeout=0.2)
+
                     break
                 except subprocess.TimeoutExpired:
                     continue
@@ -289,14 +298,18 @@ def _run_module(module, identities, selection, stopping):
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
             process.wait()
+
         output.seek(0)
-        return module, status, time.monotonic() - started, output.read()
+
+        return (module, status, time.monotonic() - started, output.read())
 
 
 def _run_parallel(suite, selection, workers):
     started = time.monotonic()
     modules = _modules(suite)
+
     print(f"Running {suite.countTestCases()} tests in {len(modules)} modules with {workers} workers", flush=True)
     failed = []
     stopping = threading.Event()
@@ -307,25 +320,39 @@ def _run_parallel(suite, selection, workers):
         raise KeyboardInterrupt("Parallel test runner interrupted")
 
     signal.signal(signal.SIGTERM, interrupt)
+
     try:
-        pending = [pool.submit(_run_module, module, identities, selection, stopping)
-                   for module, identities in sorted(modules.items())]
+        pending = [
+            pool.submit(_run_module, module, identities, selection, stopping)
+            for (module, identities) in sorted(modules.items())
+        ]
+
         for completed in as_completed(pending):
-            module, status, elapsed, report = completed.result()
+            (module, status, elapsed, report) = completed.result()
+
             print(report, end="", flush=True)
             print(f"MODULE_RESULT {module} status={status} seconds={elapsed:.3f}", flush=True)
+
             if status:
                 failed.append(module)
     finally:
         stopping.set()
         pool.shutdown(wait=True, cancel_futures=True)
         signal.signal(signal.SIGTERM, previous_term)
-        print(f"SUITE_TIME {selection} mode=parallel workers={workers} seconds={time.monotonic() - started:.3f}", flush=True)
+
+        print(
+            f"SUITE_TIME {selection} mode=parallel workers={workers} seconds={time.monotonic() - started:.3f}",
+            flush=True,
+        )
+
     if failed:
         print("=== PROVIDER-CORE FAILURE SUMMARY (parallel modules) ===", file=sys.stderr)
+
         for module in sorted(failed):
             print(f"  FAIL {module}; full worker report above", file=sys.stderr)
+
         print("=== END PROVIDER-CORE FAILURE SUMMARY ===", file=sys.stderr)
+
     return 1 if failed else 0
 
 
@@ -345,29 +372,34 @@ def main():
     root = pathlib.Path(__file__).parent
     selection = sys.argv[1]
 
-    if not (selection in {
-        "native",
-        "unit",
-        "unit/normative",
-        "unit/adversarial",
-        "contract",
-        "integration",
-        "integration/chat",
-        "integration/hello",
-        "integration/transport",
-        "integration/api",
-        "integration/delivery",
-    }):
+    if not (
+        selection
+        in {
+            "native",
+            "unit",
+            "unit/normative",
+            "unit/adversarial",
+            "contract",
+            "integration",
+            "integration/chat",
+            "integration/hello",
+            "integration/transport",
+            "integration/api",
+            "integration/delivery",
+        }
+    ):
         raise ValueError("Unknown provider-core test selection")
 
     suite = unittest.TestSuite()
     patterns = sys.argv[2:]
 
     if patterns[:1] == ["--module"]:
-        if len(patterns) < 3 or not patterns[1].startswith("tests." + selection.replace("/", ".") + "."):
+        if (len(patterns) < 3) or not patterns[1].startswith("tests." + selection.replace("/", ".") + "."):
             raise ValueError("Module worker must select one module within its suite")
+
         if any(not identity.startswith(patterns[1] + ".") for identity in patterns[2:]):
             raise ValueError("Module worker test identities must belong to its module")
+
         sys.path.insert(0, str(root.parent))
         suite = unittest.defaultTestLoader.loadTestsFromNames(patterns[2:])
         patterns = []
@@ -376,7 +408,11 @@ def main():
             raise ValueError("Provider-core discovery requires an explicit test pattern")
 
     for pattern in patterns:
-        selected = unittest.defaultTestLoader.discover(str(root / selection), pattern=pattern, top_level_dir=str(root.parent))
+        selected = unittest.defaultTestLoader.discover(
+            str(root / selection),
+            pattern=pattern,
+            top_level_dir=str(root.parent)
+        )
 
         if selected.countTestCases() == 0:
             raise RuntimeError(f"Selected provider-core pattern contains no tests: {pattern}")
@@ -387,12 +423,22 @@ def main():
         raise RuntimeError("Selected provider-core suite contains no tests")
 
     workers = os.environ.get("PROVIDER_CORE_TEST_WORKERS", "1")
+
     if workers not in {"1", "2", "3", "4"}:
         raise ValueError("PROVIDER_CORE_TEST_WORKERS must be 1 through 4")
-    if patterns and selection == "unit" and workers != "1" and not unittest.defaultTestLoader.errors:
-        return _run_parallel(suite, selection, int(workers))
+
+    if patterns and (selection == "unit") and (not unittest.defaultTestLoader.errors):
+        if workers != "1":
+            return _run_parallel(suite, selection, int(workers))
+
+        print(
+            "WARNING: SDK unit tests are running serially. Use TEST_WORKERS=4 with Make to enable parallel execution.",
+            file=sys.stderr,
+            flush=True,
+        )
 
     started = time.monotonic()
+
     try:
         suite_result = unittest.TextTestRunner(verbosity=2, resultclass=_FailureSummaryResult).run(suite)
     finally:
