@@ -122,3 +122,21 @@ identity, image, start time, restart count and running state across these two
 local provider updates. No live test Job or external model replay was submitted.
 Historical stranded Attempts were not rewritten. The all-six conformance gate,
 other diagnostic findings, schema-discovery correction and recording remain open.
+
+Net `3f55ead` and SECS `fc7df47` now terminalize their declared interpreter refusals
+through the existing outcome owner, without calling them invalid scientific
+input. Their maintained lanes pass 33 and 85 tests respectively. Actual
+interpreter/controller tests distinguish ordinary terminal handoff from uncertain
+cleanup: recovering a carrier does not release an unresolved Job claim or invent
+a terminal report. Net's new wrapper preserves the original exception without
+reclassifying external prose as input. Ordinary provider-only builds and local
+rollouts passed with installed-source identity and fresh accepted Hellos
+([Net acceptance](../../nmrnet-repro/tmp/20261203-173635-220024_deployment/logs/installed-source-acceptance.json),
+[SECS acceptance](../../secs-repro/tmp/20261203-173827-776030_deployment/logs/installed-source-acceptance.json)).
+The other 17 tracked containers, including all scientific workers, were unchanged.
+
+SDK source commits `5c25b882` and `0daa1df2` repair rejection rewrapping authority,
+nested retained evidence, bounded cyclic capture, early delivery-policy activation
+and isolated namespace thresholds. Their 114 focused installed tests pass. Full
+SDK 0.15.1 qualification, public release and provider adoption remain pending;
+these source corrections do not close the separate Job-origin transfer defect.
