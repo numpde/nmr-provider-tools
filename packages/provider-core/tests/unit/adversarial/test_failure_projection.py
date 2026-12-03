@@ -8,6 +8,25 @@ from provider_core.failure_projection import owned_details, owned_relationships
 
 
 class CoreFailureProjectionRefusalTests(unittest.TestCase):
+    def test_rejection_subclasses_cannot_supply_retained_evidence(self):
+        from provider_core.conversation_errors import ToolRejected
+        from provider_core.payload import PayloadRejected
+
+        class HostileToolRejection(ToolRejected):
+            def retained_diagnostic(self):
+                raise AssertionError("Unreviewed retained evidence was inspected")
+
+        class HostilePayloadRejection(PayloadRejected):
+            def retained_diagnostic(self):
+                raise AssertionError("Unreviewed retained evidence was inspected")
+
+        for failure in (
+            HostileToolRejection("Unreviewed tool failure"),
+            HostilePayloadRejection("Unreviewed payload failure", code=PayloadRejected.Code.INVALID_VALUE),
+        ):
+            with self.subTest(kind=type(failure)):
+                self.assertEqual(list(owned_relationships(failure)), [])
+
     def test_unknown_and_subclass_objects_are_not_stringified_or_introspected(self):
         class HostileError(RuntimeError):
             def __str__(self):

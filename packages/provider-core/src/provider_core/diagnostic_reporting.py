@@ -282,6 +282,21 @@ def capture_diagnostic(reported_failure, *, diagnostic_secrets=()) -> Diagnostic
     return _capture_diagnostic(reported_failure, diagnostic_secrets=diagnostic_secrets, retained_categories=None)[0]
 
 
+def _snapshot_native_failure(failure: BaseException) -> DiagnosticSnapshot:
+    """Walk native links once; related owners lend already-frozen diagnostics."""
+    from provider_core.failure_projection import owned_relationships
+
+    return snapshot(
+        failure,
+        related=lambda related_failure: (
+            related_cause
+            for (_, related_cause) in owned_relationships(related_failure)
+            if related_cause is not None
+        ),
+        details=_owned_native_details,
+    )
+
+
 def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_categories):
     from provider_core.diagnostics import operator_redactor
 
@@ -304,6 +319,7 @@ def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_catego
 
             captured_diagnostic = reported_failure.retained_diagnostic()
         elif type(reported_failure) is ToolRejected:
+            captured_diagnostic = reported_failure.error
             captured_diagnostic = reported_failure.retained_diagnostic()
         elif isinstance(reported_failure, BaseException):
             from provider_core.process_wire import decoded_error_evidence
@@ -313,19 +329,7 @@ def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_catego
             if (remote_evidence is not None) and (remote_evidence.diagnostic is not None):
                 captured_diagnostic = remote_evidence.diagnostic
             else:
-                # The existing exact-type owner registry supplies relationships
-                # such as interpreter visits. No arbitrary attribute graph walks.
-                from provider_core.failure_projection import owned_relationships
-
-                captured_diagnostic = snapshot(
-                    reported_failure,
-                    related=lambda related_failure: (
-                        related_cause
-                        for (_, related_cause) in owned_relationships(related_failure)
-                        if related_cause is not None
-                    ),
-                    details=_owned_native_details,
-                )
+                captured_diagnostic = _snapshot_native_failure(reported_failure)
 
         # A tool error can arrive before its conversation supplies the settings.
         # Keep its external text until the conversation decides whether to retain it.

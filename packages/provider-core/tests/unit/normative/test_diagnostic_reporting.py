@@ -18,6 +18,110 @@ from tests.fakes.outcomes import FailureCode
 
 
 class DiagnosticReportingTests(unittest.TestCase):
+    def test_nested_rejections_preserve_retained_identity_and_permitted_facts(self):
+        from dataclasses import dataclass
+        from typing import Annotated
+        from pydantic import Field
+        from nmr_diagnostics import DiagnosticCodec, render, snapshot
+        from provider_core.conversation_errors import ToolRejected
+        from provider_core.diagnostic_reporting import capture_diagnostic
+        from provider_core.payload import JsonDataclassCodec, PayloadRejected
+
+        @dataclass(frozen=True)
+        class ScientificInput:
+            n_samples: Annotated[int, Field(le=10)]
+
+        codec = JsonDataclassCodec(format="test.nested-input.v1", value_type=ScientificInput)
+        secret = "UNLABELLED-NESTED-CREDENTIAL"
+
+        def rejected(kind):
+            if kind == "tool":
+                with sensitivity(Sensitivity.INPUT, independent=True):
+                    expected_points = 128
+                    private_value = secret
+                    original = DiagnosticError(t"{expected_points=}; {private_value=}")
+
+                error = ToolRejected(original, diagnostic_secrets=(secret,))
+
+                return (
+                    error,
+                    error.retained_diagnostic(),
+                    "expected_points=128",  # machine-string: Exact rendered field proves retained identity and permitted facts.
+                )
+
+            try:
+                codec.decode(b'{"n_samples":1000}')
+            except PayloadRejected as error:
+                return (error, error.retained_diagnostic(), "less than or equal to 10")
+
+            self.fail("The real codec must reject the invalid scientific input")
+
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            foreign_count = 937
+            foreign_origin = snapshot(DiagnosticError(t"{foreign_count=}")).origin
+
+        for kind in ("tool", "payload"):
+            for nesting in ("direct", "cause", "context", "group", "double", "cycle", "self", "pair"):
+                with self.subTest(kind=kind, nesting=nesting):
+                    (error, retained, expected_text) = rejected(kind)
+
+                    if nesting == "direct":
+                        outer = error
+                    elif nesting == "self":
+                        outer = error
+                        error.__cause__ = error
+                    elif nesting == "pair":
+                        outer = ToolRejected(error, diagnostic_secrets=(secret,))
+                        outer.__cause__ = error
+                        error.__cause__ = outer
+                    elif nesting == "group":
+                        outer = ExceptionGroup("Nested scientific refusal", [error])
+                    else:
+                        outer = RuntimeError("Scientific preparation failed")
+
+                        if nesting == "context":
+                            outer.__context__ = error
+                            outer.__suppress_context__ = False
+                        else:
+                            outer.__cause__ = ToolRejected(ToolRejected(error)) if nesting == "double" else error
+
+                            if nesting == "cycle":
+                                error.__cause__ = outer
+
+                    captured = capture_diagnostic(outer, diagnostic_secrets=(secret,))
+                    captured = DiagnosticCodec().decode(DiagnosticCodec().encode(captured))
+
+                    self.assertNotIn("Diagnostic capture unavailable", render(captured))
+                    pending = [captured]
+                    matches = []
+
+                    while pending:
+                        node = pending.pop()
+
+                        if node.occurrence == retained.occurrence:
+                            matches.append(node)
+
+                        pending.extend(node.children)
+
+                        if node.cause is not None:
+                            pending.append(node.cause)
+
+                        if node.context is not None:
+                            pending.append(node.context)
+
+                    self.assertTrue(matches, "The original retained occurrence disappeared")
+
+                    for node in matches:
+                        self.assertEqual(retained.error_type, node.error_type)
+                        allowed = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})
+                        admitted = render(node, allowed=allowed, origins=frozenset({retained.origin}))
+                        foreign = render(node, allowed=allowed, origins=frozenset({foreign_origin}))
+
+                        self.assertIn(expected_text, admitted)
+                        self.assertNotIn(expected_text, foreign)
+                        self.assertNotIn(secret, admitted)
+                        self.assertNotIn(secret, foreign)
+
     def test_native_and_remote_reports_obey_destination_categories(self):
         from provider_core.diagnostics import failure_evidence, failure_evidence_json
         from provider_core.process_wire import pack, unpack

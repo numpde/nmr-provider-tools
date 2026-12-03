@@ -63,10 +63,19 @@ def owned_relationships(error):
     kind = _owner(error)
 
     from provider_core.process_wire import decoded_error_evidence
+
     remote = decoded_error_evidence(error)
 
     if (remote is not None) and (remote.diagnostic is not None):
         yield ("retained process diagnostic", remote.diagnostic)
+
+    if kind == "provider_core.conversation_errors.ToolRejected":
+        yield ("retained rejection diagnostic", error.error)
+
+    if kind == "provider_core.payload.PayloadRejected":
+        retained = error._captured_diagnostic
+
+        yield ("retained rejection diagnostic", error._diagnostic if retained is None else retained)
 
     if kind == "provider_core.interpreter.InterpretationFailed":
         for (visit, cause) in error.failures:
@@ -79,7 +88,10 @@ def owned_relationships(error):
         for (endpoint_index, cause) in error.failures:
             yield (f"interpreter endpoint {endpoint_index = } cleanup", cause)
 
-    if kind in ("provider_core.conversation_errors.ConversationFailed", "provider_core.conversation.ConversationRetirementFailed"):
+    if kind in (
+        "provider_core.conversation_errors.ConversationFailed",
+        "provider_core.conversation.ConversationRetirementFailed",
+    ):
         for (endpoint_index, cause) in error.endpoint_failures:
             yield (f"interpreter endpoint {endpoint_index = } failure", cause)
 
@@ -131,7 +143,12 @@ def owned_relationships(error):
         for cause in error.cleanup_failures:
             yield ("independent cleanup", cause)
 
-    if kind in ("provider_core.conversation.ConversationRetirementFailed", "provider_core.chat_errors.ChatFailed", "provider_core.execution.ExecutionFailed", "provider_core.controller.ControllerFailed"):
+    if kind in (
+        "provider_core.conversation.ConversationRetirementFailed",
+        "provider_core.chat_errors.ChatFailed",
+        "provider_core.execution.ExecutionFailed",
+        "provider_core.controller.ControllerFailed",
+    ):
         yield ("interruption cause", error.interruption_cause)
 
     if kind == "provider_core.execution.ExecutionFailed":
@@ -149,7 +166,11 @@ def owned_relationships(error):
         for cause in error.settlement_failures:
             yield ("independent settlement", cause)
 
-    if kind in ("provider_core.execution.ExecutionFailed", "provider_core.starting.StartFailed", "provider_core.delivery_worker.DeliveryWorkerFailed"):
+    if kind in (
+        "provider_core.execution.ExecutionFailed",
+        "provider_core.starting.StartFailed",
+        "provider_core.delivery_worker.DeliveryWorkerFailed",
+    ):
         yield ("API failure", error.api_failure)
 
     if kind == "provider_core.transport_errors.ExchangeFailed":
@@ -162,7 +183,12 @@ def owned_relationships(error):
         if error.caller_interruption is not None:
             yield ("transport caller interruption", error.caller_interruption)
 
-        if (_owner(error.network_io) == "provider_core.network.NetworkIOObservation") and (error.network_io.error is not None):
+        if (
+            (_owner(error.network_io) == "provider_core.network.NetworkIOObservation") and
+            (
+                error.network_io.error is not None
+            )
+        ):
             yield ("network I/O error", error.network_io.error)
 
             if error.network_io.cause is not None:
@@ -170,8 +196,13 @@ def owned_relationships(error):
             elif error.network_io.context is not None:
                 yield ("network I/O original context", error.network_io.context)
 
-    if kind in ("provider_core.upload_file.UploadFailed", "provider_core.upload_file.UploadInputRejected", "provider_core.uploads.UploadRecoveryExhausted",
-                "provider_core.upload_workspace.UploadWorkspaceExpired", "provider_core.upload_workspace.UploadWorkspaceExpiryFailed"):
+    if kind in (
+        "provider_core.upload_file.UploadFailed",
+        "provider_core.upload_file.UploadInputRejected",
+        "provider_core.uploads.UploadRecoveryExhausted",
+        "provider_core.upload_workspace.UploadWorkspaceExpired",
+        "provider_core.upload_workspace.UploadWorkspaceExpiryFailed",
+    ):
         yield ("acquisition interruption", error.interruption)
 
     if kind == "provider_core.upload_file.UploadFileReadFailed":
@@ -276,8 +307,9 @@ def owned_details(error, *, include_message=True):
     if kind == "provider_core.interpreter.InterpretationFailed":
         # Preserve allocation facts from the owner without inventing a causal
         # role for generic group edges or copying unreviewed endpoint prose.
-        details["failed_model_visits"] = tuple(visit for visit, _ in error.failures)
-        details["correction_locations"] = tuple((visit, turn) for visit, turn, _ in error.correction_failures)
+        details["failed_model_visits"] = tuple(visit for (visit, _) in error.failures)
+
+        details["correction_locations"] = tuple((visit, turn) for (visit, turn, _) in error.correction_failures)
 
     if kind == "provider_core.analysis.ObservedWorkerCrash":
         details.update(
@@ -313,18 +345,23 @@ def owned_details(error, *, include_message=True):
             attempt_mutation_may_have_committed=error.attempt_mutation_may_have_committed,
         )
 
-    if (kind == "provider_core.execution.ExecutionFailed") and (_owner(error.attempt) == "provider_core.attempt_record.AcknowledgedAttempt"):
+    if (
+        (kind == "provider_core.execution.ExecutionFailed") and
+        (
+            _owner(error.attempt) == "provider_core.attempt_record.AcknowledgedAttempt"
+        )
+    ):
         details.update(
             job_ref=error.attempt.admission.job_ref,
             execution_attempt_ref=error.attempt.admission.execution_attempt_ref,
-            delivery_acceptance_received=error.delivery_acceptance is not None,
+            delivery_acceptance_received=(error.delivery_acceptance is not None),
         )
 
     if kind == "provider_core.execution.ObservationGapExpired":
         details.update(
             gap_seconds=error.gap_seconds,
             read_started=error.read_started,
-            observation_pending=error.observation_pending
+            observation_pending=error.observation_pending,
         )
 
     if kind == "provider_core.execution.ConditionRecoveryExpired":
@@ -334,11 +371,16 @@ def owned_details(error, *, include_message=True):
         # Historical failure age is not a live claim or worker-readiness check.
         details["failure_age_seconds"] = time.monotonic() - error.observed_at
 
-        details["outcome_in_memory"] = error.outcome is not None
-        details["condition_receipt_received"] = error.condition_receipt is not None
+        details["outcome_in_memory"] = (error.outcome is not None)
+        details["condition_receipt_received"] = (error.condition_receipt is not None)
 
-    if kind in ("provider_core.upload_file.UploadFailed", "provider_core.upload_file.UploadInputRejected", "provider_core.uploads.UploadRecoveryExhausted",
-                "provider_core.upload_workspace.UploadWorkspaceExpired", "provider_core.upload_workspace.UploadWorkspaceExpiryFailed"):
+    if kind in (
+        "provider_core.upload_file.UploadFailed",
+        "provider_core.upload_file.UploadInputRejected",
+        "provider_core.uploads.UploadRecoveryExhausted",
+        "provider_core.upload_workspace.UploadWorkspaceExpired",
+        "provider_core.upload_workspace.UploadWorkspaceExpiryFailed",
+    ):
         details["grant_issued"] = error.grant_issued
 
         if type(error.reason) is OperatorNote:
@@ -368,28 +410,41 @@ def owned_details(error, *, include_message=True):
         if head is not None:
             details.update(status=head.status, request_id=_diagnostic_request_id(head.headers))
 
-    if (kind == "provider_core.transport_errors.ExchangeFailed") and (_owner(error.network_io) == "provider_core.network.NetworkIOObservation"):
+    if (
+        (kind == "provider_core.transport_errors.ExchangeFailed") and
+        (
+            _owner(error.network_io) == "provider_core.network.NetworkIOObservation"
+        )
+    ):
         details["network_io_stage"] = error.network_io.stage
         details["network_io_eof"] = error.network_io.eof
         details["network_io_deadline_cancelled"] = error.network_io.deadline_cancelled
 
     if (kind == "provider_core.transport_errors.ExchangeFailed") and (error.response_head is not None):
-        details.update(status=error.response_head.status, request_id=_diagnostic_request_id(error.response_head.headers))
+        details.update(
+            status=error.response_head.status,
+            request_id=_diagnostic_request_id(error.response_head.headers)
+        )
 
     if (kind == "provider_core.transport_errors.ExchangeFailed") and (error.proxy_connect_status is not None):
         details["proxy_connect_status"] = error.proxy_connect_status
 
-    if (kind == "provider_core.transport_errors.ExchangeFailed") and (_owner(error.process) == "provider_core.chat_process.ChatProcessResult"):
+    if (
+        (kind == "provider_core.transport_errors.ExchangeFailed") and
+        (
+            _owner(error.process) == "provider_core.chat_process.ChatProcessResult"
+        )
+    ):
         # silent-defaults: allow-contract -- No sent signal has no last-signal identity; retain that absence alongside its zero count.
         details.update(
             model_http_pid=error.process.pid,
             model_http_returncode=error.process.returncode,
             model_http_signals_sent=len(error.process.signals_sent),
-            model_http_last_signal=error.process.signals_sent[-1] if error.process.signals_sent else None
+            model_http_last_signal=error.process.signals_sent[-1] if error.process.signals_sent else None,
         )
 
     if kind == "provider_core.starting.StartFailed":
-        details["acknowledgement_received"] = error.acknowledgement is not None
+        details["acknowledgement_received"] = (error.acknowledgement is not None)
 
         if error.acknowledgement is not None:
             details["observed_attempt_state"] = error.acknowledgement.admission.state

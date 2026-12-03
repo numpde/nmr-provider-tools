@@ -38,7 +38,14 @@ class ToolRejected(ValueError):
         # worker snapshots need the acquisition owner's explicit source bind.
         remote = decoded_error_evidence(error) if isinstance(error, BaseException) else None
 
-        self._input_origins = frozenset() if isinstance(error, DiagnosticSnapshot) or (remote is not None) or (captured.origin is None) else frozenset({captured.origin})
+        if type(error) is ToolRejected:
+            self._input_origins = error.input_origins
+        else:
+            self._input_origins = (
+                frozenset()
+                if isinstance(error, DiagnosticSnapshot) or (remote is not None) or (captured.origin is None)
+                else frozenset({captured.origin})
+            )
 
         # Retain only identity, not the native exception or its frame graph.
         # ``raise ToolRejected(error) from error`` must not capture it twice.
@@ -61,10 +68,18 @@ class ToolRejected(ValueError):
 
     def retained_diagnostic(self) -> DiagnosticSnapshot:
         """Freeze native chaining attached by ``raise ... from ...`` at catch."""
-        from provider_core.diagnostic_reporting import capture_diagnostic
+        from provider_core.diagnostic_reporting import _snapshot_native_failure, capture_diagnostic
 
-        if (self.error.cause is None) and (self.__cause__ is not None) and (id(self.__cause__) != self._supplied_error_id):
-            cause = capture_diagnostic(self.__cause__, diagnostic_secrets=self.diagnostic_secrets)
+        if (
+            (self.error.cause is None) and
+            (self.__cause__ is not None) and
+            (id(self.__cause__) != self._supplied_error_id)
+        ):
+            cause = capture_diagnostic(
+                _snapshot_native_failure(self.__cause__),
+                diagnostic_secrets=self.diagnostic_secrets,
+            )
+
             self.error = replace(self.error, cause=cause)
 
         return self.error
