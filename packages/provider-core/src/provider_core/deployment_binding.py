@@ -49,6 +49,7 @@ def _fields(table, expected, section_name):
         section_name = Sensitive(section_name, Sensitivity.PUBLIC)
         actual_field_names = tuple(actual_field_names)
         expected_field_names = Sensitive(tuple(sorted(expected_field_names)), Sensitivity.PUBLIC)
+
         raise BindingDefinitionRejected(t"{section_name=}: {actual_field_names=} should match {expected_field_names=}")
 
 
@@ -61,16 +62,24 @@ def _absolute_path(path_text, path_field):
 
     if not (path_text):
         path_field = Sensitive(path_field, Sensitivity.PUBLIC)
+
         raise BindingDefinitionRejected(t"{path_field=}: {path_text=} should be an absolute path")
 
     if any((character in path_text) for character in ("\0", "\n", "\r", ",")):
         path_field = Sensitive(path_field, Sensitivity.PUBLIC)
+
         raise BindingDefinitionRejected(t"{path_field=}: {path_text=} should contain no NUL, line breaks or commas")
 
     binding_path = pathlib.Path(path_text)
 
-    if (binding_path.anchor != "/") or (".." in binding_path.parts) or (str(binding_path) != path_text) or (not binding_path.name):
+    if (
+        (binding_path.anchor != "/") or
+        (".." in binding_path.parts) or
+        (str(binding_path) != path_text) or
+        (not binding_path.name)
+    ):
         path_field = Sensitive(path_field, Sensitivity.PUBLIC)
+
         raise BindingDefinitionRejected(t"{path_field=}: {path_text=} should be a normalized absolute path")
 
     return binding_path
@@ -131,6 +140,7 @@ def _route(table, origin):
         raise BindingDefinitionRejected(t"{set(table)=} should include 'mode'")
 
     mode = table["mode"]
+
     route_extra_fields = {
         "local": {"network_id", "addresses"},
         "mapped": {"addresses"},
@@ -141,6 +151,7 @@ def _route(table, origin):
 
     if not (mode in route_extra_fields):
         allowed_route_modes = Sensitive(tuple(sorted(route_extra_fields)), Sensitivity.PUBLIC)
+
         raise BindingDefinitionRejected(t"{mode=} ∉ {allowed_route_modes=}")
 
     required = {"mode", "interface", "log_level"} | route_extra_fields[mode]
@@ -153,6 +164,7 @@ def _route(table, origin):
 
     if not (table["log_level"] in (expected_log_levels := ("INFO", "DEBUG", "WARNING"))):
         expected_log_levels = Sensitive(expected_log_levels, Sensitivity.PUBLIC)
+
         raise BindingDefinitionRejected(t"{table['log_level']=} ∉ {expected_log_levels=}")
 
     if mode == "local":
@@ -192,18 +204,25 @@ def _route(table, origin):
     if port is None:
         port = 443
 
-    service_authority = f"{parsed.hostname}:{port}"  # machine-string: service policy parses this exact hostname and port authority
+    service_authority = (
+        f"{parsed.hostname}:{port}"  # machine-string: service policy parses this exact hostname and port authority
+    )
+
     policy = ServicePolicy.admit(mode, [service_authority], addresses)
 
     if not (parsed.hostname != "0.0.0.0"):
         raise BindingDefinitionRejected(t"{parsed.hostname=} should identify a specific API peer")
 
-    for (_, peer_address) in policy.addresses:
+    for destination in policy.destinations:
+        peer_address = destination.connect_address
+
+        if peer_address is None:
+            continue
+
         if not (not ipaddress.IPv4Address(peer_address).is_unspecified):
             raise BindingDefinitionRejected(t"{peer_address=} should identify a specific API peer")
 
-    if mode == "local":
-        for (_, peer_address) in policy.addresses:
+        if mode == "local":
             if not (not ipaddress.IPv4Address(peer_address).is_loopback):
                 raise BindingDefinitionRejected(t"Loopback {peer_address=} identifies this proxy for {mode=}")
 
@@ -216,7 +235,21 @@ def _parse_deployment_bindings(raw):
     except (UnicodeError, ValueError) as cause:
         raise BindingDefinitionRejected("Cannot read delivery bindings: require a UTF-8 TOML definition.") from cause
 
-    _fields(deployment_definition, {"project", "uid", "gid", "request_seconds", "retry_initial_seconds", "retry_max_seconds", "limits", "bindings"}, "definition")
+    _fields(
+        deployment_definition,
+        {
+            "project",
+            "uid",
+            "gid",
+            "request_seconds",
+            "retry_initial_seconds",
+            "retry_max_seconds",
+            "limits",
+            "bindings",
+        },
+        "definition",
+    )
+
     (project, uid, gid) = (deployment_definition["project"], deployment_definition["uid"], deployment_definition["gid"])
 
     require_type(
@@ -227,6 +260,7 @@ def _parse_deployment_bindings(raw):
 
     if not (re.fullmatch(project_pattern := r"[a-z0-9][a-z0-9_-]{0,62}", project) is not None):
         project_pattern = Sensitive(project_pattern, Sensitivity.PUBLIC)
+
         raise BindingDefinitionRejected(t"{project=} should match {project_pattern=}")
 
     require_type(
@@ -240,6 +274,7 @@ def _parse_deployment_bindings(raw):
     if not (min_owner_id <= uid <= max_owner_id):
         min_owner_id = Sensitive(min_owner_id, Sensitivity.PUBLIC)
         max_owner_id = Sensitive(max_owner_id, Sensitivity.PUBLIC)
+
         raise BindingDefinitionRejected(t"{uid=} should be between {min_owner_id=} and {max_owner_id=}")
 
     require_type(
@@ -251,6 +286,7 @@ def _parse_deployment_bindings(raw):
     if not (min_owner_id <= gid <= max_owner_id):
         min_owner_id = Sensitive(min_owner_id, Sensitivity.PUBLIC)
         max_owner_id = Sensitive(max_owner_id, Sensitivity.PUBLIC)
+
         raise BindingDefinitionRejected(t"{gid=} should be between {min_owner_id=} and {max_owner_id=}")
 
     require_positive_number(deployment_definition["request_seconds"])
@@ -260,7 +296,11 @@ def _parse_deployment_bindings(raw):
     if not (deployment_definition["retry_initial_seconds"] <= deployment_definition["retry_max_seconds"]):
         raise BindingDefinitionRejected(t"{deployment_definition['retry_initial_seconds']=} should be at most {deployment_definition['retry_max_seconds']=}")
 
-    _fields(deployment_definition["limits"], {"provider_items", "provider_bytes", "total_items", "total_bytes"}, "limits")
+    _fields(
+        deployment_definition["limits"],
+        {"provider_items", "provider_bytes", "total_items", "total_bytes"},
+        "limits"
+    )
 
     try:
         limits = QueueLimits(**deployment_definition["limits"])
@@ -293,6 +333,7 @@ def _parse_deployment_bindings(raw):
 
         if not (re.fullmatch(binding_name_pattern := r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}", name) is not None):
             binding_name_pattern = Sensitive(binding_name_pattern, Sensitivity.PUBLIC)
+
             raise BindingDefinitionRejected(t"{name=} should match {binding_name_pattern=}")
 
         if not (name not in binding_names):
@@ -304,7 +345,14 @@ def _parse_deployment_bindings(raw):
             if key in row["api"]:
                 _absolute_path(row["api"][key], "API trust input")
 
-        binding = DeploymentBinding(name, project, gid, _absolute_path(row["socket_path"], "provider socket"), dict(row["api"]), {})
+        binding = DeploymentBinding(
+            name,
+            project,
+            gid,
+            _absolute_path(row["socket_path"], "provider socket"),
+            dict(row["api"]),
+            {}
+        )
 
         if not (binding.socket_path.parent != (filesystem_root := pathlib.Path("/"))):
             raise BindingDefinitionRejected(t"{binding.socket_path=} should have a parent below {filesystem_root=}")
@@ -315,7 +363,14 @@ def _parse_deployment_bindings(raw):
         if not (endpoint_identity not in endpoint_identities):
             raise BindingDefinitionRejected(t"{endpoint_identity=} already belongs to another binding")
 
-        binding = DeploymentBinding(name, project, gid, binding.socket_path, binding.api, _route(row["route"], endpoint.api_origin))
+        binding = DeploymentBinding(
+            name,
+            project,
+            gid,
+            binding.socket_path,
+            binding.api,
+            _route(row["route"], endpoint.api_origin)
+        )
 
         binding_names.add(name)
         endpoint_identities.add(endpoint_identity)
@@ -331,7 +386,16 @@ def _parse_deployment_bindings(raw):
     if not (required_host_bytes <= limits.total_bytes):
         raise BindingDefinitionRejected(t"{required_host_bytes=} should not exceed {limits.total_bytes=}")
 
-    return DeploymentBindings(project, uid, gid, deployment_definition["request_seconds"], deployment_definition["retry_initial_seconds"], deployment_definition["retry_max_seconds"], dict(deployment_definition["limits"]), tuple(bindings))
+    return DeploymentBindings(
+        project,
+        uid,
+        gid,
+        deployment_definition["request_seconds"],
+        deployment_definition["retry_initial_seconds"],
+        deployment_definition["retry_max_seconds"],
+        dict(deployment_definition["limits"]),
+        tuple(bindings),
+    )
 
 
 def parse_deployment_bindings(raw):
@@ -383,11 +447,11 @@ def _report_definition_failure(failure):
                 "failure": failure_evidence(
                     failure,
                     secrets=(),
-                )
+                ),
             },
-            ensure_ascii=True
+            ensure_ascii=True,
         ),
-        file=sys.stderr
+        file=sys.stderr,
     )
 
 
@@ -424,7 +488,7 @@ def main():
                         "socket_group_id": binding.socket_group_id,
                         "input_paths": input_paths(bindings),
                     },
-                    ensure_ascii=True
+                    ensure_ascii=True,
                 )
             )
         else:
