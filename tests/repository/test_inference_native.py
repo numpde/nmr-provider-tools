@@ -232,7 +232,15 @@ class CapturedNativeTests(unittest.TestCase):
                     os.set_blocking(write_descriptor, True)
 
                     probe_process = subprocess.Popen(
-                        ["/bin/bash", "-euc", script, "bash", str(self.helper), sys.executable, str(pathlib.Path(__file__).resolve())],
+                        [
+                            "/bin/bash",
+                            "-euc",
+                            script,
+                            "bash",
+                            str(self.helper),
+                            sys.executable,
+                            str(pathlib.Path(__file__).resolve()),
+                        ],
                         env=environment,
                         stdin=subprocess.DEVNULL,
                         stdout=subprocess.PIPE,
@@ -307,10 +315,8 @@ class CapturedNativeTests(unittest.TestCase):
         self.assertEqual(b"", completed_process.stdout)
 
         self.assertEqual(
-            (
-                b"stdio\0\xff\n"
-                b"caller\0\xfe\n"
-            ),
+            (b"stdio\0\xff\n"
+                b"caller\0\xfe\n"),
             completed_process.stderr,
         )
 
@@ -334,7 +340,8 @@ class CapturedNativeTests(unittest.TestCase):
 
         return (
             command,
-            environment | {
+            environment
+            | {
                 "NATIVE_RESULT": mode,
                 "NATIVE_BEHAVIOR": "original-signals",
                 "NATIVE_OUTCOME": str(self.root / "container-outcome"),
@@ -342,7 +349,7 @@ class CapturedNativeTests(unittest.TestCase):
                 "NATIVE_DEADLINE_OBSERVED": str(self.root / "container-deadline"),
                 "NATIVE_DEADLINE_ABSENT": str(self.root / "container-no-deadline"),
                 "NATIVE_SIGNAL_MARKER": str(self.root / "signal-observed"),
-            }
+            },
         )
 
     def reset_container_observations(self):
@@ -557,7 +564,7 @@ class CapturedNativeTests(unittest.TestCase):
                 sys.executable,
                 str(pathlib.Path(__file__).resolve()),
             ],
-            (self.environment if environment is None else environment)
+            (self.environment if environment is None else environment),
         )
 
     # silent-defaults: allow-contract -- This runner forwards its declared twenty-second fixture budget unless the case explicitly selects another one; proof=tests/repository/test_inference_native.py::CapturedNativeTests.test_cleanup_preserves_primary_and_traps_are_restored
@@ -618,7 +625,15 @@ class CapturedNativeTests(unittest.TestCase):
 
     def run_fact(self, *, budget, additions=None):
         (command, environment) = self.fact_command(budget=budget, additions=additions)
-        completed_process = subprocess.run(command, env=environment, text=True, capture_output=True, timeout=NATIVE_FIXTURE_WATCHDOG_SECONDS, check=False)
+
+        completed_process = subprocess.run(
+            command,
+            env=environment,
+            text=True,
+            capture_output=True,
+            timeout=NATIVE_FIXTURE_WATCHDOG_SECONDS,
+            check=False,
+        )
 
         self.retain_cleanup(completed_process.stderr)
 
@@ -641,11 +656,12 @@ class CapturedNativeTests(unittest.TestCase):
         # silent-defaults: allow-contract -- The required next_success scenario selects whether a second successful native call exercises per-invocation reset; proof=tests/repository/test_inference_native.py::CapturedNativeTests.test_actual_signal_outcome_and_next_success_reset_are_per_invocation
         return (
             command,
-            environment | {
+            environment
+            | {
                 "NATIVE_RESULT": result,
                 "NATIVE_NEXT": "yes" if next_success else "no",
                 "NATIVE_OUTCOME": str(self.root / "outcome"),
-            }
+            },
         )
 
     def test_ordinary_signal_number_status_has_no_actual_cancellation_outcome(self):
@@ -705,7 +721,12 @@ class CapturedNativeTests(unittest.TestCase):
                 except (FileNotFoundError, ProcessLookupError):
                     continue
 
-                if (arguments == [b"sleep", str(seconds).encode(), b""]) and (waiting in {"hrtimer_nanosleep", "do_nanosleep"}):
+                if (
+                    (arguments == [b"sleep", str(seconds).encode(), b""]) and
+                    (
+                        waiting in {"hrtimer_nanosleep", "do_nanosleep"}
+                    )
+                ):
                     return int(identifier)
 
             time.sleep(0.01)
@@ -827,7 +848,12 @@ class CapturedNativeTests(unittest.TestCase):
                     status = 128 + signum
 
                     self.assertEqual(status, child_process.returncode, msg=stderr)
-                    self.assertEqual([f"{status} {status} true", "0 0 true"], (self.root / "outcome").read_text().splitlines())
+
+                    self.assertEqual(
+                        [f"{status} {status} true", "0 0 true"],
+                        (self.root / "outcome").read_text().splitlines()
+                    )
+
                     self.assert_client_retired()
 
     def test_early_known_and_unknown_failures_reset_outcome_without_dispatch(self):
@@ -873,10 +899,20 @@ class CapturedNativeTests(unittest.TestCase):
                 with self.subTest(mode=mode, signum=signum):
                     # Inject at the unique copy boundary; this does not claim
                     # to observe the external scheduler's tiny signal window.
-                    self.helper.write_text(source.replace(boundary, f'    kill -{int(signum)} "$BASHPID"\n' + boundary, 1))
+                    self.helper.write_text(
+                        source.replace(boundary, f'    kill -{int(signum)} "$BASHPID"\n' + boundary, 1)
+                    )
 
                     (command, environment) = self.outcome_command(mode, next_success=False)
-                    completed_process = subprocess.run(command, env=environment | {"PATH": os.environ["PATH"]}, capture_output=True, text=True, timeout=5, check=False)
+
+                    completed_process = subprocess.run(
+                        command,
+                        env=environment | {"PATH": os.environ["PATH"]},
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=False,
+                    )
 
                     self.retain_cleanup(completed_process.stderr)
                     status = 128 + signum
@@ -906,7 +942,10 @@ class CapturedNativeTests(unittest.TestCase):
     def test_untimed_output_eof_and_held_descendant_retire_before_fact_is_true(self):
         for behavior in ("closed-output", "held-descendant"):
             with self.subTest(behavior=behavior):
-                (completed_process, fact) = self.run_fact(budget="untimed", additions={"NATIVE_BEHAVIOR": behavior, "NATIVE_STATUS": "7"})
+                (completed_process, fact) = self.run_fact(
+                    budget="untimed",
+                    additions={"NATIVE_BEHAVIOR": behavior, "NATIVE_STATUS": "7"}
+                )
 
                 self.assertEqual(7, completed_process.returncode, msg=completed_process.stderr)
                 self.assertEqual("true", fact)
@@ -925,7 +964,7 @@ class CapturedNativeTests(unittest.TestCase):
                     text=True,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
-                    start_new_session=True
+                    start_new_session=True,
                 )
 
                 self.addCleanup(self.retire_probe, child_process)
@@ -1052,7 +1091,9 @@ class CapturedNativeTests(unittest.TestCase):
                 self.helper.write_text(source)
 
                 if signum is not None:
-                    self.helper.write_text(source.replace(handoff, f'    kill -{signum.value} "$BASHPID"\n' + handoff, 1))
+                    self.helper.write_text(
+                        source.replace(handoff, f'    kill -{signum.value} "$BASHPID"\n' + handoff, 1)
+                    )
 
                 (command, environment) = self.fact_command(budget="untimed", additions={"NATIVE_STATUS": "7"})
 
@@ -1103,7 +1144,8 @@ class CapturedNativeTests(unittest.TestCase):
 
         source = source.replace(
             join,
-            '            printf "%s %s\\n" "$interrupt_count" "$inference_retirement_confirmed" >> "$NATIVE_JOIN"\n' + join,
+            '            printf "%s %s\\n" "$interrupt_count" "$inference_retirement_confirmed" >> "$NATIVE_JOIN"\n'
+            + join,
             1,
         )
 
@@ -1114,7 +1156,11 @@ class CapturedNativeTests(unittest.TestCase):
                 self.observation.unlink(missing_ok=True)
                 receipt = self.root / f"join-{signum.value}"
                 anchor = self.root / f"anchor-{signum.value}"
-                (command, environment) = self.fact_command(budget="untimed", additions={"NATIVE_BEHAVIOR": "held-descendant"})
+
+                (command, environment) = self.fact_command(
+                    budget="untimed",
+                    additions={"NATIVE_BEHAVIOR": "held-descendant"}
+                )
 
                 child_process = subprocess.Popen(
                     command,
@@ -1190,7 +1236,10 @@ class CapturedNativeTests(unittest.TestCase):
 
         for (status, expected) in (("0", 23), ("7", 7)):
             with self.subTest(status=status):
-                (completed_process, fact) = self.run_fact(budget="untimed", additions={"NATIVE_STATUS": status, "NATIVE_CLEANUP_FAILURE": "1"})
+                (completed_process, fact) = self.run_fact(
+                    budget="untimed",
+                    additions={"NATIVE_STATUS": status, "NATIVE_CLEANUP_FAILURE": "1"}
+                )
 
                 self.assertEqual(expected, completed_process.returncode, msg=completed_process.stderr)
                 self.assertEqual("true", fact)
@@ -1257,7 +1306,10 @@ class CapturedNativeTests(unittest.TestCase):
             ({"NATIVE_DRAIN_FAILURE": "1"}, 33),
         ):
             with self.subTest(additions=additions):
-                (completed_process, fact) = self.run_fact(budget="untimed", additions=additions | {"NATIVE_BEHAVIOR": "held-descendant"})
+                (completed_process, fact) = self.run_fact(
+                    budget="untimed",
+                    additions=additions | {"NATIVE_BEHAVIOR": "held-descendant"}
+                )
 
                 self.assertEqual(expected, completed_process.returncode, msg=completed_process.stderr)
                 self.assertEqual("true", fact)
@@ -1400,10 +1452,8 @@ class CapturedNativeTests(unittest.TestCase):
 
         self.assertEqual(1, source.count(capture))
 
-        delayed = (
-            '    printf "%s\\n" "$!" "$scratch" > "$NATIVE_BIRTH"\n'
-            '    sleep 0.25\n'
-        ) + capture
+        delayed = ('    printf "%s\\n" "$!" "$scratch" > "$NATIVE_BIRTH"\n'
+            '    sleep 0.25\n') + capture
 
         self.helper.write_text(source.replace(capture, delayed, 1))
         birth = self.root / "birth"
@@ -1444,10 +1494,8 @@ class CapturedNativeTests(unittest.TestCase):
 
         source = source.replace(
             "    drain=$!\n",
-            (
-                '    drain=$!\n'
-                '    printf "%s\\n" "$drain" > "$NATIVE_DRAIN"\n'
-            ),
+            ('    drain=$!\n'
+                '    printf "%s\\n" "$drain" > "$NATIVE_DRAIN"\n'),
             1,
         )
 
@@ -1519,7 +1567,9 @@ class CapturedNativeTests(unittest.TestCase):
 
                     # Fail the first write step through the same timestamped
                     # fixture used for a failed final status rename.
-                    self.helper.write_text(source.replace(terminal, '        if { mv -- "$receipt.ready" "$receipt.printf" \\\n', 1))
+                    self.helper.write_text(
+                        source.replace(terminal, '        if { mv -- "$receipt.ready" "$receipt.printf" \\\n', 1)
+                    )
 
                 completed_process = self.run_native(
                     additions={
@@ -1556,7 +1606,9 @@ class CapturedNativeTests(unittest.TestCase):
             ("text", 2),
         ):
             with self.subTest(mutation=mutation):
-                completed_process = self.run_native(additions={"NATIVE_STATUS_MUTATION": mutation, "NATIVE_BEHAVIOR": "held-descendant"})
+                completed_process = self.run_native(
+                    additions={"NATIVE_STATUS_MUTATION": mutation, "NATIVE_BEHAVIOR": "held-descendant"}
+                )
 
                 self.assertEqual(expected, completed_process.returncode, msg=completed_process.stderr)
 
@@ -1582,7 +1634,9 @@ class CapturedNativeTests(unittest.TestCase):
     def test_drain_failure_preserves_native_failure_and_rejects_success(self):
         for (native_status, expected) in (("0", 33), ("7", 7)):
             with self.subTest(status=native_status):
-                completed_process = self.run_native(additions={"NATIVE_STATUS": native_status, "NATIVE_DRAIN_FAILURE": "1"})
+                completed_process = self.run_native(
+                    additions={"NATIVE_STATUS": native_status, "NATIVE_DRAIN_FAILURE": "1"}
+                )
 
                 self.assertEqual(expected, completed_process.returncode, msg=completed_process.stderr)
                 self.assert_client_retired()
@@ -1604,12 +1658,18 @@ class CapturedNativeTests(unittest.TestCase):
         for effect in ("1", "after-delete"):
             for (native_status, expected) in (("0", 23), ("7", 7)):
                 with self.subTest(effect=effect, status=native_status):
-                    completed_process = self.run_native(additions={"NATIVE_STATUS": native_status, "NATIVE_CLEANUP_FAILURE": effect})
+                    completed_process = self.run_native(
+                        additions={"NATIVE_STATUS": native_status, "NATIVE_CLEANUP_FAILURE": effect}
+                    )
 
                     self.assertEqual(expected, completed_process.returncode, msg=completed_process.stderr)
 
                     if native_status == "0":
-                        self.assertIn("Cannot confirm native client evidence directory removal; attempted path", completed_process.stderr)
+                        self.assertIn(
+                            "Cannot confirm native client evidence directory removal; attempted path",
+                            completed_process.stderr,
+                        )
+
                         self.assertNotIn("retained", completed_process.stderr)
                     else:
                         self.assertIn("Cannot remove native client", completed_process.stderr)
@@ -1631,6 +1691,28 @@ class CapturedNativeTests(unittest.TestCase):
         trap_probe_run = subprocess.run(command, env=os.environ, text=True, capture_output=True, timeout=5, check=False)
 
         self.assertEqual(0, trap_probe_run.returncode, msg=trap_probe_run.stderr)
+
+
+    def test_ignored_caller_signals_preserve_deadlines_and_restore_dispositions(self):
+        program = r'''source "$1"
+trap '' HUP INT TERM
+before=$(trap -p HUP INT TERM)
+status=0
+"$2" ignored-parent-deadline 0.1 "$3" bash -c 'sleep 5' || status=$?
+[[ $(trap -p HUP INT TERM) == "$before" ]] || exit 97
+printf '%s %s %s\n' "$status" "$inference_cancellation_status" "$inference_retirement_confirmed"
+printf '%s' "$inference_diagnostic" >&2
+'''
+        for entry in ('inference_native', 'container_native'):
+            for disposition in ('stdio', 'discard'):
+                with self.subTest(entry=entry, disposition=disposition):
+                    result = subprocess.run(
+                        ['bash', '-euc', program, 'bash', str(self.helper), entry, disposition],
+                        env=os.environ, capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertEqual('124 0 true\n', result.stdout)
+                    self.assertIn('deadline elapsed', result.stderr)
 
     def test_cleanup_cancellation_preserves_signal_status_and_actual_directory_effect(self):
         for effect in ("1", "after-delete"):
@@ -1702,10 +1784,8 @@ class CapturedNativeTests(unittest.TestCase):
         self.assertIsNotNone(match, msg=text)
 
         self.assertEqual(
-            (
-                b"stdout\0\r\n"
-                b"stderr\0\r\n"
-            ),
+            (b"stdout\0\r\n"
+                b"stderr\0\r\n"),
             pathlib.Path(match.group(1)).read_bytes(),
         )
 
@@ -1750,7 +1830,14 @@ class StdioNativeTests(unittest.TestCase):
 
     def run_stdio(self, *, budget, additions):
         (command, environment) = self.fact_command(budget=budget, additions=additions)
-        completed_process = subprocess.run(command, env=environment, capture_output=True, timeout=NATIVE_FIXTURE_WATCHDOG_SECONDS, check=False)
+
+        completed_process = subprocess.run(
+            command,
+            env=environment,
+            capture_output=True,
+            timeout=NATIVE_FIXTURE_WATCHDOG_SECONDS,
+            check=False
+        )
 
         self.retain_cleanup(completed_process.stderr.decode(errors="replace"))
 
@@ -1846,7 +1933,13 @@ class StdioNativeTests(unittest.TestCase):
             [str(self.bin / "head"), "-c", "1", str(read_status)],
         ):
             with self.subTest(command=command[0]):
-                completed_process = subprocess.run(command, env=self.environment, capture_output=True, timeout=5, check=False)
+                completed_process = subprocess.run(
+                    command,
+                    env=self.environment,
+                    capture_output=True,
+                    timeout=5,
+                    check=False
+                )
 
                 self.assertEqual(1, completed_process.returncode, msg=completed_process.stderr.decode())
                 self.assertEqual(b"", completed_process.stdout)
@@ -2033,7 +2126,10 @@ class StdioNativeTests(unittest.TestCase):
         self.assert_client_retired()
 
     def test_held_public_pipe_descendant_is_retired_before_true_fact(self):
-        (completed_process, fact) = self.run_stdio(budget="untimed", additions={"NATIVE_BEHAVIOR": "held-descendant", "NATIVE_STATUS": "7"})
+        (completed_process, fact) = self.run_stdio(
+            budget="untimed",
+            additions={"NATIVE_BEHAVIOR": "held-descendant", "NATIVE_STATUS": "7"}
+        )
 
         self.assertEqual(7, completed_process.returncode, msg=completed_process.stderr.decode())
         self.assertEqual("true", fact)
@@ -2087,7 +2183,10 @@ class StdioNativeTests(unittest.TestCase):
                     deadline = time.monotonic() + 2
 
                     while (
-                        (wait_channel.read_text().strip() not in {"pipe_write", "anon_pipe_write"}) and (time.monotonic() < deadline)
+                        (wait_channel.read_text().strip() not in {"pipe_write", "anon_pipe_write"}) and
+                        (
+                            time.monotonic() < deadline
+                        )
                     ):
                         time.sleep(0.01)
 
@@ -2181,7 +2280,15 @@ class StdioNativeTests(unittest.TestCase):
                     )
 
                     completed_process = subprocess.run(
-                        ["/bin/bash", "-euc", script, "bash", str(self.helper), sys.executable, str(pathlib.Path(__file__).resolve())],
+                        [
+                            "/bin/bash",
+                            "-euc",
+                            script,
+                            "bash",
+                            str(self.helper),
+                            sys.executable,
+                            str(pathlib.Path(__file__).resolve()),
+                        ],
                         env=self.environment
                         | {
                             "NATIVE_STATUS": native_status,
@@ -2256,7 +2363,11 @@ class StdioNativeTests(unittest.TestCase):
         receipt = self.root / "before-join"
 
         self.helper.write_text(
-            source.replace(join, '            printf "%s\\n" "$inference_retirement_confirmed" > "$NATIVE_JOIN_FACT"\n' + join, 1)
+            source.replace(
+                join,
+                '            printf "%s\\n" "$inference_retirement_confirmed" > "$NATIVE_JOIN_FACT"\n' + join,
+                1
+            )
         )
 
         (completed_process, fact) = self.run_stdio(budget="untimed", additions={"NATIVE_JOIN_FACT": str(receipt)})
@@ -2273,7 +2384,7 @@ class StdioNativeTests(unittest.TestCase):
             env=environment | {"PATH": os.environ["PATH"]},
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            start_new_session=True
+            start_new_session=True,
         )
 
         self.addCleanup(self.retire_probe, child_process)

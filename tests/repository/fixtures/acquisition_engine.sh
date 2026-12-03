@@ -218,6 +218,10 @@ case "$operation" in
     : > "$ENGINE_STATE/rm-$identifier"
     role=$(<"$ENGINE_STATE/role-$identifier")
     printf '%s\n' "$role" >> "$ENGINE_STATE/removal-attempts"
+    if [[ ${HOLD_REMOVE:-} == "$role" ]]; then
+      touch "$ENGINE_STATE/removal-held"
+      while [[ ! -f "$ENGINE_STATE/release-removal" ]]; do sleep 0.01; done
+    fi
     if [[ -v FAIL_REMOVE_AFTER_EFFECT && $role == "$FAIL_REMOVE_AFTER_EFFECT" ]]; then
       rm -f "$ENGINE_STATE/live-$identifier"
       exit 23

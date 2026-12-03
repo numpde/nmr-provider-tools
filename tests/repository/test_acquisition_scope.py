@@ -569,6 +569,30 @@ acquisition_compose_worker offline result "$STATE/caller.yml" worker-offline
         self.assert_exit(caller_process, root, 143)
         self.assertFalse((root / 'compose-worker').exists())
 
+    def test_repeated_cancellation_does_not_interrupt_engine_removal(self):
+        caller_process, root = self.launch(
+            'acquisition_worker --container-user 0:0 offline result fixture:worker grants application',
+            env={'HOLD_REMOVE': 'worker-1'},
+        )
+        self.wait_marker(caller_process, root / 'started-worker')
+        caller_process.send_signal(signal.SIGTERM)
+        self.wait_marker(caller_process, root / 'removal-held')
+        try:
+            process_status = pathlib.Path('/proc', str(caller_process.pid), 'status').read_text()
+            ignored_signals = int(next(line.split()[1] for line in process_status.splitlines() if line.startswith('SigIgn:')), 16)
+            cleanup_signals = sum(1 << (number - 1) for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
+            self.assertEqual(cleanup_signals, ignored_signals & cleanup_signals)
+            caller_process.send_signal(signal.SIGINT)
+            caller_process.send_signal(signal.SIGHUP)
+            self.assertIsNone(caller_process.poll(), 'Repeated cancellation interrupted held engine removal')
+            self.assertFalse((root / 'retired').exists())
+            self.assertTrue(list(root.glob('live-*')))
+        finally:
+            (root / 'release-removal').touch()
+        self.assert_exit(caller_process, root, 143)
+        self.assertFalse(list(root.glob('live-*')))
+
+
     def wait_marker(self, process, marker):
         deadline = time.monotonic() + 15
 
@@ -1187,21 +1211,46 @@ return 2
         with tempfile.TemporaryDirectory() as inherited:
             original = b'{"auths":{"fixture":{"auth":"private-canary"}}}\n'
             configuration = pathlib.Path(inherited) / 'config.json'
+
             configuration.write_bytes(original)
-            poisoned = dict.fromkeys((
-                'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_TLS', 'DOCKER_TLS_VERIFY',
-                'DOCKER_CERT_PATH', 'DOCKER_AUTH_CONFIG', 'DOCKER_CUSTOM_HEADERS',
-                'DOCKER_API_VERSION', 'DOCKER_DEFAULT_PLATFORM', 'DOCKER_BUILDKIT',
-                'BUILDX_BUILDER', 'BUILDX_CONFIG', 'HTTP_PROXY', 'HTTPS_PROXY',
-                'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
-                'COMPOSE_REMOVE_ORPHANS', 'COMPOSE_ENV_FILES', 'COMPOSE_FUTURE_SETTING',
-            ), 'private-environment-canary')
-            process, root = self.launch(
+
+            poisoned = dict.fromkeys(
+                (
+                    'DOCKER_HOST',
+                    'DOCKER_CONTEXT',
+                    'DOCKER_TLS',
+                    'DOCKER_TLS_VERIFY',
+                    'DOCKER_CERT_PATH',
+                    'DOCKER_AUTH_CONFIG',
+                    'DOCKER_CUSTOM_HEADERS',
+                    'DOCKER_API_VERSION',
+                    'DOCKER_DEFAULT_PLATFORM',
+                    'DOCKER_BUILDKIT',
+                    'BUILDX_BUILDER',
+                    'BUILDX_CONFIG',
+                    'HTTP_PROXY',
+                    'HTTPS_PROXY',
+                    'ALL_PROXY',
+                    'NO_PROXY',
+                    'http_proxy',
+                    'https_proxy',
+                    'all_proxy',
+                    'no_proxy',
+                    'COMPOSE_REMOVE_ORPHANS',
+                    'COMPOSE_ENV_FILES',
+                    'COMPOSE_FUTURE_SETTING',
+                ),
+                'private-environment-canary',
+            )
+
+            (process, root) = self.launch(
                 'acquisition_worker offline status fixture:worker grants application; return "$status"',
                 env=poisoned | {'DOCKER_CONFIG': inherited, 'WORKER_STATUS': '0', 'ASSERT_PRIVATE_CLIENT': '1'},
             )
+
             stdout = self.assert_exit(process, root, 0)
             paths = (root / 'private-client-paths').read_text().splitlines()
+
             self.assertGreater(len(paths), 1)
             self.assertEqual(1, len(set(paths)))
             self.assertNotEqual(inherited, paths[0])
