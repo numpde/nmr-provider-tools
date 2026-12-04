@@ -9,7 +9,7 @@ deferrals below. Protected GPU science changes and GPU activation remain held.
 ## Immediate priority: ProArt CPU rollout — 2026-12-04
 
 Advance the existing SDK dependency owners, including shared API/native pins,
-through the qualified public 0.15.6 runtime correction and 0.15.8 host archive;
+through the qualified public 0.15.6 runtime correction and 0.15.9 host archive;
 the shared proxy/delivery runtime uses the separately qualified 0.15.5 correction.
 The first ProArt CPU acceptance below records the earlier 0.15.4 generation.
 Do not retain an older paired SDK
@@ -141,10 +141,10 @@ The pass started at 18:10 UTC on 2026-12-04. Its first completed slices are:
   private capture. Mol's 43 normative and 25 adversarial operator tests and
   SECS's 103 deployment tests pass. Ruffer checker and formatter ran before
   and after the Python edits; unrelated findings remain.
-- Release qualification passes 1,399 unit tests with four workers, 18 contract,
+- Release qualification passes 1,423 unit tests with four workers, 18 contract,
   352 integration, 18 rebuilt-contract, 319 native and nine archive tests.
-  All six fw and ProArt source checkouts verify the published 0.15.8 archive;
-  the SDK bootstrap uses it too. fw used the official offline importer on the
+  At that cutover, all six fw and ProArt source checkouts verified the published
+  0.15.8 archive, as did the SDK bootstrap. fw used the official offline importer on the
   exact published archive; ProArt used WLAN-bound Git, without an artifact or
   cache transfer. All 25 ProArt container records remain exactly unchanged.
   Direct HTTPS updater interface selection remains open.
@@ -155,6 +155,22 @@ The pass started at 18:10 UTC on 2026-12-04. Its first completed slices are:
   and 19:25:42.044949Z follow the new provider starts. Image identities and
   all 25 other captured container records stay unchanged; no model run or new
   live Job was used. Runtime packages remain at the qualified 0.15.6 floor.
+- SDK [0.15.9](152_release_v0.15.9.md), source `8c132049`, removes the SDK's
+  bespoke interface menu. The existing archived operator now owns inventory,
+  literal/numeric choice and availability rechecks. Net `2640b73`, SECS
+  `2f4a343` and Peak `d0e60d2` delete their copied selection logic, preserving
+  each adapter's actual input authority. Peak's parent handoff now says
+  `resolved` instead of falsely claiming an interactive choice came from the
+  command line; an empty child handoff refuses without prompting.
+  All 81 Net operator, 103 SECS deployment and 31 affected Peak tests pass.
+  Shared chooser, provisioning, network-gate and archive tests add 26 passes;
+  normal publication also passes the full four-worker runtime qualification.
+  All 156 runtime implementation files remain byte-identical to 0.15.8.
+  All six fw/ProArt host snapshots and the SDK bootstrap now verify 0.15.9.
+  This source-only cutover preserves all 27 fw and 25 ProArt container records.
+  Actual ProArt selector calls admit `wlp10s0` without a network request.
+  Chef/Mol retain their distinct proxy-URL route input; Magnet's narrower
+  interface filter still requires separate adjudication, not blind replacement.
 
 Independent source/AST and archive-manifest audits are clear. Chef/Mol build
 extraction remains open: moving their copied Python effect controller wholesale
@@ -693,14 +709,14 @@ Status: **P** proved in the preceding cutover; **G** concrete gap;
 
 | Provider | Shared host foundation | Runtime composition | nmr-input duty | Repository structure | Deployment qualification |
 |---|---|---|---|---|---|
-| Chef | P: archive 0.15.8 | P for SDK InterpreterSettings and captured reporting; R for remaining duties; both current fw CPU roles run SDK 0.15.6 | N/A for current typed/prose boundary | R: closest common Python/Compose pattern with Mol; copies remain | 0.15.6 installed provider/native qualification and fw acceptance proved; separate CUDA profile untouched |
-| MolDeTr | P: archive 0.15.8 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; fw and ProArt CPU roles run SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | R: common pattern with Chef, duplicated modules | fw and ProArt 0.15.6 acceptance proved; real input refusal/durable handoff/following-Job regression `5e490b5`; structural refresh work remains open |
-| SECS | P: archive 0.15.8 | P for managed interpreter composition and configured reporting; R for other adapters; fw provider and native SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Paired 0.15.6 CPU provider/end-to-end tests and local mock-index rollout proved; not full-index or GPU qualification |
-| Magnet | P: archive 0.15.8 | P for managed interpreter composition and configured per-Attempt reporting; R for residual duties; fw and ProArt CPU runtime SDK 0.15.6 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | fw and ProArt 0.15.6 acceptance proved; full failure-conformance criteria remain open |
-| NMRPeak | P: archive 0.15.8 | P for managed composition, retained-outcome recovery and configured per-Attempt reporting; R for residual duties; fw and ProArt SDK 0.15.6/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | fw and ProArt 0.15.6 acceptance proved; earlier six-case science and Transformers applicability evidence retains its original scope |
-| NMRNet | P: archive 0.15.8 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; fw and ProArt CPU roles run SDK 0.15.6/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | fw and ProArt 0.15.6 acceptance proved; real interpreter-refusal/durable handoff/following-Job regression `a66feb5`; model roots use canonical data/prepared on both hosts; full conformance remains open |
+| Chef | P: archive 0.15.9 | P for SDK InterpreterSettings and captured reporting; R for remaining duties; both current fw CPU roles run SDK 0.15.6 | N/A for current typed/prose boundary | R: closest common Python/Compose pattern with Mol; copies remain | 0.15.6 installed provider/native qualification and fw acceptance proved; separate CUDA profile untouched |
+| MolDeTr | P: archive 0.15.9 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; fw and ProArt CPU roles run SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | R: common pattern with Chef, duplicated modules | fw and ProArt 0.15.6 acceptance proved; real input refusal/durable handoff/following-Job regression `5e490b5`; structural refresh work remains open |
+| SECS | P: archive 0.15.9 | P for managed interpreter composition and configured reporting; R for other adapters; fw provider and native SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Paired 0.15.6 CPU provider/end-to-end tests and local mock-index rollout proved; not full-index or GPU qualification |
+| Magnet | P: archive 0.15.9 | P for managed interpreter composition and configured per-Attempt reporting; R for residual duties; fw and ProArt CPU runtime SDK 0.15.6 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | fw and ProArt 0.15.6 acceptance proved; full failure-conformance criteria remain open |
+| NMRPeak | P: archive 0.15.9 | P for managed composition, retained-outcome recovery and configured per-Attempt reporting; R for residual duties; fw and ProArt SDK 0.15.6/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | fw and ProArt 0.15.6 acceptance proved; earlier six-case science and Transformers applicability evidence retains its original scope |
+| NMRNet | P: archive 0.15.9 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; fw and ProArt CPU roles run SDK 0.15.6/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | fw and ProArt 0.15.6 acceptance proved; real interpreter-refusal/durable handoff/following-Job regression `a66feb5`; model roots use canonical data/prepared on both hosts; full conformance remains open |
 
-The host column describes the six local checkouts, all verified on 0.15.8.
+The host column describes the six local checkouts, all verified on 0.15.9.
 Runtime SDK and ProArt adoption are tracked separately above. The initial
 0.14.0 archive SHA-256 was
 `a6fd5aebe0e43348bac6b132d7d3c774b4dbfa5392132ec8c9b4df73a30879ca`.
