@@ -255,16 +255,49 @@ use existing cleanup owners while functional corrections proceed.
   unchanged; an additional temporary acquisition worker is recorded separately.
   Receipt:
   `nmrnet-repro/tmp/20261204-044517-872159_deployment/logs/installed-reporting-acceptance.json`.
-- [ ] Apply the same configured-operation reporting contract to Peak and SECS.
-  Peak's policy composition and SECS's startup-only Session snapshot are being
-  corrected in separate repository slices; source tests and local acceptance
-  must finish before these count as adopted. Chef and Mol already load the
-  selected reporting file for each new Attempt. Use the existing SDK loader,
-  preserve namespace logging and each Attempt's single snapshot, and test actual
-  policy selection rather than passing settings only to the shared host.
-  Mounted-file replacement and operator refresh semantics remain part of the
-  separate configuration-layout work; no atomic live-update guarantee is claimed
-  here.
+- [x] Apply configured per-Attempt reporting to Peak. Source `f80708b` is pushed
+  and locally deployed. The strict provider configuration admits SDK logging and
+  diagnostic settings; startup uses emergency reporting until admission succeeds.
+  Each new Session and its failure reporter share one snapshot from the selected
+  TOML, while process and resident scientific scopes retain their own startup
+  snapshot. Namespace WARNING/INFO behavior and Job/model PUBLIC/INPUT defaults
+  are unchanged. Ten composition, 278 full unit and 126 repository tests pass,
+  with real file-policy reload and same-object failure-reporter checks,
+  independent review and Ruffer before/after checks and formatting. Existing
+  checker findings remain. The ordinary provider-only build and local `up` pass
+  on SDK 0.14.0; installed source and policy match, restart count is zero, and
+  Peak's accepted Hello at `2026-12-04T05:23:47.066699Z` follows its new start.
+  Both native IDs match the deployment lane's immediate pre-mutation inventory;
+  their image IDs and starts also match the earlier 04:56 snapshot. The other
+  26 stable engine records match that earlier snapshot. The supplementary immediate global
+  observer failed on an absent optional health field; this is not claimed as an
+  immediate global comparison and no second rollout was used to repair it.
+  Receipt:
+  `nmrpeak-repro/tmp/20261204-052319-194341_deployment/logs/installed-reporting-acceptance.json`.
+- [x] Reload SECS's selected reporting file for each new Attempt. Source
+  `2734da0` is pushed and locally accepted. The native host, service lifecycle
+  and CLI failure paths retain the original admitted startup object; Session,
+  interpreter and AnalysisCalls share each Attempt's freshly loaded snapshot.
+  The 94-test provider suite passes, including real file-policy changes across
+  Sessions, exact snapshot identity and invalid-policy refusal without fallback.
+  Independent review and Ruffer before/after checks and formatting are complete;
+  existing checker findings remain. The ordinary provider-only build and one
+  normal `localhost-mock-index` rollout pass. Installed source matches and the
+  provider remains SDK 0.15.3, running with zero restarts. Its accepted Hello at
+  `2026-12-04T05:34:27.150569Z` follows the new start. The scientific worker's
+  identity, image, start and restart count are unchanged, as are all 26 other
+  original container records. Native dependencies, scientific worker images and
+  model assets are unchanged; this is not full-index qualification. Receipt:
+  `secs-repro/tmp/20261204-053403-512539_deployment/logs/provider-freshness-and-container-state.json`.
+
+All six current CPU provider compositions now load the selected reporting file per
+Attempt and retain one snapshot across that Attempt's consumers. Chef and Mol's
+shared prediction batches separately capture their own operation settings,
+because a batch spans Attempts; they do not borrow one participant's snapshot.
+This closes the configured-operation ownership slice, not all diagnostic
+conformance. Mounted-file replacement and operator refresh semantics remain
+part of the separate configuration-layout work; no atomic live-update guarantee
+is claimed here.
 
 ## Quality and completion criteria
 
@@ -371,8 +404,8 @@ Status: **P** proved in the preceding cutover; **G** concrete gap;
 | Chef | P: archive 0.14.0 | P for SDK InterpreterSettings and captured reporting; R for remaining duties; both current CPU roles run SDK 0.15.3 | N/A for current typed/prose boundary | R: closest common Python/Compose pattern with Mol; copies remain | 0.15.3 installed provider/model qualification and local acceptance proved; separate CUDA profile untouched |
 | MolDeTr | P: archive 0.14.0 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; all three CPU roles run SDK 0.15.3 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | R: common pattern with Chef, duplicated modules | 0.15.3 source/build/installed model and local acceptance proved; atomic config refresh and shared proxy retained |
 | SECS | P: archive 0.14.0 | P for managed interpreter composition and configured reporting; R for other adapters; running provider SDK 0.15.3/native SDK 0.14.0 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Exact mixed-version CPU pairing and local mock-index rollout proved; not full-index qualification; shared native pin approval pending |
-| Magnet | P: archive 0.14.0 | P for managed interpreter composition and captured reporting; R for residual duties; CPU runtime SDK 0.14.0 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | Local SDK 0.14.0 rollout accepted; no PA runtime upgrade |
-| NMRPeak | P: archive 0.14.0 | P for managed composition, retained-outcome recovery and captured reporting; R for residual duties; running SDK 0.14.0/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | Local SDK 0.14.0 rollout accepted; earlier six-case science and Transformers applicability evidence retains its original scope |
+| Magnet | P: archive 0.14.0 | P for managed interpreter composition and configured per-Attempt reporting; R for residual duties; CPU runtime SDK 0.14.0 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | Local SDK 0.14.0 rollout accepted; no PA runtime upgrade |
+| NMRPeak | P: archive 0.14.0 | P for managed composition, retained-outcome recovery and configured per-Attempt reporting; R for residual duties; running SDK 0.14.0/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | Local SDK 0.14.0 reporting rollout accepted; earlier six-case science and Transformers applicability evidence retains its original scope |
 | NMRNet | P: archive 0.14.0 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; all four current roles run SDK 0.15.3/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views, qualified built/local roles; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | 279 installed consumer tests pass, including configured-reporting coverage; preceding six native-reader, 18 ownership and four actual provider-image runtime tests retain their original scope; latest local acceptance recorded above; composed all-six conformance and PA remain separate |
 
 The current host archive remains 0.14.0; runtime SDK adoption is tracked
