@@ -9,18 +9,24 @@ deferrals below. Protected GPU science changes and GPU activation remain held.
 ## Immediate priority: ProArt CPU rollout — 2026-12-04
 
 Advance the existing SDK dependency owners, including shared API/native pins,
-through the qualified public 0.15.4 release. Do not retain an older paired SDK
+through the qualified public 0.15.4 release; the shared proxy/delivery runtime
+uses the subsequently qualified 0.15.5 correction. Do not retain an older paired SDK
 or introduce a second release authority merely to avoid updating a CPU role.
 The shared SDK advance may also change the SDK selected by future GPU builds;
 GPU scientific dependencies, GPU images and running GPU services stay untouched.
 
-- [ ] Prepare the current shared proxy and delivery receiver through the normal
+- [x] Prepare the current shared proxy and delivery receiver through the normal
   acquisition/build/deployment lanes, preserving the existing queue and socket
   volumes. Confirm the configured API and model routes before provider cutover.
   ProArt acquisition and the shared proxy must explicitly select WLAN
   `wlp10s0`; neither may fall back to the host's default route. Shared proxy
   interface selection belongs to its existing configuration/connection owner,
   with fail-closed DNS and TCP binding and a managed restart for route changes.
+- [ ] Activate the prepared API diagnostic-source correction `9823b810` on
+  `nmr-vps` before the updated CPU providers begin taking Jobs. The production
+  receiver still rejects valid child-subtree input origins; the correction is
+  built and independently checked, with production activation awaiting the
+  separate approval already requested. No schema change is involved.
 - [ ] Update and boot MolDeTr with `DEPLOYMENT=nmr-dapp32-com` on `science`.
   No Mol deployment currently exists there; admit its credentials and verified
   checkpoint through the existing deployment and asset owners before startup.
@@ -35,6 +41,28 @@ accepted Hello after the new provider start. Preserve non-target containers and
 persistent state. No external model replay or newly submitted test Jobs are part
 of this rollout. Earlier local acceptance and historical ProArt observations do
 not prove these new deployments.
+
+Shared-route acceptance on 2026-12-04: public SDK 0.15.5 and deployment-owner
+correction `945e7584` were acquired normally on ProArt. The first live health
+check exposed Docker's host-network loopback DNS stub; the corrected owner
+uses the existing host DNS capture and projects its addresses into Docker
+configuration rather than binding temporary resolver files. The running proxy
+selects `wlp10s0`, has exactly `192.168.8.1` in both `HostConfig.Dns` and its
+resolver file, and passes TLS health for `nmr.dapp32.com:443` and
+`api.openai.com:443`. Ordinary reuse compares the captured DNS grant; queue
+inspection does not require DNS availability.
+
+The exact shared image is
+`sha256:a04f4c773d30f03b6521229cfaa6dfebf52e5af3ec0b4a81ba3a88af2c4588d6`.
+Both proxy and outbox report installed SDK 0.15.5, are healthy, and have zero
+restarts after starts at 11:32:00Z and 11:32:53Z respectively. Their three queue
+and socket volumes retain their original 2026-10-31 creation identities. The
+old outbox exited zero before normal replacement; no queue volume was removed.
+The corrected image passed all 12 installed deployment tests on both fw and
+ProArt; the existing DNS owner passed seven focused tests and the proxy grant
+checks passed 27 cases. Ruffer checker and formatter ran before and after the
+Python edits; existing unrelated findings remain. This acceptance does not
+claim any of the four pending provider activations or production API activation.
 
 ## Verdict
 
