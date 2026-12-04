@@ -245,14 +245,38 @@ use existing cleanup owners while functional corrections proceed.
   lock or running GPU service changed. Optional image retirement and the remaining
   all-provider conformance matrix are separate open items.
 
-- [ ] Qualify and publish SDK 0.15.6, then adopt the correction through applicable
-  consumer release/acquisition owners. Source `d76518ef` fixes a mismatch between
+- [x] Qualify and publish SDK 0.15.6. Source `d76518ef` fixes a mismatch between
   configurable Job text categories and the structured v1 graph's narrower
   PUBLIC/INPUT contract. Both primary and admitted source views now retain useful
   structured facts when text also enables OPERATOR or EXTERNAL. The regression
   first fails on the prior source, then all 31 focused tests pass with four
   workers; an independent audit confirms unchanged source permissions, secret
-  redaction and foreign-Job exclusion. Full release qualification remains pending.
+  redaction and foreign-Job exclusion. The maintained publisher qualified source
+  `2e34090b`: 1,399 unit tests with four workers, 18 contract, 352 integration,
+  18 rebuilt-contract and 319 native tests pass. All nine release artifacts are
+  published; generated immutable package index `3fff46da` is pushed. Normal
+  artifact and qualification logs are under `release-artifacts/v0.15.6`.
+- [x] Acquire the 0.15.6 host archive normally in all six local checkouts.
+  Complete manifest verification and independent archive comparison establish
+  exact bytes and modes for all 136 payload files and the common manifest.
+  The public archive SHA-256 is
+  `bea2f53408767410f0aba3d23370822a4e7e90003faf5c4bbcec8b1da1cf27cf`.
+  Source commits: Chef `4ede57b`, Mol `0fe2858`, SECS `97c521c`, Magnet
+  `c952ceb9`, Peak `11850a7`, Net `90d7c1e`; all are pushed. All six actual host
+  CLI entrypoints pass; Chef's 62 and Mol's 67 maintained operator tests pass
+  against the adopted owner. Runtime pins and scientific dependencies did not
+  change in this source-only adoption.
+  The four ProArt CPU checkouts were subsequently fast-forwarded to those same
+  exact Mol/Magnet/Peak/Net commits through canonical GitHub origins over
+  `wlp10s0`, with link-specific DNS and socket binding and submodule recursion
+  disabled. All four archived verifiers pass and the checkouts are clean.
+  The 14-role public identity/image/start/restart/status/health observation was
+  exact-equal before and after; no service was restarted for this source update.
+- [ ] Adopt the 0.15.6 runtime diagnostic correction through each applicable
+  consumer's regular dependency, build and deployment owners. Current fw and
+  accepted ProArt CPU images remain on qualified 0.15.4; shared proxy/outbox
+  remain on their separately qualified 0.15.5 image. Host source adoption is not
+  evidence that the new runtime correction is installed.
 
 - [x] Peak's current-Job model reports now reach its terminal text and structured
   diagnostic. Source `0f8be3a` is pushed and deployed locally; actual installed
@@ -530,17 +554,16 @@ Status: **P** proved in the preceding cutover; **G** concrete gap;
 
 | Provider | Shared host foundation | Runtime composition | nmr-input duty | Repository structure | Deployment qualification |
 |---|---|---|---|---|---|
-| Chef | P: archive 0.14.0; newer archive adoption open | P for SDK InterpreterSettings and captured reporting; R for remaining duties; both current CPU roles run SDK 0.15.4 | N/A for current typed/prose boundary | R: closest common Python/Compose pattern with Mol; copies remain | 0.15.4 installed provider/native qualification and fw acceptance proved; separate CUDA profile untouched |
-| MolDeTr | P: archive 0.15.4 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; all three CPU roles run SDK 0.15.4 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | R: common pattern with Chef, duplicated modules | fw and ProArt CPU acceptance proved; real input refusal/durable handoff/following-Job regression `5e490b5`; structural refresh work remains open |
-| SECS | P: archive 0.14.0; newer archive adoption open | P for managed interpreter composition and configured reporting; R for other adapters; provider and native SDK 0.15.4 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Paired 0.15.4 CPU provider/end-to-end tests and local mock-index rollout proved; not full-index or GPU qualification |
-| Magnet | P: archive 0.14.0; newer archive adoption open | P for managed interpreter composition and configured per-Attempt reporting; R for residual duties; CPU runtime SDK 0.15.4 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | fw and ProArt CPU runtime acceptance proved; full failure-conformance criteria remain open |
-| NMRPeak | P: archive 0.14.0; newer archive adoption open | P for managed composition, retained-outcome recovery and configured per-Attempt reporting; R for residual duties; SDK 0.15.4/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | fw and ProArt CPU runtime acceptance proved; earlier six-case science and Transformers applicability evidence retains its original scope |
-| NMRNet | P: archive 0.15.4 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; current fw and ProArt CPU roles run SDK 0.15.4/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | fw and ProArt acceptance and real interpreter-refusal/durable handoff/following-Job regression `a66feb5` proved; model roots use canonical data/prepared on both hosts; full conformance remains open |
+| Chef | P: archive 0.15.6 | P for SDK InterpreterSettings and captured reporting; R for remaining duties; both current CPU roles run SDK 0.15.4 | N/A for current typed/prose boundary | R: closest common Python/Compose pattern with Mol; copies remain | 0.15.4 installed provider/native qualification and fw acceptance proved; separate CUDA profile untouched |
+| MolDeTr | P: archive 0.15.6 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; all three CPU roles run SDK 0.15.4 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | R: common pattern with Chef, duplicated modules | fw and ProArt CPU acceptance proved; real input refusal/durable handoff/following-Job regression `5e490b5`; structural refresh work remains open |
+| SECS | P: archive 0.15.6 | P for managed interpreter composition and configured reporting; R for other adapters; provider and native SDK 0.15.4 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Paired 0.15.4 CPU provider/end-to-end tests and local mock-index rollout proved; not full-index or GPU qualification |
+| Magnet | P: archive 0.15.6 | P for managed interpreter composition and configured per-Attempt reporting; R for residual duties; CPU runtime SDK 0.15.4 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | fw and ProArt CPU runtime acceptance proved; full failure-conformance criteria remain open |
+| NMRPeak | P: archive 0.15.6 | P for managed composition, retained-outcome recovery and configured per-Attempt reporting; R for residual duties; SDK 0.15.4/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | fw and ProArt CPU runtime acceptance proved; earlier six-case science and Transformers applicability evidence retains its original scope |
+| NMRNet | P: archive 0.15.6 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; current fw and ProArt CPU roles run SDK 0.15.4/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | fw and ProArt acceptance and real interpreter-refusal/durable handoff/following-Job regression `a66feb5` proved; model roots use canonical data/prepared on both hosts; full conformance remains open |
 
-Current host source pins were re-read on 2026-12-04: Mol and Net select 0.15.4
-(`fecebe0a3944a9a09be4a86e6d823eafc50617a7291f64d9eed7ebdc4c4e022a`);
-the other four remain on 0.14.0. Runtime SDK adoption is tracked separately above
-and uses ordinary public acquisition. The older archive SHA-256 is
+The host column describes the six local checkouts, all verified on 0.15.6.
+Runtime SDK and ProArt adoption are tracked separately above. The initial
+0.14.0 archive SHA-256 was
 `a6fd5aebe0e43348bac6b132d7d3c774b4dbfa5392132ec8c9b4df73a30879ca`.
 All six initial archive-source adoptions were pushed: Chef `8f7bb44`, Mol `12cf921`, SECS
 `8f12b084`, Magnet `034bee45`, Peak `a84033e`, Net `b30db43`. Peak's runtime
@@ -812,6 +835,20 @@ layout and remaining structural cleanup must not delay these failure-path repair
       retry regression. This does not qualify the protected GPU role pairs.
 - [ ] Classify copied runtime/capacity/build code; consolidate genuinely generic
       behavior in the existing released owner and remove the consumer copies.
+      Chef `9e8db46` and Mol `cdd9bc2` close the online Wheelhouse receipt gap:
+      every call forwards a fresh retained SDK retirement receipt. A nonzero
+      return publishes a failed run only with exact operator-owned evidence;
+      absent, malformed, linked or nonregular receipts keep inputs protected.
+      A Python `KeyboardInterrupt` does not publish either. A returned status 143
+      does not determine retirement by itself.
+      Regressions prove original status, no earlier-call receipt reuse, bounded
+      FIFO refusal and preservation of both process/publication failures.
+      Chef's 62 and Mol's 67 maintained operator tests pass, including after
+      host archive adoption. Ruffer ran before and after; hot names, annotations,
+      callback binding and formatting improved, while unrelated findings remain.
+      Generic Build consolidation, outer Python cancellation ownership and the
+      separate direct ANTLR acquisition callers remain open. Historical unfinished
+      runs were not relabelled from this new evidence path.
 - [ ] Agree one minimal structural/Make contract from current best practice;
       map each equivalent responsibility to it and justify scientific exceptions.
       The ProArt Net cutover exposed an operator recovery gap: normal down left
