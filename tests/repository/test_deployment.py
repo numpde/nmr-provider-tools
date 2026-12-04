@@ -129,7 +129,13 @@ esac
     def run_directory(self):
         return next(path for path in (self.root / 'tmp').iterdir() if path.is_dir())
 
-    def test_up_preserves_exact_start_options_and_terminal_receipt(self):
+    def container_snapshot(self, observation_phase: str) -> list[dict[str, object]]:
+        """Read the complete snapshot published by the actual shell owner."""
+        snapshot_path = self.run_directory() / 'logs' / f'containers.{observation_phase}.jsonl'
+
+        return [json.loads(container_json) for container_json in snapshot_path.read_text().splitlines()]
+
+    def test_up_preserves_exact_start_options_and_terminal_receipt(self) -> None:
         result = self.execute(TEST_CONTAINERS='provider\n')
 
         self.assertEqual(0, result.returncode, result.stderr)
@@ -140,12 +146,70 @@ esac
 
         self.assertEqual(
             ['-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '150'],
-            commands[-1][commands[-1].index('up') + 1 :],
+            next(
+                command[command.index('up') + 1 :]
+                for command in commands
+                if 'up' in command
+            ),
         )
 
         self.assertEqual(['projection', 'native', 'config'], (self.root / 'probes').read_text().splitlines())
         self.assertEqual('success', json.loads((self.run_directory() / 'deployment.json').read_text())['outcome'])
         self.assertFalse((self.root / 'after-owner').exists())
+
+    def test_complete_snapshots_retain_comparable_public_state_without_credentials(self) -> None:
+        """Both observations use one public schema, including absent health."""
+        secret_canary = 'private-fixture-environment-value'
+
+        result = self.execute(TEST_CONTAINERS='provider\n'
+            'worker\n',
+            TEST_CANARY=secret_canary)
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        before_snapshot = self.container_snapshot('before')
+        after_snapshot = self.container_snapshot('after')
+
+        public_fields = {
+            'id',
+            'working_dir',
+            'project',
+            'service',
+            'name',
+            'image',
+            'status',
+            'running',
+            'exit_code',
+            'restarts',
+            'started_at',
+            'health',
+        }
+
+        self.assertEqual(['provider', 'worker'], [container_state['id'] for container_state in before_snapshot])
+        self.assertEqual(['provider', 'worker'], [container_state['id'] for container_state in after_snapshot])
+
+        for phase_snapshot in (before_snapshot, after_snapshot):
+            self.assertEqual([None, 'healthy'], [container_state['health'] for container_state in phase_snapshot])
+
+            for container_state in phase_snapshot:
+                self.assertEqual(public_fields, set(container_state))
+                self.assertTrue(container_state['running'])
+                self.assertEqual('running', container_state['status'])
+                self.assertEqual(0, container_state['restarts'])
+
+        self.assertNotEqual(before_snapshot[0]['image'], after_snapshot[0]['image'])
+        self.assertNotEqual(before_snapshot[0]['started_at'], after_snapshot[0]['started_at'])
+
+        for snapshot_path in (self.run_directory() / 'logs').glob('containers.*.jsonl'):
+            self.assertNotIn(secret_canary, snapshot_path.read_text())
+            self.assertEqual(0o600, snapshot_path.stat().st_mode & 0o777)
+
+        for command in self.commands():
+            if 'inspect' in command:
+                self.assertNotIn('.Config.Env', ' '.join(command))
+                self.assertNotIn('{{json .Config}}', ' '.join(command))
+
+        self.assertFalse((self.run_directory() / 'inputs/containers.jsonl').exists())
+        self.assertFalse(any((self.run_directory() / 'logs').glob('containers.*.partial')))
 
     def test_new_deployment_does_not_stop_any_provider(self):
         result = self.execute()
@@ -153,7 +217,7 @@ esac
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertFalse(any(('stop' in command) for command in self.commands()))
 
-    def test_failed_capacity_or_config_never_reaches_inventory_or_mutation(self):
+    def test_failed_capacity_or_config_never_reaches_inventory_or_mutation(self) -> None:
         for failure in ('projection', 'native', 'config'):
             with self.subTest(failure=failure):
                 (self.root / 'commands.jsonl').unlink(missing_ok=True)
@@ -162,9 +226,12 @@ esac
                 self.assertEqual(23, result.returncode, result.stderr)
                 self.assertFalse(any((word in command) for command in self.commands() for word in ('ps', 'stop', 'up')))
 
+        for run in (self.root / 'tmp').iterdir():
+            self.assertFalse((run / 'logs/containers.after.jsonl').exists())
+
         self.assertTrue(all(path.name.endswith('.failed') for path in (self.root / 'tmp').iterdir() if path.is_dir()))
 
-    def test_unretired_or_malformed_preflight_stays_unfinished(self):
+    def test_unretired_or_malformed_preflight_stays_unfinished(self) -> None:
         for failure in ('unknown', 'malformed'):
             with self.subTest(failure=failure):
                 result = self.execute(TEST_FAILURE=failure)
@@ -179,6 +246,9 @@ esac
             )
         )
 
+        for run in (self.root / 'tmp').iterdir():
+            self.assertFalse((run / 'logs/containers.after.jsonl').exists())
+
     def test_worker_without_provider_and_multiple_providers_are_refused(self):
         for containers in (
             'worker\n',
@@ -192,7 +262,7 @@ esac
                 self.assertNotEqual(0, result.returncode)
                 self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
 
-    def test_failed_retirement_or_mutation_is_not_declared_settled(self):
+    def test_failed_retirement_or_mutation_is_not_declared_settled(self) -> None:
         for failure in ('stop', 'state-inspect', 'compose'):
             with self.subTest(failure=failure):
                 result = self.execute(TEST_FAILURE=failure, TEST_CONTAINERS='provider\n')
@@ -206,6 +276,10 @@ esac
                 if path.is_dir()
             )
         )
+
+        for run in (self.root / 'tmp').iterdir():
+            self.assertFalse((run / 'logs/containers.after.jsonl').exists())
+            self.assertFalse((run / 'logs/up.exit-status').exists())
 
     def test_unconfirmed_provider_exit_blocks_worker_change(self):
         for state in ({'Running': True, 'ExitCode': 0}, {'Running': False, 'ExitCode': 137}):
@@ -266,7 +340,7 @@ esac
         self.assertEqual(process.returncode, json.loads((run / 'deployment.json').read_text())['exit_status'])
         self.assertFalse(any(('up' in command) for command in self.commands()))
 
-    def test_down_confirms_provider_exit_and_preserves_volumes(self):
+    def test_down_confirms_provider_exit_and_preserves_volumes(self) -> None:
         self.command[2] = 'down'
         result = self.execute(TEST_CONTAINERS='provider\n')
 
@@ -274,11 +348,43 @@ esac
         commands = self.commands()
 
         self.assertFalse((self.root / 'probes').exists())
-        self.assertEqual('down', commands[-1][-1])
+        self.assertEqual('down', next(command for command in commands if 'down' in command)[-1])
         self.assertFalse(any(('--volumes' in command) for command in commands))
-        self.assertLess(next(index for (index, command) in enumerate(commands) if 'stop' in command), len(commands) - 1)
+
+        self.assertLess(
+            next(
+                index
+                for (index, command) in enumerate(commands)
+                if 'stop' in command
+            ),
+            next(
+                index
+                for (index, command) in enumerate(commands)
+                if 'down' in command
+            ),
+        )
+
+        self.assertEqual(['provider'], [item['id'] for item in self.container_snapshot('before')])
+        self.assertEqual([], self.container_snapshot('after'))
         self.assertEqual('success', json.loads((self.run_directory() / 'deployment.json').read_text())['outcome'])
         self.assertFalse((self.root / 'after-owner').exists())
+
+    def test_after_snapshot_failure_preserves_successful_compose_and_partial_evidence(self) -> None:
+        """Readback failure keeps its partial log and the already-settled mutation."""
+        result = self.execute(TEST_FAILURE='after-inspect', TEST_CONTAINERS='provider\n')
+
+        self.assertEqual(7, result.returncode, result.stderr)
+        self.assertIn('Compose up completed. Later deployment logging or client cleanup failed', result.stderr)
+        run = self.run_directory()
+
+        self.assertTrue(run.name.endswith('.failed'))
+        self.assertEqual('0\n', (run / 'logs/up.exit-status').read_text())
+        self.assertEqual(7, json.loads((run / 'deployment.json').read_text())['exit_status'])
+        self.assertEqual(1, sum(('up' in command) for command in self.commands()))
+        self.assertEqual(['provider'], [item['id'] for item in self.container_snapshot('before')])
+        self.assertFalse((run / 'logs/containers.after.jsonl').exists())
+        self.assertIn('provider', (run / 'logs/containers.after.jsonl.partial').read_text())
+        self.assertIn('cannot finish', (run / 'logs/containers.after.inspect.log').read_text())
 
     def test_down_refuses_missing_provider_and_unconfirmed_exit(self):
         self.command[2] = 'down'
@@ -336,9 +442,11 @@ esac
 
     def test_missing_external_volume_refuses_before_worker_creation(self):
         result = self.execute(TEST_FAILURE='volume')
+
         self.assertEqual(7, result.returncode, result.stderr)
         self.assertEqual(['projection', 'native'], (self.root / 'probes').read_text().splitlines())
         self.assertTrue(self.run_directory().name.endswith('.failed'))
-        self.assertFalse(any(word in command for command in self.commands() for word in ('ps', 'stop', 'up')))
+        self.assertFalse(any((word in command) for command in self.commands() for word in ('ps', 'stop', 'up')))
         inspection = next(command for command in self.commands() if 'volume' in command)
+
         self.assertEqual('missing-checkpoint', inspection[-1])
