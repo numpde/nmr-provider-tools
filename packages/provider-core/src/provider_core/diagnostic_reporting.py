@@ -406,6 +406,7 @@ def _join_diagnostic_views(views: list[dict]) -> dict:
                     node[relation] += offset
 
             node["children"] = [(child + offset) for child in node["children"]]
+
             nodes.append(node)
 
     nodes[0]["children"].extend(source_roots)
@@ -416,6 +417,7 @@ def _join_diagnostic_views(views: list[dict]) -> dict:
 def _remove_diagnostic_tail(view: dict) -> None:
     """Remove a tree's last leaf and mark its parent's lost relationship."""
     removed = len(view["nodes"]) - 1
+
     view["nodes"].pop()
 
     for node in view["nodes"]:
@@ -436,6 +438,7 @@ def _bound_diagnostic_views(views: list[dict]) -> dict:
     while (len(document["nodes"]) > 16) or (len(canonical_diagnostic(document)) > MAX_FAILURE_DIAGNOSTIC_BYTES):
         # Preserve the primary identity and source roots before technical tails.
         reduction_order = [views[0], *reversed(views[1:])]
+
         reducible = next((view for view in reduction_order if len(view["nodes"]) > 1), None)
 
         if reducible is not None:
@@ -504,6 +507,7 @@ class AttemptDiagnostic:
 
             if source.input_diagnostics:
                 raise ValueError("Input diagnostic branches must be flat source views")
+
             if source.disclosure_settings != self.disclosure_settings:
                 raise ValueError("Input diagnostics must use this Attempt's disclosure categories")
 
@@ -513,6 +517,7 @@ class AttemptDiagnostic:
         from provider_core.diagnostics import operator_redactor
 
         source_secrets = tuple(secret for source in self.input_diagnostics for secret in source.diagnostic_secrets)
+
         return operator_redactor(secrets=self.diagnostic_secrets + source_secrets)(diagnostic_text)
 
     def tool_rejection(self, acknowledged_attempt: AcknowledgedAttempt) -> ToolRejected:
@@ -572,16 +577,22 @@ class AttemptDiagnostic:
         diagnostic_ref = self.failure_snapshot.occurrence
         identity_suffix = "\n" + f"{diagnostic_ref=}"
         diagnostic_text = self._redact(outcome_summary) + "\n" + diagnostic_details
+
         if self.input_diagnostics:
             source_details = []
+
             for source in self.input_diagnostics:
-                source_details.append(render(
-                    source.failure_snapshot.redacted(self._redact),
-                    allowed=self.disclosure_settings.job_categories,
-                    origins=source._origins(),
-                ))
+                source_details.append(
+                    render(
+                        source.failure_snapshot.redacted(self._redact),
+                        allowed=self.disclosure_settings.job_categories,
+                        origins=source._origins(),
+                    )
+                )
+
                 if sum(map(len, source_details)) >= maximum_characters:
                     break
+
             diagnostic_text = "\n".join((*source_details, diagnostic_text))
 
         # v1 admits Unicode scalars without NUL. Preserve readable escapes
@@ -606,26 +617,39 @@ class AttemptDiagnostic:
         self._require_owner(acknowledged_attempt)
         redacted_diagnostic = self.failure_snapshot.redacted(self._redact)
 
+        # The v1 structured view carries public and admitted source facts.
+        # Job text separately applies the full configured destination policy.
+        structured_categories = self.disclosure_settings.job_categories & {
+            Sensitivity.PUBLIC,
+            Sensitivity.INPUT,
+        }
+
         diagnostic_document = project(
             redacted_diagnostic,
-            allowed=self.disclosure_settings.job_categories,
+            allowed=structured_categories,
             origins=self._origins(),
             maximum_bytes=MAX_FAILURE_DIAGNOSTIC_BYTES - 64,
         )
 
         diagnostic_document["schema_id"] = "nmr.failure_diagnostic.v1"
+
         if self.input_diagnostics:
-            views = [diagnostic_document]
-            for source in self.input_diagnostics[:15]:
-                views.append(project(
-                    source.failure_snapshot.redacted(self._redact),
-                    allowed=self.disclosure_settings.job_categories,
-                    origins=source._origins(),
-                    maximum_bytes=MAX_FAILURE_DIAGNOSTIC_BYTES - 64,
-                ))
+            diagnostic_views = [diagnostic_document]
+
+            for input_diagnostic in self.input_diagnostics[:15]:
+                diagnostic_views.append(
+                    project(
+                        input_diagnostic.failure_snapshot.redacted(self._redact),
+                        allowed=structured_categories,
+                        origins=input_diagnostic._origins(),
+                        maximum_bytes=MAX_FAILURE_DIAGNOSTIC_BYTES - 64,
+                    )
+                )
+
             if len(self.input_diagnostics) > 15:
                 diagnostic_document["nodes"][0]["omitted"] = True
-            diagnostic_document = _bound_diagnostic_views(views)
+
+            diagnostic_document = _bound_diagnostic_views(diagnostic_views)
 
         require_failure_diagnostic(diagnostic_document)
 
@@ -672,12 +696,27 @@ class AttemptDiagnostic:
         report_header = self._redact(f"{diagnostic_ref=}; {job_ref=}; {attempt_ref=}; code={failure_code!r}\n")
         redacted_diagnostic = self.failure_snapshot.redacted(self._redact)
         diagnostic_details = render(redacted_diagnostic, allowed=self.disclosure_settings.operator_categories)
+
         if self.input_diagnostics:
             source_details = []
+
             for source in self.input_diagnostics:
-                source_details.append(render(source.failure_snapshot.redacted(self._redact), allowed=self.disclosure_settings.operator_categories))
-                if sum(len(detail.encode("utf-8", errors="backslashreplace")) for detail in source_details) >= maximum_bytes:
+                source_details.append(
+                    render(
+                        source.failure_snapshot.redacted(self._redact),
+                        allowed=self.disclosure_settings.operator_categories,
+                    )
+                )
+
+                if (
+                    sum(
+                        len(detail.encode("utf-8", errors="backslashreplace"))
+                        for detail in source_details
+                    )
+                    >= maximum_bytes
+                ):
                     break
+
             diagnostic_details = "\n".join((*source_details, diagnostic_details))
 
         operator_report_bytes = (
