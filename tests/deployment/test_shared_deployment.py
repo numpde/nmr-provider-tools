@@ -5,11 +5,21 @@ from provider_core.container_guard import require_container
 require_container()
 
 import importlib.util
+from copy import deepcopy
+from dataclasses import replace
+import json
 import os
 import tempfile
 import unittest
 import pathlib
 from provider_core.shared_grants import shared_grants
+from nmr_diagnostics import DiagnosticError, Sensitivity, sensitivity, snapshot
+from provider_core.adapters.nmr.v1.attempt_request import fail_body
+from provider_core.attempt_record import TerminalOperation, acknowledge_start
+from provider_core.delivery_store import DeliveryOutcome, DeliveryQueue, QueueLimits
+from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
+from provider_core.response_json import ResponseRejected
+from tests.fakes.attempt_store import admission, record
 
 specification = importlib.util.spec_from_file_location(
     "shared_deployment",
@@ -19,6 +29,72 @@ specification = importlib.util.spec_from_file_location(
 deployment = importlib.util.module_from_spec(specification)
 
 specification.loader.exec_module(deployment)
+
+
+class InstalledDiagnosticDeliveryTests(unittest.TestCase):
+    """The installed receiver checks source-tree consistency before durable admission."""
+
+    def test_source_diagnostic_roundtrips_durably_and_rejects_sibling_origin(self) -> None:
+        acknowledged = acknowledge_start(record(), admission())
+
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            selected_points = 128
+            diagnostic = snapshot(DiagnosticError(t"Cannot read the selected spectrum: {selected_points=}."))
+
+        bound = AttemptDiagnostic(acknowledged, diagnostic, reporting=ReportingSettings())
+        graph = bound.job_diagnostic(acknowledged)
+        source = graph["nodes"][0]
+        public = deepcopy(source)
+        public.update(origin="a" * 32, occurrence="b" * 32, message=["Cannot prepare the selected inputs."], children=[1, 2])
+        sibling = deepcopy(source)
+        sibling.update(origin="c" * 32, occurrence="d" * 32, message=["A separate source was inspected."])
+        graph["nodes"] = [public, source, sibling]
+
+        self.assertIsNotNone(source["origin"])
+        self.assertNotEqual(public["origin"], source["origin"])
+        part = next(part for part in source["message"] if isinstance(part, dict) and part["category"] == "input")
+        self.assertEqual(source["origin"], part["origin"])
+        self.assertEqual(128, part["value"])
+        body = fail_body(
+            acknowledged.admission.execution_attempt_ref,
+            "input_rejected",
+            "Cannot read the selected spectrum: selected_points=128.",
+            failure_diagnostic=graph,
+        )
+        outcome = DeliveryOutcome(
+            acknowledged.start.scope.api_origin,
+            acknowledged.start.scope.provider_ref,
+            acknowledged.start.input.job_ref,
+            acknowledged.admission.execution_attempt_ref,
+            TerminalOperation.FAIL,
+            body,
+        )
+        limits = QueueLimits(2, 16384, 4, 32768)
+
+        with tempfile.TemporaryDirectory() as directory:
+            queue = DeliveryQueue(pathlib.Path(directory), limits=limits)
+
+            try:
+                queue.enqueue(outcome)
+                self.assertEqual(body, queue.next_pending(outcome.api_origin, outcome.provider_ref).body)
+                invalid = json.loads(body)
+                invalid["failure_diagnostic"]["nodes"][1]["message"] = deepcopy(source["message"])
+                source_part = next(part for part in invalid["failure_diagnostic"]["nodes"][1]["message"] if isinstance(part, dict) and part["category"] == "input")
+                source_part["origin"] = sibling["origin"]
+
+                with self.assertRaises(ResponseRejected):
+                    replace(outcome, body=json.dumps(invalid).encode())
+
+                self.assertEqual(1, len(queue.inventory(outcome.api_origin, outcome.provider_ref)))
+            finally:
+                queue.close()
+
+            reopened = DeliveryQueue(pathlib.Path(directory), limits=limits)
+
+            try:
+                self.assertEqual(body, reopened.next_pending(outcome.api_origin, outcome.provider_ref).body)
+            finally:
+                reopened.close()
 
 
 class SharedDeploymentTests(unittest.TestCase):
