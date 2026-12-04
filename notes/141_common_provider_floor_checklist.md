@@ -2,7 +2,35 @@
 
 Initial assessment: 2026-12-02; current stocktake updated 2026-12-04. Scope: ChefNMR2, MolDeTr, SECS, Magnet,
 NMRPeak and NMRNet. This checklist tracks the initial assessment and the subsequently authorized
-common-floor implementation. ProArt service changes remain outside scope.
+common-floor implementation. On 2026-12-04 the user authorized updating and
+booting the ProArt CPU deployments; that priority supersedes earlier ProArt
+deferrals below. Protected GPU science changes and GPU activation remain held.
+
+## Immediate priority: ProArt CPU rollout — 2026-12-04
+
+Advance the existing SDK dependency owners, including shared API/native pins,
+through the qualified public 0.15.4 release. Do not retain an older paired SDK
+or introduce a second release authority merely to avoid updating a CPU role.
+The shared SDK advance may also change the SDK selected by future GPU builds;
+GPU scientific dependencies, GPU images and running GPU services stay untouched.
+
+- [ ] Prepare the current shared proxy and delivery receiver through the normal
+  acquisition/build/deployment lanes, preserving the existing queue and socket
+  volumes. Confirm the configured API and model routes before provider cutover.
+- [ ] Update and boot MolDeTr with `DEPLOYMENT=nmr-dapp32-com` on `science`.
+  No Mol deployment currently exists there; admit its credentials and verified
+  checkpoint through the existing deployment and asset owners before startup.
+- [ ] Update and boot Magnet's selected CPU API/native roles on ProArt.
+- [ ] Update and boot NMRPeak's provider and HF/CHF CPU roles on ProArt.
+- [ ] Update and boot NMRNet's selected CPU provider/native roles on ProArt.
+
+Each acceptance must distinguish source, acquired artifacts, built images and
+running roles. Require the selected installed SDK, exact image identities,
+expected read-only model/credential grants, zero early restarts and a fresh
+accepted Hello after the new provider start. Preserve non-target containers and
+persistent state. No external model replay or newly submitted test Jobs are part
+of this rollout. Earlier local acceptance and historical ProArt observations do
+not prove these new deployments.
 
 ## Verdict
 
