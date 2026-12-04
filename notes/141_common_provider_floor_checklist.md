@@ -236,17 +236,35 @@ use existing cleanup owners while functional corrections proceed.
   `2026-12-04T03:46:56.905953Z`, restart count is zero, and the other 26 captured
   containers are unchanged, including both scientific runners. Receipt:
   `magnet-deploy/tmp/20261204-034639-704280_deployment/logs/installed-reporting-acceptance.json`.
-- [ ] Apply the same configured-operation reporting contract to the remaining
-  consumers. The current adjacent source audit finds hardcoded diagnostic
-  policies in Net `runtime_logging.py` and Peak `process_logging.py`; their
-  per-Attempt compositions cannot select a deployment's EXTERNAL category.
-  SECS parses a configurable policy at startup but its Session loader returns
-  that startup snapshot. Chef and Mol already load the selected reporting file
-  for each new Attempt. Use the existing SDK loader, preserve namespace logging
-  and each Attempt's single snapshot, and test actual policy selection rather
-  than passing settings only to the shared host. Mounted-file replacement and
-  operator refresh semantics remain part of the separate configuration-layout
-  work; no atomic live-update guarantee is claimed here.
+- [x] Give Net's configured operation policy its actual Attempt owner. Source
+  `c398ee4` is pushed and deployed: startup and each new Session use the SDK
+  loader on the selected provider TOML. One captured snapshot reaches that
+  Session, input preparation and its recovery notices; routine worker logging
+  no longer supplies the Job disclosure policy. Namespace thresholds and the
+  explicit routine-logging environment override remain intact. The 279 installed
+  consumer tests pass, including 44 process tests, 27 configuration tests and
+  two runtime-logging tests. The policy regression reads a real temporary TOML,
+  changes its operator EXTERNAL selection between Sessions, checks snapshot
+  identity and credential exclusion, and rejects malformed subsequent policy.
+  Its scheduler is controlled; it is not a new signed terminal-publication test.
+  Independent review and Ruffer checks/formatting pass their stated scope;
+  existing checker findings remain. All three ordinary offline builds and local
+  `up` pass. All four installed roles match the tested source on SDK 0.15.3,
+  with zero restarts, three healthy native roles and an accepted Hello at
+  `2026-12-04T04:55:34.970275Z`. The other 23 captured container records are
+  unchanged; an additional temporary acquisition worker is recorded separately.
+  Receipt:
+  `nmrnet-repro/tmp/20261204-044517-872159_deployment/logs/installed-reporting-acceptance.json`.
+- [ ] Apply the same configured-operation reporting contract to Peak and SECS.
+  Peak's policy composition and SECS's startup-only Session snapshot are being
+  corrected in separate repository slices; source tests and local acceptance
+  must finish before these count as adopted. Chef and Mol already load the
+  selected reporting file for each new Attempt. Use the existing SDK loader,
+  preserve namespace logging and each Attempt's single snapshot, and test actual
+  policy selection rather than passing settings only to the shared host.
+  Mounted-file replacement and operator refresh semantics remain part of the
+  separate configuration-layout work; no atomic live-update guarantee is claimed
+  here.
 
 ## Quality and completion criteria
 
@@ -355,16 +373,16 @@ Status: **P** proved in the preceding cutover; **G** concrete gap;
 | SECS | P: archive 0.14.0 | P for managed interpreter composition and configured reporting; R for other adapters; running provider SDK 0.15.3/native SDK 0.14.0 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Exact mixed-version CPU pairing and local mock-index rollout proved; not full-index qualification; shared native pin approval pending |
 | Magnet | P: archive 0.14.0 | P for managed interpreter composition and captured reporting; R for residual duties; CPU runtime SDK 0.14.0 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | Local SDK 0.14.0 rollout accepted; no PA runtime upgrade |
 | NMRPeak | P: archive 0.14.0 | P for managed composition, retained-outcome recovery and captured reporting; R for residual duties; running SDK 0.14.0/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | Local SDK 0.14.0 rollout accepted; earlier six-case science and Transformers applicability evidence retains its original scope |
-| NMRNet | P: archive 0.14.0 | P for managed composition, endpoint capture, readiness and typed reporting; R for residual duties; all four current roles run SDK 0.15.3/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views, qualified built/local roles; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | 275 consumer, six native-reader, 18 ownership and four actual provider-image runtime tests; final local acceptance recorded above; composed all-six conformance and PA remain separate |
+| NMRNet | P: archive 0.14.0 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; all four current roles run SDK 0.15.3/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views, qualified built/local roles; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | 279 installed consumer tests pass, including configured-reporting coverage; preceding six native-reader, 18 ownership and four actual provider-image runtime tests retain their original scope; latest local acceptance recorded above; composed all-six conformance and PA remain separate |
 
 The current host archive remains 0.14.0; runtime SDK adoption is tracked
 separately above and uses ordinary public acquisition. The archive SHA-256 is
 `a6fd5aebe0e43348bac6b132d7d3c774b4dbfa5392132ec8c9b4df73a30879ca`.
-All six current committed source adoptions are pushed: Chef `8f7bb44`, Mol `12cf921`, SECS
-`8f12b084`, Magnet `034bee45`, Peak `a84033e`, Net `b30db43`. Peak's running
-runtime correction is `1556376`; `a84033e` changes only its installed test peer.
-The Peak and Net runtime corrections retain SDK 0.14.0 and are qualified
-separately below.
+All six initial archive-source adoptions were pushed: Chef `8f7bb44`, Mol `12cf921`, SECS
+`8f12b084`, Magnet `034bee45`, Peak `a84033e`, Net `b30db43`. Peak's runtime
+correction at that point was `1556376`; `a84033e` changed only its installed test peer.
+Those initial Peak and Net runtime corrections used SDK 0.14.0. Subsequent
+runtime adoptions and their separate acceptance records are tracked above.
 Release 0.14.0 passed 1395 unit, 18 contract, 340 integration,
 18 rebuilt-package contract and 319 native tests; all nine published artifacts
 passed anonymous readback. Numerical version equality does not establish maximal integration.
@@ -387,11 +405,12 @@ built before activation. Release qualification passed 1402 unit, 18 contract,
 deployment tests passed, and both configured destinations passed CONNECT plus
 certificate-verified TLS through the same actual Unix route.
 
-All six provider controllers have fresh accepted Hellos and zero restarts on
-their qualified SDK 0.14.0 images; all eleven scientific containers retain their
-identities, images and start times. The four private proxies and their unused
-socket volumes/egress networks are removed. Shared proxy and outbox run SDK
-0.15.0 and report healthy. No new numerical qualification was run, and ProArt was
+At that proxy cutover, all six provider controllers had fresh accepted Hellos
+and zero restarts on their qualified SDK 0.14.0 images; all eleven scientific
+containers retained their identities, images and start times. The four private
+proxies and their unused socket volumes/egress networks were removed. Shared
+proxy and outbox ran SDK 0.15.0 and reported healthy. No new numerical
+qualification was run, and ProArt was
 unchanged. The [scoped acceptance receipt](../tmp/20261203-122244-953051_qualification/qualification.json)
 records the release, exact images, route checks and per-provider evidence.
 
