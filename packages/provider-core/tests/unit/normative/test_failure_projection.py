@@ -7,7 +7,7 @@ import os
 import linecache
 from unittest.mock import patch
 
-from nmr_diagnostics import DiagnosticSnapshot, Sensitive, Sensitivity, sensitivity
+from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, sensitivity
 
 from provider_core.api_errors import ApiFailure
 from provider_core.attempt_record import ProtectedEvidence, acknowledge_start
@@ -27,6 +27,7 @@ from provider_core.diagnostic_reporting import ReportingSettings, admit_diagnost
 from provider_core.response_json import ResponseRejected, read_document
 from provider_core.validation.upstream.nmr.v1.attempt_response import read_attempt
 from provider_core.hosting import OperationRef
+from provider_core.interpreter import ModelReportedInterpretationProblem
 from provider_core.payload import PayloadRejected
 from provider_core.scientific_call import ExecutionStopGraceExpired
 from provider_core.process_wire import MAX_TRACEBACK_FRAMES, RemoteScienceError, decode_frame, frame
@@ -38,6 +39,47 @@ from tests.fakes.attempts import ATTEMPT_REF, observation
 
 
 class CoreFailureProjectionTests(unittest.TestCase):
+    def test_model_report_remains_external_in_direct_operator_evidence(self) -> None:
+        report_text = "MODEL_REPORT_CANARY: the source lacks an integral. PRIVATE_CREDENTIAL"
+        cause = DiagnosticError("Input preparation did not start.")
+        report = ModelReportedInterpretationProblem(model_summary=report_text)
+
+        try:
+            raise report from cause
+        except ModelReportedInterpretationProblem as caught:
+            self.assertIs(report, caught)
+
+        for allow_external in (False, True):
+            operator_categories = ["public", "input", "operator"]
+
+            if allow_external:
+                operator_categories.append("external")
+
+            reporting = ReportingSettings.from_config(
+                {
+                    "logging": {"level": "WARNING"},
+                    "diagnostics": {"operator": operator_categories},
+                }
+            )
+
+            evidence = failure_evidence(report, secrets=("PRIVATE_CREDENTIAL",), reporting=reporting)
+            rendered_evidence = json.dumps(evidence)
+
+            with self.subTest(allow_external=allow_external):
+                self.assertEqual(allow_external, "MODEL_REPORT_CANARY" in rendered_evidence)
+                self.assertNotIn("PRIVATE_CREDENTIAL", rendered_evidence)
+                self.assertIn("ModelReportedInterpretationProblem", rendered_evidence)
+                self.assertIn("Input preparation did not start.", rendered_evidence)
+
+                self.assertIn(
+                    "function='test_model_report_remains_external_in_direct_operator_evidence'",
+                    rendered_evidence
+                )
+
+                self.assertIs(cause, report.__cause__)
+                self.assertEqual(report_text, report.model_summary)
+                self.assertEqual({}, owned_details(report))
+
     def test_reviewed_owner_message_is_separate_from_unreviewed_cause_text(self):
         error = ApiFailure(
             "read Job input",

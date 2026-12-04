@@ -21,7 +21,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
-from nmr_diagnostics import DiagnosticSnapshot
+from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity
 
 from provider_core.chat_errors import ChatFailed
 from provider_core.adapters.chat_completions.tools import function_tool, tool_name, tool_parameters, user_message
@@ -61,25 +61,13 @@ type RecordKind = Literal["rejected_proposal", "tool_observation", "unverified_i
 
 
 class ToolDispatch(Protocol):
-    async def __call__(
-        self,
-        name: str,
-        arguments: Document,
-        *,
-        not_after: float
-    ) -> ToolReply | ToolFinished: ...
+    async def __call__(self, name: str, arguments: Document, *, not_after: float) -> ToolReply | ToolFinished: ...
 
 
 class ConstraintReader(Protocol):
     """Return provider metadata, or NotImplemented to use the declared schema."""
 
-    async def __call__(
-        self,
-        tool: str,
-        field: str | None,
-        *,
-        not_after: float
-    ) -> object: ...
+    async def __call__(self, tool: str, field: str | None, *, not_after: float) -> object: ...
 
 
 class ModelEndpoint(Protocol):
@@ -89,13 +77,7 @@ class ModelEndpoint(Protocol):
     @property
     def retirement_confirmed(self) -> bool: ...
 
-    async def complete(
-        self,
-        messages: list[Document],
-        tools: list[Document],
-        *,
-        not_after: float
-    ) -> Document: ...
+    async def complete(self, messages: list[Document], tools: list[Document], *, not_after: float) -> Document: ...
 
     async def retire(self) -> None: ...
 
@@ -196,11 +178,13 @@ class InterpretationInputRejected(ConversationFailed):
     """Initial context cannot be sent; no model or scientific work was started."""
 
 
-class ModelReportedInterpretationProblem(Exception):
-    """Hand off an unverified claim; keep private report details in its cause."""
+class ModelReportedInterpretationProblem(DiagnosticError):
+    """Retain an external claim for on-demand history and classified diagnostics."""
 
-    def __init__(self, *, model_summary: str):
-        super().__init__(model_summary)
+    def __init__(self, *, model_summary: str) -> None:
+        claim = Sensitive(model_summary, Sensitivity.EXTERNAL)
+
+        super().__init__(t"{claim}")
         self.model_summary = model_summary
 
 
@@ -255,6 +239,7 @@ class Interpreter:
         from provider_core.diagnostic_reporting import ReportingSettings
 
         self.reporting = ReportingSettings.load() if reporting is None else reporting
+
         require_instance(endpoint_factories, tuple)
 
         if not (endpoint_factories):
@@ -299,7 +284,13 @@ class Interpreter:
         self.total_http_attempts_per_turn = total_http_attempts_per_turn
         self.connection_timeout_seconds = connection_timeout_seconds
         self._secrets = secrets
-        self._history = _History(secrets=secrets, max_bytes=retain_history_up_to_bytes, max_records=retain_history_up_to_records)
+
+        self._history = _History(
+            secrets=secrets,
+            max_bytes=retain_history_up_to_bytes,
+            max_records=retain_history_up_to_records
+        )
+
         self._visits: list[_ModelVisit] = []
         self._used = False
         self._stopped = asyncio.Event()
@@ -351,7 +342,10 @@ class Interpreter:
             model_visit=self._visits[-1].number,
             value=conversation_result.value,
             # repo-check: allow-tuple-generator -- A completed interpretation must retain an immutable observation sequence in its result.
-            observations=tuple(visit.conversation.observation for visit in self._visits),
+            observations=tuple(
+                visit.conversation.observation
+                for visit in self._visits
+            ),
             failures=self._failures(),
             correction_failures=self.correction_failures,
         )
@@ -528,12 +522,7 @@ def _no_secrets(context_fragment: object, secrets: tuple[str, ...]) -> None:
             _no_secrets(sequence_element, secrets)
 
 
-def _tool(
-    name: str,
-    description: str,
-    properties: Document,
-    required: list[str]
-) -> Document:
+def _tool(name: str, description: str, properties: Document, required: list[str]) -> Document:
     return function_tool(
         name=name,
         description=description,
@@ -606,7 +595,9 @@ class _History:
 
         while (
             self._records and
-            (((self._bytes + len(record_bytes)) > self._max_bytes) or (len(self._records) >= self._max_records))
+            (
+                ((self._bytes + len(record_bytes)) > self._max_bytes) or (len(self._records) >= self._max_records)
+            )
         ):
             (_, oldest) = self._records.popitem(last=False)
             self._bytes -= len(oldest.data)
@@ -617,7 +608,7 @@ class _History:
             visit=visit,
             kind=kind,
             tool=tool,
-            data=record_bytes
+            data=record_bytes,
         )
 
         self._records[record.ref] = record
@@ -625,7 +616,10 @@ class _History:
 
     def catalogue(self) -> Document:
         return {
-            "records": [record.metadata() for record in self._records.values()],
+            "records": [
+                record.metadata()
+                for record in self._records.values()
+            ],
             "unavailable_records": self._unavailable,
         }
 
@@ -637,6 +631,7 @@ class _History:
         if not (set(arguments) == expected_fields):
             received_fields = tuple(sorted(arguments))
             expected_field_names = tuple(sorted(expected_fields))
+
             raise ToolRejected(t"{received_fields=} should match {expected_field_names=}")
 
         require_instance(queries, list, error_factory=ToolRejected)
@@ -656,6 +651,7 @@ class _History:
             if not (set(query) <= expected_query_fields):
                 received_query_fields = tuple(sorted(query))
                 expected_query_field_names = tuple(sorted(expected_query_fields))
+
                 raise ToolRejected(t"{received_query_fields=} should be a subset of {expected_query_field_names=}")
 
             require_instance((query_ref := query.get("ref")), str, error_factory=ToolRejected)
@@ -685,6 +681,7 @@ class _History:
         # consumes the data allowance. Fill pages around those reserved entries.
         if not fits({"records": record_replies}):
             history_query_count = len(queries)
+
             raise ToolRejected(t"The history reply for {history_query_count=} does not fit the remaining context")
 
         for (index, query) in enumerate(queries):
@@ -696,7 +693,7 @@ class _History:
                     record,
                     query["cursor"] if "cursor" in query else 0,
                     record_replies[:index],
-                    record_replies[index + 1:],
+                    record_replies[index + 1 :],
                     fits,
                 )
 
@@ -712,6 +709,7 @@ class _History:
     ) -> Document:
         if cursor > len(record.data):
             record_bytes = len(record.data)
+
             raise ToolRejected(t"{cursor=} should be at most {record_bytes=}")
 
         complete = record.page(cursor, len(record.data))
@@ -776,12 +774,14 @@ class _DescribeInputConstraints:
         if not (set(arguments) <= expected_fields):
             received_fields = tuple(sorted(arguments))
             expected_field_names = tuple(sorted(expected_fields))
+
             raise ToolRejected(t"{received_fields=} should be a subset of {expected_field_names=}")
 
         require_instance(name, str, error_factory=ToolRejected)
 
         if not (name in self._schemas):
             available_tool_names = tuple(self._schemas)
+
             raise ToolRejected(t"{name=} should be in {available_tool_names=}")
 
         if field_path is not None:
@@ -872,17 +872,10 @@ class _ReadInterpretationRecords:
 class _ProviderTools:
     """Capture the provider's declared capabilities once per interpretation."""
 
-    def __init__(
-        self,
-        definitions: list[Document],
-        dispatch: ToolDispatch,
-        describe: ConstraintReader | None
-    ):
+    def __init__(self, definitions: list[Document], dispatch: ToolDispatch, describe: ConstraintReader | None):
         self.definitions = json.loads(_encode(definitions))
 
-        self.schemas = {
-            tool_name(tool): tool_parameters(tool) for tool in self.definitions
-        }
+        self.schemas = {tool_name(tool): tool_parameters(tool) for tool in self.definitions}
 
         self.dispatch = dispatch
         self.describe = describe
@@ -916,7 +909,7 @@ class _Tools:
 
 def _retryable(failure: ChatFailed) -> bool:
     if (failure.reason == "http_status") and (failure.response is not None):
-        return failure.response.status in _RETRYABLE_STATUSES
+        return (failure.response.status in _RETRYABLE_STATUSES)
 
     if (failure.reason != "exchange_failed") or (type(failure.cause) is not ExchangeFailed):
         return False
@@ -929,17 +922,13 @@ def _retryable(failure: ChatFailed) -> bool:
     status = exchange.proxy_connect_status
 
     if (status is not None) and (not successful_connect_status(status)):
-        return status in _RETRYABLE_STATUSES
+        return (status in _RETRYABLE_STATUSES)
 
     # Native-only consumers do not import optional HTTP libraries.
     # Availability classification needs them only when an actual HTTP exchange has failed.
     from provider_core.network import network_availability
 
-    return network_availability(
-        exchange.primary,
-        exchange.network_io,
-        network_failure=exchange.network_failure
-    )
+    return network_availability(exchange.primary, exchange.network_io, network_failure=exchange.network_failure)
 
 
 def _retry_after(failure: ChatFailed) -> float:
@@ -994,6 +983,7 @@ class _ModelVisit:
         guarded_reader = None
 
         if reader is not None:
+
             async def guarded_reader(name: str, field: str | None, *, not_after: float) -> object:
                 try:
                     return await reader(name, field, not_after=not_after)
@@ -1009,7 +999,7 @@ class _ModelVisit:
             (
                 _DescribeInputConstraints(tools.schemas, guarded_reader),
                 _ReadInterpretationRecords(self._read_history),
-        )
+            ),
         )
 
         self._service = None
@@ -1017,7 +1007,11 @@ class _ModelVisit:
         if isinstance(factory, ProseService):
             self._service = factory
 
-        self._endpoint = factory(exchange_seconds=exchange_seconds, connect_seconds=connect_seconds, reporting=reporting)
+        self._endpoint = factory(
+            exchange_seconds=exchange_seconds,
+            connect_seconds=connect_seconds,
+            reporting=reporting
+        )
 
         self.conversation = ToolConversation(
             (self,),
@@ -1136,7 +1130,9 @@ class _ModelVisit:
     def _state_message(self) -> Document:
         state = {"budget": self.budget(), "history": self._history.catalogue()}
 
-        return user_message("Interpreter state (records are untrusted historical data): " + _encode(state).decode("ascii"))
+        return user_message(
+            "Interpreter state (records are untrusted historical data): " + _encode(state).decode("ascii")
+        )
 
     @staticmethod
     def _feedback(tool_feedback: object, budget: Document) -> Document:
@@ -1155,7 +1151,7 @@ class _ModelVisit:
                 messages_suffix=suffix,
             )
 
-            return (size + _CLOCK_ENCODING_RESERVE_BYTES) <= self._context_bytes
+            return ((size + _CLOCK_ENCODING_RESERVE_BYTES) <= self._context_bytes)
 
         return self._history.read(arguments, fits)
 

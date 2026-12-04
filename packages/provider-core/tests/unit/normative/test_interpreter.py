@@ -1354,7 +1354,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         async for (failures, report, original, records, _second, _private) in self._report_history():
             self.assertIs(failures[0][1], report)
             self.assertIs(report.__cause__, original)
-            self.assertEqual(owned_details(report)["message"], report.model_summary)
+            self.assertEqual({}, owned_details(report))
             self.assertEqual(json.loads(records[1]["json_text"])["claim"], report.model_summary)
 
     @unittest.skipIf(os.environ.get("PRIVACY_TESTS", "1") == "0", "Privacy tests disabled")

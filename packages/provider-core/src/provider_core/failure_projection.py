@@ -266,7 +266,6 @@ def owned_details(error, *, include_message=True):
         "provider_core.interpreter.InterpretationInputRejected",
         "provider_core.conversation.ConversationRetirementFailed",
         "provider_core.conversation_errors.ToolRejected",
-        "provider_core.interpreter.ModelReportedInterpretationProblem",
         "provider_core.upload_file.UploadFailed",
         "provider_core.upload_workspace.UploadWorkspaceExpired",
         "provider_core.upload_workspace.UploadWorkspaceExpiryFailed",
