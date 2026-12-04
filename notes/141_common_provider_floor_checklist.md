@@ -9,7 +9,7 @@ deferrals below. Protected GPU science changes and GPU activation remain held.
 ## Immediate priority: ProArt CPU rollout — 2026-12-04
 
 Advance the existing SDK dependency owners, including shared API/native pins,
-through the qualified public 0.15.6 runtime correction and 0.15.7 host archive;
+through the qualified public 0.15.6 runtime correction and 0.15.8 host archive;
 the shared proxy/delivery runtime uses the separately qualified 0.15.5 correction.
 The first ProArt CPU acceptance below records the earlier 0.15.4 generation.
 Do not retain an older paired SDK
@@ -125,6 +125,41 @@ then succeeded with the already-qualified images and the shared WLAN route.
 | 45 minutes | Run focused behavioral and operator regressions, independently audit the final boundaries, then commit and push coherent slices. Use normal acquisition and deployment for operational changes. | Success, refusal, cancellation and uncertain cleanup remain truthful; no partial migration; fewer duplicated implementations and manual recovery steps. |
 
 Keep protected CUDA work and unrelated user edits outside this pass. At the time limit, record remaining work explicitly rather than introducing compatibility paths or counting an unfinished migration complete.
+
+The pass started at 18:10 UTC on 2026-12-04. Its first completed slices are:
+
+- Net `3e1c0647` removes the displaced API-configuration staging command and
+  six helpers/self-tests: 820 lines removed, with the two unique total Upload
+  deadline proofs moved into the current SDK-consumer suite. All 20 Upload,
+  27 current configuration and 81 operator-input tests pass. The separate
+  formatter commit `3e6e815` preserves the API-comparator AST exactly.
+- SDK [0.15.8](151_release_v0.15.8.md) puts the duplicated Mol/SECS request
+  transport in the existing deployment owner. Their local copies are deleted
+  in Mol `908914e` and SECS `242ed4a`; domain configuration, capacity decisions
+  and native programs remain local. The real consumer CLIs first fail on the
+  old copies' 0666 request mode under umask 000, then pass with the shared
+  private capture. Mol's 43 normative and 25 adversarial operator tests and
+  SECS's 103 deployment tests pass. Ruffer checker and formatter ran before
+  and after the Python edits; unrelated findings remain.
+- Release qualification passes 1,399 unit tests with four workers, 18 contract,
+  352 integration, 18 rebuilt-contract, 319 native and nine archive tests.
+  All six fw and ProArt source checkouts verify the published 0.15.8 archive;
+  the SDK bootstrap uses it too. fw used the official offline importer on the
+  exact published archive; ProArt used WLAN-bound Git, without an artifact or
+  cache transfer. All 25 ProArt container records remain exactly unchanged.
+  Direct HTTPS updater interface selection remains open.
+- Normal fw Mol and SECS mock-index deployments pass their actual projection,
+  native-capacity and configuration probes, each with confirmed retirement.
+  Lane-owned evidence is Mol `tmp/20261204-192427-587453_deployment` and SECS
+  `tmp/20261204-192518-983431_deployment`. Accepted Hellos at 19:24:43.932608Z
+  and 19:25:42.044949Z follow the new provider starts. Image identities and
+  all 25 other captured container records stay unchanged; no model run or new
+  live Job was used. Runtime packages remain at the qualified 0.15.6 floor.
+
+Independent source/AST and archive-manifest audits are clear. Chef/Mol build
+extraction remains open: moving their copied Python effect controller wholesale
+would preserve its cancellation/join weakness rather than separate concerns.
+The approximately four-hour pass is still in progress.
 
 ## Verdict
 
@@ -373,12 +408,14 @@ use existing cleanup owners while functional corrections proceed.
   Debian response or claim the checker-dependent provider/interpreter/delivery
   tests ran. Their output also lacks a retained detailed proxy cause; the
   existing lane-log item below owns that correction.
-  The separate installed-image `test/unit/provider/api-stage` reaches a stale
-  import of deleted `startup_capture._bind_path`. Its credential-staging proofs
-  still matter: port the fixture to the current SDK endpoint-directory and
-  material-admission owners, delete `interpreter_fragment.py` and its mounts,
-  and retain no-key-read inspection, changed-definition refusal and exact
-  selected key/CA retention tests. Do not resurrect the removed private helper.
+- [x] Remove Net's obsolete `test/unit/provider/api-stage` pipeline rather than
+  rebuild an unused staging authority. Source `3e1c0647` removes its command,
+  helpers and private mounts. Current SDK-consumer configuration tests already
+  prove endpoint/key/CA admission, definition changes and exact selected
+  material; the two unique total Upload deadline tests now live in that active
+  suite. The 20 Upload, 27 configuration and 81 operator-input tests pass on fw.
+  ProArt source is synchronized; its checker acquisition failure above remains
+  open and is not counted as a test pass.
 
 - [x] Peak's current-Job model reports now reach its terminal text and structured
   diagnostic. Source `0f8be3a` is pushed and deployed locally; actual installed
@@ -656,14 +693,14 @@ Status: **P** proved in the preceding cutover; **G** concrete gap;
 
 | Provider | Shared host foundation | Runtime composition | nmr-input duty | Repository structure | Deployment qualification |
 |---|---|---|---|---|---|
-| Chef | P: archive 0.15.7 | P for SDK InterpreterSettings and captured reporting; R for remaining duties; both current fw CPU roles run SDK 0.15.6 | N/A for current typed/prose boundary | R: closest common Python/Compose pattern with Mol; copies remain | 0.15.6 installed provider/native qualification and fw acceptance proved; separate CUDA profile untouched |
-| MolDeTr | P: archive 0.15.7 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; fw and ProArt CPU roles run SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | R: common pattern with Chef, duplicated modules | fw and ProArt 0.15.6 acceptance proved; real input refusal/durable handoff/following-Job regression `5e490b5`; structural refresh work remains open |
-| SECS | P: archive 0.15.7 | P for managed interpreter composition and configured reporting; R for other adapters; fw provider and native SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Paired 0.15.6 CPU provider/end-to-end tests and local mock-index rollout proved; not full-index or GPU qualification |
-| Magnet | P: archive 0.15.7 | P for managed interpreter composition and configured per-Attempt reporting; R for residual duties; fw and ProArt CPU runtime SDK 0.15.6 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | fw and ProArt 0.15.6 acceptance proved; full failure-conformance criteria remain open |
-| NMRPeak | P: archive 0.15.7 | P for managed composition, retained-outcome recovery and configured per-Attempt reporting; R for residual duties; fw and ProArt SDK 0.15.6/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | fw and ProArt 0.15.6 acceptance proved; earlier six-case science and Transformers applicability evidence retains its original scope |
-| NMRNet | P: archive 0.15.7 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; fw and ProArt CPU roles run SDK 0.15.6/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | fw and ProArt 0.15.6 acceptance proved; real interpreter-refusal/durable handoff/following-Job regression `a66feb5`; model roots use canonical data/prepared on both hosts; full conformance remains open |
+| Chef | P: archive 0.15.8 | P for SDK InterpreterSettings and captured reporting; R for remaining duties; both current fw CPU roles run SDK 0.15.6 | N/A for current typed/prose boundary | R: closest common Python/Compose pattern with Mol; copies remain | 0.15.6 installed provider/native qualification and fw acceptance proved; separate CUDA profile untouched |
+| MolDeTr | P: archive 0.15.8 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; fw and ProArt CPU roles run SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | R: common pattern with Chef, duplicated modules | fw and ProArt 0.15.6 acceptance proved; real input refusal/durable handoff/following-Job regression `5e490b5`; structural refresh work remains open |
+| SECS | P: archive 0.15.8 | P for managed interpreter composition and configured reporting; R for other adapters; fw provider and native SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Paired 0.15.6 CPU provider/end-to-end tests and local mock-index rollout proved; not full-index or GPU qualification |
+| Magnet | P: archive 0.15.8 | P for managed interpreter composition and configured per-Attempt reporting; R for residual duties; fw and ProArt CPU runtime SDK 0.15.6 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | fw and ProArt 0.15.6 acceptance proved; full failure-conformance criteria remain open |
+| NMRPeak | P: archive 0.15.8 | P for managed composition, retained-outcome recovery and configured per-Attempt reporting; R for residual duties; fw and ProArt SDK 0.15.6/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | fw and ProArt 0.15.6 acceptance proved; earlier six-case science and Transformers applicability evidence retains its original scope |
+| NMRNet | P: archive 0.15.8 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; fw and ProArt CPU roles run SDK 0.15.6/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | fw and ProArt 0.15.6 acceptance proved; real interpreter-refusal/durable handoff/following-Job regression `a66feb5`; model roots use canonical data/prepared on both hosts; full conformance remains open |
 
-The host column describes the six local checkouts, all verified on 0.15.7.
+The host column describes the six local checkouts, all verified on 0.15.8.
 Runtime SDK and ProArt adoption are tracked separately above. The initial
 0.14.0 archive SHA-256 was
 `a6fd5aebe0e43348bac6b132d7d3c774b4dbfa5392132ec8c9b4df73a30879ca`.
@@ -729,7 +766,8 @@ separate provider-image publication channel. ProArt remains deferred.
    `make/build.py` (26,055 bytes, current source hash verified). Their runtime
    orchestration still overlaps, but is no longer identical: Chef's unnecessary
    no-source capacity probe has been deleted. Mol and SECS retain real source
-   capacity duties and local probe orchestration. The local weights, acquisition
+   capacity duties and provider-owned projections; their request transport now
+   belongs to the released shared deployment owner. The local weights, acquisition
    and artifact-fetch copies were removed in favor of released shared owners.
    Classify the remaining duties as shared implementation, generated declaration,
    or thin provider adapter; do not create a second provider framework.
