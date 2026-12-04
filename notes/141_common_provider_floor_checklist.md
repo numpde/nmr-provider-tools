@@ -83,6 +83,28 @@ use existing cleanup owners while functional corrections proceed.
   SECS remains `localhost-mock-index`, not full-index qualification. Net's
   source-rejection attribution requires its own policy/selection proof and must
   not be granted wholesale.
+- [x] Carry Net's selected source refusals through typed worker replies and the
+  current Attempt owner. Source `ef07140`, the native-only import correction
+  `5cee39a`, and formatter successor `8f03a3c` are pushed and locally deployed.
+  Bare worker rejections retain their diagnostic without a source grant;
+  `InputPreparation` binds the selected source only after checking the actual
+  acknowledged Job, Upload workspace and verified input revision. Correction and
+  terminal projections retain the original reader cause, while credentials and
+  foreign-Job facts remain excluded. Concrete reader/chooser cleanup failures
+  keep their original owners and do not trigger science or preparation replay.
+  The source qualification passes 275 consumer, 25 protocol/archive, six actual
+  native-reader, 18 Upload-ownership and three signed JobService tests. These
+  are complementary proofs, not one native-reader-to-model-to-signed-terminal
+  test. The API image's real import check caught an eager `nmr_input` import;
+  it now remains inside the three geometry operations, without expanding the
+  API dependency lock. All three ordinary offline image builds pass, followed
+  by four actual provider-image runtime and two installed SDK composition tests.
+  Normal local `up` accepts all four final roles on SDK 0.15.3, with exact source
+  hashes, zero restarts, three healthy native roles and a fresh accepted Hello
+  at `2026-12-04T03:22:22.564274Z`. The other 23 captured container records are
+  unchanged. Receipt:
+  `nmrnet-repro/tmp/20261204-032207-073834_deployment/logs/installed-source-acceptance.json`.
+  All-six composed conformance and the old image-cleanup uncertainty remain open.
 - [x] Remove the redundant adapter cleanup gate from known logical failure
   classification. Mol and SECS return their known `AnalysisFailure` while the
   SDK owns handoff and retirement independently. Net `d8cf3dc` classifies only
@@ -151,8 +173,11 @@ use existing cleanup owners while functional corrections proceed.
   approval. Acceptance: `nmrpeak-repro/tmp/20261204-015823-809097_deployment/logs/installed-source-acceptance.json`.
   The successful provider-only build record is
   `nmrpeak-repro/tmp/20261204-015730-960440_build/images.json`.
-  Ruffer checker ran; its formatter
-  still refuses the existing retained-history schema, without changing source.
+  The formatter successor `923a9e8` is also built and locally accepted at SDK
+  0.14.0. Its exact installed source matches, with zero restarts, fresh Hello
+  `2026-12-04T03:24:40.529933Z`, and all other 26 captured container records
+  unchanged, including both scientific runners. Receipt:
+  `nmrpeak-repro/tmp/20261204-032414-050659_deployment/logs/installed-source-acceptance.json`.
   This closes Peak's vocabulary-discovery defect, not every provider schema gate.
 - [x] Apply the existing central cache-GC owner to the local `generic` engine:
   configured `10GB` reserve / `32GB` maximum / `20GB` free-space floor and an
@@ -174,12 +199,15 @@ use existing cleanup owners while functional corrections proceed.
   census do not establish it. One later qualification has its original retirement
   receipt and terminal test results and can be closed separately. Preserve true
   uncertainty; prevent known pre-dispatch failures from creating this state.
-- [ ] Restore Ruffer's retained-record compatibility in its own owner. Both tools
-  were run before and after the Peak fix. The checker completes with unrelated
-  findings; the upgraded formatter rejects old finding fields and also failed
-  its new candidate schema on a fresh captured clone. Failed formatting attempts
-  were terminalized and disposable source checkouts removed. No old formatter
-  history was discarded, and no source-format success is claimed for those runs.
+- [x] Verify the repaired formatter on the recent NMR changes. Its owning project
+  was left to its active maintainer. All 22 selected Python files now complete
+  normally: 20 are formatted and two were already formatted. Syntax and AST
+  preservation checks pass, every replacement reports confirmed durability,
+  whitespace checks and independent dirty-diff reviews pass. Net `8f03a3c`,
+  Magnet `786bcc7b` and Peak `923a9e8` are pushed. The Magnet commit also retains
+  the admitted model report as a typed EXTERNAL cause, with nine focused and
+  55 full unit tests passing; its composed policy/rollout gate is still open.
+  Existing checker findings remain. No retained formatter history was discarded.
 
 ## Quality and completion criteria
 
@@ -288,7 +316,7 @@ Status: **P** proved in the preceding cutover; **G** concrete gap;
 | SECS | P: archive 0.14.0 | P for managed interpreter composition and configured reporting; R for other adapters; running provider SDK 0.15.3/native SDK 0.14.0 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Exact mixed-version CPU pairing and local mock-index rollout proved; not full-index qualification; shared native pin approval pending |
 | Magnet | P: archive 0.14.0 | P for managed interpreter composition and captured reporting; R for residual duties; CPU runtime SDK 0.14.0 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | Local SDK 0.14.0 rollout accepted; no PA runtime upgrade |
 | NMRPeak | P: archive 0.14.0 | P for managed composition, retained-outcome recovery and captured reporting; R for residual duties; running SDK 0.14.0/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | Local SDK 0.14.0 rollout accepted; earlier six-case science and Transformers applicability evidence retains its original scope |
-| NMRNet | P: archive 0.14.0 | P for managed composition, endpoint capture, readiness and typed reporting; R for residual duties; all four current roles run SDK 0.15.3/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access, qualified built/local roles; N/A for spectral transforms; current source-rejection handoff remains open | G/R: tools/host/requirements/data layout differs | 272 installed consumer/four runtime tests and 0.15.3 local acceptance proved; PA unchanged |
+| NMRNet | P: archive 0.14.0 | P for managed composition, endpoint capture, readiness and typed reporting; R for residual duties; all four current roles run SDK 0.15.3/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views, qualified built/local roles; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | 275 consumer, six native-reader, 18 ownership and four actual provider-image runtime tests; final local acceptance recorded above; composed all-six conformance and PA remain separate |
 
 The current host archive remains 0.14.0; runtime SDK adoption is tracked
 separately above and uses ordinary public acquisition. The archive SHA-256 is
