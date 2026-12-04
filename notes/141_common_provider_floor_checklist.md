@@ -208,6 +208,45 @@ use existing cleanup owners while functional corrections proceed.
   the admitted model report as a typed EXTERNAL cause, with nine focused and
   55 full unit tests passing; its composed policy/rollout gate is still open.
   Existing checker findings remain. No retained formatter history was discarded.
+- [x] Preserve Magnet model reports and honor the selected operation policy.
+  Source `786bcc7b` retains an admitted report as a typed EXTERNAL cause without
+  copying its private text into the summary supplied to a successor model.
+  The composed regression exposed a second defect: each Session replaced the
+  supplied policy with hardcoded defaults. Correction `9705180e` deletes that
+  policy helper and binds the SDK's `ReportingSettings.load` to the selected
+  provider TOML. Startup and each new Attempt acquire their own snapshot;
+  Session, interpreter and calls share the Attempt's exact snapshot. Invalid
+  startup policy is reported under the emergency policy without starting the
+  application or substituting defaults.
+  Six focused tests pass. Four exercise normal success, refusal followed by
+  success on the same worker, permitted and default-excluded report text, and
+  SDK refusal of a credential-bearing model reply followed by success. These
+  use the real local HTTPS/interpreter and SDK service path with the existing
+  deterministic G01 scientific fixture. A fifth checks reporting-load failure
+  before application startup; the sixth uses fake hosts to check separate
+  operation snapshots and readiness. The service fixture's durable
+  queue survives close/reopen with both terminal identities; this is relay
+  acceptance, not signed terminal HTTP publication or a numerical model gate.
+  The full 55 unit and eight script checks also pass, with independent review
+  and Ruffer before/after checks and formatting. Canonical Job/model categories
+  remain PUBLIC/INPUT; operators explicitly retain EXTERNAL details. The tests
+  select EXTERNAL for Job output only when asserting its permitted projection.
+  Ordinary offline build and local `up` pass at the unchanged SDK 0.14.0 pin.
+  The installed source and configured category sets match; fresh Hello is
+  `2026-12-04T03:46:56.905953Z`, restart count is zero, and the other 26 captured
+  containers are unchanged, including both scientific runners. Receipt:
+  `magnet-deploy/tmp/20261204-034639-704280_deployment/logs/installed-reporting-acceptance.json`.
+- [ ] Apply the same configured-operation reporting contract to the remaining
+  consumers. The current adjacent source audit finds hardcoded diagnostic
+  policies in Net `runtime_logging.py` and Peak `process_logging.py`; their
+  per-Attempt compositions cannot select a deployment's EXTERNAL category.
+  SECS parses a configurable policy at startup but its Session loader returns
+  that startup snapshot. Chef and Mol already load the selected reporting file
+  for each new Attempt. Use the existing SDK loader, preserve namespace logging
+  and each Attempt's single snapshot, and test actual policy selection rather
+  than passing settings only to the shared host. Mounted-file replacement and
+  operator refresh semantics remain part of the separate configuration-layout
+  work; no atomic live-update guarantee is claimed here.
 
 ## Quality and completion criteria
 
