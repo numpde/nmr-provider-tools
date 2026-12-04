@@ -102,6 +102,13 @@ path. Do not select keys or credentials. Replacing a CA file requires the
 managed proxy restart command to refresh that individual file bind; it does
 not require copying certificates or changing provider configuration.
 
+The shared deployment lane captures host-configured IPv4 resolvers with the
+existing acquisition DNS owner, preferring the selected interface's settings.
+It supplies the capture as explicit Docker DNS configuration so a container's
+loopback resolver stub cannot replace it. A managed proxy restart refreshes
+that capture; ordinary outbox startup refuses a different resolver list.
+Queue inspection and explicit discard remain available without DNS capture.
+
 The proxy's Docker healthcheck checks every configured destination through its
 actual Unix socket and verifies destination TLS within the single aggregate
 `proxy.health_timeout_seconds` budget (ten seconds by default, at most thirty).

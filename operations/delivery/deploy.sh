@@ -132,7 +132,26 @@ select_shared_definition() {
     operation_call 'capture shared settings for rendering' 30 stdio head -c 65537 -- "$definition" > "$operation_directory/shared.toml"
     grant_helper_input "$operation_directory/shared.toml"
     grants=(--mount "type=bind,src=$operation_directory/shared.toml,dst=/input/shared.toml,readonly")
-    helper /opt/provider-tools/delivery_deployment.py render-shared --definition /input/shared.toml --source "$definition" --image "$image" > "$operation_directory/shared.json"
+    # Queue inspection and explicit discard must remain usable when DNS is down.
+    if [[ $action == held || $action == discard ]]; then
+        helper /opt/provider-tools/delivery_deployment.py shared-project --definition /input/shared.toml > "$operation_directory/project"
+        IFS= read -r project < "$operation_directory/project"
+        if [[ -v PROJECT_INPUT_ORIGIN && $PROJECT_INPUT_ORIGIN == 'command line' ]]; then
+            [[ -v PROJECT_INPUT && $PROJECT_INPUT == "$project" ]] || { refuse 'PROJECT differs from the shared settings.'; exit 2; }
+        fi
+        return
+    fi
+    operation_call 'select shared proxy interface' 10 stdio python3 -I -S -B -c \
+        'import pathlib, sys, tomllib; print(tomllib.loads(pathlib.Path(sys.argv[1]).read_text())["proxy"]["interface"])' \
+        "$operation_directory/shared.toml" > "$operation_directory/interface"
+    IFS= read -r proxy_interface < "$operation_directory/interface"
+    operation_call 'capture shared proxy resolvers' 10 stdio python3 -I -S -B \
+        "$root/packages/acquisition/acquisition_tool/dns.py" --interface "$proxy_interface" --output "$operation_directory/resolv.conf"
+    grant_helper_input "$operation_directory/resolv.conf"
+    grants=(--mount "type=bind,src=$operation_directory/shared.toml,dst=/input/shared.toml,readonly"
+        --mount "type=bind,src=$operation_directory/resolv.conf,dst=/input/resolv.conf,readonly")
+    helper /opt/provider-tools/delivery_deployment.py render-shared --definition /input/shared.toml --source "$definition" --image "$image" \
+        --resolver-file /input/resolv.conf > "$operation_directory/shared.json"
     settings_group_args=()
     settings_service_gid=$(jq -er '.outbox.services.delivery.user | split(":")[1]' "$operation_directory/shared.json")
     if [[ $settings_reader_gid != "$settings_service_gid" ]]; then

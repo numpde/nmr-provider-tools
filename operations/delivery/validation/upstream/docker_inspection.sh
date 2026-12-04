@@ -38,6 +38,7 @@ delivery_proxy_reuse_fields_match() {
         $observed.entrypoint == $expected.entrypoint and
         $observed.command == $expected.command and
         $observed.network_mode == $expected.network_mode and
+        $observed.dns == $expected.dns and
         ($observed.groups // []) == ($expected.group_add // []) and
         $observed.healthcheck.Test == $expected.healthcheck.test and
         $observed.healthcheck.Interval == ($expected.healthcheck.interval | rtrimstr("s") | tonumber * 1000000000) and

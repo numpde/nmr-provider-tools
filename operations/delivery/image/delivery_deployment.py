@@ -12,6 +12,7 @@ require_container()
 import argparse
 import asyncio
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -21,6 +22,7 @@ import sys
 import tomllib
 import pathlib
 from types import SimpleNamespace
+from typing import Any
 
 import tomli_w
 
@@ -37,6 +39,7 @@ from provider_core.validation.upstream.docker_ids import is_full_image_id
 from provider_core.startup_file import read_startup_file
 from provider_core.tools import require_absolute_path, require_positive_number
 from provider_core.type_requirements import require_type
+from provider_core.validation.upstream.host_resolver import nameserver_tokens
 
 # Both daemon and generic proxies use the installed application environment.
 # repo-check: allow-module-constant
@@ -317,10 +320,24 @@ def render(definition, source, image, checksum):
     }
 
 
+def _shared_project(operator_definition: dict[str, Any]) -> str:
+    """Admit the queue namespace without depending on proxy or DNS availability."""
+    project = operator_definition["deployment"]["project"]
+
+    require_type(project, str)
+
+    if not (re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,48}", project) is not None):
+        raise DeliveryDeploymentRejected("Cannot select shared delivery: deployment.project must be a lowercase project name of at most 49 characters.")
+
+    return project
+
+
 def render_shared(
-    path: str | os.PathLike[str],
-    source: str | os.PathLike[str],
+    *,
+    definition_path: str | os.PathLike[str],
+    settings_source: str | os.PathLike[str],
     image: str,
+    resolver_file: str | os.PathLike[str],
 ) -> dict[str, dict[str, object]]:
     """Project the one operator file into independently managed proxy and outbox projects."""
 
@@ -328,19 +345,14 @@ def render_shared(
         raise DeliveryDeploymentRejected(f"Shared deployment requires {reprlib.repr(image)=} to be an immutable image ID.")
 
     try:
-        operator_definition = tomllib.loads(read_startup_file(path, maximum_bytes=65536).decode("utf-8"))
+        operator_definition = tomllib.loads(read_startup_file(definition_path, maximum_bytes=65536).decode("utf-8"))
 
         host = operator_definition["deployment"]
-        project = host["project"]
+        project = _shared_project(operator_definition)
         uid = host["uid"]
         proxy_uid = host["proxy_uid"]
         gid = host["gid"]
         request_seconds = host["request_seconds"]
-
-        require_type(project, str)
-
-        if not (re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,48}", project) is not None):
-            raise ValueError
 
         require_type(uid, int)
 
@@ -359,15 +371,41 @@ def render_shared(
 
         require_positive_number(request_seconds)
 
-        proxy_settings = LiveProxyConfiguration(path).read()
+        proxy_settings = LiveProxyConfiguration(definition_path).read()
 
-        SharedDeliveryConfiguration(path).read()
+        SharedDeliveryConfiguration(definition_path).read()
     except (KeyError, TypeError, ValueError, UnicodeError, RecursionError, OverflowError) as cause:
         raise DeliveryDeploymentRejected(
             "Cannot render shared deployment: settings require the documented deployment, proxy destinations and outbox inputs."
         ) from cause
 
-    source = _require_mount_path(source)
+    resolver_text = read_startup_file(resolver_file, maximum_bytes=65536).decode("ascii")
+
+    try:
+        resolver_addresses = tuple(
+            dict.fromkeys(
+                ipaddress.IPv4Address(resolver_token)
+                for resolver_token in nameserver_tokens(resolver_text)
+            )
+        )
+    except ipaddress.AddressValueError as resolver_error:
+        raise DeliveryDeploymentRejected(
+            "Cannot configure shared proxy DNS: the host resolver capture must contain IPv4 nameserver addresses."
+        ) from resolver_error
+
+    if not resolver_addresses:
+        raise DeliveryDeploymentRejected("Cannot configure shared proxy DNS: configure an IPv4 nameserver for the selected host interface before deployment.")
+
+    if not (
+        (proxy_settings.interface == "system") or
+        all(
+            (not resolver_address.is_loopback)
+            for resolver_address in resolver_addresses
+        )
+    ):
+        raise DeliveryDeploymentRejected("Cannot configure shared proxy DNS: a named interface requires a non-loopback IPv4 resolver captured from the host.")
+
+    source = _require_mount_path(settings_source)
     config_path = "/settings/" + source.name
     owner = SimpleNamespace(uid=uid, gid=gid, project=project)
     proxy_volume = project + "-proxy-socket"
@@ -420,6 +458,10 @@ def render_shared(
     }
 
     proxy_service["network_mode"] = "host"
+
+    # Docker's host-network resolver can be a loopback stub. Preserve the
+    # selected host link's capture in Docker-owned configuration, not a temp bind.
+    proxy_service["dns"] = [str(resolver_address) for resolver_address in resolver_addresses]
 
     for ca_path in sorted(
         {
@@ -649,6 +691,11 @@ def main():
     shared_renderer.add_argument("--definition", type=pathlib.Path, required=True)
     shared_renderer.add_argument("--source", type=pathlib.Path, required=True)
     shared_renderer.add_argument("--image", required=True)
+    shared_renderer.add_argument("--resolver-file", type=pathlib.Path, required=True)
+
+    shared_project_parser = commands.add_parser("shared-project")
+
+    shared_project_parser.add_argument("--definition", type=pathlib.Path, required=True)
 
     for name in ("run", "operator", "health"):
         operation_parser = commands.add_parser(name)
@@ -669,7 +716,11 @@ def main():
 
     options = parser.parse_args()
 
-    if options.command == "render":
+    if options.command == "shared-project":
+        operator_definition = tomllib.loads(read_startup_file(options.definition, maximum_bytes=65536).decode("utf-8"))
+
+        print(_shared_project(operator_definition))
+    elif options.command == "render":
         (definition, checksum) = read_definition(options.definition)
         compose_plan = render(definition, options.source, options.image, checksum)
 
@@ -678,7 +729,12 @@ def main():
         print(
             json
             .dumps(
-                render_shared(options.definition, options.source, options.image),
+                render_shared(
+                    definition_path=options.definition,
+                    settings_source=options.source,
+                    image=options.image,
+                    resolver_file=options.resolver_file,
+                ),
                 sort_keys=True,
                 indent=2,
             )

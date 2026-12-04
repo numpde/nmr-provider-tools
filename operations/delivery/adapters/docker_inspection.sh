@@ -57,7 +57,7 @@ delivery_inspect_proxy_image_socket() {
 
 delivery_inspect_proxy_grants() {
     operation_metadata "$1" inspect --type container --format \
-        '{"user":{{json .Config.User}},"entrypoint":{{json .Config.Entrypoint}},"command":{{json .Config.Cmd}},"network_mode":{{json .HostConfig.NetworkMode}},"groups":{{json .HostConfig.GroupAdd}},"mounts":{{json .Mounts}},"healthcheck":{{json .Config.Healthcheck}}}' "$2"
+        '{"user":{{json .Config.User}},"entrypoint":{{json .Config.Entrypoint}},"command":{{json .Config.Cmd}},"network_mode":{{json .HostConfig.NetworkMode}},"dns":{{json .HostConfig.Dns}},"groups":{{json .HostConfig.GroupAdd}},"mounts":{{json .Mounts}},"healthcheck":{{json .Config.Healthcheck}}}' "$2"
 }
 
 delivery_inspect_volume_name() {

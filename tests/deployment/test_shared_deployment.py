@@ -116,49 +116,78 @@ class InstalledDiagnosticDeliveryTests(unittest.TestCase):
 
 
 class SharedDeploymentTests(unittest.TestCase):
-    def test_render_separates_proxy_owner_and_stable_socket_from_outbox(self):
-        with tempfile.TemporaryDirectory() as directory:
-            settings_path = pathlib.Path(directory) / "settings.toml"
-            (uid, gid) = (os.geteuid(), os.getegid())
-            proxy_uid = uid + 1
+    def _shared_inputs(
+        self,
+        *,
+        temporary_root: str | pathlib.Path,
+        interface_name: str,
+        resolver_contents: str,
+    ) -> tuple[pathlib.Path, pathlib.Path, int, int, int]:
+        settings_path = pathlib.Path(temporary_root) / "settings.toml"
+        resolver_path = pathlib.Path(temporary_root) / "captured-resolv.conf"
+        (uid, gid) = (os.geteuid(), os.getegid())
+        proxy_uid = uid + 1
 
-            settings_path.write_text(
-                f'[deployment]\n'
-                f'project = "joint"\n'
-                f'uid = {uid}\n'
-                f'proxy_uid = {proxy_uid}\n'
-                f'gid = {gid}\n'
-                f'request_seconds = 10\n'
-                f'[proxy]\n'
-                f'interface = "system"\n'
-                f'max_connections = 32\n'
-                f'log_level = "INFO"\n'
-                f'health_timeout_seconds = 8\n'
-                f'health_interval_seconds = 17\n'
-                f'[proxy.destinations."api.example:443"]\n'
-                f'connect_address = "127.0.0.1"\n'
-                f'ca_file = "/synthetic/shared-ca.pem"\n'
-                f'[proxy.destinations."models.example:443"]\n'
-                f'[proxy.destinations."second-api.example:443"]\n'
-                f'ca_file = "/synthetic/shared-ca.pem"\n'
-                f'[outbox]\n'
-                f'provider_items = 8\n'
-                f'provider_bytes = 8192\n'
-                f'total_items = 32\n'
-                f'total_bytes = 32768\n'
-                f'retry_initial_seconds = 1\n'
-                f'retry_max_seconds = 30\n'
-                f'log_level = "INFO"\n'
+        settings_path.write_text(
+            f'[deployment]\n'
+            f'project = "joint"\n'
+            f'uid = {uid}\n'
+            f'proxy_uid = {proxy_uid}\n'
+            f'gid = {gid}\n'
+            f'request_seconds = 10\n'
+            f'[proxy]\n'
+            f'interface = "{interface_name}"\n'
+            f'max_connections = 32\n'
+            f'log_level = "INFO"\n'
+            f'health_timeout_seconds = 8\n'
+            f'health_interval_seconds = 17\n'
+            f'[proxy.destinations."api.example:443"]\n'
+            f'connect_address = "127.0.0.1"\n'
+            f'ca_file = "/synthetic/shared-ca.pem"\n'
+            f'[proxy.destinations."models.example:443"]\n'
+            f'[proxy.destinations."second-api.example:443"]\n'
+            f'ca_file = "/synthetic/shared-ca.pem"\n'
+            f'[outbox]\n'
+            f'provider_items = 8\n'
+            f'provider_bytes = 8192\n'
+            f'total_items = 32\n'
+            f'total_bytes = 32768\n'
+            f'retry_initial_seconds = 1\n'
+            f'retry_max_seconds = 30\n'
+            f'log_level = "INFO"\n'
+        )
+
+        settings_path.chmod(0o600)
+        resolver_path.write_text(resolver_contents)
+
+        return (settings_path, resolver_path, uid, gid, proxy_uid)
+
+    def test_render_separates_proxy_owner_and_stable_socket_from_outbox(self) -> None:
+        """Resolver policy stays on the host-networked proxy and existing grants remain intact."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            (settings_path, resolver_path, uid, gid, proxy_uid) = self._shared_inputs(
+                temporary_root=directory,
+                interface_name="system",
+                resolver_contents=("nameserver 192.0.2.53\n"
+                    "nameserver 127.0.0.53\n"
+                    "nameserver 192.0.2.53\n"),
             )
 
-            settings_path.chmod(0o600)
-            plan = deployment.render_shared(settings_path, settings_path, "sha256:" + "a" * 64)
+            plan = deployment.render_shared(
+                definition_path=settings_path,
+                settings_source=settings_path,
+                image="sha256:" + "a" * 64,
+                resolver_file=resolver_path,
+            )
+
             grants = shared_grants(settings_path)
             (proxy, outbox) = (plan["proxy"]["services"]["proxy"], plan["outbox"]["services"]["delivery"])
 
             self.assertEqual(proxy["user"], f"{proxy_uid}:{gid}")
             self.assertEqual(outbox["user"], f"{uid}:{gid}")
             self.assertEqual("host", proxy["network_mode"])
+            self.assertEqual(["192.0.2.53", "127.0.0.53"], proxy["dns"])
             self.assertNotIn("networks", plan["proxy"])
             self.assertNotIn("cap_add", proxy)
             self.assertEqual(128, proxy["pids_limit"])
@@ -177,6 +206,17 @@ class SharedDeploymentTests(unittest.TestCase):
 
             self.assertTrue(all(mount["read_only"] for mount in proxy["volumes"] if mount["type"] == "bind"))
             self.assertEqual(3, len(proxy["volumes"]))
+            self.assertNotIn(str(resolver_path), {mount.get("source") for mount in proxy["volumes"]})
+            self.assertNotIn("dns", outbox)
+
+            self.assertNotIn(
+                str(resolver_path),
+                {
+                    mount.get("source")
+                    for mount in outbox.get("volumes", [])
+                },
+            )
+
             health = proxy["healthcheck"]
 
             self.assertEqual(
@@ -245,6 +285,95 @@ class SharedDeploymentTests(unittest.TestCase):
             )
 
             with self.assertRaises(deployment.DeliveryDeploymentRejected) as rejected:
-                deployment.render_shared(settings_path, settings_path, "sha256:" + "a" * 64)
+                deployment.render_shared(
+                    definition_path=settings_path,
+                    settings_source=settings_path,
+                    image="sha256:" + "a" * 64,
+                    resolver_file=resolver_path,
+                )
 
             self.assertIs(type(rejected.exception.__cause__), ValueError)
+
+    def test_render_shared_refuses_resolver_without_usable_ipv4_for_interface(self) -> None:
+        """Only system routing may use loopback DNS, and every route needs IPv4."""
+
+        for (interface, resolver_contents) in (
+            ("system", ""),
+            ("system", "nameserver invalid\n"),
+            ("system", "nameserver 2001:db8::53\n"),
+            ("wlp10s0", "nameserver 127.0.0.53\n"),
+        ):
+            with (
+                self.subTest(interface=interface, resolver=resolver_contents),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                (settings_path, resolver_path, _uid, _gid, _proxy_uid) = self._shared_inputs(
+                    temporary_root=directory,
+                    interface_name=interface,
+                    resolver_contents=resolver_contents,
+                )
+
+                with self.assertRaises(deployment.DeliveryDeploymentRejected):
+                    deployment.render_shared(
+                        definition_path=settings_path,
+                        settings_source=settings_path,
+                        image="sha256:" + "a" * 64,
+                        resolver_file=resolver_path,
+                    )
+
+    def test_render_shared_cli_requires_a_captured_resolver_file(self) -> None:
+        """The shared renderer never falls back to Docker's injected resolver."""
+        original_argv = deployment.sys.argv
+
+        deployment.sys.argv = [
+            "delivery_deployment.py",
+            "render-shared",
+            "--definition",
+            "/synthetic/settings.toml",
+            "--source",
+            "/synthetic/settings.toml",
+            "--image",
+            "sha256:" + "a" * 64,
+        ]
+
+        try:
+            with self.assertRaises(SystemExit) as refusal:
+                deployment.main()
+        finally:
+            deployment.sys.argv = original_argv
+
+        self.assertEqual(2, refusal.exception.code)
+
+    def test_shared_project_cli_reads_project_identity_without_proxy_or_dns_policy(self) -> None:
+        """Held-queue inspection needs only the project identity from operator settings."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            definition_path = pathlib.Path(directory) / "settings.toml"
+
+            definition_path.write_text('[deployment]\n'
+                'project = "joint"\n')
+
+            original_argv = deployment.sys.argv
+            original_print = getattr(deployment, "print", None)
+
+            deployment.sys.argv = [
+                "delivery_deployment.py",
+                "shared-project",
+                "--definition",
+                str(definition_path),
+            ]
+
+            output = []
+            deployment.print = output.append
+
+            try:
+                deployment.main()
+            finally:
+                deployment.sys.argv = original_argv
+
+                if original_print is None:
+                    del deployment.print
+                else:
+                    deployment.print = original_print
+
+        self.assertEqual(["joint"], output)
