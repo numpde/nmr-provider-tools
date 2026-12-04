@@ -6,10 +6,159 @@ require_container()
 
 import copy
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
-from host.tools.deployment import service_probe
+from host.tools.deployment import capacity_probe, service_probe
+
+
+class CapacityProbeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+
+        self.addCleanup(self.temporary.cleanup)
+        self.capture_directory = Path(self.temporary.name)
+
+    def arguments(self, probe_prefix: Path, artifact_suffix: str) -> list[str]:
+        argument_bytes = probe_prefix.with_suffix(artifact_suffix).read_bytes()
+
+        return argument_bytes.decode().removesuffix('\0').split('\0') if argument_bytes else []
+
+    def test_distinct_application_requests_share_one_literal_transport(self) -> None:
+        for (application_index, (request_bytes, application_program)) in enumerate(
+            (
+                (b'"[uploads]\\nretained_bytes = 4096\\n"', "print('first $()')"),
+                (b'{"configuration":"opaque","environment":{"MODE":"mock"}}', "print('second 雪')"),
+            )
+        ):
+            with self.subTest(application_index=application_index):
+                probe_prefix = self.capture_directory / f'probe-{application_index}'
+                image_reference = f'qualified-{application_index}:local'
+
+                capacity_probe(probe_prefix, (image_reference, request_bytes), application_program)
+                self.assertEqual(request_bytes, probe_prefix.with_suffix('.json').read_bytes())
+                self.assertEqual([image_reference], self.arguments(probe_prefix, '.image'))
+                self.assertEqual([], self.arguments(probe_prefix, '.options'))
+                self.assertEqual([], self.arguments(probe_prefix, '.volumes'))
+
+                self.assertEqual(
+                    ['-B', '-c', application_program, '/request.json'],
+                    self.arguments(probe_prefix, '.application')
+                )
+
+                self.assertEqual(
+                    [
+                        '--read-only',
+                        '--cap-drop',
+                        'ALL',
+                        '--security-opt',
+                        'no-new-privileges:true',
+                        '--pids-limit',
+                        '32',
+                        '--cpus',
+                        '1',
+                        '--memory',
+                        '256m',
+                        '--tmpfs',
+                        '/tmp:rw,nosuid,nodev,noexec,size=16m',
+                        '--env',
+                        'PROVIDER_CORE_IN_CONTAINER=1',
+                        '--env',
+                        'PYTHONDONTWRITEBYTECODE=1',
+                        '--env',
+                        'OPENBLAS_NUM_THREADS=1',
+                        '--env',
+                        'OMP_NUM_THREADS=1',
+                        '--env',
+                        'MKL_NUM_THREADS=1',
+                        '--mount',
+                        f'type=bind,src={probe_prefix.with_suffix(".json")},dst=/request.json,readonly',
+                        '--entrypoint',
+                        'python',
+                    ],
+                    self.arguments(probe_prefix, '.grants'),
+                )
+
+    def test_request_is_private_even_with_an_unrestricted_caller_umask(self) -> None:
+        probe_prefix = self.capture_directory / 'private'
+
+        capture_result = subprocess.run(
+            [
+                sys.executable,
+                '-B',
+                '-c',
+                'import os, sys; from host.tools.deployment import capacity_probe; '
+                'os.umask(0); capacity_probe(sys.argv[1], ("image", b"private"), "print(1)")',
+                str(probe_prefix),
+            ],
+            cwd=Path(__file__).resolve().parents[2],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(0, capture_result.returncode, msg=capture_result.stderr)
+        self.assertEqual(0o600, probe_prefix.with_suffix('.json').stat().st_mode & 0o777)
+
+    def test_no_source_declaration_cannot_form_a_runnable_probe(self) -> None:
+        probe_prefix = self.capture_directory / 'no-source'
+
+        capacity_probe(probe_prefix, None, 'must not run')
+        self.assertEqual([], self.arguments(probe_prefix, '.image'))
+        self.assertEqual([], self.arguments(probe_prefix, '.volumes'))
+
+        self.assertEqual(
+            {'no-source.image', 'no-source.volumes'},
+            {
+                artifact_path.name
+                for artifact_path in self.capture_directory.iterdir()
+            },
+        )
+
+    def test_existing_request_or_symlink_cannot_be_overwritten_or_publish_an_image(self) -> None:
+        original_request = self.capture_directory / 'original'
+
+        original_request.write_bytes(b'original request')
+
+        for linked_request in (False, True):
+            with self.subTest(linked_request=linked_request):
+                probe_prefix = self.capture_directory / f'collision-{linked_request}'
+                request_path = probe_prefix.with_suffix('.json')
+
+                if linked_request:
+                    request_path.symlink_to(original_request)
+                else:
+                    request_path.write_bytes(original_request.read_bytes())
+
+                with self.assertRaises(FileExistsError):
+                    capacity_probe(probe_prefix, ('image', b'replacement'), 'print(1)')
+
+                self.assertEqual(b'original request', original_request.read_bytes())
+                self.assertEqual(b'original request', request_path.read_bytes())
+                self.assertEqual(linked_request, request_path.is_symlink())
+                self.assertFalse(probe_prefix.with_suffix('.image').exists())
+
+    def test_mount_delimiter_refusal_precedes_request_capture(self) -> None:
+        probe_prefix = self.capture_directory / 'ambiguous,path'
+
+        with self.assertRaisesRegex(ValueError, 'comma or NUL'):
+            capacity_probe(probe_prefix, ('image', b'private'), 'print(1)')
+
+        self.assertEqual([], list(self.capture_directory.iterdir()))
+
+    def test_existing_image_plan_is_preserved_when_capture_cannot_publish(self) -> None:
+        probe_prefix = self.capture_directory / 'existing'
+
+        probe_prefix.with_suffix('.image').write_bytes(b'previous-image\0')
+
+        with self.assertRaises(FileExistsError):
+            capacity_probe(probe_prefix, ('replacement', b'new request'), 'print(1)')
+
+        self.assertEqual(['previous-image'], self.arguments(probe_prefix, '.image'))
+        self.assertEqual(b'new request', probe_prefix.with_suffix('.json').read_bytes())
+        self.assertFalse(probe_prefix.with_suffix('.application').exists())
 
 
 class ServiceProbeTests(unittest.TestCase):
