@@ -70,6 +70,7 @@ class SharedProxyHealthTests(unittest.IsolatedAsyncioTestCase):
 
         configuration_lines = [
             "[proxy]",
+            'interface="lo"',
             f"max_connections={connections}",
             f"health_timeout_seconds={health_timeout}",
             "max_admission_delay_seconds=0",
@@ -129,7 +130,7 @@ class SharedProxyHealthTests(unittest.IsolatedAsyncioTestCase):
 
         with ObservedProxy(
             probe_directory / "proxy.sock",
-            "system",
+            admitted_settings.interface,
             admitted_settings.policy,
             status_directory=probe_directory,
             live_configuration=live_configuration,
@@ -267,9 +268,23 @@ class SharedProxyHealthTests(unittest.IsolatedAsyncioTestCase):
                 probe_directory = pathlib.Path(temporary_directory)
                 destinations = [self.destination(api_peer, mapped=True), self.destination(model_peer, mapped=False)]
                 config_path = self.configuration(probe_directory, destinations)
+                observed_interface_bindings = []
+                original_socket_option = socket.socket.setsockopt
 
-                async with self.proxy(probe_directory, config_path):
-                    (health_exit_code, health_report) = await self.health(probe_directory, config_path)
+                def observe_interface_binding(
+                    outbound_socket: socket.socket,
+                    socket_level: int,  # ruffer: ignore[same-type-keyword-only] -- socket.setsockopt requires positional callback arguments.
+                    socket_option: int,  # ruffer: ignore[same-type-keyword-only] -- socket.setsockopt requires positional callback arguments.
+                    interface_name: int | bytes,
+                ) -> None:
+                    if (socket_level == socket.SOL_SOCKET) and (socket_option == socket.SO_BINDTODEVICE):
+                        observed_interface_bindings.append((outbound_socket.type & 0xF, interface_name))
+
+                    original_socket_option(outbound_socket, socket_level, socket_option, interface_name)
+
+                with patch.object(socket.socket, "setsockopt", observe_interface_binding):
+                    async with self.proxy(probe_directory, config_path):
+                        (health_exit_code, health_report) = await self.health(probe_directory, config_path)
 
                 self.assertEqual(0, health_exit_code)
                 self.assertTrue(health_report["ready"])
@@ -294,6 +309,16 @@ class SharedProxyHealthTests(unittest.IsolatedAsyncioTestCase):
                 )
 
                 self.assertEqual(1, len(dns.queries))
+                self.assertGreaterEqual(len(observed_interface_bindings), 3)
+
+                self.assertEqual(
+                    {
+                        (socket.SOCK_DGRAM, b"lo\0"),
+                        (socket.SOCK_STREAM, b"lo\0"),
+                    },
+                    set(observed_interface_bindings),
+                )
+
                 self.assertEqual(["localhost"], api_peer.server_names)
                 self.assertEqual(["localhost"], model_peer.server_names)
                 self.assertEqual([], api_peer.requests)

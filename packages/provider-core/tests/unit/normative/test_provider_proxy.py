@@ -28,6 +28,7 @@ class ServiceProxyTests(unittest.TestCase):
 
             settings_path.write_text(
                 '[proxy]\n'
+                'interface = "system"\n'
                 'max_connections = 2\n'
                 'log_level = "INFO"\n'
                 '[proxy.destinations."api.example:443"]\n'
@@ -41,13 +42,19 @@ class ServiceProxyTests(unittest.TestCase):
             self.assertEqual(initial.admission_order, "ready")
             self.assertEqual(10, initial.health_timeout_seconds)
             self.assertEqual(30, initial.health_interval_seconds)
-            server = SimpleNamespace(policy=initial.policy, _slots=bound_http_proxy.ConnectionAdmission(2))
+
+            server = SimpleNamespace(
+                policy=initial.policy,
+                outbound_interface=initial.interface,
+                _slots=bound_http_proxy.ConnectionAdmission(2),
+            )
 
             self.assertTrue(server._slots.acquire())
             self.assertTrue(server._slots.acquire())
 
             replacement.write_text(
                 '[proxy]\n'
+                'interface = "system"\n'
                 'max_connections = 1\n'
                 'max_admission_delay_seconds = 3\n'
                 'admission_order = "fifo"\n'
@@ -78,6 +85,7 @@ class ServiceProxyTests(unittest.TestCase):
 
                 settings_path.write_text(
                     '[proxy]\n'
+                    'interface = "system"\n'
                     'max_connections = 0\n'
                     'log_level = "INFO"\n'
                     '[proxy.destinations."api.example:443"]\n'
@@ -90,6 +98,7 @@ class ServiceProxyTests(unittest.TestCase):
 
                 settings_path.write_text(
                     '[proxy]\n'
+                    'interface = "system"\n'
                     'max_connections = 2\n'
                     'max_admission_delay_seconds = ' + '9' * 400 + ('\n'
                         'log_level = "INFO"\n'
@@ -104,6 +113,7 @@ class ServiceProxyTests(unittest.TestCase):
 
                 settings_path.write_text(
                     ('[proxy]\n'
+                        'interface = "system"\n'
                         'max_connections = ') + '[' * 2000 + '1' + ']' * 2000,
                 )
 
@@ -126,6 +136,7 @@ class ServiceProxyTests(unittest.TestCase):
 
             config_path.write_text(
                 '[proxy]\n'
+                'interface="system"\n'
                 'max_connections=8\n'
                 'log_level="INFO"\n'
                 '[proxy.destinations."api.example:443"]\n'
@@ -402,10 +413,13 @@ class ServiceProxyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             settings_path = pathlib.Path(directory) / "settings.toml"
 
-            settings_path.write_text('[proxy]\n'
+            settings_path.write_text(
+                '[proxy]\n'
+                'interface = "system"\n'
                 'max_connections = 2\n'
                 'log_level = "INFO"\n'
-                '[proxy.destinations]\n')
+                '[proxy.destinations]\n'
+            )
 
             settings = provider_proxy.LiveProxyConfiguration(settings_path).read()
 
@@ -417,6 +431,7 @@ class ServiceProxyTests(unittest.TestCase):
 
             settings_path.write_text(
                 '[proxy]\n'
+                'interface = "system"\n'
                 'max_connections = 2\n'
                 'log_level = "INFO"\n'
                 '[proxy.destinations."api.example:443"]\n'
@@ -668,6 +683,7 @@ logging.getLogger('dependency').warning('dependency-warning')
 
             settings.write_text(
                 '[proxy]\n'
+                'interface="lo"\n'
                 'max_connections=2\n'
                 'log_level="INFO"\n'
                 '[proxy.destinations."api.example:443"]\n'
@@ -686,15 +702,161 @@ logging.getLogger('dependency').warning('dependency-warning')
             ]
 
             def observe_route(observed_proxy):
-                self.assertEqual("system", observed_proxy.outbound_interface)
+                self.assertEqual("lo", observed_proxy.outbound_interface)
+
+            observed_interface_bindings = []
+            original_socket_option = socket.socket.setsockopt
+
+            def observe_interface_binding(
+                outbound_socket: socket.socket,
+                socket_level: int,  # ruffer: ignore[same-type-keyword-only] -- socket.setsockopt requires positional callback arguments.
+                socket_option: int,  # ruffer: ignore[same-type-keyword-only] -- socket.setsockopt requires positional callback arguments.
+                interface_name: bytes,
+            ) -> None:
+                if (socket_level == socket.SOL_SOCKET) and (socket_option == socket.SO_BINDTODEVICE):
+                    observed_interface_bindings.append(interface_name)
+
+                original_socket_option(outbound_socket, socket_level, socket_option, interface_name)
 
             with (
                 patch.object(provider_proxy.sys, "argv", argv),
                 patch.object(ServiceProxyServer, "serve_forever", observe_route),
+                patch.object(socket.socket, "setsockopt", observe_interface_binding),
             ):
                 provider_proxy.main()
 
             self.assertEqual((root / "ready").read_bytes(), b"ready\n")
+            self.assertEqual([b"lo\0"], observed_interface_bindings)
+
+    def test_live_configuration_rejects_cli_route_override(self) -> None:
+        """Only the admitted settings file chooses a live proxy interface."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            settings_path = root / "settings.toml"
+
+            settings_path.write_text(
+                '[proxy]\n'
+                'interface="lo"\n'
+                'max_connections=2\n'
+                'log_level="INFO"\n'
+                '[proxy.destinations."api.example:443"]\n'
+            )
+
+            argv = [
+                "provider_proxy",
+                "--interface",
+                "system",
+                "--socket",
+                str(root / "proxy.sock"),
+                "--ready-file",
+                str(root / "ready"),
+                "--status-directory",
+                directory,
+                "--live-config",
+                str(settings_path),
+            ]
+
+            with (
+                patch.object(provider_proxy.sys, "argv", argv),
+                self.assertRaises(SystemExit) as refusal,
+            ):
+                provider_proxy.main()
+
+            self.assertEqual(2, refusal.exception.code)
+
+    def test_missing_configured_interface_refuses_before_listener_or_readiness(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            settings_path = root / "settings.toml"
+            socket_path = root / "proxy.sock"
+            readiness_path = root / "ready"
+
+            settings_path.write_text(
+                '[proxy]\n'
+                'interface="missing0"\n'
+                'max_connections=2\n'
+                'log_level="INFO"\n'
+                '[proxy.destinations."api.example:443"]\n'
+            )
+
+            argv = [
+                "provider_proxy",
+                "--socket",
+                str(socket_path),
+                "--ready-file",
+                str(readiness_path),
+                "--status-directory",
+                directory,
+                "--live-config",
+                str(settings_path),
+            ]
+
+            with (
+                patch.object(provider_proxy.sys, "argv", argv),
+                patch("provider_core.bound_http_proxy.socket.if_nametoindex", side_effect=OSError("absent")),
+                patch.object(socket.socket, "setsockopt") as set_socket_option,
+                patch.object(ServiceProxyServer, "__init__") as server_constructor,
+                self.assertRaises(SystemExit) as refusal,
+            ):
+                provider_proxy.main()
+
+            self.assertEqual(1, refusal.exception.code)
+            set_socket_option.assert_not_called()
+            server_constructor.assert_not_called()
+            self.assertFalse(socket_path.exists())
+            self.assertFalse(readiness_path.exists())
+
+    def test_live_route_change_is_not_applied_until_managed_restart(self) -> None:
+        """A running host broker keeps its bound device until managed restart."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            settings_path = pathlib.Path(directory) / "settings.toml"
+
+            settings_path.write_text(
+                '[proxy]\n'
+                'interface="lo"\n'
+                'max_connections=2\n'
+                'log_level="INFO"\n'
+                '[proxy.destinations."api.example:443"]\n'
+            )
+
+            live_configuration = provider_proxy.LiveProxyConfiguration(settings_path)
+            admitted_settings = live_configuration.read()
+
+            proxy_server = SimpleNamespace(
+                outbound_interface=admitted_settings.interface,
+                policy=admitted_settings.policy,
+                _slots=bound_http_proxy.ConnectionAdmission(2),
+                max_admission_delay_seconds=admitted_settings.max_admission_delay_seconds,
+                admission_order=admitted_settings.admission_order,
+            )
+
+            settings_path.write_text(
+                '[proxy]\n'
+                'interface="system"\n'
+                'max_connections=1\n'
+                'max_admission_delay_seconds=0\n'
+                'admission_order="fifo"\n'
+                'log_level="DEBUG"\n'
+                '[proxy.destinations."other.example:443"]\n'
+            )
+
+            live_configuration.next_poll = 0
+
+            with patch.object(provider_proxy.logging, "getLogger") as logger:
+                live_configuration.refresh(proxy_server)
+
+            self.assertEqual("lo", proxy_server.outbound_interface)
+            self.assertIs(admitted_settings.policy, proxy_server.policy)
+            self.assertEqual((0, 2), proxy_server._slots.load())
+            self.assertEqual(admitted_settings.max_admission_delay_seconds, proxy_server.max_admission_delay_seconds)
+            self.assertEqual(admitted_settings.admission_order, proxy_server.admission_order)
+            logger.return_value.warning.assert_called_once()
+            (warning_template, refusal_note) = logger.return_value.warning.call_args.args
+
+            self.assertIn("Cannot reload proxy settings", warning_template)
+            self.assertIn("managed proxy restart", str(refusal_note))
 
     def test_local_mapping_selects_only_the_frozen_address_without_dns(self):
         policy = ServicePolicy.admit("local", ["api.example:443", "api.example:8443"], ["api.example=192.0.2.8"])

@@ -14,6 +14,8 @@ request_seconds = 30
 
 [proxy]
 # One forwarding owner and Unix socket serve every listed API/model destination.
+# Set the host's exact interface name; system explicitly permits normal routing.
+interface = "wlan0"
 max_connections = 64
 # Starts at 50% of active capacity and reaches this delay at 100%.
 max_admission_delay_seconds = 7
@@ -24,7 +26,7 @@ log_level = "INFO"
 health_timeout_seconds = 10
 health_interval_seconds = 30
 
-# Ordinary destinations use system DNS, routing and public certificate trust.
+# DNS and destination sockets use the selected interface and public certificate trust.
 [proxy.destinations."api.openai.com:443"]
 
 # An optional connect address changes routing while TLS still verifies the authority.

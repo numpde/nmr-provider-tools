@@ -1,8 +1,9 @@
 """Serve one private CONNECT route for exact API and model authorities.
 
 Each destination grants its canonical host and port, optionally with an observed
-IPv4 address. Unmapped names use the system route; a failed mapped connection
-never falls back to DNS. Client TLS still authenticates the original name. The
+IPv4 address. DNS and TCP use the explicitly selected interface; system routing
+is used only when selected by name. A failed mapped connection never falls back
+to DNS. Client TLS still authenticates the original name. The
 health command separately verifies that identity through the actual Unix route,
 without credentials or an HTTP request.
 
@@ -310,6 +311,7 @@ class ServicePolicy:
 @dataclass(frozen=True, slots=True)
 class LiveProxySettings:
     policy: ServicePolicy
+    interface: str
     max_connections: int
     log_level: str
     max_admission_delay_seconds: float
@@ -367,6 +369,7 @@ class LiveProxyConfiguration:
 
         allowed_fields = {
             "destinations",
+            "interface",
             "max_connections",
             "log_level",
             "max_admission_delay_seconds",
@@ -381,6 +384,23 @@ class LiveProxyConfiguration:
 
         max_connections = proxy_fields.get("max_connections")
         log_level = proxy_fields.get("log_level")
+        interface = proxy_fields.get("interface")
+
+        if not isinstance(interface, str):
+            raise ServiceRefused(
+                OperatorNote(
+                    "Cannot configure the shared proxy: set proxy.interface explicitly to a Linux interface name or system."
+                )
+            )
+
+        try:
+            bound_http_proxy.require_interface_name(interface)
+        except ValueError as cause:
+            raise ServiceRefused(
+                OperatorNote(
+                    "Cannot configure the shared proxy: proxy.interface must name one Linux network interface, or system."
+                )
+            ) from cause
 
         # silent-defaults: allow-contract -- Existing finite admission ramp and ready-first order remain the shared proxy defaults.
         max_admission_delay_seconds = proxy_fields.get("max_admission_delay_seconds", 7.0)
@@ -512,6 +532,7 @@ class LiveProxyConfiguration:
 
         return LiveProxySettings(
             ServicePolicy(tuple(destinations)),
+            interface,
             max_connections,
             log_level,
             max_admission_delay_seconds,
@@ -521,6 +542,13 @@ class LiveProxyConfiguration:
         )
 
     def apply(self, server: "ServiceProxyServer", settings: LiveProxySettings) -> None:
+        if not (settings.interface == server.outbound_interface):
+            raise ServiceRefused(
+                OperatorNote(
+                    "Cannot reload the shared proxy onto another network interface; use the managed proxy restart to change its outbound route."
+                )
+            )
+
         server.policy = settings.policy
 
         server._slots.set_limit(settings.max_connections)
@@ -539,6 +567,8 @@ class LiveProxyConfiguration:
 
         try:
             settings = self.read()
+
+            self.apply(server, settings)
         except ServiceRefused as error:
             (
                 logging
@@ -561,8 +591,6 @@ class LiveProxyConfiguration:
             )
 
             return
-
-        self.apply(server, settings)
 
 
 class ServiceProxyHandler(bound_http_proxy.ProxyHandler):
@@ -1051,11 +1079,11 @@ def main() -> None:
     if args.live_config is None:
         if (not args.authority) or (not args.log_level) or (args.mode is None) or (args.interface is None):
             parser.error("fixed routes require --mode, --interface, --authority, and --log-level")
-    elif any((cli_override is not None) for cli_override in (args.authority, args.log_level, args.address, args.mode)):
-        parser.error("live routes take exact destinations and logging from --live-config, without --mode")
-
-    if (args.live_config is not None) and (args.interface not in (None, "system")):
-        parser.error("live routes use the system network route")
+    elif any(
+        (cli_override is not None)
+        for cli_override in (args.interface, args.authority, args.log_level, args.address, args.mode)
+    ):
+        parser.error("live routes take their interface and policy from --live-config")
 
     _configure_proxy_logging("WARNING")
 
@@ -1083,7 +1111,7 @@ def main() -> None:
             live = LiveProxyConfiguration(args.live_config)
             settings = live.read()
             policy = settings.policy
-            interface = "system"
+            interface = settings.interface
 
             _configure_proxy_logging(settings.log_level)
 

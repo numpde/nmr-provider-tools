@@ -17,6 +17,10 @@ GPU scientific dependencies, GPU images and running GPU services stay untouched.
 - [ ] Prepare the current shared proxy and delivery receiver through the normal
   acquisition/build/deployment lanes, preserving the existing queue and socket
   volumes. Confirm the configured API and model routes before provider cutover.
+  ProArt acquisition and the shared proxy must explicitly select WLAN
+  `wlp10s0`; neither may fall back to the host's default route. Shared proxy
+  interface selection belongs to its existing configuration/connection owner,
+  with fail-closed DNS and TCP binding and a managed restart for route changes.
 - [ ] Update and boot MolDeTr with `DEPLOYMENT=nmr-dapp32-com` on `science`.
   No Mol deployment currently exists there; admit its credentials and verified
   checkpoint through the existing deployment and asset owners before startup.

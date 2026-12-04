@@ -90,7 +90,12 @@ when an earlier connection's delay holds up others). Both settings reload live.
 
 One shared proxy process and socket serve every authority in
 `[proxy.destinations."authority:port"]`, including API and model services.
-Destinations use the host's normal DNS and routing. An optional
+Set `proxy.interface` explicitly to the selected host interface. DNS and TCP
+sockets bind to that interface; an absent or unusable interface fails without
+falling back to the host's default route. The explicit value `system` permits
+normal host routing. Changing the interface requires the managed proxy restart;
+live reload retains the running route rather than moving traffic to another
+interface. An optional
 `connect_address` selects an address while preserving the authority for TLS;
 `ca_file` selects an exact public CA file mounted read-only at the same absolute
 path. Do not select keys or credentials. Replacing a CA file requires the

@@ -45,22 +45,33 @@ class InstalledDiagnosticDeliveryTests(unittest.TestCase):
         graph = bound.job_diagnostic(acknowledged)
         source = graph["nodes"][0]
         public = deepcopy(source)
-        public.update(origin="a" * 32, occurrence="b" * 32, message=["Cannot prepare the selected inputs."], children=[1, 2])
+
+        public.update(
+            origin="a" * 32,
+            occurrence="b" * 32,
+            message=["Cannot prepare the selected inputs."],
+            children=[1, 2]
+        )
+
         sibling = deepcopy(source)
+
         sibling.update(origin="c" * 32, occurrence="d" * 32, message=["A separate source was inspected."])
         graph["nodes"] = [public, source, sibling]
 
         self.assertIsNotNone(source["origin"])
         self.assertNotEqual(public["origin"], source["origin"])
-        part = next(part for part in source["message"] if isinstance(part, dict) and part["category"] == "input")
+        part = next(part for part in source["message"] if isinstance(part, dict) and (part["category"] == "input"))
+
         self.assertEqual(source["origin"], part["origin"])
         self.assertEqual(128, part["value"])
+
         body = fail_body(
             acknowledged.admission.execution_attempt_ref,
             "input_rejected",
             "Cannot read the selected spectrum: selected_points=128.",
             failure_diagnostic=graph,
         )
+
         outcome = DeliveryOutcome(
             acknowledged.start.scope.api_origin,
             acknowledged.start.scope.provider_ref,
@@ -69,6 +80,7 @@ class InstalledDiagnosticDeliveryTests(unittest.TestCase):
             TerminalOperation.FAIL,
             body,
         )
+
         limits = QueueLimits(2, 16384, 4, 32768)
 
         with tempfile.TemporaryDirectory() as directory:
@@ -79,7 +91,13 @@ class InstalledDiagnosticDeliveryTests(unittest.TestCase):
                 self.assertEqual(body, queue.next_pending(outcome.api_origin, outcome.provider_ref).body)
                 invalid = json.loads(body)
                 invalid["failure_diagnostic"]["nodes"][1]["message"] = deepcopy(source["message"])
-                source_part = next(part for part in invalid["failure_diagnostic"]["nodes"][1]["message"] if isinstance(part, dict) and part["category"] == "input")
+
+                source_part = next(
+                    part
+                    for part in invalid["failure_diagnostic"]["nodes"][1]["message"]
+                    if isinstance(part, dict) and (part["category"] == "input")
+                )
+
                 source_part["origin"] = sibling["origin"]
 
                 with self.assertRaises(ResponseRejected):
@@ -112,6 +130,7 @@ class SharedDeploymentTests(unittest.TestCase):
                 f'gid = {gid}\n'
                 f'request_seconds = 10\n'
                 f'[proxy]\n'
+                f'interface = "system"\n'
                 f'max_connections = 32\n'
                 f'log_level = "INFO"\n'
                 f'health_timeout_seconds = 8\n'

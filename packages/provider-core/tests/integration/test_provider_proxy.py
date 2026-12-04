@@ -186,6 +186,7 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
             def configuration(host):
                 return (
                     f'[proxy]\n'
+                    f'interface = "lo"\n'
                     f'max_connections = 4\n'
                     f'log_level = "INFO"\n'
                     f'[proxy.destinations."{host}:{port}"]\n'
@@ -198,7 +199,7 @@ class ActualServiceProxyTests(unittest.IsolatedAsyncioTestCase):
 
             with ServiceProxyServer(
                 root / "proxy.sock",
-                "system",
+                initial.interface,
                 initial.policy,
                 status_directory=root,
                 live_configuration=live

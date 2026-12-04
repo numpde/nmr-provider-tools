@@ -245,6 +245,8 @@ class ServiceProxyRefusalTests(unittest.TestCase):
             'log_level="INFO"\n'
         )
 
+        valid_proxy_table = proxy_table + 'interface="system"\n'
+
         destination_table = '[proxy.destinations."api.example:443"]\n'
 
         refusal_cases = {
@@ -252,17 +254,20 @@ class ServiceProxyRefusalTests(unittest.TestCase):
             'max_connections=2\n'
             'log_level="INFO"\n'
             'allowed_authorities=["api.example:443"]\n',
-            "unlisted field": proxy_table + destination_table + 'password="PRIVATE"\n',
-            "nonliteral address": proxy_table + destination_table + 'connect_address="host-gateway"\n',
-            "relative public CA": proxy_table + destination_table + 'ca_file="relative.pem"\n',
-            "nontext public CA": proxy_table + destination_table + 'ca_file=true\n',
-            "noncanonical authority": proxy_table + '[proxy.destinations."API.example:443"]\n',
-            "zero health budget": proxy_table + 'health_timeout_seconds=0\n' + destination_table,
-            "oversize health budget": proxy_table + 'health_timeout_seconds=31\n' + destination_table,
-            "boolean health budget": proxy_table + 'health_timeout_seconds=true\n' + destination_table,
-            "nonfinite health budget": proxy_table + 'health_timeout_seconds=inf\n' + destination_table,
-            "zero health interval": proxy_table + 'health_interval_seconds=0\n' + destination_table,
-            "oversize health interval": proxy_table + 'health_interval_seconds=3601\n' + destination_table,
+            "missing explicit interface": proxy_table + destination_table,
+            "invalid explicit interface": proxy_table + 'interface="wlp10s0/other"\n' + destination_table,
+            "nontext interface": proxy_table + 'interface=1\n' + destination_table,
+            "unlisted field": valid_proxy_table + destination_table + 'password="PRIVATE"\n',
+            "nonliteral address": valid_proxy_table + destination_table + 'connect_address="host-gateway"\n',
+            "relative public CA": valid_proxy_table + destination_table + 'ca_file="relative.pem"\n',
+            "nontext public CA": valid_proxy_table + destination_table + 'ca_file=true\n',
+            "noncanonical authority": valid_proxy_table + '[proxy.destinations."API.example:443"]\n',
+            "zero health budget": valid_proxy_table + 'health_timeout_seconds=0\n' + destination_table,
+            "oversize health budget": valid_proxy_table + 'health_timeout_seconds=31\n' + destination_table,
+            "boolean health budget": valid_proxy_table + 'health_timeout_seconds=true\n' + destination_table,
+            "nonfinite health budget": valid_proxy_table + 'health_timeout_seconds=inf\n' + destination_table,
+            "zero health interval": valid_proxy_table + 'health_interval_seconds=0\n' + destination_table,
+            "oversize health interval": valid_proxy_table + 'health_interval_seconds=3601\n' + destination_table,
         }
 
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -281,6 +286,7 @@ class ServiceProxyRefusalTests(unittest.TestCase):
 
             proxy_table = (
                 '[proxy]\n'
+                'interface="system"\n'
                 'max_connections=2\n'
                 'log_level="INFO"\n'
                 '[proxy.destinations]\n'
