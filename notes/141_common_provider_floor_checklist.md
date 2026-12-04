@@ -111,6 +111,19 @@ Their bind directories and all volumes remain untouched. This narrow retirement
 does not change the scientific provider's zero-exit retirement rule. Normal up
 then succeeded with the already-qualified images and the shared WLAN route.
 
+## Next: approximately four hours of simplification
+
+- [ ] After the active rollout, spend approximately four focused hours simplifying the maintained provider CPU workflows and their shared SDK owners. Remove replaced legacy code and paths opportunistically during the preceding work as well.
+
+| Time | Work | Completion evidence |
+| --- | --- | --- |
+| 30 minutes | Choose one first slice from the existing responsibility maps: Chef/Mol build orchestration or Mol/SECS source-capacity transport. Retain scientific decisions in their domain owners. | Concrete callers, authoritative facts and deletion targets; no second inventory or framework. |
+| 120 minutes | Consolidate equivalent behavior into existing shared owners in small audited slices. Separate pure input projection from effects, and keep cancellation, retirement and publication with the effect owner. | Consumer copies deleted; prove one ordinary shared-rule change or a declared CPU-profile addition in a contained fixture reaches every applicable consumer without mirrored implementation edits. |
+| 45 minutes | Delete displaced helpers, obsolete self-tests and unused configuration or path conventions. Converge equivalent configuration homes and remove aliases or alternate lookups together with their callers. | Every removed path has a verified replacement or no remaining consumer; scientific assets, credentials and active resource evidence remain correctly owned. |
+| 45 minutes | Run focused behavioral and operator regressions, independently audit the final boundaries, then commit and push coherent slices. Use normal acquisition and deployment for operational changes. | Success, refusal, cancellation and uncertain cleanup remain truthful; no partial migration; fewer duplicated implementations and manual recovery steps. |
+
+Keep protected CUDA work and unrelated user edits outside this pass. At the time limit, record remaining work explicitly rather than introducing compatibility paths or counting an unfinished migration complete.
+
 ## Verdict
 
 **Partly achieved, not yet fully demonstrated.** The previous host-infrastructure
