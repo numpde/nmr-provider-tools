@@ -9,8 +9,23 @@ from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock, create_autospec, patch
 
 from provider_core.chat_errors import ChatFailed
-from provider_core.conversation import ConversationFailed, ConversationRetirementFailed, ToolFinished, ToolRejected, ToolReply
-from provider_core.interpreter import EndpointFactory, Interpreter, InterpretationFailed, InterpretationInputRejected, ProseService
+
+from provider_core.conversation import (
+    ConversationFailed,
+    ConversationRetirementFailed,
+    ToolFinished,
+    ToolRejected,
+    ToolReply,
+)
+
+from provider_core.interpreter import (
+    EndpointFactory,
+    Interpreter,
+    InterpretationFailed,
+    InterpretationInputRejected,
+    ProseService,
+)
+
 from provider_core.diagnostic_reporting import ReportingSettings
 from tests.fakes.conversation import call, interpreter_test_limits, endpoint
 
@@ -23,9 +38,9 @@ TOOLS = [
             "parameters": {
                 "type": "object",
                 "properties": {"verbosity": {"type": "string", "enum": ["quiet", "full"]}},
-                "required": ["verbosity"]
-            }
-        }
+                "required": ["verbosity"],
+            },
+        },
     },
     {"type": "function", "function": {"name": "inspect", "parameters": {"type": "object"}}},
     {"type": "function", "function": {"name": "report_interpretation_problem", "parameters": {"type": "object"}}},
@@ -45,11 +60,14 @@ def factory(model):
 def interpreter(*models, timeout=240, context=1024 * 1024):
     return Interpreter(
         # repo-check: allow-tuple-generator -- Interpreter requires a fixed factory order and count for fallback and time allocation
-        tuple(factory(model) for model in models),
+        tuple(
+            factory(model)
+            for model in models
+        ),
         interpretation_budget_seconds=timeout,
         reject_combined_messages_and_tools_over_bytes=context,
         **interpreter_test_limits(),
-        secrets=("PRIVATE_CREDENTIAL",)
+        secrets=("PRIVATE_CREDENTIAL",),
     )
 
 
@@ -63,14 +81,19 @@ def feedback(messages):
 
 class InterpreterTests(unittest.IsolatedAsyncioTestCase):
     async def test_direct_and_shared_factories_inherit_settings_until_the_operation_finishes(self):
-        first_policy = ReportingSettings.from_config({
-            "logging": {"level": "INFO"},
-            "diagnostics": {"operator": ["public", "external"], "job": ["public"], "model": ["public"]},
-        })
-        later_policy = ReportingSettings.from_config({
-            "logging": {"level": "WARNING"},
-            "diagnostics": {"operator": ["public"], "job": ["public"], "model": ["public"]},
-        })
+        first_policy = ReportingSettings.from_config(
+            {
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": ["public", "external"], "job": ["public"], "model": ["public"]},
+            }
+        )
+
+        later_policy = ReportingSettings.from_config(
+            {
+                "logging": {"level": "WARNING"},
+                "diagnostics": {"operator": ["public"], "job": ["public"], "model": ["public"]},
+            }
+        )
 
         for shared_service in (False, True):
             with self.subTest(shared_service=shared_service):
@@ -89,9 +112,11 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
 
                 def new_owner():
                     return Interpreter(
-                        (selected_factory,), interpretation_budget_seconds=30,
+                        (selected_factory,),
+                        interpretation_budget_seconds=30,
                         reject_combined_messages_and_tools_over_bytes=4096,
-                        **interpreter_test_limits(), secrets=(),
+                        **interpreter_test_limits(),
+                        secrets=(),
                     )
 
                 with patch.object(ReportingSettings, "load", return_value=first_policy) as policy_source:
@@ -101,6 +126,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
                     await first_operation.run([], TOOLS, AsyncMock(return_value=ToolFinished("ready")))
 
                     later_operation = new_owner()
+
                     await later_operation.run([], TOOLS, AsyncMock(return_value=ToolFinished("ready")))
 
                 self.assertIs(first_policy, first_model.grant["reporting"])
@@ -122,32 +148,49 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
             expected_points = 128
             got_points = 127
             captured = snapshot(DiagnosticError(t"{expected_points=} but {got_points=}"))
+
         upload_ref = "upload:sha256:" + "a" * 64
+
         projected = UploadFeedback(
-            job_ref="job:example", uploads=UploadSet("job:example", (UploadMember(upload_ref, "spectrum", 128, None),)), maximum_bytes=4096,
+            job_ref="job:example",
+            uploads=UploadSet("job:example", (UploadMember(upload_ref, "spectrum", 128, None),)),
+            maximum_bytes=4096,
         ).encode(
-            codec=JsonDataclassCodec(format="test.inspection.v1", value_type=Inspection), value=Inspection(captured, False),
-            sources=(upload_ref,), diagnostics=(UploadDiagnostic(upload_ref, captured),),
+            codec=JsonDataclassCodec(format="test.inspection.v1", value_type=Inspection),
+            value=Inspection(captured, False),
+            sources=(upload_ref,),
+            diagnostics=(UploadDiagnostic(upload_ref, captured),),
         )
+
         model = endpoint(
-            "fixture", call("inspect", "inspect", {}),
-            call("history", "read_interpretation_records", {"records": [{"ref": "record-1"}]}), call("finish", "prepare", {}),
+            "fixture",
+            call("inspect", "inspect", {}),
+            call("history", "read_interpretation_records", {"records": [{"ref": "record-1"}]}),
+            call("finish", "prepare", {}),
         )
+
         requests = []
         original = model.complete
 
         async def complete(messages, tools, **kwargs):
             requests.append(deepcopy(messages))
+
             return await original(messages, tools, **kwargs)
 
         model.complete = AsyncMock(side_effect=complete)
         owner = interpreter(model)
         result = await owner.run([], TOOLS, AsyncMock(side_effect=[ToolReply(projected), ToolFinished("ready")]))
+
         self.assertEqual("ready", result.value)
-        for document in (feedback(requests[1])["value"], json.loads(feedback(requests[2])["value"]["records"][0]["json_text"])["value"]):
+
+        for document in (
+            feedback(requests[1])["value"],
+            json.loads(feedback(requests[2])["value"]["records"][0]["json_text"])["value"],
+        ):
             self.assertEqual(captured.occurrence, document["diagnostic"]["diagnostic_ref"])
             self.assertIn("expected_points=128", document["diagnostic"]["message"])
             self.assertFalse(document["complete"])
+
         await owner.retire()
 
     def test_invalid_deployment_budgets_fail_before_endpoint_creation(self):
@@ -187,7 +230,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
 
         for (messages, tools) in (
             ([{"role": "user", "content": "PRIVATE_CREDENTIAL"}], TOOLS),
-            ([], [{"description": "PRIVATE_CREDENTIAL"}])
+            ([], [{"description": "PRIVATE_CREDENTIAL"}]),
         ):
             with self.subTest(messages=bool(messages)):
                 create = AsyncMock()
@@ -198,7 +241,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
                     interpretation_budget_seconds=30,
                     reject_combined_messages_and_tools_over_bytes=4096,
                     **interpreter_test_limits(),
-                    secrets=("PRIVATE_CREDENTIAL",)
+                    secrets=("PRIVATE_CREDENTIAL",),
                 )
 
                 with self.assertRaises(InterpretationInputRejected) as caught:
@@ -285,19 +328,37 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
     async def test_retry_count_and_retry_after_are_bounded_by_original_window(self):
         for (retry_after, attempts) in ((b"0", 2), (b"999", 1)):
             with self.subTest(retry_after=retry_after):
-                failure = ChatFailed("http_status", "Busy.", response=SimpleNamespace(status=429, headers=((b"Retry-After", retry_after),)))
+                failure = ChatFailed(
+                    "http_status",
+                    "Busy.",
+                    response=SimpleNamespace(status=429, headers=((b"Retry-After", retry_after),)),
+                )
+
                 bad = endpoint("busy", failure, failure)
                 good = endpoint("fallback", call("ok", "prepare", {}))
 
                 with patch("provider_core.interpreter.asyncio.sleep", new=AsyncMock()):
-                    await interpreter(bad, good, timeout=20).run([], TOOLS, AsyncMock(return_value=ToolFinished("ready")))
+                    await interpreter(bad, good, timeout=20).run(
+                        [],
+                        TOOLS,
+                        AsyncMock(return_value=ToolFinished("ready"))
+                    )
 
                 self.assertEqual(bad.complete.await_count, attempts)
 
     async def test_permanent_error_skips_retry_and_selected_model_has_fixed_deadline(self):
-        first = endpoint("unauthorized", ChatFailed("http_status", "Unauthorized.", response=SimpleNamespace(status=401, headers=())))
+        first = endpoint(
+            "unauthorized",
+            ChatFailed("http_status", "Unauthorized.", response=SimpleNamespace(status=401, headers=()))
+        )
+
         second = endpoint("next", call("read", "inspect", {}), call("finish", "prepare", {}))
-        interpretation_result = await interpreter(first, second).run([], TOOLS, AsyncMock(side_effect=[ToolReply({"x": 1}), ToolFinished("ready")]))
+
+        interpretation_result = await interpreter(first, second).run(
+            [],
+            TOOLS,
+            AsyncMock(side_effect=[ToolReply({"x": 1}), ToolFinished("ready")])
+        )
 
         self.assertEqual(first.complete.await_count, 1)
         self.assertEqual(second.complete.await_args_list[0].kwargs, second.complete.await_args_list[1].kwargs)
@@ -309,7 +370,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         good = endpoint(
             "strong",
             call("read", "read_interpretation_records", {"records": [{"ref": "record-1"}]}),
-            call("done", "prepare", {"verbosity": "quiet"})
+            call("done", "prepare", {"verbosity": "quiet"}),
         )
 
         original = [{"role": "user", "content": "Use the original source faithfully."}]
@@ -343,7 +404,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         model = endpoint(
             "fixture",
             call("query", "describe_input_constraints", {"tool": "prepare", "field": "verbosity"}),
-            call("done", "prepare", {"verbosity": "quiet"})
+            call("done", "prepare", {"verbosity": "quiet"}),
         )
 
         dispatch = AsyncMock(return_value=ToolFinished("ready"))
@@ -356,12 +417,27 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         dispatch.assert_awaited_once_with("prepare", {"verbosity": "quiet"}, not_after=ANY)
 
     async def test_dynamic_constraints_remain_provider_owned(self):
-        model = endpoint("fixture", call("query", "describe_input_constraints", {"tool": "prepare"}), call("done", "prepare", {}))
+        model = endpoint(
+            "fixture",
+            call("query", "describe_input_constraints", {"tool": "prepare"}),
+            call("done", "prepare", {})
+        )
+
         describe = AsyncMock(return_value={"available_sources": ["source-1"]})
 
-        await interpreter(model).run([], TOOLS, AsyncMock(return_value=ToolFinished("ready")), describe_constraints=describe)
+        await interpreter(model).run(
+            [],
+            TOOLS,
+            AsyncMock(return_value=ToolFinished("ready")),
+            describe_constraints=describe
+        )
+
         describe.assert_awaited_once_with("prepare", None, not_after=ANY)
-        self.assertEqual(feedback(model.complete.await_args_list[-1].args[0])["value"], {"available_sources": ["source-1"]})
+
+        self.assertEqual(
+            feedback(model.complete.await_args_list[-1].args[0])["value"],
+            {"available_sources": ["source-1"]}
+        )
 
     async def test_history_reads_captured_observation_without_repeating_live_inspection(self):
         observation = {"source": "source-1", "spectrum": [1, 2]}
@@ -370,7 +446,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
             "fixture",
             call("inspect", "inspect", {"source": "source-1"}),
             call("history", "read_interpretation_records", {"records": [{"ref": "record-1"}]}),
-            call("finish", "prepare", {})
+            call("finish", "prepare", {}),
         )
 
         captures = []
@@ -435,7 +511,14 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_expired_job_deadline_never_creates_an_endpoint(self):
         build = AsyncMock()
-        owner = Interpreter((build,), interpretation_budget_seconds=240, reject_combined_messages_and_tools_over_bytes=8192, **interpreter_test_limits(), secrets=())
+
+        owner = Interpreter(
+            (build,),
+            interpretation_budget_seconds=240,
+            reject_combined_messages_and_tools_over_bytes=8192,
+            **interpreter_test_limits(),
+            secrets=(),
+        )
 
         with self.assertRaises(InterpretationFailed):
             await owner.run([], TOOLS, AsyncMock(), not_after=asyncio.get_running_loop().time() - 1)
@@ -486,7 +569,11 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with self.assertRaises(expected_exception=InterpretationFailed):
-            await owner.run(messages=[], tools=TOOLS, dispatch=AsyncMock(side_effect=ToolRejected("Correct the proposal")))
+            await owner.run(
+                messages=[],
+                tools=TOOLS,
+                dispatch=AsyncMock(side_effect=ToolRejected("Correct the proposal"))
+            )
 
         self.assertEqual(first=1, second=model.complete.await_count)
 
@@ -519,7 +606,11 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
                 )
 
                 second = endpoint("second", call("finish", "prepare", {"verbosity": "full"}))
-                limits = interpreter_test_limits() | {"retain_history_up_to_bytes": max_bytes, "retain_history_up_to_records": max_records}
+
+                limits = interpreter_test_limits() | {
+                    "retain_history_up_to_bytes": max_bytes,
+                    "retain_history_up_to_records": max_records,
+                }
 
                 owner = Interpreter(
                     endpoint_factories=(factory(first), factory(second)),
@@ -529,7 +620,9 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
                     **limits,
                 )
 
-                dispatch = AsyncMock(side_effect=[ToolReply({"text": first_text}), ToolReply({"text": "ok"}), ToolFinished("ready")])
+                dispatch = AsyncMock(
+                    side_effect=[ToolReply({"text": first_text}), ToolReply({"text": "ok"}), ToolFinished("ready")]
+                )
 
                 await owner.run(messages=[], tools=TOOLS, dispatch=dispatch)
                 catalogue = state(second.complete.await_args.args[0])["history"]
@@ -553,7 +646,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         second = endpoint(
             "strong",
             call("read", "read_interpretation_records", {"records": [{"ref": "record-1"}]}),
-            call("done", "prepare", {})
+            call("done", "prepare", {}),
         )
 
         dispatch = AsyncMock(side_effect=[ToolReply({"text": "x" * 80000}), ToolFinished("ready")])
@@ -581,16 +674,19 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
             "fast",
             call("one", "inspect", {}),
             call("two", "inspect", {}),
-            ChatFailed("invalid_response", "No usable reply.")
+            ChatFailed("invalid_response", "No usable reply."),
         )
 
         second = endpoint(
             "strong",
             call("read", "read_interpretation_records", {"records": [{"ref": "record-1"}, {"ref": "record-2"}]}),
-            call("done", "prepare", {})
+            call("done", "prepare", {}),
         )
 
-        dispatch = AsyncMock(side_effect=[ToolReply({"text": "x" * 600000}), ToolReply({"text": "y" * 600000}), ToolFinished("ready")])
+        dispatch = AsyncMock(
+            side_effect=[ToolReply({"text": "x" * 600000}), ToolReply({"text": "y" * 600000}), ToolFinished("ready")]
+        )
+
         captures = []
         original = second.complete
 
@@ -746,6 +842,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_exhaustion_exposes_original_failures_to_existing_protected_projection(self):
         from provider_core.failure_projection import owned_details, owned_relationships
+
         model = endpoint("first", ChatFailed("invalid_response", "Incomplete reply."))
 
         with self.assertRaises(InterpretationFailed) as caught:
@@ -793,6 +890,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual((visit, turn), (1, 1))
         from nmr_diagnostics import DiagnosticSnapshot
+
         self.assertIsInstance(failure, DiagnosticSnapshot)
         self.assertIsNotNone(failure.cause)
         await owner.retire()
@@ -800,12 +898,19 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unverified_model_input_problem_advances_without_finishing_or_invalidating_job(self):
         from provider_core.interpreter import ModelReportedInterpretationProblem
-        first = endpoint("first", call("claim", "report_interpretation_problem", {"detail": "Cannot encode this source."}))
+
+        first = endpoint(
+            "first",
+            call("claim", "report_interpretation_problem", {"detail": "Cannot encode this source."})
+        )
+
         second = endpoint("second", call("prepare", "prepare", {}))
 
         async def dispatch(name, arguments, *, not_after):
             if name == "report_interpretation_problem":
-                raise ModelReportedInterpretationProblem(model_summary="The model could not interpret the source; invalidity is not established.")
+                raise ModelReportedInterpretationProblem(
+                    model_summary="The model could not interpret the source; invalidity is not established."
+                )
 
             return ToolFinished("prepared")
 
@@ -829,7 +934,13 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
 
             return model
 
-        owner = Interpreter((build,), interpretation_budget_seconds=240, reject_combined_messages_and_tools_over_bytes=16384, **interpreter_test_limits(), secrets=())
+        owner = Interpreter(
+            (build,),
+            interpretation_budget_seconds=240,
+            reject_combined_messages_and_tools_over_bytes=16384,
+            **interpreter_test_limits(),
+            secrets=(),
+        )
 
         with patch("provider_core.interpreter._now", side_effect=lambda: clock[0]):
             interpretation_result = await owner.run(
@@ -953,7 +1064,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
                 [],
                 TOOLS,
                 AsyncMock(return_value=ToolFinished("unexpected fallback")),
-                describe_constraints=AsyncMock(side_effect=failure)
+                describe_constraints=AsyncMock(side_effect=failure),
             )
 
         self.assertIs(caught.exception, failure)
@@ -964,13 +1075,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         tools = [
             {
                 "type": "function",
-                "function": {
-                    "name": "prepare",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {"opaque": True}
-                    }
-                }
+                "function": {"name": "prepare", "parameters": {"type": "object", "properties": {"opaque": True}}},
             }
         ]
 
@@ -985,6 +1090,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(interpretation_result.value, "ready")
         self.assertEqual(len(interpretation_result.correction_failures), 1)
         from nmr_diagnostics import DiagnosticSnapshot
+
         self.assertIsInstance(interpretation_result.correction_failures[0][2], DiagnosticSnapshot)
 
     async def test_accepted_preparation_remains_owned_when_model_retirement_fails(self):
@@ -1019,7 +1125,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
                 "read_interpretation_records",
                 {
                     "records": [{"ref": "record-2"}, {"ref": "record-1"}],
-                }
+                },
             ),
             call("done", "prepare", {}),
         )
@@ -1084,8 +1190,8 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
             AsyncMock(side_effect=[ToolReply({"rows": 2}), ToolFinished("ready")]),
         )
 
-        self.assertEqual(captures[0][:len(messages)], messages)
-        self.assertEqual(captures[1][:len(messages)], messages)
+        self.assertEqual(captures[0][: len(messages)], messages)
+        self.assertEqual(captures[1][: len(messages)], messages)
         self.assertEqual(captures[0][-1]["role"], "user")
         self.assertEqual(captures[1][-1]["role"], "user")
         self.assertEqual(state(captures[0])["budget"]["turns_remaining"], 11)
@@ -1093,6 +1199,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_handoff_is_not_accepted_preparation_and_waits_for_retirement(self):
         from provider_core.interpreter import ModelReportedInterpretationProblem
+
         (entered, release) = (asyncio.Event(), asyncio.Event())
         report = ModelReportedInterpretationProblem(model_summary="This model could not interpret the source.")
         first = endpoint("first", call("report", "report_interpretation_problem", {}))
@@ -1125,7 +1232,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
 
         reports = [
             ModelReportedInterpretationProblem(model_summary="First model declined."),
-            ModelReportedInterpretationProblem(model_summary="Second model declined.")
+            ModelReportedInterpretationProblem(model_summary="Second model declined."),
         ]
 
         first = endpoint("first", call("first-report", "report_interpretation_problem", {}))
@@ -1139,6 +1246,45 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(owner.accepted_result)
         self.assertEqual(caught.exception.correction_failures, ())
         self.assertTrue(owner.retirement_confirmed)
+
+    async def test_report_claim_is_available_on_demand_without_promoting_private_causes(self) -> None:
+        from provider_core.interpreter import ModelReportedInterpretationProblem
+
+        admitted_claim = "ADMITTED_REPORT_CANARY: the inspected source evidence conflicts."
+        private_cause = "PRIVATE_CAUSE_CANARY"
+        private_argument = "PRIVATE_ARGUMENT_CANARY"
+        report = ModelReportedInterpretationProblem(model_summary=admitted_claim)
+        report.__cause__ = RuntimeError(private_cause)
+        first = endpoint("first", call("report", "report_interpretation_problem", {"detail": private_argument}))
+
+        second = endpoint(
+            "second",
+            call("read", "read_interpretation_records", {"records": [{"ref": "record-1"}]}),
+            call("finish", "prepare", {}),
+        )
+
+        owner = interpreter(first, second)
+
+        interpretation_result = await owner.run([], TOOLS, AsyncMock(side_effect=[report, ToolFinished("ready")]))
+
+        self.assertEqual("ready", interpretation_result.value)
+        first.retire.assert_awaited_once()
+        second.retire.assert_awaited_once()
+        initial_messages = second.complete.await_args_list[0].args[0]
+        catalogue = state(initial_messages)["history"]["records"]
+
+        self.assertEqual(1, len(catalogue))
+        self.assertEqual("unverified_interpretation_problem", catalogue[0]["kind"])
+        self.assertNotIn(admitted_claim, json.dumps(initial_messages))
+        returned_record = feedback(second.complete.await_args_list[1].args[0])["value"]["records"][0]
+
+        self.assertEqual("returned", returned_record["status"])
+        self.assertIs(True, returned_record["complete"])
+        self.assertEqual({"claim": admitted_claim}, json.loads(returned_record["json_text"]))
+
+        for completion_call in second.complete.await_args_list:
+            self.assertNotIn(private_cause, json.dumps(completion_call.args))
+            self.assertNotIn(private_argument, json.dumps(completion_call.args))
 
     async def _report_history(self):
         from provider_core.interpreter import ModelReportedInterpretationProblem
@@ -1167,7 +1313,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
                         "read_interpretation_records",
                         {
                             "records": [{"ref": "record-1"}, {"ref": "record-2"}],
-                        }
+                        },
                     ),
                     call("final", last_tool, {}),
                 )
@@ -1357,7 +1503,7 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_dynamic_constraint_reader_can_defer_to_schema_without_duplicating_it(self):
         for metadata in (NotImplemented, None):
-            with self.subTest(schema_fallback=metadata is NotImplemented):
+            with self.subTest(schema_fallback=(metadata is NotImplemented)):
                 model = endpoint(
                     "fixture",
                     call("constraints", "describe_input_constraints", {"tool": "prepare", "field": "verbosity"}),
