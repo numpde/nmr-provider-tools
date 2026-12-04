@@ -1,0 +1,7 @@
+# Release v0.15.8
+
+The acquisition archive adds `capacity_probe` to its existing deployment helper. MolDeTr and SECS can use this one owner for their identical request-file and literal-argv transport, then delete their local copies. Each application retains its configuration projection, source allowance and installed reader adapter; the existing shell and acquisition owners retain execution, cancellation and retirement.
+
+The shared helper captures exact request bytes in one exclusive, non-symlink file, uses creation mode `0600` so a permissive caller umask cannot grant group or other access, and grants only that file read-only to the existing offline worker. A more restrictive umask is respected. The explicit no-source declaration still produces no runnable probe. Existing request or plan collisions preserve the original files and refuse publication; malformed mount paths are rejected before request capture.
+
+The focused deployment-projection tests cover both application request shapes, literal arguments, resource grants, private modes, no-source handling, collisions and symlinks. Provider runtime modules, scientific dependencies, credentials and the deployment sequence are unchanged. Full qualification and exact public artifacts belong to the maintained publisher under `release-artifacts/v0.15.8`; released-archive adoption and deletion of the consumer copies remain separate acceptance gates in [the common-floor checklist](141_common_provider_floor_checklist.md).
