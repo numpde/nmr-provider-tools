@@ -113,9 +113,9 @@ Their bind directories and all volumes remain untouched. This narrow retirement
 does not change the scientific provider's zero-exit retirement rule. Normal up
 then succeeded with the already-qualified images and the shared WLAN route.
 
-## Next: approximately four hours of simplification
+## Approximately four hours of simplification — completed 2026-12-04
 
-- [ ] After the active rollout, spend approximately four focused hours simplifying the maintained provider CPU workflows and their shared SDK owners. Remove replaced legacy code and paths opportunistically during the preceding work as well.
+- [x] Spend approximately four focused hours simplifying the maintained provider CPU workflows and their shared SDK owners. Continue removing replaced legacy code and paths opportunistically during subsequent work.
 
 | Time | Work | Completion evidence |
 | --- | --- | --- |
@@ -175,7 +175,42 @@ The pass started at 18:10 UTC on 2026-12-04. Its first completed slices are:
 Independent source/AST and archive-manifest audits are clear. Chef/Mol build
 extraction remains open: moving their copied Python effect controller wholesale
 would preserve its cancellation/join weakness rather than separate concerns.
-The approximately four-hour pass is still in progress.
+The pass ran from 18:10 to approximately 22:15 UTC. It also closed the known
+Chef/Mol CPU configuration-path and refresh gap:
+
+- Chef `ea5555b` moves localhost settings to
+  `deployments/localhost/config/provider.toml`; Mol `619eb4c` brings its ProArt
+  CPU deployment into that same layout. Runtime providers and manual consumers
+  use read-only directory binds; credentials stay separate. The old public
+  TOMLs were removed after their file-bind borrowers retired, with identical
+  bytes retained at the canonical paths. Chef's protected GPU layout is untouched.
+- Real offline Compose parsing checks all three applicable CPU graphs without
+  an engine. Real Session tests use atomic replacement and the SDK loader to
+  prove the next Session sees its new policy while the old Session keeps its
+  captured object. Chef's 63 operator and 36 provider tests pass; Mol's complete
+  operator command and 12 provider tests pass. Ruffer checker and formatter ran
+  before and after; the new files retain only unreviewed copyright/subprocess
+  findings. The SDK loader owns each Session's snapshot; the directory bind keeps
+  atomic replacement visible to the next load.
+- Chef's normal fw cutover retains its exact image and scientific worker, with
+  all 26 other container records unchanged; accepted Hello
+  `21:48:03.742555Z` follows the `21:47:53Z` provider start. Mol's normal ProArt
+  down, WLAN-bound source fast-forward and up retain the same three images;
+  all three CPU roles run with zero restarts and accepted Hello
+  `22:10:16.477239Z` after the `22:10:08Z` starts. All 22 non-target container
+  records are unchanged, and the four named volumes predate this cutover.
+- Byte-identical atomic replacements are visible as new inodes inside the
+  running Chef/fw, Mol/fw and Mol/ProArt containers; the SDK reporting loader
+  succeeds on both sides. Policy bytes remain unchanged during these operational
+  checks. Deployment evidence stays in the normal owners' records: Chef
+  `tmp/20261204-214748-345476_deployment`; Mol/ProArt
+  `tmp/20261204-220956-006501_deployment` (down) and
+  `tmp/20261204-221002-802828_deployment` (up). These coordinator readbacks are
+  recorded here, not appended to terminal run files.
+
+The broader common-floor goal remains active. Direct HTTPS updater routing,
+build-effect ownership, the remaining configuration/profile census and the
+unnecessary-barriers audit still need their own evidence and corrections.
 
 ## Verdict
 
@@ -958,15 +993,18 @@ layout and remaining structural cleanup must not delay these failure-path repair
       does not prove TLS or server-side signature verification, and this case
       makes no secret-redaction claim. Neither addition proves live API terminal
       acknowledgement or completes every deadline/cancellation/uncertainty cell.
-- [ ] Make advertised scientific tool constraints discoverable from their actual
-      validator definitions. Peak deliberately advertises multiplicity as a bare
-      string to preserve unsupported source labels, while accepting 140 labels
-      for execution; the complete vocabulary currently needs a separate helper
-      call. Expose that vocabulary inline from its existing owner, preserving
-      faithful transcription and the problem-report route for missing or
-      unsupported data. Test the actual tools sent to HF/CHF models and their
-      agreement with the validator/helper, not a separately reconstructed schema.
-      Represent allowed absence as Python `None` and JSON `null`, not string
+- [ ] Complete the cross-provider proof that advertised scientific tool constraints
+      come from their actual validator definitions. Peak's specific defect is
+      already fixed in `7c376e4`: its required string field describes the complete
+      product-owned vocabulary inline, while preserving faithful transcription
+      and the problem-report route for missing or unsupported source labels.
+      The actual HF/CHF tool-payload regression checks every advertised label
+      against the real parser and keeps the field free of an enum that would
+      force source substitution. The current 11 shared-adapter and 13 input-
+      interpreter tests pass; the running fw provider's installed schema-owner
+      hash matches the checkout. The corresponding all-provider matrix remains
+      open; do not reimplement Peak's completed correction.
+      Represent genuinely allowed absence as Python `None` and JSON `null`, not string
       sentinels such as `"null"` or `"unspecified"`. Required scientific fields
       remain required; broader input optionality needs a real scientific contract.
       Extend this schema/validator check to the other applicable provider tools.
@@ -1016,8 +1054,9 @@ layout and remaining structural cleanup must not delay these failure-path repair
       retiring such explicitly identified displaced services without requiring
       ad hoc cleanup or weakening uncertainty checks for real workers.
 - [ ] Converge equivalent runtime-configuration layout and mount semantics,
-      starting with the Chef/Mol split between `deployments/<name>/provider.toml`
-      and `deployments/<name>/config/provider.toml`. Use one configuration home
+      completing the remaining profile/consumer census after the Chef/Mol CPU
+      correction above. Those three CPU deployments now use
+      `deployments/<name>/config/provider.toml`. Use one configuration home
       and read-only directory binding for equivalent roles, with credentials
       granted separately. Update Make selection, Compose, preflight, readers and
       tests together; remove displaced paths without aliases or dual lookup.
@@ -1185,6 +1224,12 @@ layout and remaining structural cleanup must not delay these failure-path repair
       interrupted recovery to prove low-maintenance operation rather than relying
       on documentation or review scores. Jointly record removed barriers and the
       evidence for necessary ones; unresolved babysitting remains open.
+      A fresh ProArt observation remains open: normal Mol down/up succeeded but
+      emitted `/etc/bash.bashrc: PS1: unbound variable` from noninteractive shell
+      startup. Resolve ambient interactive-profile effects at the maintained
+      command boundary; a system-profile workaround or another operator step is
+      not the intended completion. This warning did not invalidate those commands'
+      terminal zero statuses or their separately checked deployment acceptance.
 - [ ] Independently audit the completed matrix for remaining duplication and
       unsupported claims. Close only when every applicable cell is evidenced.
 
