@@ -48,6 +48,12 @@ the test-only successor required no new deployment.
 The SDK history regression is in `5aeadcf3`; its maintained parallel interpreter
 lane passed 55 cases. This is separate from release qualification.
 
+## Current follow-up
+
+SDK 0.15.4 is public from source `f8f9caf1`, with immutable package-page commit `454facc1`. Fresh qualification passed 1421 unit, 18 contract, 352 integration, 18 rebuilt-package contract and 319 native tests. Its functional correction keeps a raw model report's text EXTERNAL in the generic evidence path while preserving the exact history claim, original cause and location. The regular provider acquisition/adoption step is in progress; the earlier local rollout observations below remain a dated baseline.
+
+The remaining product conformance work joins real interpreter refusals to each provider's SDK service and durable handoff, rather than injecting a prebuilt failure. Durable local handoff acknowledgement permits the next Job to proceed. Remote terminal delivery remains asynchronous and has its own SDK-owned acknowledgement/uncertainty tests; it must not become a new global admission barrier. Unknown native retirement must retain its original owner and prevent unsafe scientific reuse. An ambiguous remote acknowledgement must retain delivery evidence and must never cause scientific recalculation.
+
 ## Coordinator observations
 
 These are manually documented readbacks collected after the normal deployment

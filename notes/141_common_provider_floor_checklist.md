@@ -735,12 +735,15 @@ layout and remaining structural cleanup must not delay these failure-path repair
       Seventeen maintained lifecycle tests and nine extracted-bundle tests pass,
       including preserved Compose success when later inspection fails. The
       exact template also reads real health-present/absent containers correctly.
-      Release 0.15.4 preparation passed on source `4824007c`, but publication
-      and regular host adoption are parked at the user's direction while
-      functional corrections take priority. Later source changes require fresh
-      release qualification; the prepared artifacts do not qualify another
-      revision. This does not close SDK/SECS streamed-test output or Net's
-      missing worker logs.
+      The earlier host-only 0.15.4 preparation on `4824007c` was parked. The
+      functional diagnostic correction then received fresh qualification on
+      `f8f9caf1`: 1421 unit, 18 contract, 352 integration, 18 rebuilt-package
+      contract and 319 native tests passed. Release 0.15.4 is now public through
+      the maintained publisher; immutable package-page commit `454facc1` is
+      pushed. Regular provider acquisition and source/build/runtime adoption are
+      in progress. The normal preparation output is
+      `nmr-provider-tools/release-artifacts/v0.15.4-f8f9caf1/`. This does not close
+      SDK/SECS streamed-test output or Net's missing worker logs.
 - [ ] Repair propagation of permitted current-Job input facts to both correction
       feedback and final Job output, following [note 139](139_meaningful_error_propagation.md).
       Reproduce the MolDeTr `InputArgumentsError` chain through the real worker,
@@ -796,8 +799,9 @@ layout and remaining structural cleanup must not delay these failure-path repair
       separate from lane-generated records.
       All six binding source changes/tests and current local adoption are now
       recorded there. The separate generic raw-report OPERATOR/EXTERNAL
-      projection correction is an unpublished SDK follow-up, not a history-store
-      or normal terminal-path change.
+      projection correction is published in SDK 0.15.4; its provider adoption
+      remains in progress. It does not add a history store or change the normal
+      terminal-path ownership.
 - [x] Let MolDeTr interpret a centre chemical shift in ppm and derive its model
       window automatically. Prefer this mode unless the Job explicitly requests
       an interval; retain the explicit/as-stored numerical branches. Use the
