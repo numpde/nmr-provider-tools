@@ -981,9 +981,15 @@ layout and remaining structural cleanup must not delay these failure-path repair
       matrix; passing one provider or only the shared SDK is insufficient.
       Parallel source audit on 2026-12-04, without rerunning these service cases:
       Chef's actual declared report reaches JobService, local acknowledgement
-      and the following typed Job; reopening the queue and checking the persisted
-      FAIL cause remain missing. Its fixture enables external text for operators,
-      not for Jobs; a Job-view assertion must select its disclosure policy explicitly.
+      and the following typed Job. Follow-up `81f43ef` now reopens the queue and
+      checks exact persisted FAIL/COMPLETE identities, typed model-report causes
+      and the permitted explanation. This one test explicitly adds EXTERNAL to
+      Job text while preserving its other settings; production diagnostics retain
+      SDK defaults, and the structured Job diagnostic still excludes EXTERNAL.
+      All three normative and 36 adversarial installed-provider tests pass.
+      Its normal lane is currently stdout-only; durable lane-owned test logs
+      remain an open requirement. No signing material appears in this fixture's
+      persisted body; this is not a credential-bearing model-reply or foreign-Job test.
       Mol's composed case reopens the queue and retains the real input-reader
       mismatch and permitted 4.0/3.0 ppm facts, but does not invoke the declared
       model-report tool. SECS composes actual interpreter refusal, native mock-index
@@ -1003,7 +1009,16 @@ layout and remaining structural cleanup must not delay these failure-path repair
       A separate Net deadline/fallback case intermittently returned a group
       containing only `CancelledError` as an independent operation failure.
       The quiet 57-test rerun passed, but does not diagnose that occurrence.
-      Keep a deterministic cancellation-provenance regression open at the
+      Net `4da37da` adds a controlled complementary case: after the second TLS
+      endpoint receives its request, only the selection deadline can expire;
+      its HTTP/model limits are later. It confirms original-owner settlement,
+      retained endpoint evidence and no science/replay. The maintained command's
+      output reports 58 passing interpreter/preparation tests. The result at
+      `nmrnet-repro/tmp/20261204-232646-375206_test` records success, but does not
+      retain that count or worker stdout; that lane-logging gap remains open.
+      The original competing-deadline and independent-failure tests are unchanged;
+      no production classification or generic SDK cancellation rule was broadened.
+      Keep deterministic reproduction of the competing-deadline cancellation open at the
       InputPreparation owner; the generic SDK helper receives no initiator
       provenance and must not recursively discard arbitrary cancellations.
 - [ ] Complete the cross-provider proof that advertised scientific tool constraints
