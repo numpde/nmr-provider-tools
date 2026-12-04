@@ -722,8 +722,12 @@ layout and remaining structural cleanup must not delay these failure-path repair
       Seventeen maintained lifecycle tests and nine extracted-bundle tests pass,
       including preserved Compose success when later inspection fails. The
       exact template also reads real health-present/absent containers correctly.
-      Release 0.15.4 preparation and regular host adoption remain pending; this
-      does not close SDK/SECS streamed-test output or Net's missing worker logs.
+      Release 0.15.4 preparation passed on source `4824007c`, but publication
+      and regular host adoption are parked at the user's direction while
+      functional corrections take priority. Later source changes require fresh
+      release qualification; the prepared artifacts do not qualify another
+      revision. This does not close SDK/SECS streamed-test output or Net's
+      missing worker logs.
 - [ ] Repair propagation of permitted current-Job input facts to both correction
       feedback and final Job output, following [note 139](139_meaningful_error_propagation.md).
       Reproduce the MolDeTr `InputArgumentsError` chain through the real worker,
@@ -754,6 +758,34 @@ layout and remaining structural cleanup must not delay these failure-path repair
       returned-versus-raised shared-batch retention contract explicitly; it is
       not an established disclosure. Preserve settled resource facts when
       reporting historical cleanup errors.
+- [ ] Keep interpreter handoff concise by default and make the admitted model
+      explanation available through the existing history tool. The SDK already
+      sends catalogue metadata, not record bodies, in the successor's initial
+      context; its `model_summary` is the stored claim returned on explicit
+      `read_interpretation_records`. Mol's existing binding already supplies its
+      explanation. Its real binding regression `744b22f` passes; the shared SDK
+      regression also proves private causes and arbitrary tool arguments are
+      not promoted into the history record. Update the other five bindings and
+      prove catalogue/read separation, known-secret exclusion, original typed
+      causes and successful following work through their maintained lanes.
+      Source tests and local build/deployment adoption remain separate gates.
+      Do not introduce a duplicate history store or assume a diagnostic category
+      setting controls every history record.
+- [ ] Let MolDeTr interpret a centre chemical shift in ppm and derive its model
+      window automatically. Prefer this mode unless the Job explicitly requests
+      an interval; retain the explicit/as-stored numerical branches. Use the
+      model's existing 6144 samples at 5.12 points/Hz, with the requested centre
+      as the sample-endpoint midpoint, interpolate only measured coverage and
+      zero-pad outside it. Reject an outside centre or fewer than two supported
+      grid points; never recenter or fabricate data. Keep source/frequency
+      provenance and exact Job quotation for an explicit interval. Quotation
+      proves literal provenance, while interpreting the request remains the
+      model's existing responsibility. Cut over strict typed contracts, actual
+      tool schema, prompt, worker, callers and evidence together, preserving
+      existing explicit/as-stored results. Require numerical edge/overlap tests,
+      actual schema/dispatch tests and installed input/model gates before local
+      paired-role rollout. This is MolDeTr scientific input policy, not a shared
+      SDK window algorithm.
 - [ ] Implement protected provider-side processing/conversation recording through
       the existing SDK/provider owners, following [note 139](139_meaningful_error_propagation.md)
       and the [capture map](083_conversation_capture_points.txt). Prepare a flag
