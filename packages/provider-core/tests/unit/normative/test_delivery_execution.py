@@ -1,22 +1,24 @@
 """Scientific acceptance transfers bytes while native cleanup proceeds independently."""
 
-from tests.fakes.execution import live_executor
 import asyncio
 import errno
 import json
 import unittest
 from unittest.mock import Mock
 
-from provider_core.execution import ExecutionFailed
-from provider_core.diagnostics import failure_evidence
+from provider_core.analysis import AnalysisFailure
+from provider_core.attempt_record import TerminalOperation
 from provider_core.delivery_store import DeliveryFull
+from provider_core.diagnostics import failure_evidence
+from provider_core.execution import ExecutionFailed
 from provider_core.ownership import OwnershipRefused
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint, EnteredCheckpoint, EvidenceDigest
-from tests.fakes.api import Transport, reply
+from tests.fakes.api import Transport, api, reply
 from tests.fakes.attempts import observation, progress_response
 from tests.fakes.checkpoint_execution import CheckpointSession, RecordingDelivery, live_attempt
+from tests.fakes.execution import live_executor
 from tests.fakes.job_input import response
-from tests.fakes.api import api
+from tests.fakes.outcomes import FailureCode
 
 
 def success_transport():
@@ -179,6 +181,43 @@ class DeliveryExecutionTests(unittest.IsolatedAsyncioTestCase):
 
             if executor._handoff_wait is not None:
                 await asyncio.wait_for(asyncio.shield(executor._handoff_wait), 1)
+
+    async def test_preparation_failure_accepts_once_while_same_executor_retries_retirement(self) -> None:
+        """Deliver the known refusal once while preserving unsettled resource ownership."""
+
+        (store, acknowledged, claim) = await live_attempt()
+        (session, delivery) = (CheckpointSession(store), RecordingDelivery())
+
+        session.preparation = AnalysisFailure(
+            code=FailureCode.INPUT_REJECTED,
+            message="Supply a geometry.",
+            error=ValueError("The input contains no geometry."),
+        )
+        session.retirement_failure = OSError(errno.EIO, "Native cleanup failed")
+        executor = executor_at(store, acknowledged, claim, session, delivery)
+
+        with self.assertRaises(ExecutionFailed) as failed:
+            await executor.run(acknowledged)
+
+        self.assertIsNotNone(failed.exception.delivery_acceptance)
+        self.assertIsNone(failed.exception.outcome)
+        self.assertTrue(executor.delivery_accepted)
+        self.assertFalse(executor.retirement_confirmed)
+        self.assertEqual(["prepare", "retire"], [event[0] for event in session.events])
+        self.assertEqual(1, len(delivery.delivery_outcomes))
+
+        with self.assertRaises(OwnershipRefused):
+            claim.release(owner=claim.lifecycle_owner)
+
+        session.retirement_failure = None
+        accepted = await executor.settle()
+
+        self.assertIs(type(accepted), DeliveryAcceptedCheckpoint)
+        self.assertIs(accepted.selection.operation, TerminalOperation.FAIL)
+        self.assertTrue(executor.retirement_confirmed)
+        self.assertEqual(["prepare", "retire", "retire"], [event[0] for event in session.events])
+        self.assertEqual(1, len(delivery.delivery_outcomes))
+        claim.release(owner=claim.lifecycle_owner)
 
 
     async def test_relay_acceptance_does_not_wait_for_native_cleanup(self):
