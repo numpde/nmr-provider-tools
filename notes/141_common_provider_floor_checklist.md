@@ -721,9 +721,9 @@ Current concrete applicability, from bounded active-CPU source inspection:
 
 | Improvement | Owning boundary | Cross-provider result and remaining gate |
 |---|---|---|
-| Declared interpreter refusal becomes terminal feedback | SDK owns Attempt/retirement/delivery; each binding owns its reviewed outcome classification | Chef, Mol and Magnet already map shared interpreter refusals. Peak `1556376` adds its missing mapping with 17 native-session and seven composition tests. Net `3f55ead` passes 31 output and two real JobService tests; SECS `fc7df47` passes 85 provider tests. Both add neutral interpretation-failure outcomes, retain original diagnostics and prove durable refusal handoff followed by a successful Job. Net separately checks signed terminal acknowledgements; these are not outbox/backend publication proof. Their ordinary offline provider builds and local rollouts are accepted on SDK 0.14.0, with installed source hashes, fresh Hellos and unchanged scientific workers. SECS retains mock-index scope. Actual all-six composed conformance remains open, including the weaker Mol/Magnet refusal fixtures. |
+| Declared interpreter refusal becomes terminal feedback | SDK owns Attempt/retirement/delivery; each binding owns its reviewed outcome classification | All six have refusal classification and contained following-Job tests, with different proof boundaries. The source audit below distinguishes actual model reports from source-reader refusals, local durable acceptance from remote API acknowledgement, and component retirement proofs from service composition. Magnet now has actual child-runner and local TLS service composition; Mol's current composed case is still a reader rejection. The all-six endpoint-exhaustion, deadline, uncertainty and foreign-Job gates remain open. |
 | Unknown output-property warning excludes arbitrary input/credential text | Net's local warning; SDK retains ordinary logging/redaction mechanics | Net `b30db43` fixes the reached sink, with 50 maintained tests and a real-formatter RED/GREEN regression. No analogous sink was found in the inspected Chef, Mol, SECS, Magnet or Peak provider-input paths; this is a bounded finding, not a claim about all dependencies. Do not copy the warning patch into five unrelated paths or add a shared warning framework. |
-| Scientific constraints and real nullability are visible to models | SDK codecs own structural schema generation; nmr-input owns shared source-selection schemas; providers own model vocabularies | Chef genuinely permits arbitrary multiplicity strings. Mol's codecs express finite choices and nullable archive members; SECS uses nmr-input's selection schema. Magnet's schemas remain role-specific. Peak `7c376e4` now advertises its validator-owned vocabulary inline for both offerings, with actual emitted-tool/parser proof and provider-only local acceptance recorded above; no missing values or substitutions were introduced. Net's hand-built schemas need their own acceptance checks, with no further concrete defect established by this pass. Test emitted tools against the actual constructors rather than imposing Peak's vocabulary elsewhere. |
+| Scientific constraints and real nullability are visible to models | SDK codecs own structural schema generation; nmr-input owns shared source-selection schemas; providers own model vocabularies | Chef genuinely permits arbitrary multiplicity strings. Mol's codecs express finite choices and nullable archive members; SECS uses nmr-input's selection schema. Magnet's schemas remain role-specific. Peak `7c376e4` advertises its validator-owned vocabulary inline for both offerings. Net `65fbd0a` now advertises its existing printable/nonblank, 2,048-UTF-8-byte report limit from the same fixed bound used by admission and correction; controlled endpoint tests accept 2,048 multibyte bytes and correct 2,049. JSON Schema `maxLength` is deliberately absent because it counts characters. Broader schema/validator coverage remains open; test actual emitted tools rather than imposing Peak's vocabulary elsewhere. |
 | Public failure-reader contract survives SDK upgrades | SDK owns the wire-reader API; consumers own their callsites | The long-standing `read_fail_body` contract returns code, message and optional diagnostic. Peak's new composition test uses all three; `a84033e` source-ports the one stale installed scientific-service peer caller to the same contract. No callers were found in the other five maintained trees. The full installed scientific fault branch remains intentionally unrun for this source-only port; no compatibility layer is needed. |
 | Typed evidence, source admission, capture bounds and original remote locations survive composition | SDK and nmr-diagnostics | All six selected provider error chains use these shared owners. Repair and release there, then run the affected real-provider chains at their selected installed versions. Isolated SDK tests or matching version numbers cannot close the six consumer proofs. |
 | Rejection wrapping preserves authority and retained evidence | SDK diagnostic capture and existing rejection owners | Source commits `5c25b882` and `0daa1df2` close the bounded wrapping, cyclic-capture and delivery-policy slices with 114 selected installed tests. SDK 0.15.1 is published from `4766e12b`, with 1,409 unit, 18 contract, 351 integration, 18 rebuilt-contract and 319 native tests passed. Its immutable package-index revision is `068de9d0`. Chef, Mol and Net now have verified local runtime adoption; SECS, Magnet and Peak remain open for the next shared release. Current-Job source-view transfer is published in the final 0.15.3 correction, with Mol/SECS local adoption proved above; other consumer gates remain open. Each admitted source is projected independently rather than authorizing descendant origins wholesale. |
@@ -979,20 +979,33 @@ layout and remaining structural cleanup must not delay these failure-path repair
       `except Exception -> FAIL` would fabricate settled outcomes. Record each
       provider's source, installed SDK and test result in the maintained-profile
       matrix; passing one provider or only the shared SDK is insufficient.
-      Latest composed additions: Net `a66feb5` passes four maintained signed
-      service tests using real input preparation/interpreter refusal, source-bound
-      correction, durable SQLite handoff, lost-acknowledgement replay and a
-      following valid Job; a separate case rejects a known credential in model
-      tool arguments. Mol `5e490b5` passes its 46-test adversarial lane, composing
-      the real Session, interpreter and installed input-reader child with SDK
-      JobService and local delivery. Its two Jobs have distinct input identities;
-      the decoded FAIL retains the typed input-read error and permitted 4.0/3.0
-      ppm facts before the following START. Scientific prediction is a stand-in;
-      the model and API replies are controlled fixtures. Mol's API transport
-      checks signed request headers but
-      does not prove TLS or server-side signature verification, and this case
-      makes no secret-redaction claim. Neither addition proves live API terminal
-      acknowledgement or completes every deadline/cancellation/uncertainty cell.
+      Parallel source audit on 2026-12-04, without rerunning these service cases:
+      Chef's actual declared report reaches JobService, local acknowledgement
+      and the following typed Job; reopening the queue and checking the persisted
+      FAIL cause remain missing. Its fixture enables external text for operators,
+      not for Jobs; a Job-view assertion must select its disclosure policy explicitly.
+      Mol's composed case reopens the queue and retains the real input-reader
+      mismatch and permitted 4.0/3.0 ppm facts, but does not invoke the declared
+      model-report tool. SECS composes actual interpreter refusal, native mock-index
+      search, lost-acknowledgement replay and reopened local storage; its composed
+      FAIL still needs original-explanation assertions. Magnet composes local TLS,
+      real ProviderAPI and child SDK runner with persisted FAIL then COMPLETE;
+      science remains a controlled stand-in. Peak composes the actual Session and
+      interpreter with real local delivery, but its API is a fake adapter rather
+      than signed HTTPS. Net composes actual preparation/interpreter refusal,
+      local storage/replay and a following Job, with a separate configured-key
+      rejection; foreign-Job facts remain unproved at this complete boundary.
+      Existing deadline, cancellation and uncertain-cleanup component proofs must
+      not be relabelled as full service proofs. A known logical FAIL may be
+      durably accepted while the original cleanup claim remains held; unknown
+      outcomes must not acquire a fabricated FAIL. None of these fixtures proves
+      production API database acknowledgement.
+      A separate Net deadline/fallback case intermittently returned a group
+      containing only `CancelledError` as an independent operation failure.
+      The quiet 57-test rerun passed, but does not diagnose that occurrence.
+      Keep a deterministic cancellation-provenance regression open at the
+      InputPreparation owner; the generic SDK helper receives no initiator
+      provenance and must not recursively discard arbitrary cancellations.
 - [ ] Complete the cross-provider proof that advertised scientific tool constraints
       come from their actual validator definitions. Peak's specific defect is
       already fixed in `7c376e4`: its required string field describes the complete
@@ -1004,6 +1017,27 @@ layout and remaining structural cleanup must not delay these failure-path repair
       interpreter tests pass; the running fw provider's installed schema-owner
       hash matches the checkout. The corresponding all-provider matrix remains
       open; do not reimplement Peak's completed correction.
+      Net `65fbd0a` closes its report-limit guidance gap with 57 maintained
+      interpreter/preparation tests, including actual tool-payload and exact
+      multibyte boundaries. Evidence is `nmrnet-repro/tmp/20261204-224509-588556_test`;
+      the preceding `.failed` test record remains intact. Ruffer checker and
+      formatter ran before and after; the interpreter's findings fell from
+      165 to 162, with unrelated baseline findings retained.
+      Normal provider-only builds and deployments are accepted on fw
+      (`tmp/20261204-225534-225795_deployment`) and ProArt
+      (`tmp/20261204-225806-553811_deployment`). The installed interpreter SHA-256
+      is `5a8ec768c374c4f299ef83c0ea1e67355df42ca62175e7f9e7e46a8475fe229c`
+      on both, with SDK 0.15.6. Their new provider images are respectively
+      `10418c18c36a774e941345233bf52c597f010991fd85042a3810bd6de96d8601`
+      and `6667d4277257f943a8de3eb07c1a062389b2dcea47240f7cad3b58c0c05e0ce8`.
+      Accepted Hellos at `22:56:49.187584Z` and `22:59:19.675353Z` follow starts
+      at `22:55:43Z` and `22:58:14Z`; both run with zero restarts. Only the Net
+      provider changed among 27 fw and 25 ProArt public container records.
+      Scientific worker identities/images/starts remain unchanged. ProArt fetched
+      through WLAN and built locally; no source, image or cache bundle was sent.
+      fw's post-build image retirement still refuses the previously recorded
+      unfinished `20261202-125845-014167_test.in-progress`; no bypass or image
+      removal was used. This is separate from the successful build/deployment.
       Represent genuinely allowed absence as Python `None` and JSON `null`, not string
       sentinels such as `"null"` or `"unspecified"`. Required scientific fields
       remain required; broader input optionality needs a real scientific contract.
