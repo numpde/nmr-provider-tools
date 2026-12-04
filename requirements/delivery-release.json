@@ -1,5 +1,5 @@
 {
-  "install_lock_sha256": "00e89accc9cbba48060167377dd358610d9ce6ac50829922a003014adb2bb003",
+  "install_lock_sha256": "d813c0df471ce3bb40f07b30a95f29600de32d12adb9b1fae1f867b196fe7ca9",
   "runtime_sources": {
     "nmr_diagnostics-0.1.1-py3-none-any.whl": "https://github.com/numpde/nmr-provider-tools/releases/download/nmr-diagnostics-v0.1.1/nmr_diagnostics-0.1.1-py3-none-any.whl"
   },
@@ -22,7 +22,7 @@
     "typing_extensions-4.16.0-py3-none-any.whl": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
     "typing_inspection-0.4.5-py3-none-any.whl": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
   },
-  "source_revision": "f8f9caf14186ce3e73f452240cce53ebe235ba9a",
-  "version": "0.15.4",
-  "wheel_sha256": "0a5bdfeeee71a0bf777e7eee7e0fa057ee31e46a8f98d32b06e3977aaa38422e"
+  "source_revision": "d6008d9e9b6aff0871cb8436fbf0e9431d70c6cf",
+  "version": "0.15.5",
+  "wheel_sha256": "b359690b9daee2a2fe7d941203bf10fbdff0d0439a0335a5c40358e20a60f47e"
 }
