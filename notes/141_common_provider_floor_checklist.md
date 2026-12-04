@@ -41,11 +41,28 @@ use existing cleanup owners while functional corrections proceed.
   imports the exact tested source hash. Separately projected source subtrees keep
   their own attribution, and sibling origins remain invalid. The predicate checks
   structural correlation, never source authorization.
-- [ ] Release and adopt the shared current-Job source-view correction described
-  in [the 0.15.2 note](144_release_v0.15.2.md). The SDK's informed source owner,
-  correction, terminal and signed-delivery regressions pass; publication and
-  real Mol/SECS owner wiring remain required. Net's source-rejection attribution
-  requires its own policy/selection proof and must not be granted wholesale.
+- [x] Publish the shared current-Job source-view correction
+  ([0.15.2](144_release_v0.15.2.md)) and its capture-time secret correction
+  ([0.15.3](145_release_v0.15.3.md)). The final release source is `3ea8de28`,
+  immutable package index `0e462622`; exact artifacts and qualification logs are
+  under `release-artifacts/v0.15.3`. Full installed qualification passes:
+  1,416 unit, 18 contract, 352 integration, 18 rebuilt-contract and 319 native
+  tests. A source-only credential is removed from the admitted error and generated
+  private evidence before retention; explicit supplied evidence stays exact.
+- [ ] Adopt the source-view correction through real Mol/SECS owners and prove
+  local runtime acceptance. Both source adapters use the SDK's flat admitted
+  views; candidate Mol tests prove actual worker bounds, correction, retirement
+  and a following valid Job. Final installed-image qualification and activation
+  remain required. Net's source-rejection attribution requires its own
+  policy/selection proof and must not be granted wholesale.
+- [ ] Complete remaining SDK rollout within the protected-profile boundary.
+  Automatic approval review rejected SECS's shared native dependency edit because
+  future CUDA builds also consume it. Its provider-only 0.15.3 / native 0.14 pair
+  has unchanged process-wire and input-validation bytes and needs the actual
+  maintained CPU `test/provider/e2e` qualification. Magnet and Peak couple their
+  provider/native SDK authorities, so provider-only adoption is unsupported by
+  their current owners. Approval for the concrete generic SDK pin/hash update is
+  pending; do not bypass this with direct installs or a temporary metadata split.
 
 - [x] Peak's current-Job model reports now reach its terminal text and structured
   diagnostic. Source `0f8be3a` is pushed and deployed locally; actual installed
