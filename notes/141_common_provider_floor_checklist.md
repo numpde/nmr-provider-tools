@@ -333,19 +333,52 @@ use existing cleanup owners while functional corrections proceed.
   Net's subsequent product-guidance commit is `b7b3ce79`. All are pushed.
   The SDK's three source-maintenance targets now call the released bootstrap
   updater; no alternate lookup remains.
-- [ ] Complete ProArt's separate 0.15.6 runtime adoption. The four clean CPU
+- [x] Complete ProArt's separate 0.15.6 runtime adoption. The four clean CPU
   checkouts have been fast-forwarded to Mol `91f8f1bf`, Magnet `c8cfa0be`, Peak
   `1fd4129b` and Net `b7b3ce79` through GitHub over explicitly bound `wlp10s0`,
-  with link-specific DNS. All four 0.15.7 archive verifiers pass. Per-host
-  acquisition, builds and installed tests are tracked separately; source
-  synchronization is not runtime acceptance. Each CPU deployment remains on
-  its accepted 0.15.4 images until
-  each maintained rollout and fresh installed/Hello check completes. Shared
-  proxy/outbox remain on their qualified 0.15.5 image.
+  with link-specific DNS. All four 0.15.7 archive verifiers pass. Regular
+  per-host acquisition and offline builds completed; each maintained
+  `make up DEPLOYMENT=nmr-dapp32-com DOCKER_CONTEXT=science` returned zero.
+  Independent readbacks executed on ProArt verify all 14 CPU roles running with
+  zero early restarts, no GPU grants, installed SDK 0.15.6 and the qualified
+  reporting-module hash. Credentials/configuration and model assets remain
+  read-only; role-owned control and scratch volumes remain writable. Net's
+  three native healthchecks are healthy; the other roles have no configured
+  Docker healthcheck. Shared proxy/outbox remain on their qualified 0.15.5 image.
+
+  | Provider | Terminal ProArt lane record | Focused per-host proof; accepted Hello after new provider start (UTC) |
+  | --- | --- | --- |
+  | MolDeTr | `moldetr-repro/tmp/20261204-174919-752854_deployment` | 11 provider and 82 native cases; Hello `17:49:37.908529Z`, provider start `17:49:30.158894Z`. |
+  | Magnet | `magnet-deploy/tmp/20261204-175645-437299_deployment` | One source-diagnostic, six analysis-session and six SDK-service cases; Hello `17:57:08.106175Z`, provider start `17:56:55.085263Z`. All E01/E02/G01 roles are CPU. |
+  | NMRPeak | `nmrpeak-repro/tmp/20261204-180030-446543_deployment` | Ten composition and three diagnostic cases; Hello `18:00:54.314313Z`, provider start `18:00:39.331360Z`. Runtime inputs are from `1fd4129b`; successor `7870554` corrects only the policy-content test fixture. |
+  | NMRNet | `nmrnet-repro/tmp/20261204-180310-246047_deployment` | Four actual installed-runtime cases and normal deployment preflight; Hello `18:05:26.781908Z`, provider start `18:03:21.074252Z`. Installed interpreter hash matches `b7b3ce79`; the source regressions above passed on fw. Separate ProArt test-workflow gaps are recorded below. |
+
+  Coordinator before/after public-state observations show the other 11
+  persistent science-engine container records unchanged, including the held
+  Chef/SECS GPU deployments and shared proxy/outbox. These are read-only
+  observations, not hand-edited additions to the terminal lane records. No
+  model assets, credentials, volumes or scientific pins were replaced, and no
+  external model replay or new live test Job was performed.
 
   Direct HTTPS host-archive updating still lacks an explicit interface input;
   do not count that path as WLAN-enforced. This source update used canonical
   WLAN-bound Git and verified committed bytes, without transferring a bundle.
+- [ ] Repair Net's cold-host test workflow without adding a compatibility path.
+  The ProArt repository checker has no successful retained dependency/image
+  record. Normal WLAN acquisition and its supported explicit resume both
+  received HTTP 502 from a proxy tunnel, at different Debian-package downloads.
+  Both failed runs retain partial inputs and confirmed acquisition retirement:
+  `tmp/20261204-175405-481021_prepare.failed` and
+  `tmp/20261204-180017-933814_prepare.failed`. Do not attribute this to an origin
+  Debian response or claim the checker-dependent provider/interpreter/delivery
+  tests ran. Their output also lacks a retained detailed proxy cause; the
+  existing lane-log item below owns that correction.
+  The separate installed-image `test/unit/provider/api-stage` reaches a stale
+  import of deleted `startup_capture._bind_path`. Its credential-staging proofs
+  still matter: port the fixture to the current SDK endpoint-directory and
+  material-admission owners, delete `interpreter_fragment.py` and its mounts,
+  and retain no-key-read inspection, changed-definition refusal and exact
+  selected key/CA retention tests. Do not resurrect the removed private helper.
 
 - [x] Peak's current-Job model reports now reach its terminal text and structured
   diagnostic. Source `0f8be3a` is pushed and deployed locally; actual installed
@@ -624,11 +657,11 @@ Status: **P** proved in the preceding cutover; **G** concrete gap;
 | Provider | Shared host foundation | Runtime composition | nmr-input duty | Repository structure | Deployment qualification |
 |---|---|---|---|---|---|
 | Chef | P: archive 0.15.7 | P for SDK InterpreterSettings and captured reporting; R for remaining duties; both current fw CPU roles run SDK 0.15.6 | N/A for current typed/prose boundary | R: closest common Python/Compose pattern with Mol; copies remain | 0.15.6 installed provider/native qualification and fw acceptance proved; separate CUDA profile untouched |
-| MolDeTr | P: archive 0.15.7 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; all three fw CPU roles run SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | R: common pattern with Chef, duplicated modules | fw 0.15.6 and earlier ProArt 0.15.4 acceptance proved; real input refusal/durable handoff/following-Job regression `5e490b5`; structural refresh work remains open |
+| MolDeTr | P: archive 0.15.7 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; fw and ProArt CPU roles run SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | R: common pattern with Chef, duplicated modules | fw and ProArt 0.15.6 acceptance proved; real input refusal/durable handoff/following-Job regression `5e490b5`; structural refresh work remains open |
 | SECS | P: archive 0.15.7 | P for managed interpreter composition and configured reporting; R for other adapters; fw provider and native SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Paired 0.15.6 CPU provider/end-to-end tests and local mock-index rollout proved; not full-index or GPU qualification |
-| Magnet | P: archive 0.15.7 | P for managed interpreter composition and configured per-Attempt reporting; R for residual duties; fw CPU runtime SDK 0.15.6 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | fw 0.15.6 and earlier ProArt 0.15.4 acceptance proved; full failure-conformance criteria remain open |
-| NMRPeak | P: archive 0.15.7 | P for managed composition, retained-outcome recovery and configured per-Attempt reporting; R for residual duties; fw SDK 0.15.6/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | fw 0.15.6 and earlier ProArt 0.15.4 acceptance proved; earlier six-case science and Transformers applicability evidence retains its original scope |
-| NMRNet | P: archive 0.15.7 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; current fw CPU roles run SDK 0.15.6/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | fw 0.15.6 and earlier ProArt 0.15.4 acceptance proved; real interpreter-refusal/durable handoff/following-Job regression `a66feb5`; model roots use canonical data/prepared on both hosts; full conformance remains open |
+| Magnet | P: archive 0.15.7 | P for managed interpreter composition and configured per-Attempt reporting; R for residual duties; fw and ProArt CPU runtime SDK 0.15.6 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | fw and ProArt 0.15.6 acceptance proved; full failure-conformance criteria remain open |
+| NMRPeak | P: archive 0.15.7 | P for managed composition, retained-outcome recovery and configured per-Attempt reporting; R for residual duties; fw and ProArt SDK 0.15.6/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | fw and ProArt 0.15.6 acceptance proved; earlier six-case science and Transformers applicability evidence retains its original scope |
+| NMRNet | P: archive 0.15.7 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; fw and ProArt CPU roles run SDK 0.15.6/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | fw and ProArt 0.15.6 acceptance proved; real interpreter-refusal/durable handoff/following-Job regression `a66feb5`; model roots use canonical data/prepared on both hosts; full conformance remains open |
 
 The host column describes the six local checkouts, all verified on 0.15.7.
 Runtime SDK and ProArt adoption are tracked separately above. The initial
@@ -1039,8 +1072,9 @@ layout and remaining structural cleanup must not delay these failure-path repair
       separate from lane-generated records.
       All six binding source changes/tests and current local adoption are now
       recorded there. The separate generic raw-report OPERATOR/EXTERNAL
-      projection correction is published in SDK 0.15.4; its provider adoption
-      remains in progress. It does not add a history store or change the normal
+      projection correction is published in SDK 0.15.4; subsequent qualified
+      0.15.6 runtime adoption is recorded above for all six fw CPU providers and
+      the four applicable ProArt CPU providers. It does not add a history store or change the normal
       terminal-path ownership.
 - [x] Let MolDeTr interpret a centre chemical shift in ppm and derive its model
       window automatically. Prefer this mode unless the Job explicitly requests
