@@ -299,6 +299,25 @@ conformance. Mounted-file replacement and operator refresh semantics remain
 part of the separate configuration-layout work; no atomic live-update guarantee
 is claimed here.
 
+- [x] Stop Chef from discarding an admitted model problem report. Source
+  `c2fa271` retains the explanation as a typed EXTERNAL cause while the SDK's
+  successor-model summary stays generic. The existing capture, redaction and
+  destination policy owners decide retention and display; no separate report
+  carrier or new length limit is introduced. Three normative and 32 adversarial
+  provider tests pass on the rebuilt candidate. They distinguish two retained
+  explanations, remove configured credentials, check default exclusion without
+  losing the type/location, exercise malformed-call correction against the
+  actual emitted tool schema, retire interpretation and execute a later valid
+  Session. These use the actual product Session/SDK interpreter with controlled
+  endpoint and science responses, not signed terminal publication or numerical
+  model qualification. Ruffer ran before/after; independent review and the normal
+  offline build/local rollout pass. The running handler hash matches, SDK is
+  0.15.3, restart count is zero and an accepted Hello at
+  `2026-12-04T05:57:46.183699Z` follows its new start. The scientific worker is
+  exact and the other 17 previously running containers are unchanged; exited
+  containers were outside this comparison. Receipt:
+  `chefnmr2-repro/tmp/20261204-055731-055194_deployment/logs/acceptance.json`.
+
 ## Quality and completion criteria
 
 The coverage unit is provider × maintained profile/role × responsibility, not
@@ -697,6 +716,14 @@ layout and remaining structural cleanup must not delay these failure-path repair
       Net's dated test record retains status and retirement but no worker-output
       log. These are not durable-log proofs. Fix their existing lane owners;
       caller-written redirection or qualification wrappers are not the remedy.
+      Deployment snapshot source `4b4bd8c4` now records one selected-project
+      before/after schema under the existing lane's logs, uses the before
+      observation for admission and retains partial readbacks separately.
+      Seventeen maintained lifecycle tests and nine extracted-bundle tests pass,
+      including preserved Compose success when later inspection fails. The
+      exact template also reads real health-present/absent containers correctly.
+      Release 0.15.4 preparation and regular host adoption remain pending; this
+      does not close SDK/SECS streamed-test output or Net's missing worker logs.
 - [ ] Repair propagation of permitted current-Job input facts to both correction
       feedback and final Job output, following [note 139](139_meaningful_error_propagation.md).
       Reproduce the MolDeTr `InputArgumentsError` chain through the real worker,
