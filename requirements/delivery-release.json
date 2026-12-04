@@ -1,5 +1,8 @@
 {
   "install_lock_sha256": "00e89accc9cbba48060167377dd358610d9ce6ac50829922a003014adb2bb003",
+  "runtime_sources": {
+    "nmr_diagnostics-0.1.1-py3-none-any.whl": "https://github.com/numpde/nmr-provider-tools/releases/download/nmr-diagnostics-v0.1.1/nmr_diagnostics-0.1.1-py3-none-any.whl"
+  },
   "runtime_wheels": {
     "annotated_types-0.8.0-py3-none-any.whl": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
     "anyio-4.16.0-py3-none-any.whl": "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026",

@@ -11,6 +11,7 @@ import pathlib
 import re
 import reprlib
 import tempfile
+import urllib.parse
 
 from tools.adapters.github_release import release_asset_url
 from tools.adapters.pip_install import hashed_requirement
@@ -38,9 +39,7 @@ def release_inputs(pin, runtime_lock):
         runtime_requirements = source.read().decode("utf-8")
 
     install_lock_bytes = (
-        runtime_requirements.rstrip()
-        + "\n"
-        + hashed_requirement("provider-core", release_version, wheel_digest)
+        runtime_requirements.rstrip() + "\n" + hashed_requirement("provider-core", release_version, wheel_digest)
     ).encode()
 
     install_lock_sha256 = hashlib.sha256(install_lock_bytes).hexdigest()
@@ -81,18 +80,64 @@ def check_release(pin, runtime_lock, pool):
     return selected
 
 
-def acquire_release(pin, runtime_lock, pool):
-    (release, lock_bytes) = release_inputs(pin, runtime_lock)
+def runtime_artifacts(sources: dict[str, str], wheel_hashes: dict[str, str]) -> tuple[dict[str, str], ...]:
+    """Bind non-PyPI origins to the selected release's existing wheel identities."""
+    selected_artifacts = []
 
-    acquire_artifact(pool, sdk_artifact(release))
+    for (wheel_filename, wheel_url) in sources.items():
+        if (
+            (wheel_filename not in wheel_hashes) or
+            (pathlib.PurePosixPath(wheel_filename).name != wheel_filename) or
+            not wheel_filename.endswith(".whl")
+        ):
+            raise ValueError(f"Cannot acquire shared delivery dependency {wheel_filename!r}: it must name a wheel in the selected runtime inventory.")
+
+        if not re.fullmatch(r"[0-9a-f]{64}", wheel_hashes[wheel_filename]):
+            raise ValueError(f"Cannot acquire shared delivery dependency {wheel_filename!r}: its selected runtime SHA-256 must contain 64 lowercase hexadecimal digits.")
+
+        source_url = urllib.parse.urlsplit(wheel_url)
+
+        if (
+            (source_url.scheme != "https") or
+            (not source_url.hostname) or
+            (source_url.username is not None) or
+            (source_url.password is not None) or
+            source_url.query or
+            source_url.fragment or
+            (pathlib.PurePosixPath(source_url.path).name != wheel_filename) or
+            any(
+                character.isspace()
+                for character in wheel_url
+            )
+        ):
+            raise ValueError(f"Cannot acquire shared delivery dependency {wheel_filename!r}: its source must be an uncredentialed HTTPS URL naming that exact wheel, without a query or fragment.")
+
+        selected_artifacts.append({"name": wheel_filename, "url": wheel_url, "sha256": wheel_hashes[wheel_filename]})
+
+    return tuple(selected_artifacts)
+
+
+def acquire_release(release_pin: pathlib.Path, runtime_lock: pathlib.Path, wheelhouse: pathlib.Path) -> None:
+    """Acquire pinned public sources before resolving the exact runtime closure."""
+    (delivery_release, lock_bytes) = release_inputs(release_pin, runtime_lock)
+
+    source_artifacts = runtime_artifacts(
+        delivery_release.get("runtime_sources", {}),
+        delivery_release["runtime_wheels"]
+    )
+
+    acquire_artifact(wheelhouse, sdk_artifact(delivery_release))
+
+    for source_artifact in source_artifacts:
+        acquire_artifact(wheelhouse, source_artifact)
 
     with tempfile.TemporaryDirectory(prefix="delivery-acquire-") as temporary:
         lock = pathlib.Path(temporary) / "install.lock"
 
         lock.write_bytes(lock_bytes)
-        acquire_requirements(pool, lock)
+        acquire_requirements(wheelhouse, lock)
 
-    check_release(pin, runtime_lock, pool)
+    check_release(release_pin, runtime_lock, wheelhouse)
 
 
 def capture_image_inputs(pin, runtime_lock, pool, destination):
@@ -128,7 +173,15 @@ def capture_image_inputs(pin, runtime_lock, pool, destination):
 
     installer_destination = "installer/" + installer["name"]
 
-    artifacts.append({"path": str(pool / installer["name"]), "destination": installer_destination, "sha256": installer["sha256"], "executable": False})
+    artifacts.append(
+        {
+            "path": str(pool / installer["name"]),
+            "destination": installer_destination,
+            "sha256": installer["sha256"],
+            "executable": False,
+        }
+    )
+
     copies.append("COPY " + json.dumps([installer_destination, "/" + installer_destination]))
     (template.parent / "Dockerfile.selected").write_text(contents.replace(marker, "\n".join(copies)))
     (destination / "provider-core-stream.json").write_text(json.dumps(artifacts, sort_keys=True) + "\n")

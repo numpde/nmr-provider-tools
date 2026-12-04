@@ -30,7 +30,10 @@ acquisition to that interface. When selecting a new delivery release, update
 together. Verify the issued `provider_core-<version>-install.lock` against the
 pin's `install_lock_sha256`, then copy the bytes before its final `provider-core`
 requirement into the runtime lock. Download the issued lock directly over HTTPS
-from GitHub Releases if you need a copy. Prepare the new release to build its
+from GitHub Releases if you need a copy. Record non-PyPI wheel URLs in the pin's
+`runtime_sources`; their hashes remain in `runtime_wheels`. Preparation acquires
+these declared sources before resolving the unchanged hashed lock.
+Prepare the new release to build its
 image. Starting the outbox retains its queue and leaves an
 existing proxy running. `make delivery/deployment/proxy/restart DOCKER_CONTEXT=science DEPLOYMENT=localhost`
 updates the proxy separately. Status, logs, and down use `PROJECT` from the
