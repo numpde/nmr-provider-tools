@@ -27,12 +27,6 @@
       "adaptation": "Implementation has one shared package owner. Only guard import and local proof references change; bootstrap mounts these stdlib-only owned sources, deployed consumers use the installed wheel/image."
     },
     {
-      "source": "tools/acquisition_interface.sh",
-      "target": "tools/acquisition_interface.sh",
-      "sha256": "a1c2acd9c115f6e34799172a13597c34bda76a5f79d14f2b3a54dd9aee77bf00",
-      "adaptation": "Local guard and operator variable names, test references and current official Python base pin; predicates unchanged."
-    },
-    {
       "source": "tests/test_bound_http_proxy.py",
       "target": "packages/provider-core/tests/unit/normative/test_bound_http_proxy.py",
       "sha256": "3894f8499627f5f353b2ee494550181968a7b8168745e1e93fc6d36a79e58f39",

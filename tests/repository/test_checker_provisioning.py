@@ -29,7 +29,10 @@ class CheckerProvisioningTests(unittest.TestCase):
         shutil.copytree(ROOT / "host", self.root / "host")
         shutil.copytree(ROOT / "packages/type-requirements", self.root / "packages/type-requirements")
         shutil.copyfile(ROOT / "Makefile", self.root / "Makefile")
-        self.environment = os.environ | {"PATH": f"{ROOT / 'tests/repository/fixtures/docker-context'}:{os.environ['PATH']}"}
+
+        self.environment = os.environ | {
+            "PATH": f"{ROOT / 'tests/repository/fixtures/docker-context'}:{os.environ['PATH']}"
+        }
 
     def shell(self, source):
         return subprocess.run(
@@ -50,26 +53,37 @@ class CheckerProvisioningTests(unittest.TestCase):
         if interface is not None:
             arguments.append(f"NETWORK_INTERFACE={interface}")
 
-        return subprocess.run(arguments, cwd=self.root, env=self.environment, capture_output=True, text=True, check=False)
+        return subprocess.run(
+            arguments,
+            cwd=self.root,
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            check=False
+        )
 
     def test_explicit_empty_and_environment_only_selectors_do_not_authorize_acquisition(self):
         self.environment |= {
             "WHEELHOUSE": str(self.root),
             "WHEELHOUSE_INPUT": str(self.root),
             "WHEELHOUSE_INPUT_ORIGIN": "command line",
-            "NETWORK_INTERFACE_INPUT": "lo"
+            "NETWORK_INTERFACE_INPUT": "lo",
         }
 
         cases = (
             ("", "lo", "WHEELHOUSE cannot be empty"),
             (None, "lo", "WHEELHOUSE must be set on the make command line"),
-            (str(self.root), "", "is not an available network interface"),
-            (str(self.root), "missing-interface", "is not an available network interface")
+            (str(self.root), "", "NETWORK_INTERFACE selection cancelled"),
+            (str(self.root), "missing-interface", "is not an available network interface"),
         )
 
         for (wheelhouse, interface, diagnostic) in cases:
             with self.subTest(wheelhouse=wheelhouse, interface=interface):
-                make_invocation = self.invoke_make("checks/dependencies/download", wheelhouse=wheelhouse, interface=interface)
+                make_invocation = self.invoke_make(
+                    "checks/dependencies/download",
+                    wheelhouse=wheelhouse,
+                    interface=interface
+                )
 
                 self.assertNotEqual(0, make_invocation.returncode)
                 self.assertIn(diagnostic, make_invocation.stderr)
@@ -165,7 +179,7 @@ if checker_admit_image "$fingerprint" checker; then [[ $checker_image == "$ident
                 "packages/provider-core/download",
                 "DOCKER_CONTEXT=default",
                 f"WHEELHOUSE={self.root}",
-                "NETWORK_INTERFACE=lo"
+                "NETWORK_INTERFACE=lo",
             ],
             cwd=self.root,
             env=self.environment,
@@ -176,5 +190,5 @@ if checker_admit_image "$fingerprint" checker; then [[ $checker_image == "$ident
 
         self.assertLess(
             completed_process.stdout.index("bash operations/checker/prepare.sh prepare"),
-            completed_process.stdout.index("bash packages/provider-core/sdk_build/provider_core.sh download")
+            completed_process.stdout.index("bash packages/provider-core/sdk_build/provider_core.sh download"),
         )

@@ -22,8 +22,9 @@ source "$root/operations/docker/base_image.sh"
 source "$root/host/tools/wheelhouse_path.sh"
 if [[ $action != bootstrap-build ]]; then select_wheelhouse; fi
 if [[ $action == download || $action == prepare ]]; then
-    source "$root/host/tools/acquisition_interface.sh"
-    select_acquisition_interface
+    source "$root/host/tools/operator.sh" "$root"
+    interface=$(choose_network_interface "${NETWORK_INTERFACE_INPUT-}" "${NETWORK_INTERFACE_INPUT_ORIGIN-}")
+    export NETWORK_INTERFACE_INPUT=$interface
     mkdir -p -- "$wheelhouse_directory"
 elif [[ $action != bootstrap-build ]]; then
     require_wheelhouse_pool

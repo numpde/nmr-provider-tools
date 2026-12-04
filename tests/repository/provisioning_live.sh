@@ -8,8 +8,9 @@ if [[ ! -v DOCKER_CONTEXT_INPUT_ORIGIN || $DOCKER_CONTEXT_INPUT_ORIGIN != 'comma
 fi
 source "$root/operations/docker/docker_context.sh"
 select_docker_context
-source "$root/host/tools/acquisition_interface.sh"
-select_acquisition_interface
+source "$root/host/tools/operator.sh" "$root"
+interface=$(choose_network_interface "${NETWORK_INTERFACE_INPUT-}" "${NETWORK_INTERFACE_INPUT_ORIGIN-}")
+export NETWORK_INTERFACE_INPUT=$interface
 source "$root/operations/docker/container_operation.sh"
 operation_begin
 cache="$operation_directory/cache \$literal 'quoted'"

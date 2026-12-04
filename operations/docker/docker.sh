@@ -3,6 +3,7 @@
 set -euo pipefail
 readonly repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 root=$repository_root
+source "$root/host/tools/operator.sh" "$root"
 source "$root/operations/docker/base_image.sh"
 readonly proxy_image=$base_image metadata_timeout=30
 print_command=false
@@ -13,7 +14,8 @@ operation=
 if [[ $# -gt 0 ]]; then operation=$1; shift; fi
 case "$operation" in
     check-interface)
-        source "$root/host/tools/acquisition_interface.sh"; select_acquisition_interface; exit ;;
+        interface=$(choose_network_interface "${NETWORK_INTERFACE_INPUT-}" "${NETWORK_INTERFACE_INPUT_ORIGIN-}")
+        exit ;;
     download-proxy) [[ $# == 0 ]] || exit 2 ;;
     require-images) ;;
     run) ;;
@@ -142,8 +144,8 @@ cleanup() {
 }
 if "$print_command"; then
     if [[ $operation == run ]]; then
-        source "$root/host/tools/acquisition_interface.sh"
-        select_acquisition_interface
+        interface=$(choose_network_interface "${NETWORK_INTERFACE_INPUT-}" "${NETWORK_INTERFACE_INPUT_ORIGIN-}")
+        export NETWORK_INTERFACE_INPUT=$interface
     fi
     docker_client_prepare print || { printf '%s' "$docker_client_diagnostic" >&2; exit 2; }
 else
@@ -152,8 +154,8 @@ else
     trap 'exit 130' INT
     trap 'exit 143' TERM
     if [[ $operation == run ]]; then
-        source "$root/host/tools/acquisition_interface.sh"
-        select_acquisition_interface
+        interface=$(choose_network_interface "${NETWORK_INTERFACE_INPUT-}" "${NETWORK_INTERFACE_INPUT_ORIGIN-}")
+        export NETWORK_INTERFACE_INPUT=$interface
     fi
     docker_client_prepare run || { pending_diagnostic+=$docker_client_diagnostic; exit 2; }
     scratch=$(umask 077; mktemp -d /tmp/acquisition-preflight.XXXXXXXX)
