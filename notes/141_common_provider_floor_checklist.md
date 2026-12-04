@@ -699,6 +699,19 @@ layout and remaining structural cleanup must not delay these failure-path repair
       requirements for startup-only settings, and use the same file-admission
       rules in preflight and runtime. Check every maintained deployment variant;
       unresolved layout drift or refresh behavior remains open.
+- [ ] Make terminal run records read-only through the shared publication owner.
+      Active runs retain writable private scratch; completed and failed records
+      must finish all producer writes before publication. Strip write bits
+      without broadening existing read/execute permissions, and keep the normal
+      retention owner able to remove expired records. Cover publication failure,
+      symlinks, mapped ownership and cleanup in maintained tests before adoption;
+      do not apply blanket permissions to active `tmp` trees. Read-only modes
+      prevent accidental edits, not a same-user owner deliberately replacing
+      files or writing through an already-open descriptor. Coordinator readbacks
+      belong in explicitly authored source notes; never fabricate supplemental
+      JSON inside a completed lane record. The hand-written deployment
+      supplements from the current rollout were removed; original lane files
+      remain unchanged.
 - [ ] Make durable logging an automatic responsibility of maintained lanes,
       starting with SDK `delivery/deployment/{down,proxy/restart,up}` after the
       active local proxy rollout. Inventory release, acquisition, build, test and
@@ -758,7 +771,7 @@ layout and remaining structural cleanup must not delay these failure-path repair
       returned-versus-raised shared-batch retention contract explicitly; it is
       not an established disclosure. Preserve settled resource facts when
       reporting historical cleanup errors.
-- [ ] Keep interpreter handoff concise by default and make the admitted model
+- [x] Keep interpreter handoff concise by default and make the admitted model
       explanation available through the existing history tool. The SDK already
       sends catalogue metadata, not record bodies, in the successor's initial
       context; its `model_summary` is the stored claim returned on explicit
@@ -776,9 +789,16 @@ layout and remaining structural cleanup must not delay these failure-path repair
       redacted explanation, and the provider-only rollout retains the exact three
       native container records. Installed SDK 0.15.3 and interpreter source hash
       match the qualified inputs; its fresh Hello is `2026-12-04T07:28:38.542466Z`.
-      The normal deployment receipt is
-      `nmrnet-repro/tmp/20261204-072823-988467_deployment/logs/installed-history-acceptance.json`.
-- [ ] Let MolDeTr interpret a centre chemical shift in ppm and derive its model
+      The normal lane's record is
+      `nmrnet-repro/tmp/20261204-072823-988467_deployment/deployment.json`.
+      Post-deployment readbacks are explicitly documented as coordinator
+      observations in [note 147](147_provider_history_and_moldetr_windows.md),
+      separate from lane-generated records.
+      All six binding source changes/tests and current local adoption are now
+      recorded there. The separate generic raw-report OPERATOR/EXTERNAL
+      projection correction is an unpublished SDK follow-up, not a history-store
+      or normal terminal-path change.
+- [x] Let MolDeTr interpret a centre chemical shift in ppm and derive its model
       window automatically. Prefer this mode unless the Job explicitly requests
       an interval; retain the explicit/as-stored numerical branches. Use the
       model's existing 6144 samples at 5.12 points/Hz, with the requested centre
@@ -793,6 +813,12 @@ layout and remaining structural cleanup must not delay these failure-path repair
       actual schema/dispatch tests and installed input/model gates before local
       paired-role rollout. This is MolDeTr scientific input policy, not a shared
       SDK window algorithm.
+      Source `a76ab540` is built and locally deployed; 11 provider, 81 unit and
+      three installed worker/model tests pass. Test-only successor `7722c0e`
+      additionally predicts the real SDK-prepared centre window through the
+      inference runner and checks finite nonempty calibrated output, while
+      retaining the unchanged exact stored-grid oracle and retirement checks.
+      [Note 147](147_provider_history_and_moldetr_windows.md) records the scope.
 - [ ] Implement protected provider-side processing/conversation recording through
       the existing SDK/provider owners, following [note 139](139_meaningful_error_propagation.md)
       and the [capture map](083_conversation_capture_points.txt). Prepare a flag
