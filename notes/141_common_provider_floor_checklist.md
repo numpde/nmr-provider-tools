@@ -9,8 +9,10 @@ deferrals below. Protected GPU science changes and GPU activation remain held.
 ## Immediate priority: ProArt CPU rollout — 2026-12-04
 
 Advance the existing SDK dependency owners, including shared API/native pins,
-through the qualified public 0.15.4 release; the shared proxy/delivery runtime
-uses the subsequently qualified 0.15.5 correction. Do not retain an older paired SDK
+through the qualified public 0.15.6 runtime correction and 0.15.7 host archive;
+the shared proxy/delivery runtime uses the separately qualified 0.15.5 correction.
+The first ProArt CPU acceptance below records the earlier 0.15.4 generation.
+Do not retain an older paired SDK
 or introduce a second release authority merely to avoid updating a CPU role.
 The shared SDK advance may also change the SDK selected by future GPU builds;
 GPU scientific dependencies, GPU images and running GPU services stay untouched.
@@ -285,11 +287,65 @@ use existing cleanup owners while functional corrections proceed.
   disabled. All four archived verifiers pass and the checkouts are clean.
   The 14-role public identity/image/start/restart/status/health observation was
   exact-equal before and after; no service was restarted for this source update.
-- [ ] Adopt the 0.15.6 runtime diagnostic correction through each applicable
-  consumer's regular dependency, build and deployment owners. Current fw and
-  accepted ProArt CPU images remain on qualified 0.15.4; shared proxy/outbox
-  remain on their separately qualified 0.15.5 image. Host source adoption is not
-  evidence that the new runtime correction is installed.
+- [x] Adopt the 0.15.6 runtime correction in all six current fw CPU deployments
+  through regular acquisition, offline builds and maintained deployment owners.
+  Installed SDK versions and `diagnostic_reporting.py` hashes match qualified
+  source. Each provider has a post-start accepted Hello; all selected roles run
+  without GPU grants and have zero early restarts. SECS remains mock-index.
+  These are runtime-diagnostic changes; scientific pins and model assets did not
+  change. The tests below retain their stated scope rather than asserting a new
+  numerical-model qualification.
+
+  | Provider | Qualified runtime source; terminal deployment record | Focused installed proof; accepted Hello (UTC) |
+  | --- | --- | --- |
+  | Chef | `34be08e4`; `chefnmr2-repro/tmp/20261204-153917-764605_deployment` | 35 provider and 12 binding tests; `15:39:34.617988Z`. |
+  | MolDeTr | `b33004b4`; `moldetr-repro/tmp/20261204-155952-115824_deployment` | 11 provider and 82 native tests; `16:00:13.029429Z`. |
+  | SECS | `0ee46c69`; `secs-repro/tmp/20261204-152552-480154_deployment` | 95 provider tests and one actual end-to-end case; `15:26:16.531962Z`. |
+  | Magnet | `d0898494`; `magnet-deploy/tmp/20261204-160053-411134_deployment` | One source-diagnostic, six analysis-session and six SDK-service cases; `16:01:12.146487Z`. |
+  | NMRPeak | `0d55a644`; `nmrpeak-repro/tmp/20261204-154922-147981_deployment` | Ten composition, three diagnostic, eleven retirement and four image-input cases; `15:49:52.998231Z`. |
+  | NMRNet | `b7b3ce79`; `nmrnet-repro/tmp/20261204-172628-571561_deployment` | 56 interpreter, 44 process, 32 output/recovery and four actual JobService cases; `17:41:46.156676Z`. |
+
+  Net's three native roles report healthy; the other provider roles above do not
+  configure Docker healthchecks. Fresh accepted Hellos are separate evidence.
+  Net's finite product guidance now travels as typed PUBLIC evidence, while
+  model explanations retain their INPUT/EXTERNAL classification. Text and v1
+  graph tests preserve the guidance, original causes and protected explanation
+  without disclosing the private model excerpt. The test uses an admitted model
+  report; the separate multibyte case exercises the real 2,048-byte rejection
+  and correction boundary. No external model replay or live test Job was used.
+- [x] Publish Linux-IDMap 0.3.5 and SDK 0.15.7 through their normal release owners.
+  The identity owner now repeats exact-token discovery within its existing
+  cleanup budget after a timed-out create initially appears absent. It still
+  refuses ambiguity, wrong resource identity and unresolved absence; it never
+  replays create. The delayed-effect regression fails on the old source. All
+  258 Linux-IDMap tests pass with two explicit namespace skips, as do 211
+  repository checks and the exact wheel/source-distribution qualification.
+  SDK source `c7355d8d` passes 1,399 unit tests with four workers, 18 contract,
+  352 integration, 18 rebuilt-contract and 319 native tests. All nine artifacts
+  are public; index `96943e98` is pushed. All 156 runtime payload files are
+  byte-identical to 0.15.6; this release changes the host identity dependency.
+- [x] Adopt the public 0.15.7 host archive normally in all six local provider
+  checkouts and the SDK bootstrap. Independent comparison proves all 137 archive
+  files, including the manifest, have the qualified bytes and modes. Archive
+  SHA-256: `517970cc5097365b7c8b30af4ddc26b8a9400f484209848bad9fbcc5b6926a7b`.
+  Provider commits: Chef `d44091d6`, Mol `91f8f1bf`, SECS `d079fbd7`, Magnet
+  `c8cfa0be`, Peak `1fd4129b`, Net `f199bbdd`; SDK bootstrap `95e0f5b8`.
+  Net's subsequent product-guidance commit is `b7b3ce79`. All are pushed.
+  The SDK's three source-maintenance targets now call the released bootstrap
+  updater; no alternate lookup remains.
+- [ ] Complete ProArt's separate 0.15.6 runtime adoption. The four clean CPU
+  checkouts have been fast-forwarded to Mol `91f8f1bf`, Magnet `c8cfa0be`, Peak
+  `1fd4129b` and Net `b7b3ce79` through GitHub over explicitly bound `wlp10s0`,
+  with link-specific DNS. All four 0.15.7 archive verifiers pass. Per-host
+  acquisition, builds and installed tests are tracked separately; source
+  synchronization is not runtime acceptance. Each CPU deployment remains on
+  its accepted 0.15.4 images until
+  each maintained rollout and fresh installed/Hello check completes. Shared
+  proxy/outbox remain on their qualified 0.15.5 image.
+
+  Direct HTTPS host-archive updating still lacks an explicit interface input;
+  do not count that path as WLAN-enforced. This source update used canonical
+  WLAN-bound Git and verified committed bytes, without transferring a bundle.
 
 - [x] Peak's current-Job model reports now reach its terminal text and structured
   diagnostic. Source `0f8be3a` is pushed and deployed locally; actual installed
@@ -567,14 +623,14 @@ Status: **P** proved in the preceding cutover; **G** concrete gap;
 
 | Provider | Shared host foundation | Runtime composition | nmr-input duty | Repository structure | Deployment qualification |
 |---|---|---|---|---|---|
-| Chef | P: archive 0.15.6 | P for SDK InterpreterSettings and captured reporting; R for remaining duties; both current CPU roles run SDK 0.15.4 | N/A for current typed/prose boundary | R: closest common Python/Compose pattern with Mol; copies remain | 0.15.4 installed provider/native qualification and fw acceptance proved; separate CUDA profile untouched |
-| MolDeTr | P: archive 0.15.6 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; all three CPU roles run SDK 0.15.4 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | R: common pattern with Chef, duplicated modules | fw and ProArt CPU acceptance proved; real input refusal/durable handoff/following-Job regression `5e490b5`; structural refresh work remains open |
-| SECS | P: archive 0.15.6 | P for managed interpreter composition and configured reporting; R for other adapters; provider and native SDK 0.15.4 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Paired 0.15.4 CPU provider/end-to-end tests and local mock-index rollout proved; not full-index or GPU qualification |
-| Magnet | P: archive 0.15.6 | P for managed interpreter composition and configured per-Attempt reporting; R for residual duties; CPU runtime SDK 0.15.4 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | fw and ProArt CPU runtime acceptance proved; full failure-conformance criteria remain open |
-| NMRPeak | P: archive 0.15.6 | P for managed composition, retained-outcome recovery and configured per-Attempt reporting; R for residual duties; SDK 0.15.4/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | fw and ProArt CPU runtime acceptance proved; earlier six-case science and Transformers applicability evidence retains its original scope |
-| NMRNet | P: archive 0.15.6 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; current fw and ProArt CPU roles run SDK 0.15.4/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | fw and ProArt acceptance and real interpreter-refusal/durable handoff/following-Job regression `a66feb5` proved; model roots use canonical data/prepared on both hosts; full conformance remains open |
+| Chef | P: archive 0.15.7 | P for SDK InterpreterSettings and captured reporting; R for remaining duties; both current fw CPU roles run SDK 0.15.6 | N/A for current typed/prose boundary | R: closest common Python/Compose pattern with Mol; copies remain | 0.15.6 installed provider/native qualification and fw acceptance proved; separate CUDA profile untouched |
+| MolDeTr | P: archive 0.15.7 | P for SDK InterpreterSettings, captured reporting and explicit batch ownership; R for residual duties; all three fw CPU roles run SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | R: common pattern with Chef, duplicated modules | fw 0.15.6 and earlier ProArt 0.15.4 acceptance proved; real input refusal/durable handoff/following-Job regression `5e490b5`; structural refresh work remains open |
+| SECS | P: archive 0.15.7 | P for managed interpreter composition and configured reporting; R for other adapters; fw provider and native SDK 0.15.6 | P: validated CPU 0.2.5 source-reader/capacity and current-Job diagnostic handoff; GPU review open | G/R: extra deployment/tools/config conventions need adjudication | Paired 0.15.6 CPU provider/end-to-end tests and local mock-index rollout proved; not full-index or GPU qualification |
+| Magnet | P: archive 0.15.7 | P for managed interpreter composition and configured per-Attempt reporting; R for residual duties; fw CPU runtime SDK 0.15.6 | N/A for current typed/prose boundary | G/R: scripts/bootstrap/products layout differs from common pattern | fw 0.15.6 and earlier ProArt 0.15.4 acceptance proved; full failure-conformance criteria remain open |
+| NMRPeak | P: archive 0.15.7 | P for managed composition, retained-outcome recovery and configured per-Attempt reporting; R for residual duties; fw SDK 0.15.6/Python 3.14.10 | N/A for current typed-peak/prose boundary | G/R: scripts/deployment/bootstrap/lock layout differs | fw 0.15.6 and earlier ProArt 0.15.4 acceptance proved; earlier six-case science and Transformers applicability evidence retains its original scope |
+| NMRNet | P: archive 0.15.7 | P for managed composition, endpoint capture, readiness and configured per-Attempt reporting; R for residual duties; current fw CPU roles run SDK 0.15.6/Python 3.14.10 | P: shared 0.2.5 immutable ZIP access and selected current-Job rejection views; N/A for spectral transforms | G/R: tools/host/requirements/data layout differs | fw 0.15.6 and earlier ProArt 0.15.4 acceptance proved; real interpreter-refusal/durable handoff/following-Job regression `a66feb5`; model roots use canonical data/prepared on both hosts; full conformance remains open |
 
-The host column describes the six local checkouts, all verified on 0.15.6.
+The host column describes the six local checkouts, all verified on 0.15.7.
 Runtime SDK and ProArt adoption are tracked separately above. The initial
 0.14.0 archive SHA-256 was
 `a6fd5aebe0e43348bac6b132d7d3c774b4dbfa5392132ec8c9b4df73a30879ca`.
