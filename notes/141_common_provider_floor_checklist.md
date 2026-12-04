@@ -771,6 +771,13 @@ layout and remaining structural cleanup must not delay these failure-path repair
       Source tests and local build/deployment adoption remain separate gates.
       Do not introduce a duplicate history store or assume a diagnostic category
       setting controls every history record.
+      Net `4ab2170` is source/build/locally accepted: all 279 maintained consumer
+      tests pass, explicit retrieval includes both category guidance and the
+      redacted explanation, and the provider-only rollout retains the exact three
+      native container records. Installed SDK 0.15.3 and interpreter source hash
+      match the qualified inputs; its fresh Hello is `2026-12-04T07:28:38.542466Z`.
+      The normal deployment receipt is
+      `nmrnet-repro/tmp/20261204-072823-988467_deployment/logs/installed-history-acceptance.json`.
 - [ ] Let MolDeTr interpret a centre chemical shift in ppm and derive its model
       window automatically. Prefer this mode unless the Job explicitly requests
       an interval; retain the explicit/as-stored numerical branches. Use the

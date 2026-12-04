@@ -1349,10 +1349,15 @@ caller. This permits prompt reporting of an established native crash while an
 owned cleanup task is separately joined. Normal success and model transitions
 settle retirement inside `run()`; a foreign scientific exception never escalates.
 For the provider's `report_interpretation_problem` tool, dispatch raises
-`ModelReportedInterpretationProblem(model_summary=safe_summary)` from its original
+`ModelReportedInterpretationProblem(model_summary=admitted_explanation)` from its original
 protected report cause. This immediately advances after retirement and records
-only the explicit summary as unverified history. Raw report arguments are omitted
-from history even when malformed report fields receive correction. It is not `ToolFinished`,
+only that explicitly supplied text as an unverified history claim. The successor's
+initial context contains catalogue metadata, not the explanation. It can request
+the explanation through `read_interpretation_records`; provide the useful admitted
+model explanation here rather than replacing it with a generic refusal. Keep
+separate private causes out of this text. Configured credential screening and
+history/context bounds still apply. Raw report arguments are omitted from history
+even when malformed report fields receive correction. It is not `ToolFinished`,
 and agreement among models does not establish scientific input invalidity.
 Internally this is a normal `ToolHandoff` decision; the original claim remains in
 protected attempt diagnostics without inventing a failed model request.
