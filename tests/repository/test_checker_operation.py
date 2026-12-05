@@ -322,16 +322,17 @@ exit "$status"
             sdk_checkout / "operations/docker/sdk_operation.sh"
         )
 
-        (sdk_checkout / "operations/docker/image_retirement.sh").write_text(
-            '''set -eu
+        (sdk_checkout / "operations/docker/image_fingerprint.sh").write_text(
+            '''sdk_image_retirement() {
+set -eu
 [[ $1 == --automatic ]]
 [[ ! -e $PROBE_STATE ]]
 readarray -t paths < "$PROBE_REPORT"
 [[ ! -e ${paths[0]} && ! -e ${paths[1]} ]]
-root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
 exec {borrow}< "$root"
 flock --exclusive --nonblock "$borrow"
 printf 'retired\\n' > "$PROBE_REPORT.retired"
+}
 '''
         )
 

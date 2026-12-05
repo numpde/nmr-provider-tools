@@ -15,7 +15,7 @@ _sdk_operation_exit() {
     # image-selection policy can request its independent exclusive operation.
     # A print-only reporter can remain unconfirmed after work is settled.
     if [[ $status == 0 && $image_retire_after_success == true && $inference_retirement_confirmed == true ]]; then
-        if bash "$root/operations/docker/image_retirement.sh" --automatic >&2; then :; else
+        if bash -eu -o pipefail -c 'root=$1; source "$root/operations/docker/image_fingerprint.sh"; sdk_image_retirement --automatic' bash "$root" >&2; then :; else
             printf '%s\n' 'Build completed; automatic image retirement failed. Retry make packages/images/retire with the same Docker context.' >&2
         fi
     fi

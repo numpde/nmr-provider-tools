@@ -5,16 +5,16 @@ import io
 import logging
 import unittest
 
-from tests.run_suite import _FailureSummaryResult, _print_failure_summary
+from test_suite import FailureSummaryResult, print_failure_summary
 
 
 class RunnerSummaryTests(unittest.TestCase):
     def render(self, cases):
         output = io.StringIO()
-        runner = unittest.TextTestRunner(stream=output, verbosity=0, resultclass=_FailureSummaryResult)
+        runner = unittest.TextTestRunner(stream=output, verbosity=0, resultclass=FailureSummaryResult)
         test_run_result = runner.run(unittest.TestSuite(cases))
 
-        _print_failure_summary(test_run_result, "integration", output)
+        print_failure_summary(test_run_result, "integration", output)
 
         return (test_run_result, output.getvalue())
 
@@ -31,16 +31,12 @@ class RunnerSummaryTests(unittest.TestCase):
                     self.assertTrue(False, "No affected Job succeeded: " + ("x" * 1000))
 
         (test_run_result, output) = self.render(
-            (
-                Cases("test_failed_assertion"),
-                Cases("test_unexpected_exception"),
-                Cases("test_seeded_subtest")
-            )
+            (Cases("test_failed_assertion"), Cases("test_unexpected_exception"), Cases("test_seeded_subtest"))
         )
 
         self.assertFalse(test_run_result.wasSuccessful())
         self.assertEqual(3, len(test_run_result.problems))
-        summary = output[output.index("=== PROVIDER-CORE FAILURE SUMMARY"):]
+        summary = output[output.index("=== TEST FAILURE SUMMARY") :]
 
         self.assertIn("3 failing cases", summary)
 
@@ -53,7 +49,7 @@ class RunnerSummaryTests(unittest.TestCase):
         self.assertIn("TimeoutError: The original delivery receipt did not arrive", summary)
         self.assertIn("tests/unit/normative/test_test_runner_summary.py:", summary)
         self.assertNotIn("x" * 500, summary)
-        self.assertIn("=== END PROVIDER-CORE FAILURE SUMMARY ===", summary)
+        self.assertIn("=== END TEST FAILURE SUMMARY ===", summary)
 
     def test_success_has_no_failure_summary(self):
         class Passing(unittest.TestCase):
@@ -72,7 +68,7 @@ class RunnerSummaryTests(unittest.TestCase):
                 self.fail("A bounded failure")
 
         (test_run_result, output) = self.render(Failing("test_failed") for _ in range(32))
-        summary = output[output.index("=== PROVIDER-CORE FAILURE SUMMARY"):]
+        summary = output[output.index("=== TEST FAILURE SUMMARY") :]
 
         self.assertEqual(32, len(test_run_result.problems))
         self.assertIn("32 failing cases", summary)
@@ -98,7 +94,7 @@ class RunnerSummaryTests(unittest.TestCase):
         self.assertFalse(test_run_result.wasSuccessful(), msg=output)
         self.assertEqual(1, len(test_run_result.errors))
         self.assertEqual(1, len(test_run_result.problems))
-        summary = output[output.index("=== PROVIDER-CORE FAILURE SUMMARY"):]
+        summary = output[output.index("=== TEST FAILURE SUMMARY") :]
 
         self.assertIn("test_reset", summary)
         self.assertIn("ConnectionResetError", summary)
@@ -129,7 +125,7 @@ class RunnerSummaryTests(unittest.TestCase):
 
         self.assertFalse(test_run_result.wasSuccessful(), msg=output)
         self.assertEqual(1, len(test_run_result.errors))
-        self.assertIn("test_late_reset", output[output.index("=== PROVIDER-CORE FAILURE SUMMARY"):])
+        self.assertIn("test_late_reset", output[output.index("=== TEST FAILURE SUMMARY") :])
         self.assertIn("late reset", output)
 
     def test_explicitly_asserted_asyncio_diagnostic_is_not_an_error(self):
@@ -166,7 +162,7 @@ class RunnerSummaryTests(unittest.TestCase):
         self.assertFalse(test_run_result.wasSuccessful(), msg=output)
         self.assertEqual(1, len(test_run_result.errors))
         self.assertIn("Task exception was never retrieved", output)
-        self.assertIn("test_error_log", output[output.index("=== PROVIDER-CORE FAILURE SUMMARY"):])
+        self.assertIn("test_error_log", output[output.index("=== TEST FAILURE SUMMARY") :])
 
     def test_asyncio_error_keeps_detailed_loop_context_outside_the_short_index(self):
         class Cases(unittest.TestCase):
@@ -193,7 +189,7 @@ class RunnerSummaryTests(unittest.TestCase):
         self.assertIn("handle_traceback: deliberate test frame", output)
         self.assertIn("protocol: test peer", output)
         self.assertIn("transport: test SSL transport", output)
-        summary = output[output.index("=== PROVIDER-CORE FAILURE SUMMARY"):]
+        summary = output[output.index("=== TEST FAILURE SUMMARY") :]
 
         self.assertNotIn("protocol: test peer", summary)
         self.assertNotIn("transport: test SSL transport", summary)

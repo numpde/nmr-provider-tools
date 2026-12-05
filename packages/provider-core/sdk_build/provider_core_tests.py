@@ -97,7 +97,9 @@ def _candidate_examples(source: pathlib.Path, destination: pathlib.Path, core_ve
 
     if source.is_symlink():
         raise ValueError(f"Cannot stage example source: {source=} is a symlink")
+
     shutil.copytree(source, destination, symlinks=True)
+
     for entry in destination.rglob('*'):
         if entry.is_symlink():
             raise ValueError(f"Cannot stage example source: {entry=} is a symlink")
@@ -106,22 +108,33 @@ def _candidate_examples(source: pathlib.Path, destination: pathlib.Path, core_ve
         original = metadata.read_text()
         expected = tomllib.loads(original)
         dependencies = expected['project']['dependencies']
-        sdk_pins = [pin for pin in dependencies if re.fullmatch(r'provider-core(?:\[api\])?==[0-9]+\.[0-9]+\.[0-9]+', pin)]
+
+        sdk_pins = [
+            pin
+            for pin in dependencies
+            if re.fullmatch(r'provider-core(?:\[api\])?==[0-9]+\.[0-9]+\.[0-9]+', pin)
+        ]
+
         if len(sdk_pins) != 1:
             raise ValueError(f"Cannot qualify {metadata=}: declare exactly one pinned provider-core dependency, optionally with the api extra; {dependencies=}")
+
         released_pin = sdk_pins[0]
         candidate_pin = released_pin.partition('==')[0] + '==' + core_version
-        expected['project']['dependencies'] = [candidate_pin if pin == released_pin else pin for pin in dependencies]
+        expected['project']['dependencies'] = [(candidate_pin if pin == released_pin else pin) for pin in dependencies]
+
         # Use TOML's own interpretation to locate the dependency literal; the
         # same pin may also appear in comments or descriptive metadata.
         for occurrence in re.finditer(re.escape(released_pin), original):
-            projected = original[:occurrence.start()] + candidate_pin + original[occurrence.end():]
+            projected = original[: occurrence.start()] + candidate_pin + original[occurrence.end() :]
+
             if tomllib.loads(projected) == expected:
                 break
         else:
             raise ValueError(f"Cannot project the candidate SDK into {metadata=}: no dependency literal can be changed without altering other metadata")
+
         metadata.write_text(projected)
         print(f"Example candidate dependency: {metadata.parent.name}: {released_pin} -> {candidate_pin}", flush=True)
+
     return destination
 
 
@@ -311,6 +324,7 @@ def run_suite(suite: str, patterns: tuple[str, ...]) -> None:
         test_tree = scratch / "run"
 
         shutil.copytree(pathlib.Path("/package/tests"), test_tree / "tests")
+        shutil.copyfile(pathlib.Path("/shared-test-suite.py"), test_tree / "test_suite.py")
 
         if suite == "integration":
             core_version = tomllib.loads((pathlib.Path("/package") / "pyproject.toml").read_text())["project"][
@@ -346,6 +360,7 @@ def run_suite(suite: str, patterns: tuple[str, ...]) -> None:
                 shutil.copytree(source / "tests", test_tree / "tests/integration" / namespace)
 
             example_source = _candidate_examples(pathlib.Path('/examples'), scratch / 'example-inputs', core_version)
+
             examples = _discover_examples(
                 examples=example_source,
                 core_version=core_version,

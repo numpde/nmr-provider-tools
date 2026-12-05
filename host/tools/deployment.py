@@ -221,6 +221,7 @@ def service_probe(rendered, role, image, prefix, application, mounts, *, entrypo
         'image',
         'user',
         'command',
+        'working_dir',
         'entrypoint',
         'init',
         'read_only',
@@ -289,6 +290,7 @@ def service_probe(rendered, role, image, prefix, application, mounts, *, entrypo
         ('ipc', '--ipc'),
         ('cgroup', '--cgroupns'),
         ('platform', '--platform'),
+        ('working_dir', '--workdir'),
     ):
         if key in service:
             grants.extend([option, str(service[key])])

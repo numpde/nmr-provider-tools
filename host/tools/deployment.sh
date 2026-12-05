@@ -61,6 +61,11 @@ _deployment_snapshot() {
     mv -- "$prefix.jsonl.partial" "$prefix.jsonl"
 }
 
+# Read-only commands:
+#   Select the deployment through its existing Compose callback.
+#   Record config, status or recent logs using the shared command owner.
+#   Finish without admitting images, stopping containers or starting services.
+#
 # One lease covers every admission, cooperative retirement and Compose mutation.
 # Adapter callbacks run in this shell, so all their probes join before retirement.
 deployment_run() {
@@ -70,13 +75,16 @@ deployment_run() {
     local -a compose=() providers=()
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
-    case "$operation" in up|down) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
+    case "$operation" in up|down|config|status|logs) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
     cd -- "$root"
     export PYTHONPATH=$root
     bundle=$(dirname -- "$deployment_tools")
     export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
     source "$deployment_tools/container_operation.sh"
-    operation_begin --exclusive "$root" deployment "$deployment/$operation" deployment.json
+    case "$operation" in
+        up|down) operation_begin --exclusive "$root" deployment "$deployment/$operation" deployment.json ;;
+        *) operation_begin "$root" inspection "$deployment/$operation" deployment.json ;;
+    esac
     # These names are the existing domain-adapter contract. The operation owner
     # supplies the leased revision/run and performs all terminal publication.
     run=$operation_record_run revision=$operation_source_revision
@@ -84,6 +92,21 @@ deployment_run() {
         verify --source-dir "$bundle" > "$run/logs/source-verification.log" 2>&1
     deployment_compose_argv "$root" "$deployment" "$run/inputs/compose.argv"
     mapfile -d '' -t compose < "$run/inputs/compose.argv"
+    case "$operation" in
+        config)
+            _deployment_client "${compose[@]}" config --format json > "$run/logs/config.json"
+            operation_call 'show deployment config' untimed stdio cat -- "$run/logs/config.json"
+            exit 0 ;;
+        status)
+            _deployment_snapshot status
+            _deployment_client "${compose[@]}" ps --all > "$run/logs/status.txt"
+            operation_call 'show deployment status' untimed stdio cat -- "$run/logs/status.txt"
+            exit 0 ;;
+        logs)
+            _deployment_client "${compose[@]}" logs --no-color --tail 100 > "$run/logs/recent.log" 2>&1
+            operation_call 'show recent deployment logs' untimed stdio cat -- "$run/logs/recent.log"
+            exit 0 ;;
+    esac
     _deployment_client "${compose[@]}" config --format json \
         > "$run/inputs/rendered.json" 2> "$run/logs/config.log"
 

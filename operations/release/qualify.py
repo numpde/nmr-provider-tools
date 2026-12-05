@@ -471,6 +471,12 @@ def qualify_installed(wheel, lock, source, pool, root, suites):
 
     shutil.copytree(source / "tests", test_root / "tests")
 
+    # The candidate's SDK wrapper uses the same captured engine as provider tests.
+    shutil.copyfile(
+        pathlib.Path(__file__).resolve().parents[2] / "host/tools/test_suite.py",
+        test_root / "test_suite.py"
+    )
+
     for suite in suites:
         selected_python = behavioral_python if suite in ("unit", "integration") else runtime_python
 

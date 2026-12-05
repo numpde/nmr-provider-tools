@@ -11,14 +11,7 @@ class RunnerEntrypointTests(unittest.TestCase):
         runner = pathlib.Path(__file__).resolve().parents[2] / "run_suite.py"
 
         completed = subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                "-B",
-                str(runner),
-                "unit/normative",
-                "test_test_runner_summary.py"
-            ],
+            [sys.executable, "-I", "-B", str(runner), "unit/normative", "test_test_runner_summary.py"],
             capture_output=True,
             text=True,
             timeout=60,
@@ -26,4 +19,4 @@ class RunnerEntrypointTests(unittest.TestCase):
         )
 
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        self.assertNotIn("PROVIDER-CORE FAILURE SUMMARY", completed.stderr)
+        self.assertNotIn("TEST FAILURE SUMMARY", completed.stderr)

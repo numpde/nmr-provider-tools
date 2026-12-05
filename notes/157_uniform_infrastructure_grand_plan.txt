@@ -423,11 +423,12 @@ CHANGE operations/docker/engine_cache_gc.sh and operations/docker/engine_cache_g
 KEEP operations/docker/errors.py: actual GC diagnostic contract, no new framework.
 KEEP operations/docker/adapters/cache_gc.py.
 KEEP operations/docker/adapters/cache_gc.sh.
-KEEP operations/docker/adapters/docker_inspection.py.
+CHANGE operations/docker/adapters/docker_inspection.py: keep SDK checker,
+  bootstrap and delivery ownership facts; shared retirement owns all effects.
 KEEP operations/docker/validation/upstream/cache_gc.py.
-KEEP operations/docker/validation/upstream/docker_inspection.py.
-  These are the actual cache-GC external port/result admission. They do not
-  justify a second private client or container cleanup loop.
+DELETE operations/docker/validation/upstream/docker_inspection.py: its only
+  consumer was the displaced retirement controller. Admit image metadata once
+  in the shared selector. Cache-GC retains its own actual port/result admission.
 CHANGE operations/checker/prepare.sh: keep checker bootstrap/dependency intent;
   common package/build actions own capture, worker lifetime and publication.
 CHANGE operations/checker/image/Dockerfile: actual bootstrap/checker stages;
@@ -1727,3 +1728,82 @@ Remaining checker findings are principally inline exception style, guarded
 imports, CLI output and fixed phase-dispatch complexity; they are not presented
 as a green lint result. Shell/Python syntax and whitespace admission passed
 without running the package/build/deployment code.
+
+17. Test and retirement source cutover
+=====================================
+
+The shared test front reads compose/test.yml. Its selected service uses
+TEST_IMAGE, TEST_CHECKOUT, TEST_UID/GID, TEST_PATTERN and TEST_WORKERS. The lane
+captures editable tracked/nonignored source and sanitized Git metadata, selects
+PROFILE's exact published image, and mounts the shared suite engine at
+/shared-test-suite.py. The declaration keeps its actual command, resource and
+read-only mount grants. This front runs an offline single service; domain live
+fixtures retain their explicitly owned service topology.
+
+SDK test and release staging copy this same engine beside the SDK suite. The SDK
+wrapper keeps installed-package admission. Existing nested-runner fixtures copy
+both inputs; no compatibility re-export remains. The common runner preserves
+module fixtures, parallelism, empty-selection refusal and asyncio diagnostics.
+
+Shared retirement uses published build outputs and declared profiles. The SDK
+adapter supplies its existing checker/bootstrap/delivery label facts instead.
+One shell owner holds the lease, refuses unfinished work, rechecks aliases and
+container borrowers, removes exact IDs without force, and records each removal.
+The old SDK subprocess controller and its private metadata validator disappear.
+
+The provider Make fragment exposes test, images/retire, config, status and logs
+alongside package/build/up/down. Logs are a bounded recent observation: leaving
+an indefinite follower open must not prevent another deployment.
+
+Final source-panel criteria for this slice:
+T1. Single responsibility: suite execution, metadata admission, selection and
+    command lifetime each have one owner. Counterexample: a retained old effect
+    loop or compatibility forwarding module. Evidence: actual imports/callers.
+T2. Donor behavior: preserve SDK installed-origin checks, discovery/fixtures,
+    nested asyncio reporting, current SDK images, aliases and active borrowers.
+    Counterexample: losing a guard merely because its old file disappeared.
+T3. Captured inputs: editable test source, submodules and Git metadata remain
+    self-contained, exclude private roots, and bind the selected immutable image.
+    Counterexample: reading uncaptured code or exposing private Git objects.
+T4. Lifetime and publication: one existing owner joins commands and workers;
+    uncertainty cannot become terminal success. Retirement never forces removal.
+    Counterexample: an early caller exit or a private cleanup masking an effect.
+T5. Distribution and callers: shipped files, SDK staging, nested fixtures and
+    Make inputs agree. Counterexample: a source-only import omitted from release.
+T6. Clarity: names and phase order explain decisions; errors add facts once;
+    no mutable Python globals or needless wrappers. Evidence: code and Ruffer.
+T7. Minimal structure: match this note's tree, delete displaced controllers and
+    implementation-shaped tests, retain actual domain rules without a registry.
+    Counterexample: moving copies without removing competing responsibility.
+
+These are source-review criteria, not runtime qualification. Scoring anchors:
+0 = contradicted; 5 = material unresolved boundary; 8 = localized substantive
+issue; 10 = no identified source defect with the assigned evidence inspected.
+No tests, product builds or deployment operations are part of this source slice.
+
+Panel round 1 (source-only candidate after f59eceeb):
+  T1=8, T2=8, T3=0, T4=10, T5=8, T6=8, T7=9.
+  Accepted: a local-name edit accidentally changed Path.mkdir's mode keyword;
+  corrected the call. Accepted: copying the suite engine after checkout capture
+  could select later live bytes; it now comes from that same captured tree.
+  Restored the donor's explicit module-within-selected-suite admission at the
+  shared CLI/API boundary; normal parallel workers already derive it from discovery.
+  Rejected after caller reinspection: missing SDK compose/test.yml. The SDK does
+  not include the shipped provider.mk; its actual staging caller uses the shared
+  engine directly. Consumer front-door conversion is a separate remaining step.
+  That reviewer withdrew the finding and reassessed T1/T7 at 10/10.
+
+Panel round 2:
+  The reviewers re-read the corrected capture, runner and lifetime paths.
+  T2=10, T3=10, T4=10, T5=10 and T6=10; T1/T7 remain 10 after the caller
+  correction above. No remaining concrete source finding was identified.
+  Final primary scores: T1=10, T2=10, T3=10, T4=10, T5=10, T6=10, T7=10.
+  These scores do not replace runtime qualification or consumer adoption.
+
+Ruffer checker and formatter ran before and after Python changes. New runner,
+retirement selector, SDK ownership adapter and snapshot code have no remaining
+reported generic-name findings; the new image-build CLI branch retains one
+endpoint-name finding. Existing broader-file style findings remain. The unittest
+callback keeps its required positional signature and forwards unittest-owned
+constructor options. Syntax/whitespace checks passed; no tests, product builds,
+image deletion, release publication or deployments were run for this slice.

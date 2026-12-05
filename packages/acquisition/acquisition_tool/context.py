@@ -195,8 +195,8 @@ def stream_context(context_manifest: object, output_stream: BinaryIO) -> None:
     output_stream.flush()
 
 
-def source_git(repository_root: pathlib.Path, *git_arguments: str) -> bytes:
-    """Read the selected checkout without ambient Git configuration or hooks."""
+def source_git(repository_root: pathlib.Path, *git_arguments: str, allow_local_transport: bool = False) -> bytes:
+    """Run Git without ambient configuration; only snapshot fetches permit file transport."""
 
     git_environment = {
         variable_name: variable_value
@@ -208,7 +208,7 @@ def source_git(repository_root: pathlib.Path, *git_arguments: str) -> bytes:
         GIT_CONFIG_NOSYSTEM='1',
         GIT_CONFIG_GLOBAL='/dev/null',
         GIT_NO_REPLACE_OBJECTS='1',
-        GIT_ALLOW_PROTOCOL='',
+        GIT_ALLOW_PROTOCOL='file' if allow_local_transport else '',
         GIT_TERMINAL_PROMPT='0',
         GIT_LITERAL_PATHSPECS='1',
     )
@@ -392,6 +392,166 @@ def materialize_git(
         source_inventory.append({'path': str(relative_path), 'mode': '160000', 'revision': object_sha})
 
     return source_inventory
+
+
+def materialize_checkout(*, repository_root: pathlib.Path, capture_directory: pathlib.Path) -> str:
+    """Capture editable test source with private Git metadata, following Peak's donor.
+
+    Git owns tracked/nonignored membership. Links are copied as links, never
+    followed; initialized Gitlinks receive the same independent capture. Repeat
+    the inventory after capture so an editor race cannot publish mixed inputs.
+    """
+    private_roots = ('.agents', '.aws', '.codex', 'secrets', 'weights', 'config/deployments')
+
+    # An uninitialized submodule otherwise makes Git silently select its parent.
+    # Admit the actual checkout before capturing its files or object database.
+    if not (repository_root.absolute() == repository_root.resolve(strict=True)):
+        raise ValueError(f'Cannot capture checkout {repository_root}: its path traverses a link')
+
+    repository_root = repository_root.absolute()
+    selected_checkout = pathlib.Path(source_git(repository_root, 'rev-parse', '--show-toplevel').decode().strip())
+
+    if not (selected_checkout == repository_root):
+        raise ValueError(f'Cannot capture {repository_root}: Git selected checkout {selected_checkout}')
+
+    source_revision = source_git(repository_root, 'rev-parse', '--verify', 'HEAD').decode().strip()
+
+    if capture_directory.exists():
+        raise ValueError(f'Test snapshot destination already exists: {capture_directory}')
+
+    # Git metadata also contains HEAD's files, even if the index deleted them.
+    # Refuse private roots before fetching those objects into the test snapshot.
+    committed_paths = source_git(repository_root, 'ls-tree', '-r', '-z', '--name-only', source_revision)
+
+    for committed_path in committed_paths.split(b'\0'):
+        relative_path = committed_path.decode()
+
+        if any(
+            ((relative_path == private_root) or relative_path.startswith(private_root + '/'))
+            for private_root in private_roots
+        ):
+            raise ValueError(f'Tracked private input cannot enter a test snapshot: {relative_path}')
+
+    submodule_paths = set()
+
+    for tree_entry in source_git(repository_root, 'ls-files', '--stage', '-z').split(b'\0'):
+        if tree_entry and tree_entry.startswith(b'160000 '):
+            submodule_paths.add(tree_entry.split(b'\t', 1)[1].decode())
+
+    def inventory() -> list[tuple[str, int, str]]:
+        source_entries = []
+        listed_paths = source_git(repository_root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')
+        tracked_paths = set(source_git(repository_root, 'ls-files', '-z', '--cached').split(b'\0'))
+
+        for encoded_path in sorted(set(listed_paths.split(b'\0')) - {b''}):
+            relative_path = str(_source_relative(encoded_path.decode()))
+
+            if any(
+                ((relative_path == private_root) or relative_path.startswith(private_root + '/'))
+                for private_root in private_roots
+            ):
+                if encoded_path in tracked_paths:
+                    raise ValueError(f'Tracked private input cannot enter a test snapshot: {relative_path}')
+
+                continue
+
+            if relative_path in submodule_paths:
+                continue
+
+            input_path = repository_root / relative_path
+
+            try:
+                source_stat = input_path.lstat()
+            except FileNotFoundError:
+                continue  # Preserve a working-tree deletion rather than resurrecting HEAD.
+
+            if input_path.parent.resolve(strict=True) != input_path.parent:
+                raise ValueError(f'Test source has a linked parent: {relative_path}')
+
+            if stat.S_ISLNK(source_stat.st_mode):
+                source_hash = hashlib.sha256(os.fsencode(os.readlink(input_path))).hexdigest()
+            else:
+                source_hasher = hashlib.sha256()
+
+                with open_regular_file(input_path) as input_stream:
+                    while input_chunk := input_stream.read(1024 * 1024):
+                        source_hasher.update(input_chunk)
+
+                source_hash = source_hasher.hexdigest()
+
+            source_entries.append((relative_path, source_stat.st_mode, source_hash))
+
+        return source_entries
+
+    captured_inventory = inventory()
+
+    capture_directory.mkdir(mode=0o755, parents=True)
+    source_git(capture_directory, 'init', '--quiet')
+
+    source_git(
+        capture_directory,
+        'fetch',
+        '--quiet',
+        '--depth=1',
+        '--no-tags',
+        '--no-write-fetch-head',
+        '--',
+        repository_root.as_uri(),
+        source_revision,
+        allow_local_transport=True,
+    )
+
+    source_git(capture_directory, 'update-ref', '--no-deref', 'HEAD', source_revision)
+    source_git(capture_directory, 'read-tree', 'HEAD')
+
+    for (relative_path, source_mode, expected_hash) in captured_inventory:
+        input_path = repository_root / relative_path
+        captured_path = capture_directory / relative_path
+
+        captured_path.parent.mkdir(parents=True, exist_ok=True)
+
+        if stat.S_ISLNK(source_mode):
+            link_target = os.readlink(input_path)
+
+            if hashlib.sha256(os.fsencode(link_target)).hexdigest() != expected_hash:
+                raise ValueError(f'Test source changed during capture: {relative_path}')
+
+            captured_path.symlink_to(link_target)
+        else:
+            copied_hash = hashlib.sha256()
+
+            with open_regular_file(input_path) as input_stream, captured_path.open('xb') as output_stream:
+                while input_chunk := input_stream.read(1024 * 1024):
+                    copied_hash.update(input_chunk)
+                    output_stream.write(input_chunk)
+
+            captured_path.chmod(stat.S_IMODE(source_mode))
+
+            if copied_hash.hexdigest() != expected_hash:
+                raise ValueError(f'Test source changed during capture: {relative_path}')
+
+    submodule_hashes = []
+
+    for relative_path in sorted(submodule_paths):
+        submodule_hashes.append(
+            (
+                relative_path,
+                materialize_checkout(
+                    repository_root=repository_root / relative_path,
+                    capture_directory=capture_directory / relative_path
+                ),
+            )
+        )
+
+    if (
+        (captured_inventory != inventory()) or
+        (
+            source_git(repository_root, 'rev-parse', '--verify', 'HEAD').decode().strip() != source_revision
+        )
+    ):
+        raise ValueError('Test source changed during capture; retained snapshot is incomplete')
+
+    return hashlib.sha256(json.dumps([source_revision, captured_inventory, submodule_hashes]).encode()).hexdigest()
 
 
 def main(command_arguments: Sequence[str] | None = None) -> int:

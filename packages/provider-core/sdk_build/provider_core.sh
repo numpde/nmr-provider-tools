@@ -71,6 +71,7 @@ worker=(--pull never --read-only "${worker_identity[@]}" --cap-drop ALL --securi
     --env "PROVIDER_CORE_TEST_WORKERS=$test_workers"
     --env PYTHONDONTWRITEBYTECODE=1 --env PYTHONPATH=/workspace:/workspace/packages/acquisition/build:/workspace/packages/type-requirements/src
     --mount "type=bind,src=$root/tools,dst=/workspace/tools,readonly"
+    --mount "type=bind,src=$root/host/tools/test_suite.py,dst=/shared-test-suite.py,readonly"
     --mount "type=bind,src=$root/packages/provider-core/sdk_build,dst=/workspace/sdk_build,readonly"
     --mount "type=bind,src=$root/packages/acquisition,dst=/workspace/packages/acquisition,readonly"
     --mount "type=bind,src=$root/packages/type-requirements,dst=/workspace/packages/type-requirements,readonly"
@@ -256,6 +257,8 @@ if [[ $action == package ]]; then
     tar --same-permissions -xf "$operation_directory/source.tar" -C "$operation_directory/source"
     for index in "${!arguments[@]}"; do
         case "${arguments[index]}" in
+            "type=bind,src=$root/host/tools/test_suite.py,dst=/shared-test-suite.py,readonly")
+                arguments[index]="type=bind,src=$operation_directory/source/host/tools/test_suite.py,dst=/shared-test-suite.py,readonly" ;;
             "type=bind,src=$root/packages/nmr-diagnostics,dst=/package,readonly")
                 arguments[index]="type=bind,src=$operation_directory/source/packages/nmr-diagnostics,dst=/package,readonly" ;;
             "type=bind,src=$root/requirements/provider-core-build.lock,dst=/workspace/requirements/provider-core-build.lock,readonly")

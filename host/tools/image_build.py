@@ -16,13 +16,14 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from work import read_image_id, read_record, run_lock, run_snapshot, write_record
+from work import latest_output, read_image_id, read_record, run_lock, run_snapshot, write_record
 
 # The archive root owns the acquisition package beside tools/.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from acquisition_tool.context import (
     materialize_git,
+    materialize_checkout,
     open_regular_file,
     read_regular_file,
     resolve_context_path,
@@ -882,10 +883,83 @@ def installed_arguments(operation_run: Path) -> None:
     )
 
 
+def capture_tests(*, repository_root: Path, operation_run: Path, profile_name: str, engine_endpoint: str) -> None:
+    """Snapshot editable source and select the published image for this profile."""
+    (_, build_facts) = latest_output(repository_root, 'build', engine_endpoint, profile_name)
+    selected_ids = {image_id(build_output['id']) for build_output in build_facts['images']}
+
+    if len(selected_ids) != 1:
+        raise ValueError(f'Cannot run tests: {profile_name} must select exactly one built image')
+
+    captured_inputs = operation_run / 'inputs'
+
+    source_digest = materialize_checkout(
+        repository_root=repository_root,
+        capture_directory=captured_inputs / 'repository'
+    )
+
+    # Use the helper from the same snapshot, not a second read of live source.
+    engine_relative_path = Path(__file__).resolve().relative_to(repository_root).with_name('test_suite.py')
+
+    copy_input(
+        input_path=captured_inputs / 'repository' / engine_relative_path,
+        captured_path=captured_inputs / 'test_suite.py',
+    )
+
+    (captured_inputs / 'test-image.id').write_text(next(iter(selected_ids)) + '\n')
+    write_record(operation_run / 'tests.json', {'source_sha256': source_digest, 'image': next(iter(selected_ids))})
+
+
+def test_arguments(operation_run: Path, suite_name: str) -> None:
+    """Project the selected offline Compose test service through existing grants."""
+    from deployment import service_probe
+
+    captured_inputs = operation_run / 'inputs'
+    rendered_test_compose = read_record(captured_inputs / 'test-compose.json')
+
+    if suite_name not in rendered_test_compose['services']:
+        raise ValueError(f'Cannot run test suite {suite_name!r}: it is absent from compose/test.yml')
+
+    test_service = rendered_test_compose['services'][suite_name]
+
+    if test_service.get('network_mode') != 'none':
+        raise ValueError(f'Cannot run offline tests: {suite_name} must declare network_mode: none')
+
+    if test_service.get('depends_on'):
+        raise ValueError(f'Cannot run {suite_name!r} as one offline worker: it declares dependent services')
+
+    # A build declaration does not grant worker runtime capabilities. The exact
+    # image was selected from the same profile's published build record.
+    test_service.pop('build', None)
+
+    observed_image = read_record(captured_inputs / 'test-image.json')
+
+    if observed_image['id'] != read_record(operation_run / 'tests.json')['image']:
+        raise ValueError('Cannot run tests: inspected image differs from the selected build output')
+
+    service_probe(
+        rendered_test_compose,
+        suite_name,
+        observed_image,
+        captured_inputs / 'test',
+        test_service['command'],
+        test_service.get('volumes', []),
+    )
+
+
 def main(phase_arguments: list[str]) -> None:
     """Dispatch the shell owner's fixed phases with explicit argument shapes."""
 
     match phase_arguments:
+        case ['test-source', repository_directory, operation_directory, profile_name, endpoint]:
+            capture_tests(
+                repository_root=Path(repository_directory),
+                operation_run=Path(operation_directory),
+                profile_name=profile_name,
+                engine_endpoint=endpoint,
+            )
+        case ['test-arguments', operation_directory, suite_name]:
+            test_arguments(Path(operation_directory), suite_name)
         case ['profiles']:
             rendered_services = json.load(sys.stdin)['services']
 

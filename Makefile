@@ -576,7 +576,7 @@ engine/cache/gc:
 	bash operations/docker/engine_cache_gc.sh run "$$DOCKER_CONTEXT_INPUT" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$ENGINE_CONFIG_INPUT"
 
 packages/images/retire:
-	bash operations/docker/image_retirement.sh
+	bash -eu -o pipefail -c 'root=$$PWD; source operations/docker/image_fingerprint.sh; sdk_image_retirement'
 
 .PHONY: tests/acquisition/compose
 tests/acquisition/compose:

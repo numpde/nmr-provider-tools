@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import test_suite
 import pathlib
 
 
@@ -34,7 +35,7 @@ class InstallationContractTests(unittest.TestCase):
                     "paths",
                     "--definition",
                     str(binding_path),
-                    "--all"
+                    "--all",
                 ],
                 capture_output=True,
                 text=True,
@@ -88,14 +89,26 @@ class InstallationContractTests(unittest.TestCase):
 
     def test_runtime_wheel_contains_only_the_declared_core(self):
         distribution = importlib.metadata.distribution("provider-core")
-        payload = {str(installed_member) for installed_member in distribution.files if ".dist-info/" not in str(installed_member)}
+
+        payload = {
+            str(installed_member)
+            for installed_member in distribution.files
+            if ".dist-info/" not in str(installed_member)
+        }
 
         # The release builder checks exact source/wheel/sdist membership. This
         # installed contract owns package isolation, not a second module list.
         self.assertTrue(payload)
+
         self.assertIn("provider_core/__init__.py", payload)
-        self.assertTrue(all(pathlib.PurePosixPath(member).parts[0] == "provider_core" for member in payload))
-        self.assertFalse(any({"tests", "examples", "sdk_build"}.intersection(pathlib.PurePosixPath(member).parts) for member in payload))
+        self.assertTrue(all((pathlib.PurePosixPath(member).parts[0] == "provider_core") for member in payload))
+
+        self.assertFalse(
+            any(
+                {"tests", "examples", "sdk_build"}.intersection(pathlib.PurePosixPath(member).parts)
+                for member in payload
+            )
+        )
 
         self.assertEqual(
             set(distribution.requires),
@@ -157,7 +170,22 @@ class InstallationContractTests(unittest.TestCase):
         # silent-defaults: allow-pop-default -- Remove the inherited marker only to prove the missing-marker refusal.
         environment.pop("PROVIDER_CORE_IN_CONTAINER", None)
 
-        for module in ("validation.upstream.nmr.v1.job_input", "chat", "chat_process", "chat_tls", "chat_wire", "chat_worker", "conversation", "validation.upstream.nmr.v1.credential", "adapters.nmr.v1.hello", "failure_projection", "runner", "runner_protocol", "runner_session", "process_status"):
+        for module in (
+            "validation.upstream.nmr.v1.job_input",
+            "chat",
+            "chat_process",
+            "chat_tls",
+            "chat_wire",
+            "chat_worker",
+            "conversation",
+            "validation.upstream.nmr.v1.credential",
+            "adapters.nmr.v1.hello",
+            "failure_projection",
+            "runner",
+            "runner_protocol",
+            "runner_session",
+            "process_status",
+        ):
             with self.subTest(module=module):
                 completed_process = subprocess.run(
                     [sys.executable, "-I", "-B", "-c", f"import provider_core.{module}"],
@@ -181,6 +209,7 @@ class InstallationContractTests(unittest.TestCase):
                 package_marker_path.write_text("")
 
             shutil.copyfile(pathlib.Path(__file__).parents[1] / "run_suite.py", tests / "run_suite.py")
+            shutil.copyfile(test_suite.__file__, root / "test_suite.py")
 
             completed_process = subprocess.run(
                 [sys.executable, "-I", "-B", str(tests / "run_suite.py"), "unit", "test*.py"],
