@@ -90,9 +90,7 @@ def _add(files, member_name, member_bytes):
     member_path = PurePosixPath(member_name)
 
     if not (
-        (not member_path.is_absolute()) and
-        (".." not in member_path.parts) and
-        (member_path.as_posix() == member_name)
+        (not member_path.is_absolute()) and (".." not in member_path.parts) and (member_path.as_posix() == member_name)
     ):
         raise ValueError(f"{member_name=} should be a canonical relative path within the acquisition archive")
 
@@ -167,7 +165,7 @@ def contents(pool, source, core_wheel, pin, *, revision):
     _add(
         files,
         "acquisition_tool/installer/wheels/" + installer["name"],
-        wheel_bytes(pool / installer["name"], installer)
+        wheel_bytes(pool / installer["name"], installer),
     )
 
     dependencies[installer["name"]] = installer["sha256"]
@@ -185,8 +183,13 @@ def contents(pool, source, core_wheel, pin, *, revision):
         if proxy_member in member_names:
             proxy_needs_helpers = any(
                 (
-                    (isinstance(node, ast.ImportFrom) and
-                     ((node.level, node.module) in {(0, "provider_core.type_requirements"), (1, "type_requirements")}))
+                    (
+                        isinstance(node, ast.ImportFrom) and
+                        (
+                            (node.level, node.module)
+                            in {(0, "provider_core.type_requirements"), (1, "type_requirements")}
+                        )
+                    )
                     for node in ast.walk(ast.parse(archive.read(proxy_member), filename=proxy_member))
                 ),
             )
@@ -213,16 +216,19 @@ def contents(pool, source, core_wheel, pin, *, revision):
         for (name, member_bytes) in sorted(files.items())
     }
 
-    manifest = (json.dumps(
-        {
-            "release_version": version,
-            "source_revision": revision,
-            "payload_files": payload_inventory,
-            "dependency_inputs": dependencies,
-        },
-        sort_keys=True,
-        indent=2
-    ) + "\n").encode()
+    manifest = (
+        json.dumps(
+            {
+                "release_version": version,
+                "source_revision": revision,
+                "payload_files": payload_inventory,
+                "dependency_inputs": dependencies,
+            },
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n"
+    ).encode()
 
     _add(files, "acquisition-manifest.json", manifest)
 

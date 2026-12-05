@@ -26,65 +26,147 @@ class AcquisitionBundleTests(unittest.TestCase):
     def test_bundled_host_workflow_uses_the_explicit_consumer_root_without_the_sdk(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
-            source, wheel, _identity, pin = self.fixture(root)
+            (source, wheel, _identity, pin) = self.fixture(root)
             archive_path = root / "bundle.tar.gz"
+
             self.build(root, archive_path, source, wheel, pin)
             extracted = root / "extracted"
+
             extracted.mkdir()
+
             with tarfile.open(archive_path) as archive:
                 archive.extractall(extracted, filter="data")
+
             checkpoint_run = root / "checkpoint capture"
+
             (checkpoint_run / "inputs").mkdir(parents=True)
-            (checkpoint_run / "inputs/compose.json").write_text(json.dumps({
-                "services": {"download": {"image": "fixture", "network_mode": "none", "depends_on": {}}},
-                "volumes": {"checkpoints": {"name": "fixture-checkpoints"}},
-            }))
-            (checkpoint_run / "inputs/bake.json").write_text(json.dumps({
-                "target": {"provider": {"args": {"PYTHON_BASE": "python:fixture"}}},
-            }))
+
+            (checkpoint_run / "inputs/compose.json").write_text(
+                json.dumps(
+                    {
+                        "services": {"download": {"image": "fixture", "network_mode": "none", "depends_on": {}}},
+                        "volumes": {"checkpoints": {"name": "fixture-checkpoints"}},
+                    }
+                )
+            )
+
+            (checkpoint_run / "inputs/bake.json").write_text(
+                json.dumps(
+                    {
+                        "target": {"provider": {"args": {"PYTHON_BASE": "python:fixture"}}},
+                    }
+                )
+            )
+
             projection = subprocess.run(
                 [sys.executable, "-S", "-B", str(extracted / "tools/weights.py"), str(checkpoint_run)],
-                cwd=extracted, capture_output=True, text=True, check=True, timeout=3,
+                cwd=extracted,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=3,
             )
+
             self.assertEqual("python:fixture\n", projection.stdout)
             worker = json.loads((checkpoint_run / "inputs/worker.json").read_text())
+
             self.assertEqual({"image": "fixture"}, worker["services"]["worker-online"])
             self.assertEqual({"external": True, "name": "fixture-checkpoints"}, worker["volumes"]["checkpoints"])
+
             for shell in ("weights.sh", "acquire.sh", "deployment.sh", "deployment_probe.sh"):
                 subprocess.run(["bash", "-n", str(extracted / "tools" / shell)], check=True, timeout=3)
+
             consumer = root / "consumer with spaces"
+
             consumer.mkdir()
             rendered = consumer / "rendered.json"
+
             rendered.write_text(json.dumps({"name": "selected-project"}))
             inspected = consumer / "containers.jsonl"
-            inspected.write_text(json.dumps({
-                "id": "selected-provider", "project": "selected-project",
-                "working_dir": str(consumer), "service": "provider",
-            }) + "\n")
-            providers = consumer / "providers.argv"
-            subprocess.run(
-                [sys.executable, "-I", "-S", "-B", str(extracted / "tools/deployment.py"),
-                 "inventory", str(consumer), str(rendered), str(inspected), str(providers)],
-                cwd=extracted, check=True, timeout=3,
+
+            inspected.write_text(
+                json.dumps(
+                    {
+                        "id": "selected-provider",
+                        "project": "selected-project",
+                        "working_dir": str(consumer),
+                        "service": "provider",
+                    }
+                )
+                + "\n"
             )
+
+            providers = consumer / "providers.argv"
+
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-S",
+                    "-B",
+                    str(extracted / "tools/deployment.py"),
+                    "inventory",
+                    str(consumer),
+                    str(rendered),
+                    str(inspected),
+                    str(providers),
+                ],
+                cwd=extracted,
+                check=True,
+                timeout=3,
+            )
+
             self.assertEqual(b"selected-provider\0", providers.read_bytes())
             command = [sys.executable, "-I", "-S", "-B", str(extracted / "tools/work.py"), "--root", str(consumer)]
+
             result = subprocess.run(
-                [*command, "begin", "--operation", "build", "--profile", "provider", "--engine", "unix:///fixture.sock",
-                 "--output", "images.json", "--revision", "a" * 40],
-                cwd=extracted, capture_output=True, text=True, check=True, timeout=3,
+                [
+                    *command,
+                    "begin",
+                    "--operation",
+                    "build",
+                    "--profile",
+                    "provider",
+                    "--engine",
+                    "unix:///fixture.sock",
+                    "--output",
+                    "images.json",
+                    "--revision",
+                    "a" * 40,
+                ],
+                cwd=extracted,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=3,
             )
+
             run = pathlib.Path(result.stdout.strip())
+
             self.assertEqual(consumer / "tmp", run.parent)
             self.assertFalse((extracted / "tmp").exists())
+
             probe = subprocess.run(
-                [sys.executable, "-I", "-S", "-B", "-c",
-                 "import runpy,sys; owner=runpy.run_path(sys.argv[1]); "
-                 "assert not any(name.startswith('provider_core') for name in sys.modules); "
-                 "owner['require_settled_engine_runs'](owner['Path'](sys.argv[2]), sys.argv[3])",
-                 str(extracted / "tools/work.py"), str(consumer), "unix:///fixture.sock"],
-                cwd=extracted, capture_output=True, text=True, check=False, timeout=3,
+                [
+                    sys.executable,
+                    "-I",
+                    "-S",
+                    "-B",
+                    "-c",
+                    "import runpy,sys; owner=runpy.run_path(sys.argv[1]); "
+                    "assert not any(name.startswith('provider_core') for name in sys.modules); "
+                    "owner['require_settled_engine_runs'](owner['Path'](sys.argv[2]), sys.argv[3])",
+                    str(extracted / "tools/work.py"),
+                    str(consumer),
+                    "unix:///fixture.sock",
+                ],
+                cwd=extracted,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=3,
             )
+
             self.assertNotEqual(0, probe.returncode)
             self.assertIn("original operation owner must establish settlement", probe.stderr)
             subprocess.run([*command, "fail", str(run), "--exit-status", "23"], cwd=extracted, check=True, timeout=3)
@@ -106,7 +188,10 @@ class AcquisitionBundleTests(unittest.TestCase):
             staged_source_path.write_bytes((ROOT / staged_source_path.relative_to(source)).read_bytes())
 
         (source / "packages/acquisition/compose").mkdir(parents=True)
-        (source / "packages/acquisition/compose/acquisition.yml").write_bytes((ROOT / "packages/acquisition/compose/acquisition.yml").read_bytes())
+
+        (source / "packages/acquisition/compose/acquisition.yml").write_bytes(
+            (ROOT / "packages/acquisition/compose/acquisition.yml").read_bytes()
+        )
 
         for (source_name, _issued_name) in INSTALLER_SOURCES:
             staged_source_path = source / source_name
@@ -124,10 +209,20 @@ class AcquisitionBundleTests(unittest.TestCase):
 
         with zipfile.ZipFile(wheel, "w") as archive:
             for name in PROXY_FILES:
-                archive.writestr("provider_core/" + name, (ROOT / "packages/provider-core/src/provider_core" / name).read_bytes())
+                archive.writestr(
+                    "provider_core/" + name,
+                    (ROOT / "packages/provider-core/src/provider_core" / name).read_bytes()
+                )
 
-            archive.writestr("provider_core/type_requirements.py", (ROOT / "packages/provider-core/src/provider_core/type_requirements.py").read_bytes())
-            archive.writestr("provider_core/_type_requirements.py", (ROOT / "packages/type-requirements/src/type_requirements.py").read_bytes())
+            archive.writestr(
+                "provider_core/type_requirements.py",
+                (ROOT / "packages/provider-core/src/provider_core/type_requirements.py").read_bytes(),
+            )
+
+            archive.writestr(
+                "provider_core/_type_requirements.py",
+                (ROOT / "packages/type-requirements/src/type_requirements.py").read_bytes(),
+            )
 
         identity = root / "linux_idmap-0.3.0-py3-none-any.whl"
 
@@ -135,6 +230,7 @@ class AcquisitionBundleTests(unittest.TestCase):
             archive.writestr("linux_idmap/__init__.py", "# qualified identity\n")
 
         pin = root / "bootstrap.pylock.toml"
+
         pin.write_text(
             'lock-version = "1.0"\n'
             '[[packages]]\n'
@@ -148,14 +244,7 @@ class AcquisitionBundleTests(unittest.TestCase):
         return (source, wheel, identity, pin)
 
     def build(self, root, output, source, wheel, pin):
-        return build(
-            root,
-            output,
-            source,
-            wheel,
-            pin,
-            revision="a" * 40
-        )
+        return build(root, output, source, wheel, pin, revision="a" * 40)
 
     def test_rebuild_has_identical_bytes_and_normalized_source_provenance(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -166,7 +255,16 @@ class AcquisitionBundleTests(unittest.TestCase):
 
             self.assertEqual(record, self.build(root, second, source, wheel, pin))
             self.assertEqual(first.read_bytes(), second.read_bytes())
-            expected = {"compose/acquisition.yml", "acquisition-manifest.json"} | set(SOURCE_FILES) | {("provider_core/" + name) for name in PROXY_FILES} | {"linux_idmap/__init__.py"}
+
+            expected = (
+                {"compose/acquisition.yml", "acquisition-manifest.json"}
+                | set(SOURCE_FILES)
+                | {
+                    ("provider_core/" + name)
+                    for name in PROXY_FILES
+                }
+                | {"linux_idmap/__init__.py"}
+            )
 
             expected.update({"provider_core/type_requirements.py", "provider_core/_type_requirements.py"})
             installer = json.loads((source / "requirements/installer-release.json").read_text())
@@ -182,27 +280,32 @@ class AcquisitionBundleTests(unittest.TestCase):
                 self.assertEqual("a" * 40, manifest["source_revision"])
                 self.assertEqual(expected - {"acquisition-manifest.json"}, set(manifest["payload_files"]))
                 self.assertEqual(record["dependency_inputs"], manifest["dependency_inputs"])
+
                 for member in archive.getmembers():
                     self.assertTrue(member.isfile())
 
                     self.assertEqual(
                         (0, 0, "", "", 0o644, 315532800),
-                        (member.uid, member.gid, member.uname, member.gname, member.mode, member.mtime)
+                        (member.uid, member.gid, member.uname, member.gname, member.mode, member.mtime),
                     )
 
                     archive_member_bytes = archive.extractfile(member).read()
 
                     self.assertEqual(
-                        {"sha256": hashlib.sha256(archive_member_bytes).hexdigest(), "size": len(archive_member_bytes), "mode": 0o644},
-                        record["source_files"][member.name]
+                        {
+                            "sha256": hashlib.sha256(archive_member_bytes).hexdigest(),
+                            "size": len(archive_member_bytes),
+                            "mode": 0o644,
+                        },
+                        record["source_files"][member.name],
                     )
 
             self.assertEqual(
                 {
                     identity.name: hashlib.sha256(identity.read_bytes()).hexdigest(),
-                    installer["name"]: installer["sha256"]
+                    installer["name"]: installer["sha256"],
                 },
-                record["dependency_inputs"]
+                record["dependency_inputs"],
             )
 
     def test_bundled_entrypoints_run_without_the_installed_sdk(self):
@@ -393,7 +496,10 @@ class AcquisitionBundleTests(unittest.TestCase):
             (source, wheel, _identity, pin) = self.fixture(root)
             authored_updater = ROOT / "packages/acquisition/acquisition_tool/source_update.py"
 
-            (source / "packages/acquisition/acquisition_tool/source_update.py").write_bytes(authored_updater.read_bytes())
+            (source / "packages/acquisition/acquisition_tool/source_update.py").write_bytes(
+                authored_updater.read_bytes()
+            )
+
             archive_path = root / "candidate.tar.gz"
 
             self.build(root, archive_path, source, wheel, pin)
@@ -432,7 +538,11 @@ class AcquisitionBundleTests(unittest.TestCase):
                 text=True,
             )
 
-            self.assertEqual(authored_updater.read_bytes(), (snapshot / "acquisition_tool/source_update.py").read_bytes())
+            self.assertEqual(
+                authored_updater.read_bytes(),
+                (snapshot / "acquisition_tool/source_update.py").read_bytes()
+            )
+
             self.assertEqual("0.6.0", verify(snapshot)["release_version"])
 
             subprocess.run(
