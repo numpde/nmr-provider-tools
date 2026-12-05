@@ -16,10 +16,9 @@ if [[ $# != 1 ]]; then
 fi
 pattern='test*.py'
 diagnostics_selection=0
-diagnostics_runtime=0
 case "$1" in
-    tests/repository/diagnostics) suite=tests/repository/quality; diagnostics_selection=1; diagnostics_runtime=1 ;;
-    tests/unit/diagnostics) suite=packages/nmr-diagnostics/tests; diagnostics_runtime=1 ;;
+    tests/repository/diagnostics) suite=tests/repository/quality; diagnostics_selection=1 ;;
+    tests/unit/diagnostics) suite=packages/nmr-diagnostics/tests ;;
     tests/repository) suite=tests/repository ;;
     tests/repository/quality) suite=tests/repository/quality ;;
     tests/repository/quality/report) suite=tests/repository/quality ;;
@@ -63,11 +62,6 @@ fi
 source "$root/operations/checker/image_identity.sh"
 fingerprint=$(checker_fingerprint checker)
 image="nmr-provider-tools/checker:$fingerprint"
-if [[ $diagnostics_runtime == 1 ]]; then
-    # The stdlib-only diagnostic lane needs Template parsing. It does not need
-    # the older checker's OS/build dependencies or claim its image admission.
-    image=sha256:eb2c62658b8d51bff0acc408504b76521d02030de56a8a3c1e830083e89b89d2
-fi
 mounts=()
 shopt -s dotglob nullglob
 for entry in ./*; do
@@ -88,10 +82,8 @@ if [[ $printing == 1 ]]; then
     if ! docker_client_prepare print; then printf '%s' "$docker_client_diagnostic" >&2; exit 2; fi
 else
     operation_begin "$1"
-    if [[ $diagnostics_runtime == 0 ]]; then
-        checker_admit_image "$fingerprint" checker
-        image=$checker_image
-    fi
+    checker_admit_image "$fingerprint" checker
+    image=$checker_image
     metadata=$operation_directory/root-entries
     find . -mindepth 1 -maxdepth 1 -printf '%y\t%f\0' > "$metadata"
     chmod 444 "$metadata"

@@ -23,7 +23,12 @@ class CheckerSourceSelectionTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.consumer_root = pathlib.Path(temporary.name)
 
-        for consumer_relative_path in ["consumer/adapter.py", "tests/test_adapter.py", "consumer/unselected.py", "secrets/key.py"]:
+        for consumer_relative_path in [
+            "consumer/adapter.py",
+            "tests/test_adapter.py",
+            "consumer/unselected.py",
+            "secrets/key.py",
+        ]:
             consumer_file = self.consumer_root / consumer_relative_path
 
             consumer_file.parent.mkdir(parents=True, exist_ok=True)
@@ -55,7 +60,12 @@ class CheckerSourceSelectionTests(unittest.TestCase):
         self.assertEqual(0, checker_preview.returncode, msg=checker_preview.stderr)
 
         arguments = shlex.split(checker_preview.stdout)
-        consumer_mounts = [argument for argument in arguments if argument.startswith(f"type=bind,src={self.consumer_root}")]
+
+        consumer_mounts = [
+            argument
+            for argument in arguments
+            if argument.startswith(f"type=bind,src={self.consumer_root}")
+        ]
 
         self.assertEqual(
             [
@@ -71,22 +81,66 @@ class CheckerSourceSelectionTests(unittest.TestCase):
 
     def test_diagnostic_lane_selects_both_checks_without_weakening_file_grants(self):
         result = self.preview(target="tests/repository/diagnostics", TEST_PATTERN_INPUT_ORIGIN="undefined")
+
         self.assertEqual(0, result.returncode, msg=result.stderr)
         arguments = shlex.split(result.stdout)
+
         self.assertIn("tests.repository.quality.test_diagnostic_message_posture", arguments)
         self.assertIn("tests.repository.quality.test_debug_fstring_posture", arguments)
         self.assertIn("tests.repository.quality.test_diagnostic_flow_posture", arguments)
-        self.assertIn("sha256:eb2c62658b8d51bff0acc408504b76521d02030de56a8a3c1e830083e89b89d2", arguments)
+        normal_checker = self.preview()
+
+        self.assertEqual(0, normal_checker.returncode, normal_checker.stderr)
+        normal_arguments = shlex.split(normal_checker.stdout)
+
+        self.assertEqual(
+            normal_arguments[normal_arguments.index("--entrypoint") + 2],
+            arguments[arguments.index("--entrypoint") + 2],
+        )
+
         self.assertIn("CHECK_SOURCE_ROOT=/selected-source", arguments)
         self.assertIn("--network=none", arguments)
-        rejected = self.preview(target="tests/repository/diagnostics", TEST_PATTERN_INPUT_ORIGIN="undefined", CHECK_SOURCE_FILES_INPUT="secrets/key.py")
+
+        rejected = self.preview(
+            target="tests/repository/diagnostics",
+            TEST_PATTERN_INPUT_ORIGIN="undefined",
+            CHECK_SOURCE_FILES_INPUT="secrets/key.py",
+        )
+
         self.assertEqual(2, rejected.returncode)
         self.assertEqual("", rejected.stdout)
 
+    def test_both_diagnostic_targets_use_the_normally_admitted_checker(self) -> None:
+        unselected = {
+            "TEST_PATTERN_INPUT_ORIGIN": "undefined",
+            "CHECK_SOURCE_ROOT_INPUT_ORIGIN": "undefined",
+            "CHECK_SOURCE_FILES_INPUT_ORIGIN": "undefined",
+        }
+
+        normal = self.preview(target="tests/repository", **unselected)
+
+        self.assertEqual(0, normal.returncode, normal.stderr)
+        normal_arguments = shlex.split(normal.stdout)
+        expected_image = normal_arguments[normal_arguments.index("--entrypoint") + 2]
+
+        for target in ("tests/repository/diagnostics", "tests/unit/diagnostics"):
+            with self.subTest(target=target):
+                diagnostic = self.preview(target=target, **unselected)
+
+                self.assertEqual(0, diagnostic.returncode, diagnostic.stderr)
+                arguments = shlex.split(diagnostic.stdout)
+
+                self.assertEqual(expected_image, arguments[arguments.index("--entrypoint") + 2])
+
     def test_diagnostic_lane_honors_a_selected_module(self):
-        result = self.preview(target="tests/repository/diagnostics", TEST_PATTERN_INPUT="test_diagnostic_message_posture.py")
+        result = self.preview(
+            target="tests/repository/diagnostics",
+            TEST_PATTERN_INPUT="test_diagnostic_message_posture.py"
+        )
+
         self.assertEqual(0, result.returncode, msg=result.stderr)
         arguments = shlex.split(result.stdout)
+
         self.assertIn("discover", arguments)
         self.assertEqual("test_diagnostic_message_posture.py", arguments[arguments.index("-p") + 1])
         self.assertNotIn("tests.repository.quality.test_debug_fstring_posture", arguments)
@@ -121,7 +175,11 @@ class CheckerSourceSelectionTests(unittest.TestCase):
         self.assertEqual("", private_root_preview.stdout)
 
     def test_both_source_arguments_and_a_focused_detector_are_required(self):
-        for missing_origin in ["CHECK_SOURCE_ROOT_INPUT_ORIGIN", "CHECK_SOURCE_FILES_INPUT_ORIGIN", "TEST_PATTERN_INPUT_ORIGIN"]:
+        for missing_origin in [
+            "CHECK_SOURCE_ROOT_INPUT_ORIGIN",
+            "CHECK_SOURCE_FILES_INPUT_ORIGIN",
+            "TEST_PATTERN_INPUT_ORIGIN",
+        ]:
             with self.subTest(missing_origin=missing_origin):
                 checker_preview = self.preview(**{missing_origin: "undefined"})
 
@@ -149,7 +207,10 @@ class CheckerSourceSelectionTests(unittest.TestCase):
         self.assertEqual("", linked_root_preview.stdout)
 
     def test_ambient_source_arguments_do_not_grant_consumer_reads(self):
-        checker_preview = self.preview(CHECK_SOURCE_ROOT_INPUT_ORIGIN="environment", CHECK_SOURCE_FILES_INPUT_ORIGIN="environment")
+        checker_preview = self.preview(
+            CHECK_SOURCE_ROOT_INPUT_ORIGIN="environment",
+            CHECK_SOURCE_FILES_INPUT_ORIGIN="environment"
+        )
 
         self.assertEqual(0, checker_preview.returncode, msg=checker_preview.stderr)
         self.assertNotIn("/selected-source", checker_preview.stdout)
@@ -157,23 +218,27 @@ class CheckerSourceSelectionTests(unittest.TestCase):
     def test_explicit_projection_includes_arbitrary_package_names_and_selected_tests(self):
         (self.consumer_root / "consumer/unselected.py").unlink()
 
-        with patch.object(sources, "ROOT", self.consumer_root), patch.object(sources, "EXPLICIT_SOURCE_SELECTION", True):
+        with (
+            patch.object(sources, "ROOT", self.consumer_root),
+            patch.object(sources, "EXPLICIT_SOURCE_SELECTION", True),
+        ):
             for production_only in [False, True]:
                 with self.subTest(production_only=production_only):
                     selected_paths = sources.python_sources(production_only=production_only)
 
                     self.assertEqual(
                         ["consumer/adapter.py", "tests/test_adapter.py"],
-                        [source_path.relative_to(self.consumer_root).as_posix() for source_path in selected_paths],
+                        [
+                            source_path.relative_to(self.consumer_root).as_posix()
+                            for source_path in selected_paths
+                        ],
                     )
 
     def test_detector_self_audit_and_consumer_findings_use_their_own_roots(self):
         consumer_file = self.consumer_root / "consumer/adapter.py"
 
-        consumer_file.write_text(
-            "if size > ceiling:\n"
-            "    raise ValueError('outside bounds')\n"
-        )
+        consumer_file.write_text("if size > ceiling:\n"
+            "    raise ValueError('outside bounds')\n")
 
         self.assertEqual([], _scan([_CHECK_PATH], source_root=sources.CHECKER_ROOT))
 

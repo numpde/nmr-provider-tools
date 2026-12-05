@@ -1079,8 +1079,9 @@ layout and remaining structural cleanup must not delay these failure-path repair
       all 29 module tests. Independent audits accepted the owner-observed barrier
       correction; Ruffer checker/formatter ran before and after. This SDK delivery
       port is in-memory: it proves local-ACK sequencing, not SQLite durability or
-      remote publication. The ordinary SDK unit lane still emits stdout without
-      a lane-owned durable test log. This test-only change needs no runtime SDK
+      remote publication. This historical run did not retain a durable test log;
+      source `24059a8a` subsequently adds automatic dated logs to normal SDK test
+      lanes, with its exact evidence recorded below. This test-only change needs no runtime SDK
       release or provider activation; full release qualification remains separate.
       Existing deadline, cancellation and uncertain-cleanup component proofs must
       not be relabelled as full service proofs. A known logical FAIL may be

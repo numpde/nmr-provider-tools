@@ -1,7 +1,7 @@
 # Selected consumer source checks
 
-The diagnostic candidate has a Python 3.14 lane using the existing operation
-lifecycle and file selection. It runs the diagnostic-message and debug-field
+Diagnostic checks use the normal checker lifecycle and explicit source-file
+selection. The lane runs the diagnostic-message and debug-field
 checks, plus the adoption-independent diagnostic-flow check, together by default.
 Supply `TEST_PATTERN=test_<name>.py` for a focused
 run; the core unit target supports the same selector:
@@ -13,8 +13,9 @@ make tests/repository/diagnostics DOCKER_CONTEXT=agentic \
 make tests/unit/diagnostics DOCKER_CONTEXT=agentic
 ```
 
-This offline lane requires the cached CPython 3.14 image pinned in `run.sh`.
-It never pulls an image. Include domain exception definitions with selected
+These offline lanes use the same prepared, fingerprint-verified checker as
+other repository tests, including its declared Python 3.14 base. They never
+pull an image. Include domain exception definitions with selected
 callers so the diagnostic check can follow their inheritance. The check follows
 ordinary imports and aliases; it is not whole-program taint analysis. Deferred
 message typing supplements the source check. No scientific dependencies are
