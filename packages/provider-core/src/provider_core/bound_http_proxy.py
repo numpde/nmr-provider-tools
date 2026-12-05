@@ -13,6 +13,8 @@ networkless worker namespace. The acquisition launcher owns isolation/lifetime.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
+from contextlib import contextmanager
 import ipaddress
 import logging
 import os
@@ -618,6 +620,39 @@ def require_interface(interface: str) -> None:
         raise ValueError(OperatorNote("Cannot start proxy: the selected network interface does not exist.")) from cause
 
 
+def require_device_binding(interface: str) -> None:
+    """Prove socket binding before a route can be exposed to its caller."""
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as binding_probe:
+        binding_probe.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode() + b"\0")
+
+
+@contextmanager
+def bound_proxy(interface: str, *, dns_servers: tuple[str, ...]) -> Iterator[int]:
+    """Own a cold host route through the last request handler's completion.
+
+    Source maintenance needs no child process or container. Non-daemon request
+    threads make the standard server_close join them after the listener joins;
+    merely stopping the serving loop would leave CONNECT handlers alive.
+    """
+    require_interface(interface)
+    require_device_binding(interface)
+
+    with ProxyServer(("127.0.0.1", 0), interface, dns_servers=dns_servers) as route_server:
+        route_server.daemon_threads = False
+        serving_thread = threading.Thread(target=route_server.serve_forever, daemon=True)
+
+        serving_thread.start()
+
+        try:
+            yield route_server.server_address[1]
+        finally:
+            try:
+                route_server.shutdown()
+            finally:
+                serving_thread.join()
+
+
 def publish_readiness(ready_file, content):
     """Publish complete private readiness without replacing any prior receipt."""
 
@@ -732,8 +767,7 @@ def main() -> None:
 
     # Prove interface binding before publishing readiness, without any transfer.
     if args.interface != "system":
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, args.interface.encode() + b"\0")
+        require_device_binding(args.interface)
 
     if args.unix_socket is not None:
         with UnixProxyServer(args.unix_socket, args.interface, dns_servers=dns_servers) as server:

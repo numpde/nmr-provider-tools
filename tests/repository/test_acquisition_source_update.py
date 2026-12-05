@@ -5,33 +5,83 @@ from tools.container_guard import require_container
 require_container()
 
 import hashlib
+import http.server
+import importlib
 import io
 import json
 import os
 import pathlib
+import socket
+import socketserver
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
-from acquisition_tool import source_download as downloads, source_update as updates
 from acquisition_tool.adapters import public_release
+from tests.repository import test_acquisition_bundle as bundle_tests
 from tests.repository.quality.sources import ROOT
 
 
 class SourceUpdateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Import the cold proxy from its built archive and restore import state."""
+        captured_bundle = tempfile.TemporaryDirectory()
+
+        cls.addClassCleanup(captured_bundle.cleanup)
+        bundle_root = pathlib.Path(captured_bundle.name)
+        bundle_fixture = bundle_tests.AcquisitionBundleTests()
+        (bundle_source, sdk_wheel, _identity, bootstrap_pin) = bundle_fixture.fixture(bundle_root)
+        acquisition_archive = bundle_root / "acquisition.tar.gz"
+
+        bundle_fixture.build(bundle_root, acquisition_archive, bundle_source, sdk_wheel, bootstrap_pin)
+        extracted_source = bundle_root / "extracted"
+
+        extracted_source.mkdir()
+
+        with tarfile.open(acquisition_archive) as bundled_members:
+            bundled_members.extractall(extracted_source, filter="data")
+
+        module_cache = patch.dict(sys.modules)
+
+        module_cache.start()
+        cls.addClassCleanup(module_cache.stop)
+
+        for module_name in tuple(sys.modules):
+            if (
+                (module_name in {"acquisition_tool", "provider_core"}) or
+                module_name.startswith(
+                    ("acquisition_tool.", "provider_core.")
+                )
+            ):
+                del sys.modules[module_name]
+
+        import_path = patch.object(sys, "path", [str(extracted_source), *sys.path])
+
+        import_path.start()
+        cls.addClassCleanup(import_path.stop)
+        cls.downloader = importlib.import_module("acquisition_tool.source_download")
+        cls.source_updates = importlib.import_module("acquisition_tool.source_update")
+        cls.public_release = importlib.import_module("acquisition_tool.adapters.public_release")
+
+        for owner in (cls.downloader, cls.source_updates, cls.public_release):
+            if not pathlib.Path(owner.__file__).resolve().is_relative_to(extracted_source):
+                raise AssertionError("Source maintenance must execute from the captured acquisition archive")
+
     def test_manifest_distinguishes_record_types_from_unsupported_values(self):
         manifest = self.manifest("1.0.0", self.old)
 
         for changes in ({"source_revision": []}, {"payload_files": []}, {"dependency_inputs": []}):
             with self.subTest(changes=changes), self.assertRaises(TypeError):
-                updates.read_manifest(json.dumps(manifest | changes))
+                self.source_updates.read_manifest(json.dumps(manifest | changes))
 
         for changes in ({"source_revision": "bad"}, {"payload_files": {}}, {"dependency_inputs": {"wheel.pyz": "bad"}}):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
-                updates.read_manifest(json.dumps(manifest | changes))
+                self.source_updates.read_manifest(json.dumps(manifest | changes))
 
     def test_manifest_reports_invalid_payload_metadata_fields(self):
         member_name = "acquisition_tool/old.py"
@@ -50,7 +100,7 @@ class SourceUpdateTests(unittest.TestCase):
                 manifest["payload_files"][member_name].update(field_changes)
 
                 with self.assertRaises(exception_type) as caught:
-                    updates.read_manifest(json.dumps(manifest))
+                    self.source_updates.read_manifest(json.dumps(manifest))
 
                 self.assertIn(diagnostic, str(caught.exception))
                 self.assertIn(member_name, str(caught.exception))
@@ -60,7 +110,7 @@ class SourceUpdateTests(unittest.TestCase):
         del manifest["payload_files"][member_name]["sha256"]
 
         with self.assertRaisesRegex(ValueError, "metadata must contain exactly sha256, size and mode"):
-            updates.read_manifest(json.dumps(manifest))
+            self.source_updates.read_manifest(json.dumps(manifest))
 
     def test_manifest_reports_missing_and_unexpected_top_level_fields(self):
         manifest = self.manifest("1.0.0", self.old)
@@ -69,7 +119,7 @@ class SourceUpdateTests(unittest.TestCase):
         manifest["unexpected"] = True
 
         with self.assertRaises(ValueError) as caught:
-            updates.read_manifest(json.dumps(manifest))
+            self.source_updates.read_manifest(json.dumps(manifest))
 
         self.assertIn("missing_manifest_fields=['source_revision']", str(caught.exception))
         self.assertIn("unexpected_manifest_fields=['unexpected']", str(caught.exception))
@@ -85,18 +135,26 @@ class SourceUpdateTests(unittest.TestCase):
         ]:
             with self.subTest(payload_files=payload_files):
                 with self.assertRaises(ValueError):
-                    updates.read_manifest(json.dumps(manifest | {"payload_files": payload_files}))
+                    self.source_updates.read_manifest(json.dumps(manifest | {"payload_files": payload_files}))
 
     def test_manifest_reports_the_invalid_release_identity(self):
         for (changes, expected_requirement, expected_field) in (
-            ({"release_version": "latest"}, "must be X.Y.Z in ASCII digits without leading zeroes", "manifest_release_version='latest'"),
-            ({"source_revision": "not-a-revision"}, "revision must be 40 lowercase hexadecimal characters", "manifest_source_revision='not-a-revision'"),
+            (
+                {"release_version": "latest"},
+                "must be X.Y.Z in ASCII digits without leading zeroes",
+                "manifest_release_version='latest'",
+            ),
+            (
+                {"source_revision": "not-a-revision"},
+                "revision must be 40 lowercase hexadecimal characters",
+                "manifest_source_revision='not-a-revision'",
+            ),
         ):
             with self.subTest(changes=changes):
                 manifest = self.manifest("1.0.0", self.old)
 
                 with self.assertRaises(ValueError) as caught:
-                    updates.read_manifest(json.dumps(manifest | changes))
+                    self.source_updates.read_manifest(json.dumps(manifest | changes))
 
                 self.assertIn(expected_field, str(caught.exception))
                 self.assertIn(expected_requirement, str(caught.exception))
@@ -111,7 +169,7 @@ class SourceUpdateTests(unittest.TestCase):
                 manifest["dependency_inputs"] = dependencies
 
                 with self.assertRaises(ValueError) as caught:
-                    updates.read_manifest(json.dumps(manifest))
+                    self.source_updates.read_manifest(json.dumps(manifest))
 
                 self.assertIn(expected_diagnostic, str(caught.exception))
 
@@ -129,6 +187,11 @@ class SourceUpdateTests(unittest.TestCase):
         self.write_snapshot(self.source, "1.0.0", self.old)
         self.archive = self.root / "candidate.tar.gz"
         self.pin = self.root / "release-pin.json"
+
+        resolver_capture = patch.object(self.downloader, "capture_dns_servers", return_value=("192.0.2.53",))
+
+        resolver_capture.start()
+        self.addCleanup(resolver_capture.stop)
 
         self.write_archive(extra=())
 
@@ -184,15 +247,15 @@ class SourceUpdateTests(unittest.TestCase):
         )
 
     def assert_old_source(self):
-        self.assertEqual("1.0.0", updates.verify(self.source)["release_version"])
+        self.assertEqual("1.0.0", self.source_updates.verify(self.source)["release_version"])
         self.assertEqual(b"old source\n", (self.source / "acquisition_tool/old.py").read_bytes())
 
     def test_old_snapshot_and_next_pin_replace_membership_without_rewriting_pin(self):
         pin_bytes = self.pin.read_bytes()
-        manifest = updates.import_archive(self.source, self.pin, self.archive)
+        manifest = self.source_updates.import_archive(self.source, self.pin, self.archive)
 
         self.assertEqual("2.0.0", manifest["release_version"])
-        self.assertEqual(self.new.keys(), updates.verify(self.source)["payload_files"].keys())
+        self.assertEqual(self.new.keys(), self.source_updates.verify(self.source)["payload_files"].keys())
         self.assertFalse((self.source / "acquisition_tool/old.py").exists())
         self.assertEqual(pin_bytes, self.pin.read_bytes())
         self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
@@ -201,8 +264,8 @@ class SourceUpdateTests(unittest.TestCase):
         self.install_reviewed_updater()
         (self.source / "acquisition_tool/old.py").write_bytes(b"local edit")
 
-        with patch.object(downloads, "download_asset") as download, self.assertRaises(ValueError):
-            downloads.update(self.source, self.pin)
+        with patch.object(self.downloader, "download_asset") as download, self.assertRaises(ValueError):
+            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
 
         download.assert_not_called()
         self.assertEqual(b"local edit", (self.source / "acquisition_tool/old.py").read_bytes())
@@ -217,7 +280,7 @@ class SourceUpdateTests(unittest.TestCase):
                 self.pin.write_text(json.dumps(release_pin))
 
                 with self.assertRaises(ValueError) as caught:
-                    updates.read_pin(self.pin)
+                    self.source_updates.read_pin(self.pin)
 
                 self.assertIn(expected_message, str(caught.exception))
                 self.assertIn(str(self.pin), str(caught.exception))
@@ -234,7 +297,7 @@ class SourceUpdateTests(unittest.TestCase):
             return original_scandir(directory)
 
         with patch.object(os, "scandir", side_effect=scan_directory), self.assertRaises(PermissionError) as caught:
-            updates.verify(self.source)
+            self.source_updates.verify(self.source)
 
         self.assertIs(scan_failure, caught.exception)
 
@@ -246,17 +309,21 @@ class SourceUpdateTests(unittest.TestCase):
         acquisition_file.write_bytes(recorded_bytes + b"x")
 
         with self.assertRaises(ValueError) as caught:
-            updates.verify(self.source)
+            self.source_updates.verify(self.source)
 
         self.assertIn("acquisition_rel_path='acquisition_tool/old.py'", str(caught.exception))
-        self.assertIn(f"actual_size={len(recorded_bytes) + 1} ≠ release_size={len(recorded_bytes)}", str(caught.exception))
+
+        self.assertIn(
+            f"actual_size={len(recorded_bytes) + 1} ≠ release_size={len(recorded_bytes)}",
+            str(caught.exception)
+        )
 
         modified_bytes = b"X" + recorded_bytes[1:]
 
         acquisition_file.write_bytes(modified_bytes)
 
         with self.assertRaises(ValueError) as caught:
-            updates.verify(self.source)
+            self.source_updates.verify(self.source)
 
         self.assertIn("acquisition_rel_path='acquisition_tool/old.py'", str(caught.exception))
         self.assertIn(f"actual_sha256='{hashlib.sha256(modified_bytes).hexdigest()}'", str(caught.exception))
@@ -295,13 +362,16 @@ class SourceUpdateTests(unittest.TestCase):
         (self.source / "acquisition_tool/old.py").unlink()
 
         with self.assertRaisesRegex(ValueError, r"unobserved_files=\['acquisition_tool/old\.py'\]"):
-            updates.verify(self.source)
+            self.source_updates.verify(self.source)
 
     def test_checksum_failure_precedes_tar_parsing_and_preserves_source(self):
         self.archive.write_bytes(b"not an authenticated archive")
 
-        with patch.object(updates.tarfile, "open") as parse, self.assertRaisesRegex(ValueError, "checksum mismatch"):
-            updates.import_archive(self.source, self.pin, self.archive)
+        with (
+            patch.object(self.source_updates.tarfile, "open") as parse,
+            self.assertRaisesRegex(ValueError, "checksum mismatch"),
+        ):
+            self.source_updates.import_archive(self.source, self.pin, self.archive)
 
         parse.assert_not_called()
         self.assert_old_source()
@@ -311,10 +381,10 @@ class SourceUpdateTests(unittest.TestCase):
         release_pin["version"] = "9.0.0"
 
         self.pin.write_text(json.dumps(release_pin))
-        manifest = updates.import_archive(source_dir=self.source, pin_file=self.pin, archive=self.archive)
+        manifest = self.source_updates.import_archive(source_dir=self.source, pin_file=self.pin, archive=self.archive)
 
         self.assertEqual(first="2.0.0", second=manifest["release_version"])
-        self.assertEqual(first="2.0.0", second=updates.verify(self.source)["release_version"])
+        self.assertEqual(first="2.0.0", second=self.source_updates.verify(self.source)["release_version"])
 
     def test_nonregular_archive_is_rejected_without_waiting_for_input(self):
         fifo = self.root / "archive-fifo"
@@ -322,7 +392,7 @@ class SourceUpdateTests(unittest.TestCase):
         os.mkfifo(fifo)
 
         with self.assertRaisesRegex(ValueError, "regular file"):
-            updates.import_archive(self.source, self.pin, fifo)
+            self.source_updates.import_archive(self.source, self.pin, fifo)
 
         self.assert_old_source()
 
@@ -354,7 +424,7 @@ class SourceUpdateTests(unittest.TestCase):
                 self.pin.write_text(json.dumps(pin))
 
                 with self.assertRaises(ValueError) as caught:
-                    updates.import_archive(self.source, self.pin, self.archive)
+                    self.source_updates.import_archive(self.source, self.pin, self.archive)
 
                 diagnostic = str(caught.exception)
 
@@ -382,7 +452,7 @@ class SourceUpdateTests(unittest.TestCase):
         self.pin.write_text(json.dumps(pin))
 
         with self.assertRaisesRegex(ValueError, "manifest_member.mode=0755 ≠ 0644"):
-            updates.import_archive(self.source, self.pin, self.archive)
+            self.source_updates.import_archive(self.source, self.pin, self.archive)
 
         self.assert_old_source()
         self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
@@ -391,7 +461,7 @@ class SourceUpdateTests(unittest.TestCase):
         self.write_archive(extra=(("unexpected", tarfile.REGTYPE),))
 
         with self.assertRaisesRegex(ValueError, r"unrecorded_members=\['unexpected'\]"):
-            updates.import_archive(self.source, self.pin, self.archive)
+            self.source_updates.import_archive(self.source, self.pin, self.archive)
 
         self.assert_old_source()
         manifest_bytes = json.dumps(self.manifest("2.0.0", self.new)).encode()
@@ -412,7 +482,7 @@ class SourceUpdateTests(unittest.TestCase):
         self.pin.write_text(json.dumps(pin))
 
         with self.assertRaisesRegex(ValueError, r"missing_members=\['acquisition_tool/new\.py'\]"):
-            updates.import_archive(self.source, self.pin, self.archive)
+            self.source_updates.import_archive(self.source, self.pin, self.archive)
 
         self.assert_old_source()
         self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
@@ -430,7 +500,7 @@ class SourceUpdateTests(unittest.TestCase):
                 self.write_archive(extra=((name, kind),))
 
                 with self.assertRaises(ValueError):
-                    updates.import_archive(self.source, self.pin, self.archive)
+                    self.source_updates.import_archive(self.source, self.pin, self.archive)
 
                 self.assert_old_source()
 
@@ -438,7 +508,7 @@ class SourceUpdateTests(unittest.TestCase):
         self.write_archive(extra=(("acquisition_tool/new.py", tarfile.REGTYPE),))
 
         with self.assertRaises(ValueError) as caught:
-            updates.import_archive(self.source, self.pin, self.archive)
+            self.source_updates.import_archive(self.source, self.pin, self.archive)
 
         self.assertIn("extra_member_occurrences=Counter({'acquisition_tool/new.py': 1})", str(caught.exception))
         self.assert_old_source()
@@ -447,21 +517,21 @@ class SourceUpdateTests(unittest.TestCase):
         old_source_path = self.source / "acquisition_tool/old.py"
 
         old_source_path.chmod(0o664)
-        updates.verify(self.source)
+        self.source_updates.verify(self.source)
         old_source_path.chmod(0o755)
 
         with self.assertRaisesRegex(ValueError, "actual_execute_bits=111.*release_execute_bits=000"):
-            updates.verify(self.source)
+            self.source_updates.verify(self.source)
 
     def test_manifest_rejects_execute_bits_and_accepts_checkout_write_bits(self):
         manifest_path = self.source / "acquisition-manifest.json"
 
         manifest_path.chmod(0o664)
-        updates.verify(self.source)
+        self.source_updates.verify(self.source)
         manifest_path.chmod(0o654)
 
         with self.assertRaisesRegex(ValueError, "manifest_execute_bits=010"):
-            updates.verify(self.source)
+            self.source_updates.verify(self.source)
 
     def test_manifest_rejects_a_hard_link_outside_the_snapshot(self):
         manifest_path = self.source / "acquisition-manifest.json"
@@ -469,7 +539,7 @@ class SourceUpdateTests(unittest.TestCase):
         os.link(manifest_path, self.root / "manifest-alias")
 
         with self.assertRaisesRegex(ValueError, "manifest_link_count=2"):
-            updates.verify(self.source)
+            self.source_updates.verify(self.source)
 
     def test_payload_rejects_a_hard_link_outside_the_snapshot(self):
         acquisition_file = self.source / "acquisition_tool/old.py"
@@ -477,8 +547,11 @@ class SourceUpdateTests(unittest.TestCase):
 
         os.link(acquisition_file, acquisition_alias)
 
-        with self.assertRaisesRegex(ValueError, "acquisition_rel_path='acquisition_tool/old.py'.*acquisition_link_count=2"):
-            updates.verify(self.source)
+        with self.assertRaisesRegex(
+            ValueError,
+            "acquisition_rel_path='acquisition_tool/old.py'.*acquisition_link_count=2"
+        ):
+            self.source_updates.verify(self.source)
 
         acquisition_alias.unlink()
         self.assert_old_source()
@@ -489,19 +562,19 @@ class SourceUpdateTests(unittest.TestCase):
         extra.mkdir()
 
         with self.assertRaisesRegex(ValueError, "unrecorded acquisition_rel_directory='extra'"):
-            updates.verify(self.source)
+            self.source_updates.verify(self.source)
 
         extra.rmdir()
         extra.symlink_to(self.root, target_is_directory=True)
 
         with self.assertRaisesRegex(ValueError, "directory is a symlink"):
-            updates.verify(self.source)
+            self.source_updates.verify(self.source)
 
     def test_missing_exchange_candidate_reports_both_paths_and_keeps_old_source(self):
         missing_candidate = self.root / "missing-candidate"
 
         with self.assertRaises(FileNotFoundError) as caught:
-            updates._exchange_directories(self.source, missing_candidate)
+            self.source_updates._exchange_directories(self.source, missing_candidate)
 
         self.assertEqual(str(self.source), caught.exception.filename)
         self.assertEqual(str(missing_candidate), caught.exception.filename2)
@@ -511,33 +584,39 @@ class SourceUpdateTests(unittest.TestCase):
     def test_exchange_failure_keeps_old_source_and_retains_candidate_evidence(self):
         failure = PermissionError("exchange denied")
 
-        with patch.object(updates, "_exchange_directories", side_effect=failure), self.assertRaises(PermissionError) as caught:
-            updates.import_archive(self.source, self.pin, self.archive)
+        with (
+            patch.object(self.source_updates, "_exchange_directories", side_effect=failure),
+            self.assertRaises(PermissionError) as caught,
+        ):
+            self.source_updates.import_archive(self.source, self.pin, self.archive)
 
         self.assertIs(failure, caught.exception)
         self.assert_old_source()
         stages = list(self.root.glob(".acquisition-next-*"))
 
         self.assertEqual(1, len(stages))
-        self.assertEqual("2.0.0", updates.verify(stages[0])["release_version"])
+        self.assertEqual("2.0.0", self.source_updates.verify(stages[0])["release_version"])
         self.assertIn(str(stages[0]), " ".join(failure.__notes__))
 
     def test_cleanup_failure_reports_published_source_and_original_error(self):
         failure = PermissionError("previous snapshot cleanup denied")
 
-        with patch.object(updates.shutil, "rmtree", side_effect=failure), self.assertRaises(PermissionError) as caught:
-            updates.import_archive(self.source, self.pin, self.archive)
+        with (
+            patch.object(self.source_updates.shutil, "rmtree", side_effect=failure),
+            self.assertRaises(PermissionError) as caught,
+        ):
+            self.source_updates.import_archive(self.source, self.pin, self.archive)
 
         self.assertIs(failure, caught.exception)
-        self.assertEqual("2.0.0", updates.verify(self.source)["release_version"])
+        self.assertEqual("2.0.0", self.source_updates.verify(self.source)["release_version"])
         self.assertIn("published", " ".join(failure.__notes__))
         stages = list(self.root.glob(".acquisition-next-*"))
 
-        self.assertEqual("1.0.0", updates.verify(stages[0])["release_version"])
+        self.assertEqual("1.0.0", self.source_updates.verify(stages[0])["release_version"])
 
     def test_staging_and_cleanup_failures_both_remain_available(self):
         (primary, cleanup) = (ValueError("candidate stage failed"), PermissionError("stage cleanup failed"))
-        verify = updates.verify
+        verify = self.source_updates.verify
 
         def reject_stage(source_path):
             if pathlib.Path(source_path).name.startswith(".acquisition-next-"):
@@ -546,23 +625,33 @@ class SourceUpdateTests(unittest.TestCase):
             return verify(source_path)
 
         with (
-            patch.object(updates, "verify", side_effect=reject_stage),
-            patch.object(updates.shutil, "rmtree", side_effect=cleanup),
+            patch.object(self.source_updates, "verify", side_effect=reject_stage),
+            patch.object(self.source_updates.shutil, "rmtree", side_effect=cleanup),
             self.assertRaises(BaseExceptionGroup) as caught,
         ):
-            updates.import_archive(self.source, self.pin, self.archive)
+            self.source_updates.import_archive(self.source, self.pin, self.archive)
 
         self.assertEqual((primary, cleanup), caught.exception.exceptions)
         self.assert_old_source()
 
     def install_reviewed_updater(self):
-        self.old["acquisition_tool/source_update.py"] = (ROOT / "bootstrap/acquisition/acquisition_tool/source_update.py").read_bytes()
+        self.old["acquisition_tool/source_update.py"] = (
+            ROOT / "bootstrap/acquisition/acquisition_tool/source_update.py"
+        ).read_bytes()
 
         self.write_snapshot(self.source, "1.0.0", self.old)
 
-    def download(self, url, *, timeout):
-        self.assertEqual(url, "https://github.com/numpde/nmr-provider-tools/releases/download/v2.0.0/acquisition-owner-2.0.0.tar.gz")
-        self.assertEqual(timeout, 60)
+    def download(self, asset_request: public_release.urllib.request.Request, *, timeout: float) -> io.BytesIO:
+        self.assertEqual(
+            "https://github.com/numpde/nmr-provider-tools/releases/download/v2.0.0/acquisition-owner-2.0.0.tar.gz",
+            asset_request.full_url,
+        )
+
+        self.assertEqual(60, timeout)
+        proxy_endpoint = self.public_release.urllib.parse.urlsplit("http://" + asset_request.host)
+
+        self.assertEqual("127.0.0.1", proxy_endpoint.hostname)
+        self.assertGreater(proxy_endpoint.port, 0)
 
         return io.BytesIO(self.archive.read_bytes())
 
@@ -570,28 +659,125 @@ class SourceUpdateTests(unittest.TestCase):
         self.install_reviewed_updater()
 
         with (
-            patch.object(public_release.urllib.request, "build_opener") as opener,
-            patch.object(downloads, "download_asset", wraps=downloads.download_asset) as download,
-            patch.object(subprocess, "run", side_effect=AssertionError("Bootstrap downloading must not invoke external commands")),
+            patch.object(self.public_release.urllib.request, "build_opener") as opener,
+            patch.object(self.downloader, "download_asset", wraps=self.downloader.download_asset) as download,
+            patch.object(
+                subprocess,
+                "run",
+                side_effect=AssertionError("Bootstrap downloading must not invoke external commands")
+            ),
         ):
             opener.return_value.open.side_effect = self.download
 
-            downloads.update(self.source, self.pin)
+            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
 
         self.assertEqual(1, download.call_count)
-        self.assertEqual("2.0.0", updates.verify(self.source)["release_version"])
+        self.assertEqual("2.0.0", self.source_updates.verify(self.source)["release_version"])
         self.assertFalse(download.call_args.args[3].parent.exists())
+
+    def test_route_capture_failure_refuses_before_transfer_or_publication(self) -> None:
+        """A missing selected DNS route never delegates to the host default."""
+        resolver_failure = OSError("selected interface DNS capture failed")
+
+        with (
+            patch.object(self.downloader, "capture_dns_servers", side_effect=resolver_failure),
+            patch.object(self.downloader, "download_asset") as source_transfer,
+            self.assertRaises(OSError) as rejected,
+        ):
+            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
+
+        self.assertIs(resolver_failure, rejected.exception)
+        source_transfer.assert_not_called()
+        self.assert_old_source()
+
+    def test_source_import_waits_for_the_last_actual_route_handler(self) -> None:
+        """A downloaded archive cannot publish while its route still has work."""
+        from provider_core import bound_http_proxy
+
+        request_admitted = threading.Event()
+        release_request = threading.Event()
+        transfer_returned = threading.Event()
+        handler_finished = threading.Event()
+        closing_route = threading.Event()
+        update_finished = threading.Event()
+        update_failures: list[BaseException] = []
+        proxy_connections: list[socket.socket] = []
+
+        class HeldRequest(socketserver.BaseRequestHandler):
+            def handle(self) -> None:
+                request_admitted.set()
+                release_request.wait(timeout=10)
+                handler_finished.set()
+
+        class HeldRouteServer(bound_http_proxy.ProxyServer):
+            request_handler = HeldRequest
+
+            def server_close(self) -> None:
+                closing_route.set()
+                super().server_close()
+
+        def capture_archive(
+            _repository: str,
+            _tag: str,
+            _name: str,
+            archive_path: pathlib.Path,
+            *,
+            timeout_seconds: float,
+            proxy_port: int,
+        ) -> None:
+            proxy_connections.append(socket.create_connection(("127.0.0.1", proxy_port), timeout=2))
+
+            if not request_admitted.wait(timeout=3):
+                raise AssertionError("The actual proxy did not admit its request")
+
+            archive_path.write_bytes(self.archive.read_bytes())
+            transfer_returned.set()
+
+        def update_source() -> None:
+            try:
+                self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
+            except BaseException as update_failure:
+                update_failures.append(update_failure)
+            finally:
+                update_finished.set()
+
+        with (
+            patch.object(bound_http_proxy, "ProxyServer", HeldRouteServer),
+            patch.object(self.downloader, "download_asset", side_effect=capture_archive),
+        ):
+            updater_thread = threading.Thread(target=update_source, daemon=True)
+
+            updater_thread.start()
+
+            try:
+                self.assertTrue(transfer_returned.wait(timeout=3))
+                self.assertTrue(closing_route.wait(timeout=3))
+                self.assertFalse(update_finished.wait(timeout=0.15))
+                self.assertFalse(handler_finished.is_set())
+                self.assert_old_source()
+            finally:
+                release_request.set()
+
+                for connection in proxy_connections:
+                    connection.close()
+
+                updater_thread.join(timeout=5)
+                self.assertFalse(updater_thread.is_alive())
+
+        self.assertEqual([], update_failures)
+        self.assertTrue(handler_finished.is_set())
+        self.assertEqual("2.0.0", self.source_updates.verify(self.source)["release_version"])
 
     def test_downloaded_bytes_must_match_the_pin_before_source_replacement(self):
         self.install_reviewed_updater()
 
         with (
-            patch.object(public_release.urllib.request, "build_opener") as opener,
+            patch.object(self.public_release.urllib.request, "build_opener") as opener,
             self.assertRaises(ValueError),
         ):
             opener.return_value.open.return_value = io.BytesIO(b"untrusted response bytes")
 
-            downloads.update(self.source, self.pin)
+            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
 
         self.assert_old_source()
         self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
@@ -601,9 +787,9 @@ class SourceUpdateTests(unittest.TestCase):
 
         self.write_snapshot(self.source, "1.0.0", self.old)
 
-        with patch.object(public_release.urllib.request, "build_opener") as opener:
+        with patch.object(self.public_release.urllib.request, "build_opener") as opener:
             opener.return_value.open.side_effect = self.download
-            manifest = downloads.update(self.source, self.pin)
+            manifest = self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
 
         self.assertEqual("2.0.0", manifest["release_version"])
 
@@ -618,9 +804,9 @@ class SourceUpdateTests(unittest.TestCase):
 
             return response
 
-        with patch.object(public_release.urllib.request, "build_opener") as opener:
+        with patch.object(self.public_release.urllib.request, "build_opener") as opener:
             opener.return_value.open.side_effect = download_and_change_pin
-            manifest = downloads.update(self.source, self.pin)
+            manifest = self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
 
         self.assertEqual("2.0.0", manifest["release_version"])
         self.assertEqual(changed_pin, json.loads(self.pin.read_text()))
@@ -640,18 +826,18 @@ class SourceUpdateTests(unittest.TestCase):
                 raise cleanup_failure
 
         with (
-            patch.object(downloads.tempfile, "TemporaryDirectory", return_value=DownloadDirectory()),
-            patch.object(public_release.urllib.request, "build_opener") as opener,
+            patch.object(self.downloader.tempfile, "TemporaryDirectory", return_value=DownloadDirectory()),
+            patch.object(self.public_release.urllib.request, "build_opener") as opener,
             self.assertRaises(PermissionError) as caught,
         ):
             opener.return_value.open.side_effect = self.download
 
-            downloads.update(self.source, self.pin)
+            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
 
         self.assertIs(cleanup_failure, caught.exception)
         self.assertIn("published", " ".join(cleanup_failure.__notes__))
         self.assertIn(str(self.source), " ".join(cleanup_failure.__notes__))
-        self.assertEqual("2.0.0", updates.verify(self.source)["release_version"])
+        self.assertEqual("2.0.0", self.source_updates.verify(self.source)["release_version"])
 
     def test_edit_during_download_is_not_overwritten(self):
         self.install_reviewed_updater()
@@ -664,17 +850,114 @@ class SourceUpdateTests(unittest.TestCase):
             return response
 
         with (
-            patch.object(public_release.urllib.request, "build_opener") as opener,
-            patch.object(downloads, "download_asset", wraps=downloads.download_asset) as download,
+            patch.object(self.public_release.urllib.request, "build_opener") as opener,
+            patch.object(self.downloader, "download_asset", wraps=self.downloader.download_asset) as download,
             self.assertRaises(ValueError),
         ):
             opener.return_value.open.side_effect = download_and_edit
 
-            downloads.update(self.source, self.pin)
+            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
 
         self.assertEqual(b"edit during download", (self.source / "acquisition_tool/old.py").read_bytes())
         self.assertFalse(download.call_args.args[3].parent.exists())
         self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
+
+
+class PinnedSourceRouteTests(unittest.TestCase):
+    """The source transfer and redirects cannot acquire ambient network authority."""
+
+    def test_ambient_proxy_and_no_proxy_cannot_bypass_owned_tunnel(self) -> None:
+        """Exercise urllib CONNECT while forbidding every non-proxy socket."""
+        observed_targets: list[str] = []
+
+        class RejectTunnel(http.server.BaseHTTPRequestHandler):
+            def do_CONNECT(self) -> None:
+                observed_targets.append(self.path)
+                self.send_response(502)
+                self.end_headers()
+                self.close_connection = True
+
+            def log_message(self, _format: str, *_arguments: object) -> None:
+                pass
+
+        with http.server.HTTPServer(("127.0.0.1", 0), RejectTunnel) as tunnel_probe:
+            probe_thread = threading.Thread(target=tunnel_probe.serve_forever)
+
+            probe_thread.start()
+            proxy_address = tunnel_probe.server_address
+            system_connect = socket.create_connection
+
+            def connect_owned_proxy(
+                peer_address: tuple[str, int],
+                timeout: float,
+                source_address: tuple[str, int] | None = None,
+            ) -> socket.socket:
+                self.assertEqual(proxy_address, peer_address, "An unowned direct connection was attempted")
+
+                return system_connect(peer_address, timeout, source_address)
+
+            try:
+                with (
+                    tempfile.TemporaryDirectory() as destination_directory,
+                    patch.dict(
+                        os.environ,
+                        {
+                            "HTTPS_PROXY": "http://unowned.invalid:1",
+                            "https_proxy": "http://unowned.invalid:1",
+                            "ALL_PROXY": "http://unowned.invalid:2",
+                            "all_proxy": "http://unowned.invalid:2",
+                            "NO_PROXY": "*",
+                            "no_proxy": "*",
+                        },
+                    ),
+                    patch.object(socket, "create_connection", side_effect=connect_owned_proxy),
+                    self.assertRaisesRegex(public_release.urllib.error.URLError, "Tunnel connection failed: 502"),
+                ):
+                    public_release.download_asset(
+                        "numpde/nmr-provider-tools",
+                        "v1",
+                        "source.tar.gz",
+                        pathlib.Path(destination_directory) / "source.tar.gz",
+                        timeout_seconds=2,
+                        proxy_port=proxy_address[1],
+                    )
+            finally:
+                tunnel_probe.shutdown()
+                probe_thread.join(timeout=3)
+                self.assertFalse(probe_thread.is_alive())
+
+        self.assertEqual(["github.com:443"], observed_targets)
+
+    def test_https_redirects_preserve_transport_in_both_owned_modes(self) -> None:
+        """Redirects keep explicit routing where required and never allow downgrade."""
+
+        for proxy_authority in (None, "127.0.0.1:41237"):
+            with self.subTest(proxy_authority=proxy_authority):
+                redirects = public_release._HttpsRedirects(proxy_authority=proxy_authority)
+                routed_request = public_release.urllib.request.Request("https://github.com/example/release")
+
+                if proxy_authority is not None:
+                    routed_request.set_proxy(proxy_authority, "https")
+
+                for redirect_url in ("https://first.invalid/payload", "https://second.invalid/final"):
+                    routed_request = redirects.redirect_request(routed_request, None, 302, "redirect", {}, redirect_url)
+
+                    self.assertEqual(redirect_url, routed_request.full_url)
+
+                    self.assertEqual(
+                        proxy_authority or public_release.urllib.parse.urlsplit(redirect_url).netloc,
+                        routed_request.host,
+                    )
+
+                with self.assertRaises(ValueError):
+                    redirects.redirect_request(
+                        routed_request,
+                        None,
+                        302,
+                        "redirect",
+                        {},
+                        "http://downgrade.invalid/payload"
+                    )
 
 
 class VerifiedPublicArtifactTests(unittest.TestCase):
@@ -682,6 +965,7 @@ class VerifiedPublicArtifactTests(unittest.TestCase):
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
+
         self.addCleanup(temporary.cleanup)
         self.pool = pathlib.Path(temporary.name)
         self.payload = b"pinned build tool\n"
@@ -695,15 +979,21 @@ class VerifiedPublicArtifactTests(unittest.TestCase):
     def test_download_then_cache_reuse_never_redownloads(self):
         with patch.object(public_release.urllib.request, "build_opener") as opener:
             opener.return_value.open.return_value = io.BytesIO(self.payload)
+
             self.fetch()
             opener.return_value.open.assert_called_once_with(self.url, timeout=120)
 
         destination = self.pool / self.name
+
         self.assertEqual(self.payload, destination.read_bytes())
         self.assertEqual(0o644, destination.stat().st_mode & 0o777)
         inode = destination.stat().st_ino
 
-        with patch.object(public_release.urllib.request, "build_opener", side_effect=AssertionError("cached bytes need no network")):
+        with patch.object(
+            public_release.urllib.request,
+            "build_opener",
+            side_effect=AssertionError("cached bytes need no network")
+        ):
             self.fetch()
 
         self.assertEqual(inode, destination.stat().st_ino)
@@ -720,9 +1010,14 @@ class VerifiedPublicArtifactTests(unittest.TestCase):
 
     def test_wrong_cache_is_preserved_and_never_replaced(self):
         destination = self.pool / self.name
+
         destination.write_bytes(b"wrong cache")
 
-        with patch.object(public_release.urllib.request, "build_opener", side_effect=AssertionError("refuse corrupt cache")):
+        with patch.object(
+            public_release.urllib.request,
+            "build_opener",
+            side_effect=AssertionError("refuse corrupt cache")
+        ):
             with self.assertRaisesRegex(ValueError, "different SHA-256"):
                 self.fetch()
 
@@ -746,11 +1041,13 @@ class VerifiedPublicArtifactTests(unittest.TestCase):
 
         with patch.object(public_release.urllib.request, "build_opener") as opener:
             opener.return_value.open.return_value = io.BytesIO(b"wrong bytes")
+
             with patch.object(pathlib.Path, "unlink", refuse_cleanup):
                 with self.assertRaises(PermissionError) as caught:
                     self.fetch()
 
         retained = pathlib.Path(caught.exception.filename)
+
         self.assertEqual(self.pool, retained.parent)
         self.assertEqual(b"wrong bytes", retained.read_bytes())
         self.assertIsInstance(caught.exception.__context__, ValueError)
@@ -768,6 +1065,7 @@ class VerifiedPublicArtifactTests(unittest.TestCase):
 
         self.assertEqual([], list(self.pool.iterdir()))
         destination = self.pool / self.name
+
         destination.write_bytes(oversized)
 
         with self.assertRaisesRegex(ValueError, "8 MiB"):
@@ -776,18 +1074,34 @@ class VerifiedPublicArtifactTests(unittest.TestCase):
         self.assertEqual(len(oversized), destination.stat().st_size)
 
     def test_invalid_declaration_cannot_open_network_or_write_pool(self):
-        for changes in ({"name": "../outside"}, {"name": "/absolute"}, {"name": "."}, {"digest": "bad"}, {"url": "http://example.invalid/tool"}):
+        for changes in (
+            {"name": "../outside"},
+            {"name": "/absolute"},
+            {"name": "."},
+            {"digest": "bad"},
+            {"url": "http://example.invalid/tool"},
+        ):
             with self.subTest(changes=changes):
                 values = {"name": self.name, "digest": self.digest, "url": self.url} | changes
 
-                with patch.object(public_release.urllib.request, "build_opener", side_effect=AssertionError("invalid declaration")):
+                with patch.object(
+                    public_release.urllib.request,
+                    "build_opener",
+                    side_effect=AssertionError("invalid declaration")
+                ):
                     with self.assertRaises(ValueError):
-                        public_release.fetch_verified_artifact(self.pool, values["url"], values["name"], values["digest"])
+                        public_release.fetch_verified_artifact(
+                            self.pool,
+                            values["url"],
+                            values["name"],
+                            values["digest"]
+                        )
 
         self.assertEqual([], list(self.pool.iterdir()))
 
     def test_cached_symlink_is_refused_without_touching_target(self):
         target = self.pool / "target"
+
         target.write_bytes(self.payload)
         (self.pool / self.name).symlink_to(target)
 
@@ -799,25 +1113,40 @@ class VerifiedPublicArtifactTests(unittest.TestCase):
     def test_cached_fifo_refuses_with_a_bounded_subprocess(self):
         os.mkfifo(self.pool / self.name)
         program = "import pathlib,runpy,sys; module=runpy.run_path(sys.argv[1]); module['fetch_verified_artifact'](pathlib.Path(sys.argv[2]),sys.argv[3],sys.argv[4],sys.argv[5])"
-        result = subprocess.run([sys.executable, "-B", "-c", program, public_release.__file__, str(self.pool), self.url, self.name, self.digest], capture_output=True, text=True, timeout=5)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                program,
+                public_release.__file__,
+                str(self.pool),
+                self.url,
+                self.name,
+                self.digest,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+
         self.assertNotEqual(0, result.returncode)
         self.assertIn("not a regular file", result.stderr)
 
-    def test_https_redirect_policy_remains_shared(self):
-        request = public_release.urllib.request.Request(self.url)
-        redirects = public_release._HttpsRedirects()
-
-        with self.assertRaises(ValueError):
-            redirects.redirect_request(request, None, 302, "redirect", {}, "http://example.invalid/tool")
-
-        redirected = redirects.redirect_request(request, None, 302, "redirect", {}, "https://cdn.example.invalid/tool")
-        self.assertEqual("https://cdn.example.invalid/tool", redirected.full_url)
-
     def test_cli_selects_exact_declaration_and_pool(self):
         declaration = self.pool / "artifact.json"
+
         declaration.write_text(json.dumps({"url": self.url, "name": self.name, "sha256": self.digest}))
 
-        with patch.object(sys, "argv", ["public_release.py", "--declaration", str(declaration), "--pool", str(self.pool)]), patch.object(public_release, "fetch_verified_artifact") as fetch:
+        with (
+            patch.object(
+                sys,
+                "argv",
+                ["public_release.py", "--declaration", str(declaration), "--pool", str(self.pool)]
+            ),
+            patch.object(public_release, "fetch_verified_artifact") as fetch,
+        ):
             public_release.main()
 
         fetch.assert_called_once_with(self.pool, self.url, self.name, self.digest)

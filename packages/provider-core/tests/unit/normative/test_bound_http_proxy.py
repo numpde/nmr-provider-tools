@@ -24,12 +24,12 @@ def _dns_response(host):
     """Answer one fixed IPv4 question using a legal compressed owner name."""
 
     return (
-        struct.pack("!HHHHHH", 111, 0x8180, 1, 1, 0, 0) +
-        encode_dns_name(host) +
-        struct.pack("!HH", 1, 1) +
-        b"\xc0\x0c" +
-        struct.pack("!HHIH", 1, 1, 60, 4) +
-        b"\xcb\x00\x71\x01"
+        struct.pack("!HHHHHH", 111, 0x8180, 1, 1, 0, 0)
+        + encode_dns_name(host)
+        + struct.pack("!HH", 1, 1)
+        + b"\xc0\x0c"
+        + struct.pack("!HHIH", 1, 1, 60, 4)
+        + b"\xcb\x00\x71\x01"
     )
 
 
@@ -54,7 +54,11 @@ class DNSQueryTests(unittest.TestCase):
         resolver.setsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"eth0\0")
         resolver.connect.assert_called_once_with(("203.0.113.53", 53))
         self.assertEqual([call.args[0] for call in resolver.settimeout.call_args_list], [3, 2.8, 2.4])
-        self.assertEqual(resolver.send.call_args.args[0][12:], encode_dns_name("example.invalid") + struct.pack("!HH", 1, 1))
+
+        self.assertEqual(
+            resolver.send.call_args.args[0][12:],
+            encode_dns_name("example.invalid") + struct.pack("!HH", 1, 1)
+        )
 
     def test_dns_rejects_a_reply_for_another_question(self):
         resolver = MagicMock()
@@ -118,6 +122,25 @@ class DNSQueryTests(unittest.TestCase):
 
 
 class BoundProxyTests(unittest.TestCase):
+    def test_failed_host_listener_start_closes_its_socket(self) -> None:
+        """A failed serving thread leaves no route or blocking shutdown wait."""
+        start_failure = RuntimeError("listener thread unavailable")
+        route_server = bound_http_proxy.ProxyServer(("127.0.0.1", 0), "lo", dns_servers=("192.0.2.53",))
+
+        self.addCleanup(route_server.server_close)
+
+        with (
+            patch.object(bound_http_proxy, "ProxyServer", return_value=route_server),
+            patch.object(bound_http_proxy.threading.Thread, "start", side_effect=start_failure),
+            patch.object(route_server, "shutdown", side_effect=AssertionError("No serving loop exists")),
+            self.assertRaises(RuntimeError) as start_rejection,
+        ):
+            with bound_http_proxy.bound_proxy("lo", dns_servers=("192.0.2.53",)):
+                self.fail("A failed serving thread cannot expose a route")
+
+        self.assertIs(start_failure, start_rejection.exception)
+        self.assertEqual(-1, route_server.socket.fileno())
+
     def test_explicit_resolver_file_cannot_fall_back_to_global_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             resolver_path = pathlib.Path(directory) / "resolv.conf"
@@ -134,15 +157,20 @@ class BoundProxyTests(unittest.TestCase):
     def test_system_stub_is_admitted_but_its_failure_never_selects_an_uplink(self):
         with tempfile.TemporaryDirectory() as directory:
             resolver_path = pathlib.Path(directory) / "resolv.conf"
+
             resolver_path.write_text("nameserver 127.0.0.53\n")
             captured = bound_http_proxy._dns_servers(resolver_path, interface="system")
+
             self.assertEqual(captured, ("127.0.0.53",))
 
         failure = TimeoutError("configured stub did not answer")
-        with patch.object(bound_http_proxy, "_dns_servers") as discover, \
-                patch.object(bound_http_proxy, "_query_ipv4", side_effect=failure) as query, \
-                patch.object(bound_http_proxy.time, "monotonic", return_value=0), \
-                self.assertRaises(bound_http_proxy.ProxyResolutionFailed) as rejected:
+
+        with (
+            patch.object(bound_http_proxy, "_dns_servers") as discover,
+            patch.object(bound_http_proxy, "_query_ipv4", side_effect=failure) as query,
+            patch.object(bound_http_proxy.time, "monotonic", return_value=0),
+            self.assertRaises(bound_http_proxy.ProxyResolutionFailed) as rejected,
+        ):
             bound_http_proxy.resolve_ipv4_bound("example.invalid", "system", deadline=30, dns_servers=captured)
 
         query.assert_called_once_with("example.invalid", "127.0.0.53", "system", deadline=30)
@@ -150,9 +178,11 @@ class BoundProxyTests(unittest.TestCase):
         self.assertEqual(rejected.exception.failures, (failure,))
 
     def test_captured_resolvers_remain_bound_without_rereading_configuration(self):
-        with patch.object(bound_http_proxy, "_dns_servers") as discover, \
-                patch.object(bound_http_proxy, "_query_ipv4", return_value=({"api.example": ["192.0.2.1"]}, {})) as query, \
-                patch.object(bound_http_proxy.time, "monotonic", return_value=0):
+        with (
+            patch.object(bound_http_proxy, "_dns_servers") as discover,
+            patch.object(bound_http_proxy, "_query_ipv4", return_value=({"api.example": ["192.0.2.1"]}, {})) as query,
+            patch.object(bound_http_proxy.time, "monotonic", return_value=0),
+        ):
             addresses = bound_http_proxy.resolve_ipv4_bound(
                 "api.example",
                 "wlan0",
@@ -171,6 +201,7 @@ class BoundProxyTests(unittest.TestCase):
             self.assertRaises(bound_http_proxy.ProxyResolutionFailed),
         ):
             bound_http_proxy.resolve_ipv4_bound("api.example", "lo", deadline=30, dns_servers=("PRIVATE-RESOLVER",))
+
         query.assert_not_called()
         channel.assert_not_called()
 
@@ -194,7 +225,11 @@ class BoundProxyTests(unittest.TestCase):
         with bound_http_proxy.ProxyServer(("127.0.0.1", 0), "lo") as server:
             server._slots.set_limit(1)
 
-            with patch.object(bound_http_proxy.socketserver.ThreadingMixIn, "process_request", side_effect=RuntimeError("cannot start worker")):
+            with patch.object(
+                bound_http_proxy.socketserver.ThreadingMixIn,
+                "process_request",
+                side_effect=RuntimeError("cannot start worker"),
+            ):
                 with self.assertRaisesRegex(RuntimeError, "cannot start worker"):
                     server.process_request(MagicMock(), ("127.0.0.1", 1))
 
@@ -235,33 +270,38 @@ class BoundProxyTests(unittest.TestCase):
                     capture_proxy_logs(errors),
                 ):
                     if isinstance(reply_failure, OSError):
-                        bound_http_proxy.ProxyHandler(client_socket, ("127.0.0.1", 1), SimpleNamespace(outbound_interface="lo", dns_servers=None))
+                        bound_http_proxy.ProxyHandler(
+                            client_socket,
+                            ("127.0.0.1", 1),
+                            SimpleNamespace(outbound_interface="lo", dns_servers=None)
+                        )
+
                         self.assertIn("ValueError", errors.getvalue())
                         self.assertIn("OSError", errors.getvalue())
                         self.assertNotIn(str(original), errors.getvalue())
                         self.assertNotIn("failure reply could not be written", errors.getvalue())
                     else:
                         with self.assertRaises(RuntimeError) as rejected:
-                            bound_http_proxy.ProxyHandler(client_socket, ("127.0.0.1", 1), SimpleNamespace(outbound_interface="lo", dns_servers=None))
+                            bound_http_proxy.ProxyHandler(
+                                client_socket,
+                                ("127.0.0.1", 1),
+                                SimpleNamespace(outbound_interface="lo", dns_servers=None),
+                            )
 
                         self.assertIs(reply_failure, rejected.exception)
                         self.assertEqual("", errors.getvalue())
 
                 connect.assert_not_called()
 
-                client_socket.sendall.assert_called_once_with(
-                    b"HTTP/1.1 502 Bad Gateway\r\n"
+                client_socket.sendall.assert_called_once_with(b"HTTP/1.1 502 Bad Gateway\r\n"
                     b"Connection: close\r\n"
-                    b"\r\n"
-                )
+                    b"\r\n")
 
     def test_header_limit_accepts_exact_boundary_and_rejects_one_extra_byte(self):
         max_header_bytes = bound_http_proxy.MAX_HEADER_BYTES
 
-        header = b"x" * (max_header_bytes - 4) + (
-            b"\r\n"
-            b"\r\n"
-        )
+        header = b"x" * (max_header_bytes - 4) + (b"\r\n"
+            b"\r\n")
 
         client = MagicMock()
         client.recv.side_effect = [header[index : index + 8192] for index in range(0, len(header), 8192)]
@@ -269,33 +309,32 @@ class BoundProxyTests(unittest.TestCase):
         self.assertEqual(bound_http_proxy.receive_headers(client), (header, b""))
 
         for oversized in (
-            b"x" * (max_header_bytes - 3) + (
-                b"\r\n"
-                b"\r\n"
-            ),
+            b"x" * (max_header_bytes - 3) + (b"\r\n"
+            b"\r\n"),
             b"x" * (max_header_bytes + 1)
         ):
-            with self.subTest(
-                terminated=oversized.endswith(
-                    b"\r\n"
-                    b"\r\n"
-                )
-            ):
+            with self.subTest(terminated=oversized.endswith(b"\r\n"
+                b"\r\n")):
                 client.recv.side_effect = [oversized[index : index + 8192] for index in range(0, len(oversized), 8192)]
 
                 with self.assertRaisesRegex(ValueError, "header_byte_count=.* should be at most MAX_HEADER_BYTES="):
                     bound_http_proxy.receive_headers(client)
 
     def test_exact_limit_header_keeps_body_coalesced_with_its_final_fragment(self):
-        header = b"x" * (bound_http_proxy.MAX_HEADER_BYTES - 4) + (
-            b"\r\n"
-            b"\r\n"
-        )
+        header = b"x" * (bound_http_proxy.MAX_HEADER_BYTES - 4) + (b"\r\n"
+            b"\r\n")
 
         body = b"body received with the terminator"
         prefix = header[:-1]
         client = MagicMock()
-        client.recv.side_effect = [*[prefix[index : index + 8192] for index in range(0, len(prefix), 8192)], header[-1:] + body]
+
+        client.recv.side_effect = [
+            *[
+                prefix[index : index + 8192]
+                for index in range(0, len(prefix), 8192)
+            ],
+            header[-1:] + body,
+        ]
 
         self.assertEqual(bound_http_proxy.receive_headers(client), (header, body))
 
@@ -321,10 +360,8 @@ class BoundProxyTests(unittest.TestCase):
         for port in ("0", "65536", "-1", private):
             for target in ("CONNECT example.invalid:" + port, "GET http://example.invalid:" + port + "/"):
                 with self.subTest(target=target), patch.object(bound_http_proxy, "connect_bound") as connect:
-                    header = (target + (
-                        " HTTP/1.1\r\n"
-                        "\r\n"
-                    )).encode("ascii")
+                    header = (target + (" HTTP/1.1\r\n"
+                        "\r\n")).encode("ascii")
 
                     with self.assertRaises(ValueError) as rejected:
                         http_proxy.parse_destination(header)
@@ -334,7 +371,11 @@ class BoundProxyTests(unittest.TestCase):
                     errors = io.StringIO()
 
                     with capture_proxy_logs(errors):
-                        bound_http_proxy.ProxyHandler(client_socket, ("127.0.0.1", 1), SimpleNamespace(outbound_interface="lo", dns_servers=None))
+                        bound_http_proxy.ProxyHandler(
+                            client_socket,
+                            ("127.0.0.1", 1),
+                            SimpleNamespace(outbound_interface="lo", dns_servers=None)
+                        )
 
                     connect.assert_not_called()
 
@@ -353,10 +394,8 @@ class BoundProxyTests(unittest.TestCase):
 
         with self.assertRaises(ValueError) as rejected:
             http_proxy.parse_destination(
-                (
-                    f"CONNECT example.invalid:{private} HTTP/1.1\r\n"
-                    f"\r\n"
-                ).encode(),
+                (f"CONNECT example.invalid:{private} HTTP/1.1\r\n"
+                    f"\r\n").encode(),
             )
 
         self.assertNotIn(private, str(rejected.exception))
@@ -364,7 +403,11 @@ class BoundProxyTests(unittest.TestCase):
     def _admission_failure_replies(self):
         private = "private-query-or-header-marker"
 
-        for failure in (ValueError("Bearer " + private), OSError("Bearer " + private), UnicodeError("Bearer " + private)):
+        for failure in (
+            ValueError("Bearer " + private),
+            OSError("Bearer " + private),
+            UnicodeError("Bearer " + private),
+        ):
             with self.subTest(kind=type(failure).__name__):
                 client_socket = MagicMock()
                 errors = io.StringIO()
@@ -374,7 +417,11 @@ class BoundProxyTests(unittest.TestCase):
                     patch.object(bound_http_proxy, "connect_bound") as connect,
                     capture_proxy_logs(errors),
                 ):
-                    bound_http_proxy.ProxyHandler(client_socket, ("127.0.0.1", 1), SimpleNamespace(outbound_interface="lo", dns_servers=None))
+                    bound_http_proxy.ProxyHandler(
+                        client_socket,
+                        ("127.0.0.1", 1),
+                        SimpleNamespace(outbound_interface="lo", dns_servers=None)
+                    )
 
                 yield (failure, client_socket, connect, errors.getvalue(), private)
 
@@ -382,11 +429,9 @@ class BoundProxyTests(unittest.TestCase):
         for (failure, client_socket, connect, rendered, _private) in self._admission_failure_replies():
             connect.assert_not_called()
 
-            client_socket.sendall.assert_called_once_with(
-                b"HTTP/1.1 502 Bad Gateway\r\n"
+            client_socket.sendall.assert_called_once_with(b"HTTP/1.1 502 Bad Gateway\r\n"
                 b"Connection: close\r\n"
-                b"\r\n"
-            )
+                b"\r\n")
 
             self.assertIn("request admission", rendered)
             self.assertIn(type(failure).__name__, rendered)
@@ -409,10 +454,8 @@ class BoundProxyTests(unittest.TestCase):
                     b"GET http://example.invalid/ HTTP/1.1\r\n"
                     b"\r\n"
                     if phase == "http_header"
-                    else (
-                        b"CONNECT example.invalid:443 HTTP/1.1\r\n"
-                        b"\r\n"
-                    )
+                    else (b"CONNECT example.invalid:443 HTTP/1.1\r\n"
+                        b"\r\n")
                 )
 
                 # silent-defaults: allow-contract -- Only the CONNECT remainder case supplies coalesced body bytes; the other failure phases deliberately have no remainder; proof=tests/repository/test_bound_http_proxy.py::BoundProxyTests.test_forwarding_attempt_failure_never_appends_an_http_status
@@ -431,15 +474,17 @@ class BoundProxyTests(unittest.TestCase):
                     patch.object(bound_http_proxy, "relay", side_effect=OSError(private)) as relay,
                     capture_proxy_logs(errors),
                 ):
-                    bound_http_proxy.ProxyHandler(client_socket, ("127.0.0.1", 1), SimpleNamespace(outbound_interface="lo", dns_servers=None))
+                    bound_http_proxy.ProxyHandler(
+                        client_socket,
+                        ("127.0.0.1", 1),
+                        SimpleNamespace(outbound_interface="lo", dns_servers=None)
+                    )
 
                 if phase == "http_header":
                     client_socket.sendall.assert_not_called()
                 else:
-                    client_socket.sendall.assert_called_once_with(
-                        b"HTTP/1.1 200 Connection Established\r\n"
-                        b"\r\n"
-                    )
+                    client_socket.sendall.assert_called_once_with(b"HTTP/1.1 200 Connection Established\r\n"
+                        b"\r\n")
 
                 if phase == "relay":
                     relay.assert_called_once_with(client_socket, outbound)
@@ -467,10 +512,8 @@ class BoundProxyTests(unittest.TestCase):
         # silent-defaults: allow-contract -- The GET and CONNECT cases choose their respective request-target forms before observing both peers' first-write timeout settings; proof=tests/repository/test_bound_http_proxy.py::BoundProxyTests.test_forwarding_owns_write_budget_after_header_deadline_nearly_expires
         target = "http://example.invalid/" if method == "GET" else "example.invalid:443"
 
-        header = (
-            f"{method} {target} HTTP/1.1\r\n"
-            f"\r\n"
-        ).encode("ascii")
+        header = (f"{method} {target} HTTP/1.1\r\n"
+            f"\r\n").encode("ascii")
 
         fragments = iter(((29, header[:-1]), (29.9, header[-1:])))
 
@@ -491,7 +534,11 @@ class BoundProxyTests(unittest.TestCase):
             patch.object(bound_http_proxy, "connect_bound", return_value=outbound),
             patch.object(bound_http_proxy, "relay"),
         ):
-            bound_http_proxy.ProxyHandler(client_socket, ("127.0.0.1", 1), SimpleNamespace(outbound_interface="lo", dns_servers=None))
+            bound_http_proxy.ProxyHandler(
+                client_socket,
+                ("127.0.0.1", 1),
+                SimpleNamespace(outbound_interface="lo", dns_servers=None)
+            )
 
         self.assertEqual([call.args[0] for call in client_socket.settimeout.call_args_list], [30, 1, 120])
         self.assertEqual(observed, [(120, 120)])
@@ -522,42 +569,58 @@ class BoundProxyTests(unittest.TestCase):
         outbound.connect.assert_not_called()
         outbound.close.assert_called_once_with()
 
-    def test_startup_binding_failure_cannot_publish_readiness(self):
-        """The local no-transfer binding probe must succeed before readiness."""
+    def test_startup_binding_failure_never_exposes_a_route(self) -> None:
+        """Both front doors require device binding before listener admission."""
 
         with tempfile.TemporaryDirectory() as temporary:
             ready = pathlib.Path(temporary) / "proxy.port"
-            probe = MagicMock()
-            probe.__enter__.return_value = probe
-            probe.setsockopt.side_effect = PermissionError("scripted binding failure")
 
-            with (
-                patch.object(bound_http_proxy, "require_interface"),
-                patch.object(bound_http_proxy.socket, "socket", return_value=probe),
-                patch.object(bound_http_proxy, "ProxyServer") as server,
-                patch.object(
-                    bound_http_proxy.sys,
-                    "argv",
-                    ["proxy", "--interface", "eth0", "--port", "0", "--ready-file", str(ready)]
-                ),
-                self.assertRaises(PermissionError),
-            ):
-                bound_http_proxy.main()
+            for entrypoint in ("cli", "host-scope"):
+                probe = MagicMock()
+                probe.__enter__.return_value = probe
+                probe.setsockopt.side_effect = PermissionError("scripted binding failure")
 
-            self.assertFalse(ready.exists())
-            server.assert_not_called()
-            probe.connect.assert_not_called()
+                with (
+                    self.subTest(entrypoint=entrypoint),
+                    patch.object(bound_http_proxy, "require_interface"),
+                    patch.object(bound_http_proxy.socket, "socket", return_value=probe),
+                    patch.object(bound_http_proxy, "ProxyServer") as server,
+                    patch.object(
+                        bound_http_proxy.sys,
+                        "argv",
+                        ["proxy", "--interface", "eth0", "--port", "0", "--ready-file", str(ready)],
+                    ),
+                    self.assertRaises(PermissionError),
+                ):
+                    if entrypoint == "cli":
+                        bound_http_proxy.main()
+                    else:
+                        with bound_http_proxy.bound_proxy("eth0", dns_servers=("192.0.2.53",)):
+                            self.fail("A failed binding cannot expose a route")
+
+                self.assertFalse(ready.exists())
+                server.assert_not_called()
+                probe.connect.assert_not_called()
 
     def test_startup_admission_reports_native_failure_without_echoing_its_text(self):
         with tempfile.TemporaryDirectory() as temporary:
             ready = pathlib.Path(temporary) / "proxy.port"
             output = io.StringIO()
-            with patch.object(bound_http_proxy, "require_interface", side_effect=ValueError("PRIVATE-STARTUP-CANARY")), \
-                 patch.object(bound_http_proxy.socket, "socket") as probe, \
-                 patch.object(bound_http_proxy, "ProxyServer") as server, \
-                 patch.object(bound_http_proxy.sys, "argv", ["proxy", "--interface", "eth0", "--port", "0", "--ready-file", str(ready)]), \
-                 capture_proxy_logs(output), self.assertRaises(SystemExit) as stopped:
+
+            with (
+                patch.object(bound_http_proxy, "require_interface", side_effect=ValueError("PRIVATE-STARTUP-CANARY")),
+                patch.object(bound_http_proxy.socket, "socket") as probe,
+                patch.object(bound_http_proxy, "ProxyServer") as server,
+                patch.object(
+                    bound_http_proxy.sys,
+                    "argv",
+                    ["proxy", "--interface", "eth0", "--port", "0", "--ready-file", str(ready)],
+                ),
+                capture_proxy_logs(output),
+                self.assertRaises(SystemExit) as stopped,
+            ):
                 bound_http_proxy.main()
+
             self.assertEqual(1, stopped.exception.code)
             self.assertFalse(ready.exists())
             probe.assert_not_called()
@@ -575,7 +638,11 @@ class BoundProxyTests(unittest.TestCase):
                 patch.object(bound_http_proxy, "require_interface") as interface,
                 patch.object(bound_http_proxy.socket, "socket") as probe,
                 patch.object(bound_http_proxy, "ProxyServer") as server,
-                patch.object(bound_http_proxy.sys, "argv", ["proxy", "--interface", "eth0", "--ready-file", str(ready)]),
+                patch.object(
+                    bound_http_proxy.sys,
+                    "argv",
+                    ["proxy", "--interface", "eth0", "--ready-file", str(ready)]
+                ),
                 capture_proxy_logs(stderr),
                 self.assertRaises(SystemExit) as rejected,
             ):
