@@ -5,6 +5,7 @@ Bytes already written to the output cannot be withdrawn after a late failure.
 """
 
 import argparse
+import ctypes
 import hashlib
 import json
 import os
@@ -554,8 +555,67 @@ def materialize_checkout(*, repository_root: pathlib.Path, capture_directory: pa
     return hashlib.sha256(json.dumps([source_revision, captured_inventory, submodule_hashes]).encode()).hexdigest()
 
 
+def publish_directory(staged_directory: pathlib.Path, destination_directory: pathlib.Path) -> None:
+    """Atomically install a completed directory without replacing any destination.
+
+    The operation owns worker retirement before calling this host primitive;
+    scientific admission and the durable destination remain with its recipe.
+    """
+    source_metadata = staged_directory.lstat()
+
+    if not stat.S_ISDIR(source_metadata.st_mode):
+        raise ValueError(f"Cannot publish directory {staged_directory}: source is not an unlinked directory")
+
+    process_library = ctypes.CDLL(None, use_errno=True)
+    rename_directory = process_library.renameat2
+    rename_directory.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename_directory.restype = ctypes.c_int
+
+    if rename_directory(-100, os.fsencode(staged_directory), -100, os.fsencode(destination_directory), 1):
+        publication_errno = ctypes.get_errno()
+
+        raise OSError(publication_errno, os.strerror(publication_errno), str(destination_directory))
+
+    for parent_directory in {staged_directory.parent, destination_directory.parent}:
+        parent_descriptor = os.open(parent_directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+        try:
+            os.fsync(parent_descriptor)
+        finally:
+            os.close(parent_descriptor)
+
+    published_metadata = destination_directory.lstat()
+
+    if not ((published_metadata.st_dev, published_metadata.st_ino) == (source_metadata.st_dev, source_metadata.st_ino)):
+        raise ValueError(f"Cannot confirm directory publication: destination {destination_directory} changed after rename")
+
+
 def main(command_arguments: Sequence[str] | None = None) -> int:
     """Write the admitted context to stdout and report export failures on stderr."""
+    command_arguments = list(sys.argv[1:] if command_arguments is None else command_arguments)
+
+    if command_arguments[:1] == ["publish-directory"]:
+        publication_parser = argparse.ArgumentParser(description="Install a completed directory without replacement")
+
+        publication_parser.add_argument("source", type=pathlib.Path)
+        publication_parser.add_argument("destination", type=pathlib.Path)
+        publication = publication_parser.parse_args(command_arguments[1:])
+
+        publish_directory(publication.source, publication.destination)
+        observed_publication = publication.destination.lstat()
+
+        print(
+            json.dumps(
+                {
+                    "destination": str(publication.destination),
+                    "device": observed_publication.st_dev,
+                    "inode": observed_publication.st_ino,
+                }
+            )
+        )
+
+        return 0
+
     argument_parser = argparse.ArgumentParser(description=__doc__)
 
     argument_parser.add_argument("--manifest", type=pathlib.Path, required=True)

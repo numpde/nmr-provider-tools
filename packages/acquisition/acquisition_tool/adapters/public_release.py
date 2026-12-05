@@ -1,6 +1,8 @@
 """Download public HTTPS artifacts without a Git or GitHub CLI identity."""
 
 import argparse
+from contextlib import contextmanager
+import fcntl
 from email.message import Message
 import hashlib
 import json
@@ -10,6 +12,8 @@ import pathlib
 import re
 import stat
 import tempfile
+import time
+from collections.abc import Callable, Iterator
 import reprlib
 import shutil
 import urllib.parse
@@ -49,6 +53,20 @@ class _HttpsRedirects(urllib.request.HTTPRedirectHandler):
             redirected_request.set_proxy(self.proxy_authority, "https")
 
         return redirected_request
+
+
+def open_https(request_or_url: urllib.request.Request | str, *, timeout: float) -> BinaryIO:
+    """Open a streamed HTTPS response through the existing redirect policy.
+
+    The acquisition scope owns routing and response lifetime stays with the
+    caller, which admits its actual streamed format and member boundaries.
+    """
+    request_url = request_or_url.full_url if isinstance(request_or_url, urllib.request.Request) else request_or_url
+
+    if not (urllib.parse.urlsplit(request_url).scheme == "https"):
+        raise ValueError("Cannot open public artifact: request URL must use HTTPS")
+
+    return urllib.request.build_opener(_HttpsRedirects()).open(request_or_url, timeout=timeout)
 
 
 def download_asset(
@@ -167,6 +185,203 @@ def fetch_verified_artifact(pool: pathlib.Path, url: str, name: str, sha256: str
             logging.info("Downloaded and verified %s", name)
         finally:
             temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def _transfer_file(artifact_path: pathlib.Path, flags: int) -> Iterator[BinaryIO]:
+    """Keep transfer locks and bytes on admitted regular, unlinked descriptors."""
+    descriptor = os.open(artifact_path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError(f"Cannot transfer artifact: {artifact_path} is not a regular file")
+
+        with os.fdopen(descriptor, "r+b" if flags & os.O_RDWR else "rb", closefd=False) as artifact_stream:
+            yield artifact_stream
+    finally:
+        os.close(descriptor)
+
+
+def _verify_sized_artifact(artifact_stream: BinaryIO, *, name: str, size: int, algorithm: str, digest: str) -> None:
+    """Verify the opened transfer bytes, including a cached or full-size partial."""
+
+    if not (os.fstat(artifact_stream.fileno()).st_size == size):
+        raise ValueError(f"Cannot verify {name!r}: file size differs from its declared {size} bytes")
+
+    artifact_stream.seek(0)
+    observed_digest = hashlib.new(algorithm, usedforsecurity=False)
+    observed_size = 0
+
+    while artifact_block := artifact_stream.read(1024 * 1024):
+        observed_size += len(artifact_block)
+
+        if not (observed_size <= size):
+            raise ValueError(f"Cannot verify {name!r}: file grew beyond its declared size")
+
+        observed_digest.update(artifact_block)
+
+    if not ((observed_size == size) and (observed_digest.hexdigest() == digest)):
+        raise ValueError(f"Cannot verify {name!r}: bytes differ from the declared {algorithm} digest {digest}")
+
+
+def _sync_transfer_directory(directory: pathlib.Path) -> None:
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def fetch_sized_artifact(
+    pool: pathlib.Path,
+    *,
+    url: str,
+    name: str,
+    size: int,
+    digest: str,
+    algorithm: str,
+    opener: Callable | None = None,
+) -> None:
+    """Resume one declared HTTPS artifact and publish verified bytes without replacement.
+
+    A per-name lock owns the retained .part file. Range and content-coding checks
+    preserve its byte offsets. A rejected full-size partial resets to byte zero;
+    shorter interrupted transfers remain resumable. The caller owns networking
+    and worker lifetime; MD5 is supported only for publishers whose declared
+    archive identity uses it, not as a new authenticity guarantee.
+    """
+
+    if not (
+        (name) and
+        (pathlib.PurePosixPath(name).name == name) and
+        (name not in (".", "..")) and
+        not any(
+            (ord(character) < 32)
+            for character in name
+        )
+    ):
+        raise ValueError("Cannot acquire artifact: name must be one filename without control characters")
+
+    if not ((type(size) is int) and (size > 0)):
+        raise ValueError("Cannot acquire artifact: declared size must be a positive byte count")
+
+    if not (algorithm in ("sha256", "md5")):
+        raise ValueError("Cannot acquire artifact: choose the declared sha256 or md5 digest")
+
+    digest_length = 64 if algorithm == "sha256" else 32
+
+    if not re.fullmatch(f"[0-9a-f]{{{digest_length}}}", digest):
+        raise ValueError(f"Cannot acquire artifact: {algorithm} digest has invalid length or characters")
+
+    parsed_url = urllib.parse.urlsplit(url)
+
+    if not (
+        (parsed_url.scheme == "https") and
+        parsed_url.hostname and
+        (parsed_url.username is None) and
+        (parsed_url.fragment == "")
+    ):
+        raise ValueError("Cannot acquire artifact: URL must use HTTPS without credentials or a fragment")
+
+    pool.mkdir(parents=True, exist_ok=True)
+    published_artifact = pool / name
+    partial_artifact = pool / (name + ".part")
+    artifact_opener = opener or open_https
+
+    with _transfer_file(pool / (name + ".lock"), os.O_RDWR | os.O_CREAT) as transfer_lock:
+        fcntl.flock(transfer_lock.fileno(), fcntl.LOCK_EX)
+
+        if published_artifact.exists() or published_artifact.is_symlink():
+            with _transfer_file(published_artifact, os.O_RDONLY) as published_stream:
+                _verify_sized_artifact(published_stream, name=name, size=size, algorithm=algorithm, digest=digest)
+
+            return
+
+        with _transfer_file(partial_artifact, os.O_RDWR | os.O_CREAT) as partial_stream:
+            offset = os.fstat(partial_stream.fileno()).st_size
+
+            if not (offset <= size):
+                raise ValueError(f"Cannot resume {name!r}: partial exceeds its declared size")
+
+            if offset < size:
+                artifact_request = urllib.request.Request(
+                    url,
+                    headers={
+                        "Accept-Encoding": "identity",
+                        **({"Range": f"bytes={offset}-"} if offset else {}),
+                    },
+                )
+
+                with artifact_opener(artifact_request, timeout=60) as artifact_response:
+                    expected_range = f"bytes {offset}-{size - 1}/{size}"
+
+                    if (
+                        (offset) and
+                        (
+                            not (
+                                (artifact_response.status == 206) and
+                                (artifact_response.headers.get("Content-Range") == expected_range)
+                            )
+                        )
+                    ):
+                        raise ValueError(f"Cannot resume {name!r}: server did not honor Range {expected_range!r}; partial preserved")
+
+                    if (not offset) and (not (artifact_response.status == 200)):
+                        raise ValueError(f"Cannot download {name!r}: expected HTTP 200, received {artifact_response.status}")
+
+                    if not (artifact_response.headers.get("Content-Encoding", "identity") == "identity"):
+                        raise ValueError(f"Cannot download {name!r}: encoded response cannot preserve archive offsets")
+
+                    partial_stream.seek(offset)
+                    next_progress_at = time.monotonic() + 5
+
+                    while artifact_block := artifact_response.read(min(1024 * 1024, size - offset + 1)):
+                        if not ((offset + len(artifact_block)) <= size):
+                            raise ValueError(f"Cannot download {name!r}: response exceeds declared size; partial preserved")
+
+                        partial_stream.write(artifact_block)
+                        offset += len(artifact_block)
+
+                        if time.monotonic() >= next_progress_at:
+                            logging.info(
+                                "Receiving %s: %.1f%% (%s / %s bytes)",
+                                name,
+                                100 * offset / size,
+                                offset,
+                                size
+                            )
+
+                            next_progress_at = time.monotonic() + 5
+
+                partial_stream.flush()
+
+            os.fsync(partial_stream.fileno())
+
+            try:
+                _verify_sized_artifact(partial_stream, name=name, size=size, algorithm=algorithm, digest=digest)
+            except ValueError as verification_failure:
+                if os.fstat(partial_stream.fileno()).st_size == size:
+                    try:
+                        partial_stream.seek(0)
+                        partial_stream.truncate()
+                        partial_stream.flush()
+                        os.fsync(partial_stream.fileno())
+                    except OSError as reset_failure:
+                        verification_failure.add_note(
+                            f"Could not confirm reset of rejected partial {name!r}: {reset_failure}"
+                        )
+                    else:
+                        verification_failure.add_note(
+                            f"Rejected full-size partial {name!r} was cleared; retry starts at byte zero."
+                        )
+
+                raise
+
+        os.link(partial_artifact, published_artifact, follow_symlinks=False)
+        _sync_transfer_directory(pool)
+        partial_artifact.unlink()
+        _sync_transfer_directory(pool)
 
 
 def main() -> None:
