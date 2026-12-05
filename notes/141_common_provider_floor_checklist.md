@@ -965,16 +965,36 @@ layout and remaining structural cleanup must not delay these failure-path repair
       execution/cleanup semantics rather than blanket-catching every failure.
       Missing multiplicities remain missing; successful analysis by a different
       provider does not authorize invented scientific input for Peak.
-      A current Peak producer gap remains: the closed interpreter-unavailability
-      reason is mixed into an unreviewed exception string with endpoint IDs and
-      repeated inside OPERATOR facts. Default Job views therefore hide the safe
-      condition as well as the infrastructure identifiers. Preserve its existing
-      concrete exception and original cause, but use the shared typed diagnostic
-      owner to mark the code enum PUBLIC and endpoint IDs OPERATOR, removing the
-      duplicate reason fact. Current producers are prompt-unavailable, input-
-      rejected and endpoints-exhausted; the deadline enum has no current raise
-      site. The stage and declared model-report path already have default-view
-      proof and must not be refixed or broadened by changing disclosure defaults.
+      Peak's producer gap is closed in `37466ff`: `InterpreterUnavailable`
+      now uses the existing `DiagnosticError` owner to classify its closed
+      condition PUBLIC and attempted endpoint IDs OPERATOR. Its concrete class,
+      attributes and original cause remain; the early-rendered string and
+      duplicate Session reason fact are removed. No disclosure default changes.
+      The real Session regression first fails all four reason cases on the old
+      producer, then passes: default and EXTERNAL-enabled Job text retain the
+      condition, interpretation step and no-generation consequence; structured
+      Job diagnostics retain permitted facts; endpoint IDs and credentials remain
+      excluded. Explicit EXTERNAL permission still admits redacted native-cause
+      text in the textual view. Operator evidence retains the endpoint and cause.
+      All 280 maintained unit tests pass in
+      `nmrpeak-repro/tmp/20261205-005600-438524_test/logs/tests.log`; two independent
+      actual-diff reviews are clear, and Ruffer checker/formatter ran before and
+      after the hot-code edits, leaving unrelated findings. Current producers
+      are prompt-unavailable, input-rejected and endpoints-exhausted; the deadline
+      enum has no current raise site. Constructor coverage does not establish
+      endpoint/deadline terminal-delivery and next-Job conformance for every case.
+      Normal provider-only builds and `up` pass on fw and ProArt; ProArt fetches
+      over WLAN and builds independently. Both running providers use SDK 0.15.6
+      and interpreter source SHA-256 `a91af577b1e157e52dcac2254fb0e7686aa89b796131794ff787e198dbf601ba`.
+      Fresh accepted Hellos are `2026-12-05T01:12:14.199624Z` (fw) and
+      `2026-12-05T01:13:03.613816Z` (ProArt), after their respective new starts;
+      both providers have zero restarts. The other 26 fw and 24 ProArt public
+      container records, including both scientific runners, are exactly unchanged.
+      Lane-owned deployment receipts are
+      `nmrpeak-repro/tmp/20261205-011148-245270_deployment/deployment.json` (fw) and
+      `nmrpeak-repro/tmp/20261205-011237-681419_deployment/deployment.json` (ProArt).
+      The already-proved stage and declared model-report path remain intact;
+      the broader all-provider conformance gate remains open.
 - [ ] Require the same failure-conformance contract in all six existing provider
       test lanes and in shared SDK release qualification. Exercise the actual
       provider Session and its classification boundary, rather than injecting a
