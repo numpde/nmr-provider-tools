@@ -16,12 +16,12 @@ source "$operation_tools/inference_native.sh"
 operation_begin() {
     local lease_mode=shared
     if [[ ${1-} == --exclusive ]]; then lease_mode=exclusive; shift; fi
-    [[ $# == 1 || $# == 2 || $# == 3 ]] || { printf '%s\n' 'Begin an operation with its project root, optional test profile, or explicit operation and profile.' >&2; return 2; }
-    local record_operation= record_profile= revision variable
+    [[ $# -ge 1 && $# -le 4 ]] || { printf '%s\n' 'Begin an operation with its project root, operation, profile and optional output filename.' >&2; return 2; }
+    local record_operation= record_profile= record_output=${4-result.json} revision variable
     if [[ $# == 2 ]]; then
         record_operation=test
         record_profile=$2
-    elif [[ $# == 3 ]]; then
+    elif [[ $# -ge 3 ]]; then
         record_operation=$2
         record_profile=$3
         [[ -n $record_operation && -n $record_profile ]] || return 2
@@ -47,7 +47,12 @@ operation_begin() {
     # These belong to the operation, rather than a worker invocation: EXIT must
     # retain logs and publish only after the same container cleanup has joined.
     operation_resources_retired=false
+    # A phase sets this before an external mutation and clears it only from
+    # its own completion evidence. Local client retirement alone cannot prove
+    # an engine operation or atomic replacement reached its intended result.
+    operation_effect_pending=false
     operation_record_run=
+    operation_source_revision=
     operation_worker_container=
     operation_log_status=0
     operation_worker_status=0
@@ -63,22 +68,25 @@ operation_begin() {
         return 2
     fi
     if [[ -n $record_profile ]]; then
-        revision=$(
-            for variable in ${!GIT_@}; do unset "$variable"; done
-            git -C "$operation_project_root" rev-parse --verify HEAD
-        ) || return "$?"
+        # Domain projections inherit the same checkout selection as capture.
+        for variable in ${!GIT_@}; do unset "$variable"; done
+        revision=$(git -C "$operation_project_root" rev-parse --verify HEAD) || return "$?"
+        operation_source_revision=$revision
         operation_record_run=$(python3 -I -S -B "$operation_tools/work.py" --root "$operation_project_root" begin \
             --operation "$record_operation" --profile "$record_profile" --engine "$NMR_SELECTED_DOCKER_ENDPOINT" \
-            --revision "$revision" --output result.json) || return "$?"
+            --revision "$revision" --output "$record_output") || return "$?"
         printf '%s: %s\n' "$operation_record_label" "$operation_record_run" >&2
     fi
 }
 
 operation_reserve_acquisition_receipt() {
-    operation_acquisition_receipt=$operation_directory/acquisition-${#operation_acquisition_receipts[@]}.retired
+    operation_acquisition_receipt=${1:-$operation_directory/acquisition-${#operation_acquisition_receipts[@]}.retired}
     operation_acquisition_receipts+=("$operation_acquisition_receipt")
 }
 
+operation_acquisition_retired() {
+    [[ -f $1 && ! -L $1 ]] && cmp -s -- "$1" <(printf 'retired\n')
+}
 
 operation_can_dispatch() {
     local receipt
@@ -92,7 +100,7 @@ operation_can_dispatch() {
         return 2
     fi
     for receipt in "${operation_acquisition_receipts[@]}"; do
-        if ! cmp -s "$receipt" <(printf 'retired\n'); then
+        if ! operation_acquisition_retired "$receipt"; then
             retain_operation=true
             operation_diagnostic+=$'Cannot dispatch another Docker client: acquisition retirement is unconfirmed.\n'
             return 2
@@ -101,11 +109,29 @@ operation_can_dispatch() {
 }
 
 operation_call() {
-    local status=0
+    local status=0 native_owner=inference_native acquisition_receipt= external_effect=false
+    local previous_effect_pending=$operation_effect_pending
+    if [[ ${1-} == --controller ]]; then native_owner=controller_native; shift; fi
+    if [[ ${1-} == --effect ]]; then external_effect=true; shift; fi
+    if [[ ${1-} == --acquisition-receipt ]]; then acquisition_receipt=$2; shift 2; fi
     operation_can_dispatch || return "$?"
-    if inference_native "$@"; then :; else status=$?; fi
+    # Register the new borrower after admitting previous retirements, and before
+    # launch. A missing receipt thereafter keeps this operation unfinished.
+    if [[ -n $acquisition_receipt ]]; then operation_reserve_acquisition_receipt "$acquisition_receipt"; fi
+    if "$external_effect"; then operation_effect_pending=true; fi
+    "$native_owner" "$@" || status=$?
     operation_diagnostic+=$inference_diagnostic
     if ! "$inference_retirement_confirmed"; then retain_operation=true; fi
+    if "$inference_retirement_confirmed" && ! "$inference_dispatch_attempted"; then
+        # No command received release: discard only this unlaunched borrow.
+        # This does not manufacture a scope receipt or clear an earlier effect.
+        if [[ -n $acquisition_receipt ]]; then unset 'operation_acquisition_receipts[-1]'; fi
+        if "$external_effect"; then operation_effect_pending=$previous_effect_pending; fi
+    elif [[ -n $acquisition_receipt ]] && ! operation_acquisition_retired "$acquisition_receipt"; then
+        retain_operation=true
+        printf -v operation_diagnostic '%sCannot confirm acquisition retirement from %q; retained inputs require inspection.\n' "$operation_diagnostic" "$acquisition_receipt"
+        if [[ $status == 0 ]]; then status=2; fi
+    fi
     if [[ $inference_cancellation_status != 0 ]]; then return "$inference_cancellation_status"; fi
     return "$status"
 }
@@ -123,13 +149,23 @@ operation_metadata() {
 }
 
 operation_create() {
-    local identifier receipt cid
+    local identifier receipt cid create_status
+    local previous_create_pending=$create_pending
     operation_container=
     container_sequence=$((container_sequence + 1))
     receipt=$operation_directory/create-$container_sequence
     cid=$operation_directory/container-$container_sequence.cid
     create_pending=true
-    operation_metadata "$receipt" create --label "$operation_label" --cidfile "$cid" "$@" || return "$?"
+    if operation_metadata "$receipt" create --label "$operation_label" --cidfile "$cid" "$@"; then :; else
+        create_status=$?
+        if "$inference_retirement_confirmed" && ! "$inference_dispatch_attempted"; then
+            # The native owner never released create. Restore the prior census
+            # count as well, so a first-call setup failure needs no engine probe.
+            create_pending=$previous_create_pending
+            container_sequence=$((container_sequence - 1))
+        fi
+        return "$create_status"
+    fi
     if ! IFS= read -r identifier < "$receipt"; then return 2; fi
     if ! docker_full_container_id "$identifier" || [[ ! -f $cid || -L $cid ]] \
         || ! cmp -s "$receipt" <(printf '%s\n' "$identifier") \
@@ -166,7 +202,7 @@ operation_run() {
     else
         operation_create "$@" || return "$?"
     fi
-    if operation_call 'container attachment' "$budget" stdio "${engine[@]}" start --attach "$operation_container"; then :; else status=$?; fi
+    operation_call 'container attachment' "$budget" stdio "${engine[@]}" start --attach "$operation_container" || status=$?
     if [[ -n $operation_record_run ]] && "$inference_retirement_confirmed" && ! "$retain_operation"; then
         if operation_capture_worker "$status"; then :; else capture_status=$?; fi
         if [[ $status == 0 ]]; then status=$capture_status; fi
@@ -205,7 +241,7 @@ operation_capture_worker() {
     local client_status=$1 capture_status=0 size channel worker_result
     operation_worker_container_status=unknown
     operation_worker_logs_collected=false
-    if operation_collect_logs; then :; else capture_status=$?; fi
+    operation_collect_logs || capture_status=$?
     for channel in stdout stderr; do
         if [[ -f $operation_log_directory/$channel.log && ! -L $operation_log_directory/$channel.log ]] \
             && size=$(stat -c '%s' -- "$operation_log_directory/$channel.log") \
@@ -234,7 +270,7 @@ import sys
 
 tools, root, run = map(pathlib.Path, sys.argv[1:4])
 sys.path.insert(0, str(tools))
-from work import complete_run
+from work import complete_run, publish_images, read_record
 
 status, capture_status = map(int, sys.argv[4:6])
 workers = []
@@ -248,7 +284,16 @@ facts = {'exit_status': status, 'log_capture_status': capture_status,
          'logs_collected': bool(workers) and all(worker['logs_collected'] for worker in workers),
          'workers': workers, 'engine_log_rotation_bytes': 8388608,
          'log_file_limit_bytes': 16777216, 'operation_log_limit_bytes': 33554432, 'worker_limit': 64}
-complete_run(root, run, facts, 'failure' if status else 'success')
+request = read_record(run / 'inputs/request.json')
+phase_output = run / request['output']
+if phase_output.exists():
+    facts = read_record(phase_output) | facts
+if request['operation'] == 'build' and status == 0:
+    # Build admission writes these from exact builder/inspect evidence, never
+    # from a mutable tag lookup. Keep work.py's build publication authority.
+    publish_images(root, run, run / 'inputs/image.id', read_record(run / 'inputs/image-tags.json'))
+else:
+    complete_run(root, run, facts, 'failure' if status else 'success')
 print(str(run).removesuffix('.in-progress') + ('.failed' if status else ''))
 PY
 }
@@ -267,7 +312,7 @@ operation_project_ids() {
         "$NMR_SELECTED_DOCKER_ENDPOINT" "$identity_image" "$operation_acquisition_receipt" "$@"; then :; else
         identity_status=$?
     fi
-    if ! cmp -s "$operation_acquisition_receipt" <(printf 'retired\n'); then
+    if ! operation_acquisition_retired "$operation_acquisition_receipt"; then
         retain_operation=true
         [[ $identity_status != 0 ]] || identity_status=2
     fi
@@ -324,8 +369,9 @@ operation_finish() {
     if [[ $status == 0 && ${operation_worker_status-0} != 0 ]]; then status=$operation_worker_status; fi
     trap - EXIT
     trap '' HUP INT TERM
+    if "$operation_effect_pending"; then retain_operation=true; fi
     for receipt in "${operation_acquisition_receipts[@]}"; do
-        if ! cmp -s "$receipt" <(printf 'retired\n'); then retain_operation=true; fi
+        if ! operation_acquisition_retired "$receipt"; then retain_operation=true; fi
     done
     if [[ -n ${operation_worker_container-} ]] && "$inference_retirement_confirmed" && ! "$retain_operation"; then
         if operation_capture_worker "$status"; then :; else
@@ -404,7 +450,7 @@ operation_finish() {
         failed=true
     fi
     if "$create_pending" || "$retain_operation" || "$failed"; then
-        printf -v operation_diagnostic '%sContainer cleanup could not release all inputs safely. Retained operation %q and client %q; inspect owned containers with label %q.\n' \
+        printf -v operation_diagnostic '%sOperation effects or resource retirement could not be confirmed. Kept operation %q and client %q; inspect the phase logs and owned containers with label %q.\n' \
             "$operation_diagnostic" "$operation_directory" "$docker_client_directory" "$operation_label"
         if [[ $status == 0 ]]; then status=2; fi
     else
@@ -412,12 +458,12 @@ operation_finish() {
         # native evidence retains filesystem causes without pinning the lease
         # behind an unread caller pipe.
         cleanup_status=0
-        if inference_native 'operation private input cleanup' 30 discard bash -eu -c '
+        inference_native 'operation private input cleanup' 30 discard bash -eu -c '
             source "$1"
             docker_client_directory=$2
             rm -rf -- "$3"
             docker_client_cleanup
-        ' bash "$operation_tools/docker_client.sh" "$docker_client_directory" "$operation_directory"; then :; else cleanup_status=$?; fi
+        ' bash "$operation_tools/docker_client.sh" "$docker_client_directory" "$operation_directory" || cleanup_status=$?
         operation_diagnostic+=$inference_diagnostic
         if ! "$inference_retirement_confirmed"; then
             retain_operation=true
@@ -428,15 +474,13 @@ operation_finish() {
         if [[ $status == 0 && $cleanup_status != 0 ]]; then status=$cleanup_status; fi
     fi
     if ! "$create_pending" && ! "$retain_operation" && ! "$failed" \
-        && "$inference_retirement_confirmed" && [[ $cleanup_status == 0 ]]; then
+        && "$inference_retirement_confirmed"; then
+        # A settled filesystem cleanup error changes the result to failure;
+        # it cannot make already retired engine borrowers become unsettled.
         operation_resources_retired=true
     fi
-    # No automatic retirement may contend with this operation's own borrow.
-    if [[ ${2-release-lease} == release-lease ]]; then
-        image_lifecycle_unlock || { if [[ $status == 0 ]]; then status=2; fi; }
-    fi
     if [[ -n ${operation_record_run-} ]]; then
-        if ! "$create_pending" && ! "$retain_operation" && ! "$failed"; then
+        if "$operation_resources_retired"; then
             local published
             if published=$(operation_publish_record "$status" 2>&1); then
                 operation_record_run=$published
@@ -445,16 +489,24 @@ operation_finish() {
                 if [[ $status == 0 ]]; then status=2; fi
             fi
         fi
-        printf -v public_error '%s: %s (logs/worker-N; 32 MiB lane limit; engine logs rotate at 8 MiB and older output may be omitted).\n' "$operation_record_label" "$operation_record_run"
+        printf -v public_error '%s: %s (retained evidence under logs/).\n' "$operation_record_label" "$operation_record_run"
+        if [[ ${#operation_worker_results[@]} != 0 ]]; then
+            public_error+=$'Worker logs: logs/worker-N; 32 MiB total worker-log limit; engine logs rotate at 8 MiB and older output may be omitted.\n'
+        fi
     else
         public_error=
+    fi
+    # Publication belongs to the same lease as capture and execution. A new
+    # build/deployment must not race the final image record or retained inputs.
+    if [[ ${2-release-lease} == release-lease ]]; then
+        image_lifecycle_unlock || { if [[ $status == 0 ]]; then status=2; fi; }
     fi
     public_error+=$operation_diagnostic
     if [[ $status == 0 ]]; then public_success=$operation_success; fi
     # Best-effort delivery cannot rewrite a settled result or retry effects.
     # Preserve its retirement fact so adapters cannot start a later effect.
     if [[ -n $public_error || -n $public_success ]]; then
-        if operation_report "$public_error" "$public_success"; then :; fi
+        operation_report "$public_error" "$public_success" || :
     fi
     return "$status"
 }

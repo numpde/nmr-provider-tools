@@ -1,25 +1,39 @@
-"""Capture fixed build inputs, export verified wheels and admit Bake output."""
+"""Project declared environments and captured sources for package and image operations.
 
+Compose and Bake parse their own declarations; Wheelhouse resolves and checks
+packages. This module binds those results to the exact inputs of an owned run.
+"""
+
+import argparse
 import hashlib
 import json
-from pathlib import Path, PurePosixPath
+import os
 import re
-import shutil
 import sys
+import tempfile
+import tomllib
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from work import publish_images, read_image_id, read_record, run_lock, write_record
+from work import read_image_id, read_record, run_lock, run_snapshot, write_record
 
 # The archive root owns the acquisition package beside tools/.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from acquisition_tool.context import materialize_git, resolve_context_path, source_git
+from acquisition_tool.context import (
+    materialize_git,
+    open_regular_file,
+    read_regular_file,
+    resolve_context_path,
+    source_git,
+)
 
 
 def image_id(digest_text: object) -> str:
     """Admit the immutable reference returned by this build invocation."""
 
-    if (type(digest_text) is not str) or (re.fullmatch(r'sha256:[0-9a-f]{64}', digest_text) is None):
+    if not ((type(digest_text) is str) and (re.fullmatch(r'sha256:[0-9a-f]{64}', digest_text) is not None)):
         raise ValueError('Cannot admit Bake output: expected one complete immutable image ID')
 
     return digest_text
@@ -28,58 +42,525 @@ def image_id(digest_text: object) -> str:
 def digest(input_file: Path) -> str:
     """Hash exact captured bytes without loading a wheel into memory."""
 
-    with input_file.open('rb') as input_stream:
+    with open_regular_file(input_file) as input_stream:
         return hashlib.file_digest(input_stream, 'sha256').hexdigest()
 
 
-def capture_inputs(
-    *,
-    project_file: Path,
-    lock_file: Path,
-    wheelhouse_archive: Path,
-    tool_sha256: str,
-    captured_inputs: Path
-) -> None:
-    """Copy the explicitly declared bytes before any worker can consume them."""
-    shutil.copyfile(project_file, captured_inputs / 'pyproject.toml')
-    shutil.copyfile(lock_file, captured_inputs / 'pylock.toml')
+def copy_input(*, input_path: Path, captured_path: Path) -> str:
+    """Capture admitted bytes, preserving relative project/source relationships."""
+    captured_path.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+    input_digest = hashlib.sha256()
 
-    if json.loads((captured_inputs / 'pylock.toml').read_text()).get('project-sha256') != digest(
-        captured_inputs / 'pyproject.toml'
+    with open_regular_file(input_path) as input_stream, captured_path.open('xb') as captured_stream:
+        while input_chunk := input_stream.read(1024 * 1024):
+            captured_stream.write(input_chunk)
+            input_digest.update(input_chunk)
+
+        os.fchmod(captured_stream.fileno(), 0o644)
+
+    return input_digest.hexdigest()
+
+
+def write_arguments(argv_path: Path, command_arguments: list[str]) -> None:
+    """Pass literal argv to Bash without shell interpolation or line splitting."""
+
+    if not all(('\0' not in command_argument) for command_argument in command_arguments):
+        raise ValueError(f'Cannot write command arguments to {argv_path}: an argument contains NUL')
+
+    argv_path.write_bytes(b''.join((command_argument.encode() + b'\0') for command_argument in command_arguments))
+
+
+def immutable_image(image_reference: str) -> str:
+    """Require declared base and resolver bytes, rather than mutable tag lookup."""
+
+    if not (
+        isinstance(image_reference, str) and
+        (re.fullmatch(r'(?:[^\s@]+@)?sha256:[0-9a-f]{64}', image_reference) is not None)
     ):
-        raise ValueError('Cannot capture build inputs: the lock was not resolved from the selected project declaration')
+        raise ValueError(f'Cannot select package image {image_reference!r}: declare its immutable SHA-256 reference')
 
-    shutil.copyfile(wheelhouse_archive, captured_inputs / 'wheelhouse.pyz')
-
-    if digest(captured_inputs / 'wheelhouse.pyz') != tool_sha256:
-        raise ValueError('Cannot capture build inputs: Wheelhouse bytes differ from the selected tool pin')
-
-    captured_inputs.chmod(0o755)
-
-    for wheel_filename in ('pyproject.toml', 'pylock.toml', 'wheelhouse.pyz'):
-        (captured_inputs / wheel_filename).chmod(0o644)
+    return image_reference
 
 
-def wheel_destinations(selection_entries: list[dict[str, str]], destination_directory: str) -> dict:
+def package_selection(*, repository_root: Path, operation_run: Path, selection_arguments: list[str]) -> None:
+    """Read a target's x-package or explicit standalone recipe inputs."""
+    argument_parser = argparse.ArgumentParser()
+    source_selector = argument_parser.add_mutually_exclusive_group(required=True)
+
+    source_selector.add_argument('--profile')
+    source_selector.add_argument('--project')
+    argument_parser.add_argument('--lock')
+    argument_parser.add_argument('--base')
+    argument_parser.add_argument('--resolver')
+    argument_parser.add_argument('--group', action='append', default=[])
+    argument_parser.add_argument('--constraints')
+    selection_options = argument_parser.parse_args(selection_arguments)
+
+    if selection_options.profile:
+        if (
+            selection_options.lock or
+            selection_options.base or
+            selection_options.resolver or
+            selection_options.group or
+            selection_options.constraints
+        ):
+            argument_parser.error('A declared profile owns its package inputs; use --project for an independent recipe')
+
+        declared_services = json.loads((operation_run / 'inputs/compose.json').read_text())['services']
+        package_declaration = dict(declared_services[selection_options.profile]['x-package'])
+        declaration_directory = repository_root / 'compose'
+    else:
+        if not selection_options.base:
+            argument_parser.error(
+                'Standalone --project requires --base with the immutable Python image used to resolve and check its environment'
+            )
+
+        package_declaration = {
+            'project': selection_options.project,
+            'base': selection_options.base,
+            'groups': selection_options.group,
+        }
+
+        package_declaration.update(
+            {
+                environment_field: getattr(selection_options, environment_field)
+                for environment_field in ('lock', 'resolver', 'constraints')
+                if getattr(selection_options, environment_field)
+            }
+        )
+
+        declaration_directory = repository_root
+
+    supported_package_fields = {'project', 'lock', 'base', 'resolver', 'groups', 'constraints'}
+
+    if not (package_declaration.keys() <= supported_package_fields):
+        raise ValueError(f'Cannot select environment: unknown x-package fields {sorted(package_declaration.keys() - supported_package_fields)}')
+
+    project_relative_path = resolve_context_path(
+        repository_root,
+        str(declaration_directory / package_declaration['project'])
+    )
+
+    lock_relative_path = (
+        resolve_context_path(repository_root, str(declaration_directory / package_declaration['lock']))
+        if package_declaration.get('lock')
+        else str(Path(project_relative_path).with_name('wheelhouse.lock'))
+    )
+
+    if not (project_relative_path != lock_relative_path):
+        raise ValueError('The environment lock must be separate from its project declaration')
+
+    dependency_groups = package_declaration.get('groups', [])
+
+    if not (
+        isinstance(dependency_groups, list) and
+        all(
+            (isinstance(dependency_group, str) and dependency_group)
+            for dependency_group in dependency_groups
+        )
+    ):
+        raise ValueError('Declare x-package.groups as a list of dependency-group names')
+
+    environment_inputs = {
+        'project': project_relative_path,
+        'lock': lock_relative_path,
+        'groups': dependency_groups,
+        'base': immutable_image(package_declaration['base']),
+    }
+
+    if package_declaration.get('resolver'):
+        environment_inputs['resolver'] = immutable_image(package_declaration['resolver'])
+
+    if package_declaration.get('constraints'):
+        environment_inputs['constraints'] = resolve_context_path(
+            repository_root,
+            str(declaration_directory / package_declaration['constraints'])
+        )
+
+        if not (environment_inputs['constraints'] != lock_relative_path):
+            raise ValueError('The output lock must be separate from issued constraints')
+
+    write_record(operation_run / 'inputs/package.json', environment_inputs)
+
+    with run_lock(repository_root):
+        operation_request = read_record(operation_run / 'inputs/request.json')
+        operation_request['profile'] = selection_options.profile or lock_relative_path
+
+        write_record(operation_run / 'inputs/request.json', operation_request)
+
+
+def _capture_dependency_inputs(
+    *,
+    repository_root: Path,
+    captured_inputs: Path,
+    environment_inputs: dict[str, Any],
+) -> dict[str, str]:
+    """Retain editable project inputs and their declared local wheel bytes."""
+    project_relative_path = environment_inputs['project']
+    intent_paths = [project_relative_path]
+
+    if environment_inputs.get('constraints'):
+        intent_paths.append(environment_inputs['constraints'])
+
+    input_hashes = {}
+
+    for relative_path in intent_paths:
+        input_hashes[relative_path] = copy_input(
+            input_path=repository_root / relative_path,
+            captured_path=captured_inputs / 'intent' / relative_path
+        )
+
+    project_document = tomllib.loads((captured_inputs / 'intent' / project_relative_path).read_text())
+
+    for source_declaration in project_document.get('tool', {}).get('wheelhouse', {}).get('sources', {}).values():
+        if isinstance(source_declaration, dict) and ('path' in source_declaration):
+            local_wheel_path = Path(source_declaration['path'])
+
+            if local_wheel_path.is_absolute():
+                if not (local_wheel_path.parent == Path('/pool')):
+                    raise ValueError(f'Cannot capture local wheel {local_wheel_path}: use a project-relative artifact or /pool/<wheel>')
+
+                continue
+
+            relative_path = resolve_context_path(
+                repository_root,
+                str((repository_root / project_relative_path).parent / local_wheel_path)
+            )
+
+            if relative_path not in input_hashes:
+                input_hashes[relative_path] = copy_input(
+                    input_path=repository_root / relative_path,
+                    captured_path=captured_inputs / 'intent' / relative_path
+                )
+
+    return input_hashes
+
+
+def _require_committed_dependencies(
+    *,
+    repository_root: Path,
+    captured_inputs: Path,
+    environment_inputs: dict[str, Any],
+) -> None:
+    """Compare Git with the bytes being built, never a later reread of live inputs."""
+    source_revision = read_record(captured_inputs / 'request.json')['revision']
+
+    for declaration_field in ('project', 'constraints', 'lock'):
+        if declaration_field not in environment_inputs:
+            continue
+
+        relative_path = environment_inputs[declaration_field]
+
+        captured_path = (
+            captured_inputs / 'previous.lock'
+            if relative_path == environment_inputs['lock']
+            else captured_inputs / 'intent' / relative_path
+        )
+
+        if not (
+            source_git(repository_root, 'show', f'{source_revision}:{relative_path}')
+            == read_regular_file(captured_path)[0]
+        ):
+            raise ValueError(f'Cannot build: dependency input {relative_path} differs from the selected commit')
+
+
+def capture_package(*, repository_root: Path, operation_run: Path, wheel_pool: Path, package_action: str) -> None:
+    """Capture editable intent; builds also require it to match their selected commit."""
+    captured_inputs = operation_run / 'inputs'
+    environment_inputs = read_record(captured_inputs / 'package.json')
+
+    with run_lock(repository_root):
+        operation_request = read_record(captured_inputs / 'request.json')
+        operation_request['wheelhouse'] = str(wheel_pool)
+
+        write_record(captured_inputs / 'request.json', operation_request)
+
+    (captured_inputs / 'base.txt').write_text(environment_inputs['base'] + '\n')
+
+    if package_action != 'apply':
+        tool_release = json.loads(read_regular_file(repository_root / 'builds/wheelhouse-release.json')[0])
+        tool_filename = tool_release['name']
+
+        if not (Path(tool_filename).name == tool_filename):
+            raise ValueError('Wheelhouse release name must be a filename in the selected pool')
+
+        write_record(captured_inputs / 'tool.json', tool_release)
+
+        # Bootstrap must work before source-built dependencies or the tool exist.
+        if package_action == 'tool':
+            return
+
+        tool_sha256 = copy_input(
+            input_path=wheel_pool / tool_filename,
+            captured_path=captured_inputs / 'wheelhouse.pyz'
+        )
+
+        if not (tool_sha256 == tool_release['sha256']):
+            raise ValueError(f'Cannot use Wheelhouse {tool_filename}: captured bytes differ from its release SHA-256')
+
+        environment_inputs['tool_sha256'] = tool_sha256
+
+    input_hashes = _capture_dependency_inputs(
+        repository_root=repository_root,
+        captured_inputs=captured_inputs,
+        environment_inputs=environment_inputs,
+    )
+
+    environment_inputs['input_hashes'] = input_hashes
+    environment_inputs['previous_lock_sha256'] = None
+    lock_path = repository_root / environment_inputs['lock']
+
+    if lock_path.exists() or lock_path.is_symlink():
+        environment_inputs['previous_lock_sha256'] = copy_input(
+            input_path=lock_path,
+            captured_path=captured_inputs / 'previous.lock'
+        )
+
+    if package_action in ('build', 'check', 'acquire'):
+        if not (environment_inputs['previous_lock_sha256'] is not None):
+            raise FileNotFoundError(f'Cannot {package_action}: complete environment lock {lock_path} is missing')
+
+        locked_environment = json.loads((captured_inputs / 'previous.lock').read_text())
+
+        if not (
+            (locked_environment.get('inputs') == input_hashes) and
+            (locked_environment.get('requested-groups', []) == environment_inputs['groups'])
+        ):
+            raise ValueError(f'Cannot {package_action}: {lock_path} does not describe the captured project, groups and constraints; resolve it again')
+
+        copy_input(input_path=captured_inputs / 'previous.lock', captured_path=captured_inputs / 'wheelhouse.lock')
+
+    if package_action == 'build':
+        _require_committed_dependencies(
+            repository_root=repository_root,
+            captured_inputs=captured_inputs,
+            environment_inputs=environment_inputs,
+        )
+
+    write_record(captured_inputs / 'package.json', environment_inputs)
+    (captured_inputs / 'scratch').mkdir(mode=0o700)
+
+
+def package_arguments(operation_run: Path, package_action: str, upgrade_packages: list[str]) -> None:
+    """Project fixed Wheelhouse commands; its parser and solver own package meaning."""
+    captured_inputs = operation_run / 'inputs'
+    environment_inputs = read_record(captured_inputs / 'package.json')
+    worker_project_path = '/stage/intent/' + environment_inputs['project']
+
+    if package_action in ('stage', 'lock'):
+        wheelhouse_arguments = [
+            'lock',
+            '--project',
+            worker_project_path,
+            '--lock',
+            '/scratch/wheelhouse.lock',
+            '--pool',
+            '/pool',
+        ]
+
+        for dependency_group in environment_inputs['groups']:
+            wheelhouse_arguments += ['--group', dependency_group]
+
+        if environment_inputs.get('constraints'):
+            wheelhouse_arguments += ['--constraints', '/stage/intent/' + environment_inputs['constraints']]
+
+        if environment_inputs['previous_lock_sha256']:
+            wheelhouse_arguments += ['--seed-lock', '/stage/previous.lock']
+
+        for package_name in upgrade_packages:
+            wheelhouse_arguments += ['--upgrade-package', package_name]
+
+        write_arguments(captured_inputs / 'command.argv', wheelhouse_arguments)
+    elif package_action == 'prepare':
+        source_declarations = (
+            tomllib
+            .loads((captured_inputs / 'intent' / environment_inputs['project']).read_text())
+            .get('tool', {})
+            .get('wheelhouse', {})
+            .get('sources', {})
+        )
+
+        exact_packages = [
+            package_name
+            for (package_name, source_declaration) in source_declarations.items()
+            if isinstance(source_declaration, dict) and ('sha256' in source_declaration)
+        ]
+
+        write_arguments(captured_inputs / 'packages.argv', exact_packages)
+
+        for (package_index, package_name) in enumerate(exact_packages):
+            write_arguments(
+                captured_inputs / f'command-{package_index}.argv',
+                ['acquire', '--project', worker_project_path, '--package', package_name, '--pool', '/pool'],
+            )
+    else:
+        write_arguments(
+            captured_inputs / 'command.argv',
+            [package_action, '--lock', '/stage/wheelhouse.lock', '--pool', '/pool']
+        )
+
+
+def resolved_lock(operation_run: Path) -> None:
+    """Bind solver output to captured intent without changing its package selection."""
+    environment_inputs = read_record(operation_run / 'inputs/package.json')
+    resolved_environment = json.loads(read_regular_file(operation_run / 'inputs/scratch/wheelhouse.lock')[0])
+    resolved_environment['inputs'] = environment_inputs['input_hashes']
+
+    # Wheelhouse owns normalized group semantics; retain the caller's exact
+    # selection separately for stale-input admission, without a second parser.
+    resolved_environment['requested-groups'] = environment_inputs['groups']
+
+    retained_lock_path = operation_run / 'inputs/wheelhouse.lock'
+
+    retained_lock_path.write_text(json.dumps(resolved_environment, indent=2, sort_keys=True) + '\n')
+    retained_lock_path.chmod(0o644)
+
+    write_record(
+        operation_run / 'result.json',
+        {'lock': 'inputs/wheelhouse.lock', 'sha256': digest(retained_lock_path), 'target': environment_inputs['lock']},
+    )
+
+
+def apply_lock(*, repository_root: Path, operation_run: Path, selected_run: str | None) -> None:
+    """Copy an exact reviewed result under the run lock, then replace one lock atomically."""
+    captured_inputs = operation_run / 'inputs'
+    operation_request = read_record(captured_inputs / 'request.json')
+    environment_inputs = read_record(captured_inputs / 'package.json')
+
+    if selected_run is not None:
+        write_record(captured_inputs / 'selected-run.json', {'requested_run': selected_run})
+
+        with run_lock(repository_root) as runs_directory:
+            (retained_runs, _protected_runs) = run_snapshot(runs_directory)
+            (reviewed_run, reviewed_request, reviewed_result, _completed_at) = retained_runs[selected_run]
+
+            if not (
+                (
+                    (reviewed_request['operation'], reviewed_request['profile'], reviewed_request['engine'])
+                    == ('lock', operation_request['profile'], operation_request['engine'])
+                ) and
+                (reviewed_result is not None) and
+                (reviewed_result['outcome'] == 'success')
+            ):
+                raise ValueError(f'Cannot apply {selected_run}: select a successful lock run for this environment and engine')
+
+            reviewed_inputs = read_record(reviewed_run / 'inputs/package.json')
+
+            if not all(
+                (reviewed_inputs.get(environment_field) == environment_inputs.get(environment_field))
+                for environment_field in (
+                    'project',
+                    'lock',
+                    'base',
+                    'groups',
+                    'constraints',
+                    'input_hashes',
+                    'previous_lock_sha256',
+                )
+            ):
+                raise ValueError(f'Cannot apply {selected_run}: declaration, dependency inputs or current lock changed since review')
+
+            if not (
+                copy_input(
+                    input_path=reviewed_run / 'inputs/wheelhouse.lock',
+                    captured_path=captured_inputs / 'wheelhouse.lock',
+                )
+                == reviewed_result['sha256']
+            ):
+                raise ValueError(f'Cannot apply {selected_run}: retained lock bytes differ from its completed result')
+
+    lock_path = repository_root / environment_inputs['lock']
+
+    for (relative_path, expected_sha256) in environment_inputs['input_hashes'].items():
+        if not (digest(repository_root / relative_path) == expected_sha256):
+            raise ValueError(f'Cannot apply lock: {relative_path} changed during the operation')
+
+    current_lock_sha256 = digest(lock_path) if lock_path.exists() or lock_path.is_symlink() else None
+
+    if not (current_lock_sha256 == environment_inputs['previous_lock_sha256']):
+        raise ValueError(f'Cannot replace {lock_path}: the existing lock changed during the operation')
+
+    lock_bytes = read_regular_file(captured_inputs / 'wheelhouse.lock')[0]
+
+    with tempfile.NamedTemporaryFile(dir=lock_path.parent, prefix='.wheelhouse-', delete=False) as lock_stream:
+        temporary_lock = Path(lock_stream.name)
+
+        try:
+            lock_stream.write(lock_bytes)
+            lock_stream.flush()
+            os.fsync(lock_stream.fileno())
+            os.fchmod(lock_stream.fileno(), 0o644)
+            temporary_lock.replace(lock_path)
+        finally:
+            temporary_lock.unlink(missing_ok=True)
+
+    parent_descriptor = os.open(lock_path.parent, os.O_RDONLY | os.O_DIRECTORY)
+
+    try:
+        os.fsync(parent_descriptor)
+    finally:
+        os.close(parent_descriptor)
+
+    write_record(
+        operation_run / 'result.json',
+        {
+            'path': environment_inputs['lock'],
+            'sha256': hashlib.sha256(lock_bytes).hexdigest(),
+            'source_run': selected_run,
+        },
+    )
+
+
+def observe_lock_application(*, repository_root: Path, operation_run: Path) -> None:
+    """Record actual filesystem state after the applying process has retired.
+
+    A cancelled client may have completed the atomic replacement. Observing the
+    selected and previous hashes preserves that distinction without retrying it.
+    The shell keeps the checkout lease until this observation is published.
+    """
+    captured_inputs = operation_run / 'inputs'
+    environment_inputs = read_record(captured_inputs / 'package.json')
+    lock_path = repository_root / environment_inputs['lock']
+    selected_lock = captured_inputs / 'wheelhouse.lock'
+    observed_sha256 = digest(lock_path) if lock_path.exists() or lock_path.is_symlink() else None
+    selected_sha256 = digest(selected_lock) if selected_lock.exists() else None
+    previous_sha256 = environment_inputs['previous_lock_sha256']
+    result_path = operation_run / 'result.json'
+    result_facts = read_record(result_path) if result_path.exists() else {}
+
+    write_record(
+        result_path,
+        result_facts
+        | {
+            'path': environment_inputs['lock'],
+            'observed_sha256': observed_sha256,
+            'selected_sha256': selected_sha256,
+            'previous_sha256': previous_sha256,
+        },
+    )
+
+    if not (observed_sha256 in (previous_sha256, selected_sha256)):
+        raise ValueError(f'Cannot settle lock application for {lock_path}: its current SHA-256 {observed_sha256} matches neither the previous nor selected bytes')
+
+
+def wheel_destinations(
+    selection_entries: list[dict[str, str]],
+    destination_directory: str
+) -> dict[str, list[dict[str, str]]]:
     """Preserve exact source identities while projecting a caller's container path."""
     destination_root = PurePosixPath(destination_directory)
 
-    if not destination_root.is_absolute() or ('..' in destination_root.parts):
+    if not (destination_root.is_absolute() and ('..' not in destination_root.parts)):
         raise ValueError('Cannot map wheels: the destination directory must be an absolute container path')
 
-    destination_entries = []
-
-    for wheel_artifact in selection_entries:
-        if PurePosixPath(wheel_artifact['source_path']) != (PurePosixPath('/pool') / wheel_artifact['filename']):
-            raise ValueError('Cannot map wheels: a selected source is outside the pool mount')
-
-        destination_entries.append(
-            {
-                'source_path': wheel_artifact['source_path'],
-                'sha256': wheel_artifact['sha256'],
-                'destination': str(destination_root / wheel_artifact['filename']),
-            }
-        )
+    destination_entries = [
+        {
+            'source_path': wheel_artifact['source_path'],
+            'sha256': wheel_artifact['sha256'],
+            'destination': str(destination_root / wheel_artifact['filename']),
+        }
+        for wheel_artifact in selection_entries
+    ]
 
     return {'artifacts': destination_entries}
 
@@ -88,14 +569,15 @@ def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Pat
     """Retain the verified selection and its exact relocatable installation map."""
     captured_inputs = run_directory / 'inputs'
     selection_entries = json.loads((captured_inputs / 'checked.json').read_text())['artifact_entries']
-    destinations = wheel_destinations(selection_entries, '/wheels')
+    captured_hashes = read_record(captured_inputs / 'package.json')['input_hashes']
+    wheel_destinations_map = wheel_destinations(selection_entries, '/wheels')
 
     with run_lock(repository_root):
         build_request = read_record(captured_inputs / 'request.json')
 
         build_request['wheels'] = [
-            {'filename': item['filename'], 'sha256': item['sha256']}
-            for item in selection_entries
+            {'filename': wheel_artifact['filename'], 'sha256': wheel_artifact['sha256']}
+            for wheel_artifact in selection_entries
         ]
 
         write_record(captured_inputs / 'request.json', build_request)
@@ -105,184 +587,393 @@ def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Pat
     wheels_directory.mkdir()
 
     for wheel_artifact in selection_entries:
-        pool_wheel = wheel_pool / wheel_artifact['filename']
+        selected_source = PurePosixPath(wheel_artifact['source_path'])
+
+        if selected_source == (PurePosixPath('/pool') / wheel_artifact['filename']):
+            source_wheel = wheel_pool / wheel_artifact['filename']
+        else:
+            relative_source = selected_source.relative_to('/stage/intent')
+
+            if not (str(relative_source) in captured_hashes):
+                raise ValueError(f'Cannot export {selected_source}: it is not a captured project dependency')
+
+            source_wheel = captured_inputs / 'intent' / relative_source
+
         retained_wheel = wheels_directory / wheel_artifact['filename']
 
-        with pool_wheel.open('rb') as pool_stream, retained_wheel.open('xb') as retained_stream:
-            shutil.copyfileobj(pool_stream, retained_stream, length=65536)
-
-        if digest(retained_wheel) != wheel_artifact['sha256']:
+        if not (copy_input(input_path=source_wheel, captured_path=retained_wheel) == wheel_artifact['sha256']):
             raise ValueError('Cannot export selected wheel: retained bytes differ from the verified SHA-256')
 
-    (captured_inputs / 'destinations.json').write_text(json.dumps(destinations))
-    (captured_inputs / 'scratch').mkdir(mode=0o700)
+    (captured_inputs / 'destinations.json').write_text(json.dumps(wheel_destinations_map))
 
 
-def capture_target(root, revision, target, destination):
-    (root, destination) = (Path(root).resolve(strict=True), Path(destination))
-    (selectors, submodules) = ([], {})
-    contexts = {'context': target.get('context', '.')}
+def _capture_gitlinks(
+    *,
+    repository_root: Path,
+    source_directory: Path,
+    gitlink_revisions: dict[str, str],
+) -> list[dict[str, str]]:
+    """Replace admitted parent Gitlink placeholders with their pinned source trees."""
+    submodule_files = []
 
-    contexts.update({('contexts.' + name): value for (name, value) in target.get('contexts', {}).items()})
-    projected = dict(target)
-    projected['contexts'] = dict(target.get('contexts', {}))
-    source = destination / 'source'
-    resolved = {}
+    for (relative_path, submodule_revision) in gitlink_revisions.items():
+        captured_submodule = source_directory / relative_path
 
-    for (name, value) in contexts.items():
-        if value.startswith(('docker-image://', 'target:')):
-            if name == 'context':
+        if captured_submodule.exists():
+            captured_submodule.rmdir()  # Parent snapshot Gitlink is an empty directory.
+
+        submodule_inventory = materialize_git(
+            repository_root=repository_root / relative_path,
+            source_revision=submodule_revision,
+            capture_directory=captured_submodule,
+            source_selectors=['.'],
+        )
+
+        submodule_files.extend(
+            dict(source_entry, path=relative_path + '/' + source_entry['path'])
+            for source_entry in submodule_inventory
+        )
+
+    return submodule_files
+
+
+def capture_target(
+    *,
+    repository_root: Path,
+    source_revision: str,
+    bake_target: dict[str, Any],
+    capture_directory: Path
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Preserve committed source, explicit Gitlinks and BuildKit ignore ownership."""
+    (repository_root, capture_directory) = (Path(repository_root).resolve(strict=True), Path(capture_directory))
+    (source_selectors, gitlink_revisions) = ([], {})
+    declared_contexts = {'context': bake_target.get('context', '.')}
+
+    declared_contexts.update(
+        {
+            ('contexts.' + context_name): context_value
+            for (context_name, context_value) in bake_target.get('contexts', {}).items()
+        }
+    )
+
+    captured_target = dict(bake_target)
+    captured_target['contexts'] = dict(bake_target.get('contexts', {}))
+    source_directory = capture_directory / 'source'
+    context_paths = {}
+
+    for (context_name, context_value) in declared_contexts.items():
+        if context_value.startswith('target:'):
+            raise ValueError(f'Cannot capture context {context_name}: declare an immutable image or source context instead of unresolved Bake dependency {context_value}')
+
+        if context_value.startswith('docker-image://'):
+            if not (context_name != 'context'):
                 raise ValueError('Primary context must be a local filesystem context')
 
+            immutable_image(context_value.removeprefix('docker-image://'))
             continue
 
-        path = resolve_context_path(root, value)
-        entry = source_git(root, 'ls-tree', revision, '--', path).split(b'\t', 1)[0].split()
+        relative_path = resolve_context_path(repository_root, context_value)
 
-        if (len(entry) == 3) and (entry[0] == b'160000'):
-            # Only an explicitly authored context crosses this parent Gitlink.
-            pinned = entry[2].decode('ascii')
+        git_entry = (
+            source_git(repository_root, 'ls-tree', source_revision, '--', relative_path).split(b'\t', 1)[0].split()
+        )
 
-            module = root / path
+        match git_entry:
+            case [b'160000', _, revision_bytes]:
+                # Only an explicitly authored context crosses this parent Gitlink.
+                submodule_revision = revision_bytes.decode('ascii')
 
-            if source_git(module, 'rev-parse', 'HEAD').decode().strip() != pinned:
-                raise ValueError(f'Context {path} HEAD differs from parent Gitlink')
+                submodule_directory = repository_root / relative_path
 
-            submodules[path] = pinned
-        else:
-            selectors.append(path)
+                if not (source_git(submodule_directory, 'rev-parse', 'HEAD').decode().strip() == submodule_revision):
+                    raise ValueError(f'Context {relative_path} HEAD differs from parent Gitlink')
 
-        resolved[name] = path
+                gitlink_revisions[relative_path] = submodule_revision
+            case _:
+                source_selectors.append(relative_path)
 
-    main = resolved['context']
-    recipe = target.get('dockerfile', 'Dockerfile')
-    recipe_path = resolve_context_path(root, str(Path(main) / recipe))
+        context_paths[context_name] = relative_path
 
-    selectors.append(recipe_path)
-    specific_ignore = recipe_path + '.dockerignore'
+    primary_context = context_paths['context']
+    dockerfile_relative_path = bake_target.get('dockerfile', 'Dockerfile')
+    dockerfile_path = resolve_context_path(repository_root, str(Path(primary_context) / dockerfile_relative_path))
 
-    if source_git(root, 'ls-tree', revision, '--', specific_ignore):
-        selectors.append(specific_ignore)
+    source_selectors.append(dockerfile_path)
+    dockerfile_ignore_path = dockerfile_path + '.dockerignore'
 
-    destination.mkdir(mode=0o755)
-    inventory = materialize_git(root, revision, source, sorted(set(selectors)))
+    if source_git(repository_root, 'ls-tree', source_revision, '--', dockerfile_ignore_path):
+        source_selectors.append(dockerfile_ignore_path)
 
-    for (path, pinned) in submodules.items():
-        module_target = source / path
+    capture_directory.mkdir(mode=0o755)
 
-        if module_target.exists():
-            module_target.rmdir()  # Parent snapshot Gitlink is an empty directory.
+    source_inventory = materialize_git(
+        repository_root=repository_root,
+        source_revision=source_revision,
+        capture_directory=source_directory,
+        source_selectors=sorted(set(source_selectors)),
+    )
 
-        entries = materialize_git(root / path, pinned, module_target, ['.'])
+    source_inventory.extend(
+        _capture_gitlinks(
+            repository_root=repository_root,
+            source_directory=source_directory,
+            gitlink_revisions=gitlink_revisions,
+        )
+    )
 
-        inventory.extend(dict(item, path=path + '/' + item['path']) for item in entries)
+    captured_target['context'] = str(source_directory / primary_context)
+    captured_target['dockerfile'] = str(source_directory / dockerfile_path)
 
-    projected['context'] = str(source / main)
-    projected['dockerfile'] = str(source / recipe_path)
+    for (context_name, relative_path) in context_paths.items():
+        if context_name != 'context':
+            captured_target['contexts'][context_name.removeprefix('contexts.')] = str(source_directory / relative_path)
 
-    for (name, path) in resolved.items():
-        if name != 'context':
-            projected['contexts'][name.removeprefix('contexts.')] = str(source / path)
-
-    return (projected, inventory)
-
-
-def capture_declaration(repository_root, run_directory):
-    captured = run_directory / 'inputs'
-    revision = read_record(captured / 'request.json')['revision']
-    entries = materialize_git(repository_root, revision, captured / 'declaration', ['compose/images.yaml'])
-
-    write_record(captured / 'sources.json', {'declaration': entries, 'contexts': []})
+    return (captured_target, source_inventory)
 
 
-def capture_contexts(repository_root, run_directory, profile):
-    captured = run_directory / 'inputs'
-    request = read_record(captured / 'request.json')
-    target = read_record(captured / 'bake.json')['target'][profile]
-    (plan, entries) = capture_target(repository_root, request['revision'], target, captured / 'source-capture')
-    sources = json.loads((captured / 'sources.json').read_text())
-    sources['contexts'] = entries
+def capture_declaration(*, repository_root: Path, run_directory: Path, package_action: str) -> None:
+    """Build from committed declarations; dependency editing captures current intent."""
+    captured_inputs = run_directory / 'inputs'
+    source_revision = read_record(captured_inputs / 'request.json')['revision']
 
-    write_record(captured / 'sources.json', sources)
-    write_record(captured / 'bake.json', {'target': {profile: plan}})
+    if package_action == 'build':
+        declaration_inventory = materialize_git(
+            repository_root=repository_root,
+            source_revision=source_revision,
+            capture_directory=captured_inputs / 'declaration',
+            source_selectors=['compose/images.yaml'],
+        )
+    else:
+        declaration_sha256 = copy_input(
+            input_path=repository_root / 'compose/images.yaml',
+            captured_path=captured_inputs / 'declaration/compose/images.yaml',
+        )
+
+        declaration_inventory = [{'path': 'compose/images.yaml', 'sha256': declaration_sha256}]
+
+    write_record(captured_inputs / 'sources.json', {'declaration': declaration_inventory, 'contexts': []})
+
+
+def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name: str) -> None:
+    """Replace mutable source roots with the selected committed capture."""
+    captured_inputs = run_directory / 'inputs'
+    build_request = read_record(captured_inputs / 'request.json')
+    bake_target = json.loads((captured_inputs / 'target.json').read_text())['target'][profile_name]
+
+    (captured_target, context_inventory) = capture_target(
+        repository_root=repository_root,
+        source_revision=build_request['revision'],
+        bake_target=bake_target,
+        capture_directory=captured_inputs / 'source-capture',
+    )
+
+    source_inventory = json.loads((captured_inputs / 'sources.json').read_text())
+    source_inventory['contexts'] = context_inventory
+
+    write_record(captured_inputs / 'sources.json', source_inventory)
+
+    write_arguments(
+        captured_inputs / 'external-images.argv',
+        [
+            context_value.removeprefix('docker-image://')
+            for context_value in captured_target['contexts'].values()
+            if context_value.startswith('docker-image://')
+        ],
+    )
+
+    environment_plan(run_directory, profile_name, captured_target)
 
     with run_lock(repository_root):
-        request = read_record(captured / 'request.json')
-        request['source_sha256'] = digest(captured / 'sources.json')
-        request['bake_sha256'] = digest(captured / 'bake.json')
+        build_request = read_record(captured_inputs / 'request.json')
+        build_request['source_sha256'] = digest(captured_inputs / 'sources.json')
+        build_request['bake_sha256'] = digest(captured_inputs / 'bake.json')
 
-        write_record(captured / 'request.json', request)
+        write_record(captured_inputs / 'request.json', build_request)
 
 
-def main(arguments: list[str]) -> None:
-    """Run a fixed build phase selected by the owning shell transaction."""
-    (phase, *phase_arguments) = arguments
+def environment_plan(operation_run: Path, profile_name: str, captured_target: dict[str, Any] | None = None) -> None:
+    """Derive the environment/resolver stage from declared images and one lock."""
+    captured_inputs = operation_run / 'inputs'
+    environment_inputs = read_record(captured_inputs / 'package.json')
+    recipe_path = captured_inputs / 'python.Dockerfile'
+    observed_base = read_record(captured_inputs / 'base-observed')
+    base_platform = observed_base['os'] + '/' + observed_base['architecture']
 
-    if phase == 'declaration':
-        capture_declaration(Path(phase_arguments[0]), Path(phase_arguments[1]))
-
-        return
-
-    if phase == 'contexts':
-        capture_contexts(Path(phase_arguments[0]), Path(phase_arguments[1]), phase_arguments[2])
-
-        return
-
-    if phase == 'rootless':
-        if 'name=rootless' not in read_record(Path(phase_arguments[0])):
-            raise ValueError('Resolver scratch requires a rootless engine so host files retain the invoking user')
-
-        return
-
-    if phase == 'export':
-        export_wheels(
-            repository_root=Path(phase_arguments[0]),
-            run_directory=Path(phase_arguments[1]),
-            wheel_pool=Path(phase_arguments[2]),
+    if not recipe_path.exists():
+        copy_input(
+            input_path=Path(__file__).resolve().parents[1] / 'images/python.Dockerfile',
+            captured_path=recipe_path
         )
 
-        return
+    empty_context = captured_inputs / 'empty'
 
-    if phase == 'publish':
-        (repository_root, run_directory, profile) = (
-            Path(phase_arguments[0]),
-            Path(phase_arguments[1]),
-            phase_arguments[2],
+    empty_context.mkdir(exist_ok=True)
+
+    environment_target = {
+        'context': str(empty_context),
+        'dockerfile': str(recipe_path),
+        'args': {'PYTHON_BASE': environment_inputs['base']},
+        'network': 'none',
+        'pull': False,
+        'platforms': [base_platform],
+    }
+
+    if captured_target is None:
+        if not ('resolver' in environment_inputs):
+            raise ValueError('Cannot resolve packages: declare the pinned uv image in x-package.resolver or --resolver')
+
+        environment_target.update(
+            target='resolver',
+            contexts={'uv': 'docker-image://' + environment_inputs['resolver']}
         )
 
-        captured_inputs = run_directory / 'inputs'
-        image_tags = read_record(captured_inputs / 'bake.json')['target'][profile]['tags']
+        (captured_inputs / 'resolver.txt').write_text(environment_inputs['resolver'] + '\n')
+        write_record(captured_inputs / 'resolver-bake.json', {'target': {'resolver': environment_target}})
 
-        if (
-            (type(image_tags) is not list) or
-            (not image_tags) or
-            any(
-                ((type(tag) is not str) or (not tag))
-                for tag in image_tags
+        return
+
+    environment_target.update(
+        target='installed',
+        contexts={'wheels': str(captured_inputs / 'wheels'), 'installation': str(captured_inputs / 'scratch')},
+    )
+
+    requested_platforms = captured_target.get('platforms') or [base_platform]
+
+    if not (requested_platforms == [base_platform]):
+        raise ValueError(f'Cannot build {profile_name}: Bake requests {requested_platforms}, but this complete environment was checked in {base_platform}; resolve and build on the selected target platform')
+
+    captured_target['platforms'] = [base_platform]
+
+    if not ('environment' not in captured_target.get('contexts', {})):
+        raise ValueError('Cannot build: the environment context is supplied by the common complete-lock stage')
+
+    environment_name = profile_name + '-environment'
+    captured_target['contexts']['environment'] = 'target:' + environment_name
+
+    # The common multi-stage recipe parses its base ARG even when the selected
+    # assembly inherits the prepared environment through a named context.
+    captured_target.setdefault('args', {})['PYTHON_BASE'] = environment_inputs['base']
+
+    captured_target['network'] = 'none'
+    captured_target['pull'] = False
+
+    write_record(
+        captured_inputs / 'bake.json',
+        {'target': {environment_name: environment_target, profile_name: captured_target}},
+    )
+
+
+def installed_arguments(operation_run: Path) -> None:
+    """Keep the complete selection while relocating verified wheels into BuildKit."""
+
+    write_arguments(
+        operation_run / 'inputs/command.argv',
+        [
+            'check',
+            '--lock',
+            '/stage/wheelhouse.lock',
+            '--pool',
+            '/pool',
+            '--requirements',
+            '/scratch/install.txt',
+            '--destination-map',
+            '/stage/destinations.json',
+        ],
+    )
+
+
+def main(phase_arguments: list[str]) -> None:
+    """Dispatch the shell owner's fixed phases with explicit argument shapes."""
+
+    match phase_arguments:
+        case ['profiles']:
+            rendered_services = json.load(sys.stdin)['services']
+
+            print(
+                *(
+                    profile_name
+                    for (profile_name, service_declaration) in rendered_services.items()
+                    if 'x-package' in service_declaration
+                ),
+                sep='\n',
             )
-        ):
-            raise ValueError('Cannot publish Bake output: original target tags are missing')
+        case ['select', repository_directory, operation_directory, *selection_arguments]:
+            package_selection(
+                repository_root=Path(repository_directory),
+                operation_run=Path(operation_directory),
+                selection_arguments=selection_arguments,
+            )
+        case ['declaration', repository_directory, operation_directory, package_action]:
+            capture_declaration(
+                repository_root=Path(repository_directory),
+                run_directory=Path(operation_directory),
+                package_action=package_action,
+            )
+        case ['capture', repository_directory, operation_directory, wheel_directory, package_action]:
+            capture_package(
+                repository_root=Path(repository_directory),
+                operation_run=Path(operation_directory),
+                wheel_pool=Path(wheel_directory),
+                package_action=package_action,
+            )
+        case ['arguments', operation_directory, package_action, *upgrade_packages]:
+            package_arguments(Path(operation_directory), package_action, upgrade_packages)
+        case ['resolved', operation_directory]:
+            resolved_lock(Path(operation_directory))
+        case ['apply', repository_directory, operation_directory, *reviewed_selection]:
+            (selected_run,) = reviewed_selection or [None]
 
-        publish_images(repository_root, run_directory, captured_inputs / 'image.id', image_tags)
+            apply_lock(
+                repository_root=Path(repository_directory),
+                operation_run=Path(operation_directory),
+                selected_run=selected_run,
+            )
+        case ['resolver', operation_directory]:
+            environment_plan(Path(operation_directory), 'resolver')
+        case ['application-result', repository_directory, operation_directory]:
+            observe_lock_application(
+                repository_root=Path(repository_directory),
+                operation_run=Path(operation_directory)
+            )
+        case ['contexts', repository_directory, operation_directory, profile_name]:
+            capture_contexts(
+                repository_root=Path(repository_directory),
+                run_directory=Path(operation_directory),
+                profile_name=profile_name,
+            )
+        case ['export', repository_directory, operation_directory, wheel_directory]:
+            export_wheels(
+                repository_root=Path(repository_directory),
+                run_directory=Path(operation_directory),
+                wheel_pool=Path(wheel_directory),
+            )
+        case ['installation', operation_directory]:
+            installed_arguments(Path(operation_directory))
+        case ['identity', operation_directory, bake_target_name, metadata_filename]:
+            captured_inputs = Path(operation_directory) / 'inputs'
+            build_metadata = json.loads(read_regular_file(captured_inputs / 'scratch' / metadata_filename)[0])
+            image_identity = image_id(build_metadata[bake_target_name]['containerimage.digest'])
 
-        return
+            (captured_inputs / 'candidate.id').write_text(image_identity + '\n')
+        case ['admit', operation_directory, profile_name]:
+            captured_inputs = Path(operation_directory) / 'inputs'
+            image_identity = read_image_id(captured_inputs / 'image-observed')
 
-    (run_directory, profile) = (Path(phase_arguments[0]), phase_arguments[1])
-    captured_inputs = run_directory / 'inputs'
+            (captured_inputs / 'image.id').write_text(image_identity + '\n')
+            image_tags = read_record(captured_inputs / 'bake.json')['target'][profile_name].get('tags', [])
 
-    if phase == 'identity':
-        metadata = read_record(captured_inputs / 'scratch/build-result.json')
-        manifest_digest = image_id(metadata[profile]['containerimage.digest'])
+            if not (
+                isinstance(image_tags, list) and
+                all(
+                    (isinstance(image_tag, str) and image_tag)
+                    for image_tag in image_tags
+                )
+            ):
+                raise ValueError('Cannot publish image output: target tags must be nonempty strings')
 
-        (captured_inputs / 'candidate.id').write_text(manifest_digest + '\n')
-    elif phase == 'admit':
-        # The immutable manifest identifies the inspect request. Docker returns
-        # its configuration ID, which can differ from the manifest digest.
-        image_identity = read_image_id(captured_inputs / 'image-observed')
-
-        (captured_inputs / 'image.id').write_text(image_identity + '\n')
-    else:
-        raise ValueError(f'Unknown Bake result action: {phase}')
+            write_record(captured_inputs / 'image-tags.json', image_tags)
+        case _:
+            raise ValueError(f'Cannot run package/build phase: unexpected arguments {phase_arguments!r}')
 
 
 if __name__ == '__main__':

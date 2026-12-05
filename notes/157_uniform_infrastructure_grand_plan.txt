@@ -1591,3 +1591,139 @@ Working rules:
 No profile exception, retained legacy executor, private deploy pin or deferred
 consumer can satisfy these checks. A missing capability is work to finish at
 the shared owner, not a justification to keep a provider-local substitute.
+
+13. Shared package/build implementation acceptance (2026-12-05)
+--------------------------------------------------------------
+
+This is the package/build unblocking slice of step 2, not completion of the
+six-consumer cutover or release qualification. No tests are run for this slice,
+per the implementation instruction; source comparisons and Ruffer precede its
+final independent panel. The later test-runner, retirement and maintainer moves
+remain on the checklist above.
+
+Implemented ownership:
+  tools/provider.mk transports literal operator inputs and discovers x-package
+  targets from Compose. It exposes packages/tool, packages/prepare, packages/lock,
+  packages/stage, packages/apply, packages/acquire, packages/check and build,
+  plus existing deployment and tmp-cleanup front doors. Standalone environments
+  use package.sh --project/--base with optional groups, constraints and resolver.
+  tools/package.sh runs the fixed captured package sequence; Wheelhouse owns
+  resolution, source admission, complete-lock validation and installation maps.
+  tools/image_build.py projects declarations, source captures and exact results;
+  tools/image_build.sh runs the offline build without a provider Python plugin.
+  container_operation.sh owns publication and lease release for package/build
+  and deployment. The deployment-specific EXIT finalizer is removed.
+  images/python.Dockerfile consolidates the paired installed/provider/runner/
+  sanitizer/resolver stages. The source bundle includes all new entrypoints.
+
+Closest-donor comparisons:
+  Chef/Mol make/build.py: retain captured editable inputs, Tool release hash,
+  offline complete-lock checking, read-only lock pool, writable acquisition pool,
+  same-directory atomic lock replacement and selected-image identity admission.
+  Net tools/packages.sh/package_inputs.sh: retain explicit successful reviewed-run
+  selection, matching engine/profile and locked snapshot copy. Copied bytes do
+  not permanently pin the original run. Applying a lock launches no image probe.
+  acquisition_tool/context.py: reuse descriptor-based no-link file admission,
+  Git/live byte and mode comparison, explicit gitlink capture and BuildKit-owned
+  ignore semantics. Large wheels stream through that same file admission.
+  Chef/Mol role Dockerfiles: preserve installation flags, users, private mount
+  directories, model/source COPY boundaries and entrypoints in shared stages.
+  deployment.sh and container_operation.sh: retain cooperative stop admission,
+  exact acquisition retirement receipts and unresolved daemon effects. A returned
+  local client is never promoted into proof of a completed engine mutation.
+
+Final panel criteria (source-level acceptance for this slice):
+
+Q1. One owner per mechanism. Recipes supply phase facts; common operation/work
+    owners control cleanup, publication and lease. Counterexample: a second EXIT
+    finalizer. Evidence: full caller and finalizer inspection.
+Q2. Declaration-driven evolution. A normal profile enters through x-package and
+    Bake source contexts without a Python plugin or mirrored profile roster.
+    Counterexample: a profile-specific branch in the shared owner. Evidence:
+    trace declaration -> captured inputs -> worker/build arguments.
+Q3. Complete, reproducible environments. Wheelhouse owns package semantics and
+    exact selection; captured intent, constraints and local wheels reach the
+    offline installation. Counterexample: installing a separate SDK graph or
+    reading an uncaptured wheel. Evidence: compare the actual Tool CLI and donors.
+Q4. Honest cancellation and effects. Every dispatched borrower remains owned
+    through retirement; unknown daemon effects stay unfinished. Counterexample:
+    publishing failure solely from a cancelled Docker client. Evidence: trace
+    each launch, receipt, return and EXIT branch in the existing owners.
+Q5. Coherent publication. Reviewed apply copies the exact selected bytes; atomic
+    replacement and terminal publication remain under their owning leases.
+    Counterexample: cleanup removes selected inputs during copy or mutable tags
+    replace the build's image identity. Evidence: source ordering and work.py API.
+Q6. Clear maintainable code. Names, typed Python, small fixed phases and useful
+    errors expose the actual operations. No unnecessary registry, signal manager
+    or mutable Python module state. Evidence: direct source reading and Ruffer.
+Q7. Complete distribution and front doors. All new imports, scripts, recipe and
+    Make references ship together with literal input transport. Counterexample:
+    a working source checkout whose archive omits a referenced helper. Evidence:
+    inspect SOURCE_FILES, relative paths and Make-to-shell argument contracts.
+
+Scores describe these criteria, not execution qualification: 0 means contradicted,
+5 means a material unresolved boundary, 8 means coherent with localized clarity
+or completeness issues, and 10 means clear coverage with no identified defect.
+Any substantiated correctness defect blocks this slice regardless of scores.
+
+Panel round 1 (frozen candidate after HEAD 93638748; source review only):
+  Q1=9, Q2=5 initially / 8 after source reinspection, Q3=8 initially / 9 after
+  source reinspection, Q4=5, Q5=8, Q6=8, Q7=8.
+  Accepted: lock replacement can precede its result record when interrupted.
+  The fixed package sequence now marks application pending, joins its process,
+  and records actual previous/selected/current hashes under the same lease.
+  It does not retry replacement. Unknown retirement/observation stays unfinished;
+  known pre-effect failure with the previous bytes still present settles failed.
+  Accepted: standalone --project should say directly that --base is required.
+  Accepted narrower platform finding: the same base gives the same Python, but
+  a conflicting Bake platform could select a different member of a base index.
+  Generated Bake plans now use the inspected base platform and reject conflict.
+  Rejected after source inspection: a missing rendered compose.json producer,
+  unowned pure-capture failures, and missing local-wheel relocation. Those paths
+  already exist; package_stage names the retained inputs directory, and the
+  existing finalizer settles failures before external mutation. The exact local
+  source path emitted by Wheelhouse maps back to captured intent before export.
+  Q6/Q7 found no concrete blocker; consumer inclusion remains step 3. Subsequent
+  review must distinguish this slice from downstream adoption and qualification.
+
+Panel round 2:
+  Q2/Q3/Q6/Q7 reached 10 after checking the full source chain. Q1/Q4/Q5 were
+  initially scored 9 solely for absent dynamic checks; that deduction was
+  withdrawn because execution qualification is outside these source criteria.
+  A subsequent concrete Q4 finding lowered it to 8: a known native setup failure
+  could leave an acquisition receipt pending although dispatch never occurred.
+  Native owner now exposes its existing release-attempt fact. The operation
+  restores prior pending state and removes only the new unlaunched borrow when
+  retirement is confirmed and release was never attempted. Actual/uncertain
+  dispatch still requires actual scope retirement. Q1/Q4/Q5 then reached 10.
+
+Fresh independent Q4 cross-check:
+  Rated 8 for the analogous create_pending path. The same known no-dispatch
+  fact now restores the prior pending state and census count. A first-call local
+  setup failure therefore does not require an engine observation; prior
+  dispatched or unresolved creates remain subject to the existing cleanup
+  authority. Reassessment reached 10.
+
+Final authority-proof shell simplification:
+  One exact regular-file, no-symlink acquisition receipt predicate serves the
+  admission, returned-call and EXIT boundaries. Each boundary keeps its distinct
+  obligation; package/deployment wrappers no longer repeat the returned-call
+  proof or catch a status only to return it unchanged. The native release-attempt
+  fact replaces the mirrored local flag. Deployment scratch uses function scope;
+  shared operation state alone supplies its terminal finalizer.
+  A later Q4=8 finding claimed cancellation before release left the ready anchor
+  alive. Reinspection rejected that claim: the existing path kills and joins it.
+  The reviewer had conflated retirement permission with the post-join result.
+  Renaming the former retirement_permitted makes that distinction explicit;
+  no new guard or cancellation behavior was added. The reviewer withdrew the
+  finding and reassessed Q4 at 10.
+  Final primary scores: Q1=10, Q2=10, Q3=10, Q4=10, Q5=10, Q6=10, Q7=10.
+  The independent Q4 cross-check also scored 10. These are source assessments;
+  execution qualification remains unassessed, with no tests or product runs.
+
+Ruffer checker and formatter ran before and after Python edits. Final checked
+files have no generic-name, missing-annotation or same-type-positional findings.
+Remaining checker findings are principally inline exception style, guarded
+imports, CLI output and fixed phase-dispatch complexity; they are not presented
+as a green lint result. Shell/Python syntax and whitespace admission passed
+without running the package/build/deployment code.

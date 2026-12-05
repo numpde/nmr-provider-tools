@@ -9,184 +9,202 @@ import hashlib
 import json
 import os
 import pathlib
-from pathlib import PurePosixPath
 import re
 import stat
 import subprocess
 import sys
 import tarfile
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import PurePosixPath
+from typing import BinaryIO
 
 
-def _context_files(manifest):
+def _context_files(context_manifest: object) -> dict[str, tuple[pathlib.Path, str, bool]]:
     # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
-    if not isinstance(manifest, (expected_type := list)):
-        raise TypeError(f"Cannot stream context: {type(manifest)=} ≠ {expected_type=}; provide a list of file entries.")
+    if not isinstance(context_manifest, (required_field_type := list)):
+        raise TypeError(f"Cannot stream context: {type(context_manifest)=} ≠ {required_field_type=}; provide a list of file entries.")
 
     context_files = {}
 
-    for entry in manifest:
-        # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
-        if not isinstance(entry, (expected_type := dict)):
-            raise TypeError(f"Cannot stream context: {type(entry)=} ≠ {expected_type=}; each file entry must be a mapping.")
+    for file_entry in context_manifest:
+        (archive_path, input_file, file_sha256, is_executable) = _context_file(file_entry)
 
-        if not (set(entry) == {"path", "destination", "sha256", "executable"}):
-            raise ValueError(f"Cannot stream context: {set(entry)=} must contain exactly path, destination, sha256 and executable.")
+        if not (archive_path not in context_files):
+            raise ValueError(f"Cannot stream {archive_path=!r}: it occurs more than once in the manifest.")
 
-        destination = entry["destination"]
+        context_files[archive_path] = (input_file, file_sha256, is_executable)
 
-        # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
-        if not isinstance(destination, (expected_type := str)):
-            raise TypeError(f"Cannot stream context: {type(destination)=} ≠ {expected_type=}; each destination must be a string.")
-
-        relative = PurePosixPath(destination)
-
-        if not (
-            relative.parts and
-            not relative.is_absolute() and
-            (str(relative) == destination) and
-            (".." not in relative.parts) and
-            ("\\" not in destination) and
-            all(
-                ((ord(character) >= 32) and (ord(character) != 127))
-                for character in destination
-            )
-        ):
-            raise ValueError(f"Cannot stream {destination=!r}: use a canonical relative path without dot segments or control characters.")
-
-        if not (destination not in context_files):
-            raise ValueError(f"Cannot stream {destination=!r}: it occurs more than once in the manifest.")
-
-        source_path = entry["path"]
-
-        # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
-        if not isinstance(source_path, (expected_type := str)):
-            raise TypeError(f"Cannot stream {destination=!r}: {type(source_path)=} ≠ {expected_type=}; path must be a nonempty string.")
-
-        if not (source_path):
-            raise TypeError(f"Cannot stream {destination=!r}: {source_path=!r} must be a nonempty string.")
-
-        digest = entry["sha256"]
-
-        # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
-        if not isinstance(digest, (expected_type := str)):
-            raise TypeError(f"Cannot stream {destination=!r}: {type(digest)=} ≠ {expected_type=}; sha256 must be a string.")
-
-        if not re.fullmatch(r"[0-9a-f]{64}", digest):
-            raise ValueError(f"Cannot stream {destination=!r}: {digest=!r} must contain 64 lowercase hexadecimal characters.")
-
-        executable = entry["executable"]
-
-        # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
-        if not isinstance(executable, (expected_type := bool)):
-            raise TypeError(f"Cannot stream {destination=!r}: {type(executable)=} ≠ {expected_type=}; executable must be a boolean.")
-
-        context_files[destination] = (pathlib.Path(source_path), digest, executable)
-
-    for destination in context_files:
-        for parent in PurePosixPath(destination).parents:
-            if not (parent.as_posix() not in context_files):
-                raise ValueError(f"Cannot stream {destination=!r}: file {parent.as_posix()=!r} occupies its parent path.")
+    for archive_path in context_files:
+        for archive_parent in PurePosixPath(archive_path).parents:
+            if not (archive_parent.as_posix() not in context_files):
+                raise ValueError(f"Cannot stream {archive_path=!r}: file {archive_parent.as_posix()=!r} occupies its parent path.")
 
     return context_files
 
 
-def _open_source(source_path):
+def _context_file(file_entry: object) -> tuple[str, pathlib.Path, str, bool]:
+    """Admit one declared tar member before opening any source file."""
+
+    # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
+    if not isinstance(file_entry, (required_field_type := dict)):
+        raise TypeError(f"Cannot stream context: {type(file_entry)=} ≠ {required_field_type=}; each file entry must be a mapping.")
+
+    if not (set(file_entry) == {"path", "destination", "sha256", "executable"}):
+        raise ValueError(f"Cannot stream context: {set(file_entry)=} must contain exactly path, destination, sha256 and executable.")
+
+    archive_path = file_entry["destination"]
+
+    # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
+    if not isinstance(archive_path, (required_field_type := str)):
+        raise TypeError(f"Cannot stream context: {type(archive_path)=} ≠ {required_field_type=}; each destination must be a string.")
+
+    relative_archive_path = PurePosixPath(archive_path)
+
+    if not (
+        relative_archive_path.parts and
+        not relative_archive_path.is_absolute() and
+        (str(relative_archive_path) == archive_path) and
+        (".." not in relative_archive_path.parts) and
+        ("\\" not in archive_path) and
+        (re.search(r'[\x00-\x1f\x7f]', archive_path) is None)
+    ):
+        raise ValueError(f"Cannot stream {archive_path=!r}: use a canonical relative path without dot segments or control characters.")
+
+    input_file = file_entry["path"]
+
+    # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
+    if not isinstance(input_file, (required_field_type := str)):
+        raise TypeError(f"Cannot stream {archive_path=!r}: {type(input_file)=} ≠ {required_field_type=}; path must be a nonempty string.")
+
+    if not (input_file):
+        raise TypeError(f"Cannot stream {archive_path=!r}: {input_file=!r} must be a nonempty string.")
+
+    file_sha256 = file_entry["sha256"]
+
+    # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
+    if not isinstance(file_sha256, (required_field_type := str)):
+        raise TypeError(f"Cannot stream {archive_path=!r}: {type(file_sha256)=} ≠ {required_field_type=}; sha256 must be a string.")
+
+    if not re.fullmatch(r"[0-9a-f]{64}", file_sha256):
+        raise ValueError(f"Cannot stream {archive_path=!r}: {file_sha256=!r} must contain 64 lowercase hexadecimal characters.")
+
+    is_executable = file_entry["executable"]
+
+    # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
+    if not isinstance(is_executable, (required_field_type := bool)):
+        raise TypeError(f"Cannot stream {archive_path=!r}: {type(is_executable)=} ≠ {required_field_type=}; executable must be a boolean.")
+
+    return (archive_path, pathlib.Path(input_file), file_sha256, is_executable)
+
+
+def _open_source(input_file: pathlib.Path) -> int:
     """Walk from the root using directory descriptors so no component follows links."""
-    parts = source_path.absolute().parts
-    directory = os.open(parts[0], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    path_components = input_file.absolute().parts
+    directory_fd = os.open(path_components[0], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 
     try:
-        for part in parts[1:-1]:
-            next_directory = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+        for path_component in path_components[1:-1]:
+            child_directory_fd = os.open(
+                path_component,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                dir_fd=directory_fd
+            )
 
-            os.close(directory)
-            directory = next_directory
+            os.close(directory_fd)
+            directory_fd = child_directory_fd
 
-        return os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        return os.open(path_components[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
     finally:
-        os.close(directory)
+        os.close(directory_fd)
 
 
 class _HashReader:
-    def __init__(self, stream):
-        self.stream = stream
+    def __init__(self, input_stream: BinaryIO) -> None:
+        self.input_stream = input_stream
         self.digest = hashlib.sha256()
 
-    def read(self, size):
-        chunk = self.stream.read(size)
+    def read(self, read_size: int) -> bytes:
+        input_chunk = self.input_stream.read(read_size)
 
-        self.digest.update(chunk)
+        self.digest.update(input_chunk)
 
-        return chunk
+        return input_chunk
 
 
 class _ContextOutput:
-    def __init__(self, output):
-        self.output = output
-        self.position = 0
+    def __init__(self, output_stream: BinaryIO) -> None:
+        self.output_stream = output_stream
+        self.written_bytes = 0
 
-    def tell(self):
-        return self.position
+    def tell(self) -> int:
+        return self.written_bytes
 
-    def write(self, content):
-        written = self.output.write(content)
+    def write(self, output_bytes: bytes) -> int:
+        written_bytes = self.output_stream.write(output_bytes)
 
-        if not (written == len(content)):
-            raise OSError(f"Cannot complete context output: write accepted {written=!r} of {len(content)=} bytes.")
+        if not (written_bytes == len(output_bytes)):
+            raise OSError(f"Cannot complete context output: write accepted {written_bytes=!r} of {len(output_bytes)=} bytes.")
 
-        self.position += written
+        self.written_bytes += written_bytes
 
-        return written
+        return written_bytes
 
 
-def stream_context(manifest, output):
+def stream_context(context_manifest: object, output_stream: BinaryIO) -> None:
     """Emit one tar stream; success requires hashes of all emitted file bytes to match.
 
     File contents are read in bounded chunks. The captured manifest owns archive
     destinations and executable modes; source permissions do not set tar modes.
     The output remains open and may contain partial bytes when this function raises.
     """
-    context_files = _context_files(manifest)
+    context_files = _context_files(context_manifest)
 
     # Direct writes avoid tar's stream buffer and its finalizer flushing after
     # failure. The context manager writes the archive trailer only on success.
-    with tarfile.open(fileobj=_ContextOutput(output), mode="w", format=tarfile.PAX_FORMAT) as archive:
-        for (destination, (source_path, expected_sha256, executable)) in sorted(context_files.items()):
-            descriptor = _open_source(source_path)
+    with tarfile.open(fileobj=_ContextOutput(output_stream), mode="w", format=tarfile.PAX_FORMAT) as context_archive:
+        for (archive_path, (input_file, expected_sha256, is_executable)) in sorted(context_files.items()):
+            input_fd = _open_source(input_file)
 
-            with os.fdopen(descriptor, "rb") as source:
-                metadata = os.fstat(source.fileno())
+            with os.fdopen(input_fd, "rb") as input_stream:
+                file_metadata = os.fstat(input_stream.fileno())
 
-                if not stat.S_ISREG(metadata.st_mode):
-                    raise ValueError(f"Cannot stream {destination=!r} from {str(source_path)=!r}: the source must be a regular file.")
+                if not stat.S_ISREG(file_metadata.st_mode):
+                    raise ValueError(f"Cannot stream {archive_path=!r} from {str(input_file)=!r}: the source must be a regular file.")
 
-                info = tarfile.TarInfo(destination)
-                info.size = metadata.st_size
+                tar_member = tarfile.TarInfo(archive_path)
+                tar_member.size = file_metadata.st_size
 
                 # silent-defaults: allow-contract -- The manifest executable flag selects the normalized archive mode.
-                info.mode = 0o755 if executable else 0o644
+                tar_member.mode = 0o755 if is_executable else 0o644
 
-                reader = _HashReader(source)
+                hash_reader = _HashReader(input_stream)
 
-                archive.addfile(info, reader)
-                actual_sha256 = reader.digest.hexdigest()
+                context_archive.addfile(tar_member, hash_reader)
+                actual_sha256 = hash_reader.digest.hexdigest()
 
                 if not (actual_sha256 == expected_sha256):
                     raise ValueError(
-                        f"Cannot complete context {destination=!r}: emitted SHA-256 {actual_sha256=!s} "
+                        f"Cannot complete context {archive_path=!r}: emitted SHA-256 {actual_sha256=!s} "
                         f"differs from manifest SHA-256 {expected_sha256=!s}; output may already contain file bytes."
                     )
 
-                if not (source.read(1) == b""):
-                    raise ValueError(f"Cannot complete context {destination=!r}: the source grew during streaming; output may already contain file bytes.")
+                if not (input_stream.read(1) == b""):
+                    raise ValueError(f"Cannot complete context {archive_path=!r}: the source grew during streaming; output may already contain file bytes.")
 
-    output.flush()
+    output_stream.flush()
 
 
-def source_git(root, *arguments):
-    environment = {key: value for (key, value) in os.environ.items() if not key.startswith('GIT_')}
+def source_git(repository_root: pathlib.Path, *git_arguments: str) -> bytes:
+    """Read the selected checkout without ambient Git configuration or hooks."""
 
-    environment.update(
+    git_environment = {
+        variable_name: variable_value
+        for (variable_name, variable_value) in os.environ.items()
+        if not variable_name.startswith('GIT_')
+    }
+
+    git_environment.update(
         GIT_CONFIG_NOSYSTEM='1',
         GIT_CONFIG_GLOBAL='/dev/null',
         GIT_NO_REPLACE_OBJECTS='1',
@@ -196,164 +214,205 @@ def source_git(root, *arguments):
     )
 
     return subprocess.check_output(
-        ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', str(root), *arguments],
-        env=environment,
+        [
+            'git',
+            '-c',
+            'core.hooksPath=/dev/null',
+            '-c',
+            'core.fsmonitor=false',
+            '-C',
+            str(repository_root),
+            *git_arguments,
+        ],
+        env=git_environment,
     )
 
 
-def _source_relative(value):
-    path = PurePosixPath(value)
+def _source_relative(git_path_text: str) -> PurePosixPath:
+    relative_source_path = PurePosixPath(git_path_text)
 
-    if (
-        (not value) or
-        path.is_absolute() or
-        (str(path) != value) or
-        ('..' in path.parts) or
-        any(
-            ((ord(c) < 32) or (ord(c) == 127))
-            for c in value
-        )
+    if not (
+        (git_path_text) and
+        not relative_source_path.is_absolute() and
+        (str(relative_source_path) == git_path_text) and
+        ('..' not in relative_source_path.parts) and
+        (re.search(r'[\x00-\x1f\x7f]', git_path_text) is None)
     ):
-        raise ValueError(f'Unsafe source path: {value!r}')
+        raise ValueError(f'Unsafe source path: {git_path_text!r}')
 
-    return path
+    return relative_source_path
 
 
-def resolve_context_path(root, value):
+def resolve_context_path(repository_root: pathlib.Path, context_name: str) -> str:
     """Resolve local Bake contexts against its original working directory."""
-    root = pathlib.Path(root).resolve(strict=True)
-    path = pathlib.Path(value)
+    repository_root = pathlib.Path(repository_root).resolve(strict=True)
+    context_path = pathlib.Path(context_name)
 
-    if not path.is_absolute():
-        path = root / path
+    if not context_path.is_absolute():
+        context_path = repository_root / context_path
 
     # Lexical normalization permits Dockerfiles outside context but inside root.
-    path = pathlib.Path(os.path.normpath(path))
+    context_path = pathlib.Path(os.path.normpath(context_path))
 
-    if not path.is_relative_to(root):
-        raise ValueError(f'Build source escapes checkout: {value!r}')
+    if not context_path.is_relative_to(repository_root):
+        raise ValueError(f'Build source escapes checkout: {context_name!r}')
 
-    current = root
+    checked_path = repository_root
 
-    for part in path.relative_to(root).parts:
-        current /= part
+    for path_component in context_path.relative_to(repository_root).parts:
+        checked_path /= path_component
 
-        if current.is_symlink():
-            raise ValueError(f'Build source traverses link: {value!r}')
+        if checked_path.is_symlink():
+            raise ValueError(f'Build source traverses link: {context_name!r}')
 
-    return path.relative_to(root).as_posix()
-
-
-def _live(root, path):
-    descriptor = _open_source(pathlib.Path(root) / path)
-
-    with os.fdopen(descriptor, 'rb') as stream:
-        metadata = os.fstat(stream.fileno())
-
-        if not stat.S_ISREG(metadata.st_mode):
-            raise ValueError(f'Source is not regular: {path}')
-
-        return (stream.read(), metadata.st_mode)
+    return context_path.relative_to(repository_root).as_posix()
 
 
-def materialize_git(repository, revision, destination, selectors):
+@contextmanager
+def open_regular_file(input_file: pathlib.Path) -> Iterator[BinaryIO]:
+    """Open a regular input without following links, including in parent paths."""
+    input_fd = _open_source(input_file)
+
+    with os.fdopen(input_fd, 'rb') as input_stream:
+        file_metadata = os.fstat(input_stream.fileno())
+
+        if not stat.S_ISREG(file_metadata.st_mode):
+            raise ValueError(f'Source is not regular: {input_file}')
+
+        yield input_stream
+
+
+def read_regular_file(input_file: pathlib.Path) -> tuple[bytes, int]:
+    """Read a small declared input through the same admission as streamed wheels."""
+
+    with open_regular_file(input_file) as input_stream:
+        return (input_stream.read(), os.fstat(input_stream.fileno()).st_mode)
+
+
+def _selected_source_objects(
+    *,
+    repository_root: pathlib.Path,
+    source_revision: str,
+    source_selectors: Sequence[str],
+) -> tuple[list[tuple[PurePosixPath, str, bytes]], list[tuple[PurePosixPath, str]]]:
+    """Read selected Git objects and compare live bytes/modes before materialization."""
+    tree_listing = source_git(repository_root, 'ls-tree', '-r', '-z', source_revision, '--', *source_selectors)
+    source_blobs = []
+    source_gitlinks = []
+
+    for tree_entry in tree_listing.split(b'\0'):
+        if not tree_entry:
+            continue
+
+        (entry_header, encoded_path) = tree_entry.split(b'\t', 1)
+        (git_mode, object_kind, object_sha) = entry_header.decode('ascii').split()
+        relative_path = _source_relative(encoded_path.decode('utf-8'))
+
+        if (git_mode == '160000') and (object_kind == 'commit'):
+            source_gitlinks.append((relative_path, object_sha))
+            continue
+
+        if not ((git_mode in ('100644', '100755')) and (object_kind == 'blob')):
+            raise ValueError(f'Caller must admit nonregular source explicitly: {relative_path} ({git_mode})')
+
+        blob_bytes = source_git(repository_root, 'cat-file', 'blob', object_sha)
+        (checkout_bytes, checkout_mode) = read_regular_file(repository_root / relative_path)
+
+        if not ((checkout_bytes == blob_bytes) and (bool(checkout_mode & 0o111) == (git_mode == '100755'))):
+            raise ValueError(f'Selected source differs from commit: {relative_path}')
+
+        source_blobs.append((relative_path, git_mode, blob_bytes))
+
+    return (source_blobs, source_gitlinks)
+
+
+def materialize_git(
+    *,
+    repository_root: pathlib.Path,
+    source_revision: str,
+    capture_directory: pathlib.Path,
+    source_selectors: Sequence[str],
+) -> list[dict[str, str]]:
     """Copy selected committed blobs; leave Gitlinks empty as git archive does."""
-    (repository, destination) = (pathlib.Path(repository), pathlib.Path(destination))
+    (repository_root, capture_directory) = (pathlib.Path(repository_root), pathlib.Path(capture_directory))
 
-    if (len(revision) != 40) or any((c not in '0123456789abcdef') for c in revision):
+    if not re.fullmatch(r'[0-9a-f]{40}', source_revision):
         raise ValueError('Source revision must be a full commit ID')
 
-    selectors = tuple(str(_source_relative(value)) for value in selectors)
+    source_selectors = tuple(str(_source_relative(git_path_text)) for git_path_text in source_selectors)
 
-    if not selectors:
+    if not source_selectors:
         raise ValueError('Source selectors are empty')
 
-    records = source_git(repository, 'ls-tree', '-r', '-z', revision, '--', *selectors)
-    entries = []
-    gitlinks = []
+    (source_blobs, source_gitlinks) = _selected_source_objects(
+        repository_root=repository_root,
+        source_revision=source_revision,
+        source_selectors=source_selectors
+    )
 
-    for record in records.split(b'\0'):
-        if not record:
-            continue
+    selected_paths = [str(relative_path) for (relative_path, *_) in (*source_blobs, *source_gitlinks)]
 
-        (header, raw_path) = record.split(b'\t', 1)
-        (mode, kind, object_id) = header.decode('ascii').split()
-        path = _source_relative(raw_path.decode('utf-8'))
-
-        if (mode == '160000') and (kind == 'commit'):
-            gitlinks.append((path, object_id))
-            continue
-
-        if (mode not in ('100644', '100755')) or (kind != 'blob'):
-            raise ValueError(f'Caller must admit nonregular source explicitly: {path} ({mode})')
-
-        contents = source_git(repository, 'cat-file', 'blob', object_id)
-        (live, live_mode) = _live(repository, path)
-
-        if (live != contents) or (bool(live_mode & 0o111) != (mode == '100755')):
-            raise ValueError(f'Selected source differs from commit: {path}')
-
-        entries.append((path, mode, contents))
-
-    for selector in selectors:
-        if (
-            not any(
-                ((str(path) == selector) or str(path).startswith(selector.rstrip('/') + '/') or (selector == '.'))
-                for (path, _, _) in entries
-            ) and
-            not any(
-                ((str(path) == selector) or str(path).startswith(selector.rstrip('/') + '/') or (selector == '.'))
-                for (path, _) in gitlinks
+    for source_selector in source_selectors:
+        if not any(
+            (
+                (selected_path == source_selector) or
+                selected_path.startswith(source_selector.rstrip('/') + '/') or
+                (source_selector == '.')
             )
+            for selected_path in selected_paths
         ):
-            raise ValueError(f'Source selector matches no blobs: {selector}')
+            raise ValueError(f'Source selector matches no blobs: {source_selector}')
 
-    destination.mkdir(mode=0o755)
-    destination.chmod(0o755)
-    inventory = []
+    capture_directory.mkdir(mode=0o755)
+    capture_directory.chmod(0o755)
+    source_inventory = []
 
-    for (path, mode, contents) in entries:
-        target = destination / path
+    for (relative_path, git_mode, blob_bytes) in source_blobs:
+        captured_file = capture_directory / relative_path
 
-        target.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+        captured_file.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
 
-        for parent in target.parents:
-            if parent == destination:
+        for captured_parent in captured_file.parents:
+            if captured_parent == capture_directory:
                 break
 
-            parent.chmod(0o755)
+            captured_parent.chmod(0o755)
 
-        with target.open('xb') as output:
-            output.write(contents)
+        with captured_file.open('xb') as captured_stream:
+            captured_stream.write(blob_bytes)
 
-        target.chmod(int(mode[-3:], 8))
-        inventory.append({'path': str(path), 'mode': mode, 'sha256': hashlib.sha256(contents).hexdigest()})
+        captured_file.chmod(int(git_mode[-3:], 8))
 
-    for (path, object_id) in gitlinks:
-        (destination / path).mkdir(parents=True, exist_ok=True, mode=0o755)
-        inventory.append({'path': str(path), 'mode': '160000', 'revision': object_id})
+        source_inventory.append(
+            {'path': str(relative_path), 'mode': git_mode, 'sha256': hashlib.sha256(blob_bytes).hexdigest()}
+        )
 
-    return inventory
+    for (relative_path, object_sha) in source_gitlinks:
+        (capture_directory / relative_path).mkdir(parents=True, exist_ok=True, mode=0o755)
+        source_inventory.append({'path': str(relative_path), 'mode': '160000', 'revision': object_sha})
+
+    return source_inventory
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(command_arguments: Sequence[str] | None = None) -> int:
+    """Write the admitted context to stdout and report export failures on stderr."""
+    argument_parser = argparse.ArgumentParser(description=__doc__)
 
-    parser.add_argument("--manifest", type=pathlib.Path, required=True)
-    args = parser.parse_args(argv)
+    argument_parser.add_argument("--manifest", type=pathlib.Path, required=True)
+    command_options = argument_parser.parse_args(command_arguments)
 
     try:
-        with args.manifest.open(encoding="utf-8") as stream:
-            manifest = json.load(stream)
+        with command_options.manifest.open(encoding="utf-8") as manifest_stream:
+            context_manifest = json.load(manifest_stream)
 
         # Own an unbuffered descriptor so a broken pipe cannot be retried by
         # Python's stdout buffer during interpreter shutdown.
-        with os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=0) as output:
-            stream_context(manifest, output)
+        with os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=0) as output_stream:
+            stream_context(context_manifest, output_stream)
     # silent-defaults: allow-exception-outcome -- Export failures return nonzero after reporting the cause; partial output is never success.
-    except (OSError, ValueError, TypeError, tarfile.TarError) as error:
+    except (OSError, ValueError, TypeError, tarfile.TarError) as export_failure:
         # diagnostic-flow: allow-exception-text-flattening -- Final operator stderr describes the admitted local export; partial tar bytes remain a failed result; proof=tests/repository/test_acquisition_context.py::ContextTests.test_cli_late_hash_failure_is_nonzero
-        print(f"Context export failed: {error=!s}", file=sys.stderr)
+        print(f"Context export failed: {export_failure=!s}", file=sys.stderr)
 
         return 1
 
