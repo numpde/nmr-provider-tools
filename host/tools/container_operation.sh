@@ -14,6 +14,8 @@ source "$operation_tools/validation/upstream/container_state.sh"
 source "$operation_tools/inference_native.sh"
 
 operation_begin() {
+    local lease_mode=shared
+    if [[ ${1-} == --exclusive ]]; then lease_mode=exclusive; shift; fi
     [[ $# == 1 || $# == 2 || $# == 3 ]] || { printf '%s\n' 'Begin an operation with its project root, optional test profile, or explicit operation and profile.' >&2; return 2; }
     local record_operation= record_profile= revision variable
     if [[ $# == 2 ]]; then
@@ -28,7 +30,7 @@ operation_begin() {
     if [[ $record_operation == test ]]; then operation_record_label='Test record'; fi
     operation_project_root=$(cd -- "$1" && pwd -P) || return "$?"
     source "$operation_tools/image_lifecycle.sh"
-    image_lifecycle_lock shared "$operation_project_root" || return "$?"
+    image_lifecycle_lock "$lease_mode" "$operation_project_root" || return "$?"
     ordered_container_retirement=false
     operation_retire_order=()
     operation_acquisition_receipts=()
@@ -44,6 +46,7 @@ operation_begin() {
     operation_success=
     # These belong to the operation, rather than a worker invocation: EXIT must
     # retain logs and publish only after the same container cleanup has joined.
+    operation_resources_retired=false
     operation_record_run=
     operation_worker_container=
     operation_log_status=0
@@ -315,7 +318,8 @@ operation_exit() {
 # Terminal exit adapters call this once and exit with its effective status.
 # Signals stay ignored after return so final reporting cannot interrupt cleanup.
 operation_finish() {
-    local status=$1 failed=false identifier receipt public_error public_success= cleanup_status
+    [[ $# == 1 || ( $# == 2 && $2 == keep-lease ) ]] || return 2
+    local status=$1 failed=false identifier receipt public_error public_success= cleanup_status=0
     local -a identifiers=()
     if [[ $status == 0 && ${operation_worker_status-0} != 0 ]]; then status=$operation_worker_status; fi
     trap - EXIT
@@ -328,7 +332,11 @@ operation_finish() {
             if [[ $status == 0 ]]; then status=$operation_log_status; fi
         fi
     fi
-    if "$inference_retirement_confirmed" && [[ -n $docker_client_directory ]]; then
+    if [[ $container_sequence == 0 && ${#operation_acquisition_receipts[@]} == 0 && -n $docker_client_directory ]] \
+        && "$inference_retirement_confirmed" && ! "$retain_operation"; then
+        # No create or acquisition scope could have labeled an engine borrower.
+        :
+    elif "$inference_retirement_confirmed" && [[ -n $docker_client_directory ]]; then
         if operation_teardown ps --all --quiet --no-trunc --filter "label=$operation_label" > "$operation_directory/containers"; then
             mapfile -t identifiers < "$operation_directory/containers"
             if [[ ${#identifiers[@]} != 0 ]] && ! cmp -s "$operation_directory/containers" <(printf '%s\n' "${identifiers[@]}"); then
@@ -419,8 +427,14 @@ operation_finish() {
         fi
         if [[ $status == 0 && $cleanup_status != 0 ]]; then status=$cleanup_status; fi
     fi
+    if ! "$create_pending" && ! "$retain_operation" && ! "$failed" \
+        && "$inference_retirement_confirmed" && [[ $cleanup_status == 0 ]]; then
+        operation_resources_retired=true
+    fi
     # No automatic retirement may contend with this operation's own borrow.
-    image_lifecycle_unlock || { if [[ $status == 0 ]]; then status=2; fi; }
+    if [[ ${2-release-lease} == release-lease ]]; then
+        image_lifecycle_unlock || { if [[ $status == 0 ]]; then status=2; fi; }
+    fi
     if [[ -n ${operation_record_run-} ]]; then
         if ! "$create_pending" && ! "$retain_operation" && ! "$failed"; then
             local published

@@ -47,6 +47,8 @@ SOURCE_FILES = (
     "tools/docker_client.sh",
     "tools/docker_context.sh",
     "tools/container_operation.sh",
+    "tools/image_build.sh",
+    "tools/image_build.py",
     "tools/image_lifecycle.sh",
     "tools/adapters/docker_context.sh",
     "tools/adapters/docker_inspection.sh",

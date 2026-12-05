@@ -12,6 +12,7 @@ import pathlib
 from pathlib import PurePosixPath
 import re
 import stat
+import subprocess
 import sys
 import tarfile
 
@@ -45,7 +46,10 @@ def _context_files(manifest):
             (str(relative) == destination) and
             (".." not in relative.parts) and
             ("\\" not in destination) and
-            all(((ord(character) >= 32) and (ord(character) != 127)) for character in destination)
+            all(
+                ((ord(character) >= 32) and (ord(character) != 127))
+                for character in destination
+            )
         ):
             raise ValueError(f"Cannot stream {destination=!r}: use a canonical relative path without dot segments or control characters.")
 
@@ -177,6 +181,159 @@ def stream_context(manifest, output):
                     raise ValueError(f"Cannot complete context {destination=!r}: the source grew during streaming; output may already contain file bytes.")
 
     output.flush()
+
+
+def source_git(root, *arguments):
+    environment = {key: value for (key, value) in os.environ.items() if not key.startswith('GIT_')}
+
+    environment.update(
+        GIT_CONFIG_NOSYSTEM='1',
+        GIT_CONFIG_GLOBAL='/dev/null',
+        GIT_NO_REPLACE_OBJECTS='1',
+        GIT_ALLOW_PROTOCOL='',
+        GIT_TERMINAL_PROMPT='0',
+        GIT_LITERAL_PATHSPECS='1',
+    )
+
+    return subprocess.check_output(
+        ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', str(root), *arguments],
+        env=environment,
+    )
+
+
+def _source_relative(value):
+    path = PurePosixPath(value)
+
+    if (
+        (not value) or
+        path.is_absolute() or
+        (str(path) != value) or
+        ('..' in path.parts) or
+        any(
+            ((ord(c) < 32) or (ord(c) == 127))
+            for c in value
+        )
+    ):
+        raise ValueError(f'Unsafe source path: {value!r}')
+
+    return path
+
+
+def resolve_context_path(root, value):
+    """Resolve local Bake contexts against its original working directory."""
+    root = pathlib.Path(root).resolve(strict=True)
+    path = pathlib.Path(value)
+
+    if not path.is_absolute():
+        path = root / path
+
+    # Lexical normalization permits Dockerfiles outside context but inside root.
+    path = pathlib.Path(os.path.normpath(path))
+
+    if not path.is_relative_to(root):
+        raise ValueError(f'Build source escapes checkout: {value!r}')
+
+    current = root
+
+    for part in path.relative_to(root).parts:
+        current /= part
+
+        if current.is_symlink():
+            raise ValueError(f'Build source traverses link: {value!r}')
+
+    return path.relative_to(root).as_posix()
+
+
+def _live(root, path):
+    descriptor = _open_source(pathlib.Path(root) / path)
+
+    with os.fdopen(descriptor, 'rb') as stream:
+        metadata = os.fstat(stream.fileno())
+
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ValueError(f'Source is not regular: {path}')
+
+        return (stream.read(), metadata.st_mode)
+
+
+def materialize_git(repository, revision, destination, selectors):
+    """Copy selected committed blobs; leave Gitlinks empty as git archive does."""
+    (repository, destination) = (pathlib.Path(repository), pathlib.Path(destination))
+
+    if (len(revision) != 40) or any((c not in '0123456789abcdef') for c in revision):
+        raise ValueError('Source revision must be a full commit ID')
+
+    selectors = tuple(str(_source_relative(value)) for value in selectors)
+
+    if not selectors:
+        raise ValueError('Source selectors are empty')
+
+    records = source_git(repository, 'ls-tree', '-r', '-z', revision, '--', *selectors)
+    entries = []
+    gitlinks = []
+
+    for record in records.split(b'\0'):
+        if not record:
+            continue
+
+        (header, raw_path) = record.split(b'\t', 1)
+        (mode, kind, object_id) = header.decode('ascii').split()
+        path = _source_relative(raw_path.decode('utf-8'))
+
+        if (mode == '160000') and (kind == 'commit'):
+            gitlinks.append((path, object_id))
+            continue
+
+        if (mode not in ('100644', '100755')) or (kind != 'blob'):
+            raise ValueError(f'Caller must admit nonregular source explicitly: {path} ({mode})')
+
+        contents = source_git(repository, 'cat-file', 'blob', object_id)
+        (live, live_mode) = _live(repository, path)
+
+        if (live != contents) or (bool(live_mode & 0o111) != (mode == '100755')):
+            raise ValueError(f'Selected source differs from commit: {path}')
+
+        entries.append((path, mode, contents))
+
+    for selector in selectors:
+        if (
+            not any(
+                ((str(path) == selector) or str(path).startswith(selector.rstrip('/') + '/') or (selector == '.'))
+                for (path, _, _) in entries
+            ) and
+            not any(
+                ((str(path) == selector) or str(path).startswith(selector.rstrip('/') + '/') or (selector == '.'))
+                for (path, _) in gitlinks
+            )
+        ):
+            raise ValueError(f'Source selector matches no blobs: {selector}')
+
+    destination.mkdir(mode=0o755)
+    destination.chmod(0o755)
+    inventory = []
+
+    for (path, mode, contents) in entries:
+        target = destination / path
+
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+
+        for parent in target.parents:
+            if parent == destination:
+                break
+
+            parent.chmod(0o755)
+
+        with target.open('xb') as output:
+            output.write(contents)
+
+        target.chmod(int(mode[-3:], 8))
+        inventory.append({'path': str(path), 'mode': mode, 'sha256': hashlib.sha256(contents).hexdigest()})
+
+    for (path, object_id) in gitlinks:
+        (destination / path).mkdir(parents=True, exist_ok=True, mode=0o755)
+        inventory.append({'path': str(path), 'mode': '160000', 'revision': object_id})
+
+    return inventory
 
 
 def main(argv=None):
