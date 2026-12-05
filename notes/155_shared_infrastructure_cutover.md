@@ -490,6 +490,16 @@ rather than scientific reasons to retain other lock controllers:
   The initial conversion of existing non-Wheelhouse selections still needs an
   evidence-backed migration; neither fabricated artifact records nor hard pins
   masquerading as soft preferences are acceptable substitutes.
+  The additional read-only consumer check confirms Magnet's provider/runner
+  `requirements.lock` files and Net's `requirements/{inference,preparation}.lock`
+  are hashed pip selections, without publisher URLs or raw metadata digests.
+  Their first conversion therefore uses one normal metadata-only resolution
+  constrained by the entire existing profile lock. Admit it only when the
+  package/version set is identical and every selected target wheel hash was
+  already allowed. This recaptures missing evidence without a version update;
+  it is not the ordinary soft-preference upgrade path. Then retain only the
+  Wheelhouse envelope as selection authority and generate required pip install
+  projections from it. No permanent second format/resolver path is introduced.
 - Chef/Mol/SECS already use the Wheelhouse envelope. The canonical application
   selection will be `wheelhouse.lock`; hashed pip requirements and other needed
   install forms are mechanical projections. Keep distinct target locks and
