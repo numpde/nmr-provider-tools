@@ -238,7 +238,11 @@ endif
 
 # SDK maintainer inputs use the same released front doors as consumers.
 override REPOSITORY_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+# Source maintenance must remain reachable before the selected release provides
+# the normal front doors. These goals use only the already-issued updater.
+ifneq ($(strip $(filter-out help provider-tools/%,$(or $(MAKECMDGOALS),help))),)
 include $(REPOSITORY_ROOT)/bootstrap/acquisition/tools/provider.mk
+endif
 
 .PHONY: packages/intent packages/intent/check
 packages/intent: ## Refresh reviewable environment projects from canonical SDK metadata.

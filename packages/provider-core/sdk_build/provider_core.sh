@@ -162,6 +162,94 @@ sdk_private_directory() {
     }
 }
 
+sdk_bootstrap_source() {
+    # Stage zero consumes the already-issued scope directly. It cannot enter
+    # sdk_begin: that entrypoint requires the candidate common owner and locks.
+    [[ $# == 4 ]] || {
+        printf '%s\n' 'bootstrap-source requires ENDPOINT IMMUTABLE_PYTHON_IMAGE WHEEL_POOL PRIVATE_OUTPUT.' >&2
+        return 2
+    }
+    local endpoint=$1 image=$2 pool=$3 output=$4 revision worker_status=unchanged capture_status=0
+    [[ $endpoint == unix:///* && $image =~ ^sha256:[0-9a-f]{64}$ ]] || {
+        printf '%s\n' 'Bootstrap assembly requires a local Engine socket and an immutable Python image ID.' >&2
+        return 2
+    }
+    sdk_private_directory bootstrap-source "$output"
+    [[ -d $pool && ! -L $pool && ! $pool =~ [[:cntrl:],] && $(realpath -e -- "$pool") == "$pool" ]] || {
+        printf '%s\n' 'Bootstrap wheel pool must be a canonical directory without mount delimiters.' >&2
+        return 2
+    }
+    [[ -z $(find "$output" -mindepth 1 -maxdepth 1 -print -quit) ]] || {
+        printf '%s\n' 'Bootstrap output must be empty; retain the previous candidate separately.' >&2
+        return 2
+    }
+    local variable
+    for variable in ${!GIT_@}; do unset "$variable"; done
+    [[ -z $(git -C "$sdk_root" status --porcelain) ]] || {
+        printf '%s\n' 'Commit candidate source before bootstrap assembly.' >&2; return 2;
+    }
+    revision=$(git -C "$sdk_root" rev-parse --verify HEAD)
+    bash "$sdk_root/bootstrap/acquisition/acquisition_tool/maintain_source.sh" verify \
+        --source-dir "$sdk_root/bootstrap/acquisition"
+    mkdir -m 700 -- "$output/inputs" "$output/outputs" "$output/logs"
+    # Capture committed blobs with the existing host source owner. The offline
+    # assembly worker receives those files, not the checkout or its Git database.
+    source "$sdk_tools/inference_native.sh"
+    inference_native 'capture bootstrap source' 120 stdio python3 -I -S -B -c '
+import pathlib
+import runpy
+import sys
+
+source = pathlib.Path(sys.argv[1])
+capture = runpy.run_path(str(source / "packages/acquisition/acquisition_tool/context.py"))["materialize_git"]
+capture(repository_root=source, source_revision=sys.argv[2],
+        capture_directory=pathlib.Path(sys.argv[3]), source_selectors=["."])
+' "$sdk_root" "$revision" "$output/inputs/repository" || capture_status=$?
+    [[ -z $inference_diagnostic ]] || printf '%s' "$inference_diagnostic" >&2
+    [[ $capture_status == 0 ]] || return "$capture_status"
+    [[ $inference_retirement_confirmed == true ]] || return 2
+    source "$sdk_root/bootstrap/acquisition/acquisition_tool/owner.sh"
+    local -a grants=(--read-only --cap-drop ALL --security-opt no-new-privileges:true
+        --cpus 1 --memory 512m --pids-limit 64 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m
+        --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1 --env PYTHONDONTWRITEBYTECODE=1
+        --mount "type=bind,src=$output/inputs/repository,dst=/source,readonly"
+        --mount "type=bind,src=$sdk_root/bootstrap/acquisition,dst=/issued,readonly"
+        --mount "type=bind,src=$pool,dst=/pool,readonly"
+        --mount "type=bind,src=$output/outputs,dst=/output"
+        --entrypoint /usr/local/bin/python)
+    local -a application=(-I -S -B -c '
+import json
+import pathlib
+import sys
+
+revision = sys.argv[1]
+output = pathlib.Path("/output")
+source = pathlib.Path("/source")
+sys.path[:0] = [str(source), str(source / "packages/acquisition/build"),
+               str(source / "packages/type-requirements/src"), "/issued"]
+from build_acquisition_bundle import bootstrap_build
+archive = output / f"candidate-acquisition-{revision}.tar.gz"
+receipt = bootstrap_build(wheel_pool=pathlib.Path("/pool"), archive_path=archive,
+    repository_root=source, issued_source=pathlib.Path("/issued"), source_revision=revision)
+(output / "candidate.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+(output / "candidate-pin.json").write_text(json.dumps({
+    "version": receipt["issued_proxy_version"], "archive_sha256": receipt["archive_sha256"]
+}, indent=2, sort_keys=True) + "\n")
+' "$revision")
+    sdk_bootstrap_worker() {
+        acquisition_worker offline worker_status "$image" grants application
+        [[ $worker_status == 0 ]]
+    }
+    acquisition_scope --endpoint "$endpoint" --bootstrap-image "$image" \
+        --retired-receipt "$output/logs/bootstrap.retired" -- sdk_bootstrap_worker
+    cmp -s -- "$output/logs/bootstrap.retired" <(printf 'retired\n') || {
+        printf '%s\n' 'Bootstrap worker retirement is unconfirmed; retain its output without importing it.' >&2
+        return 2
+    }
+    printf 'Candidate source: %s\nCandidate pin: %s\n' \
+        "$output/outputs/candidate-acquisition-$revision.tar.gz" "$output/outputs/candidate-pin.json"
+}
+
 sdk_main() {
     set -euo pipefail
     local printing=false
@@ -241,4 +329,13 @@ sdk_main() {
     fi
 }
 
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then sdk_main "$@"; fi
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    if [[ ${1-} == bootstrap-source ]]; then
+        shift
+        # flock execs this Bash owner; no waiting Python/shell can abandon it.
+        exec flock --exclusive --nonblock --no-fork "$sdk_root" \
+            bash -eu -o pipefail -c 'source "$1"; shift; sdk_bootstrap_source "$@"' \
+            bash "${BASH_SOURCE[0]}" "$@"
+    fi
+    sdk_main "$@"
+fi

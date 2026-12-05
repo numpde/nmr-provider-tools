@@ -19,7 +19,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from tools.artifacts import fsync_directory, regular_file
-from tools.installer import release as installer_release, wheel_bytes
+from tools.installer import release as installer_release
+from tools.installer import wheel_bytes
 
 
 # These are the authored entrypoints and existing canonical shell owners.
@@ -103,26 +104,21 @@ def _add(archive_members: dict[str, bytes], member_name: str, member_bytes: byte
     archive_members[member_name] = member_bytes
 
 
-def dependency_files(*, wheel_pool: Path, bootstrap_selection: Path) -> tuple[dict[str, bytes], dict[str, str]]:
+def dependency_files(*, wheel_pool: Path, wheel_hashes: dict[str, str]) -> tuple[dict[str, bytes], dict[str, str]]:
     """Capture the locked bootstrap wheels and retain their exact byte identities."""
     (archive_members, dependency_hashes) = ({}, {})
 
-    with regular_file(bootstrap_selection) as selection_stream:
-        checked_selection = json.load(selection_stream)
-
-    for locked_wheel in checked_selection["artifact_entries"]:
-        wheel_name = locked_wheel["filename"]
-
+    for (wheel_name, expected_sha256) in wheel_hashes.items():
         # Hash the captured bytes so pool replacement cannot rebind the payload.
         with regular_file(wheel_pool / wheel_name) as wheel_stream:
             captured_wheel_bytes = wheel_stream.read()
 
         wheel_sha256 = hashlib.sha256(captured_wheel_bytes).hexdigest()
 
-        if not (wheel_sha256 == locked_wheel["sha256"]):
+        if not (wheel_sha256 == expected_sha256):
             raise ValueError(
                 f"Cannot bundle {wheel_name=!s}: captured SHA-256 {wheel_sha256=!s} "
-                f"differs from locked acquisition SHA-256 {locked_wheel['sha256']=!s}"
+                f"differs from locked acquisition SHA-256 {expected_sha256=!s}"
             )
 
         with zipfile.ZipFile(io.BytesIO(captured_wheel_bytes)) as wheel_archive:
@@ -156,37 +152,15 @@ def contents(
     if not re.fullmatch(expected_version_pattern, release_version):
         raise ValueError(f"{reprlib.repr(release_version)=} should match {expected_version_pattern=} for {reprlib.repr(core_wheel.name)=}")
 
-    (archive_members, dependency_hashes) = dependency_files(
-        wheel_pool=wheel_pool,
-        bootstrap_selection=bootstrap_selection
-    )
+    with regular_file(bootstrap_selection) as selection_stream:
+        checked_selection = json.load(selection_stream)
 
-    for member_name in SOURCE_FILES:
-        authored_file = repository_root / "host" / member_name
+    wheel_hashes = {
+        wheel_entry["filename"]: wheel_entry["sha256"]
+        for wheel_entry in checked_selection["artifact_entries"]
+    }
 
-        if member_name.startswith("acquisition_tool/"):
-            authored_file = repository_root / "packages/acquisition" / member_name
-
-        _add(archive_members, member_name, authored_file.read_bytes())
-
-    _add(
-        archive_members,
-        "compose/acquisition.yml",
-        (repository_root / "packages/acquisition/compose/acquisition.yml").read_bytes(),
-    )
-
-    for (installer_source, issued_name) in INSTALLER_SOURCES:
-        _add(archive_members, issued_name, (repository_root / installer_source).read_bytes())
-
-    installer_pin = installer_release(repository_root / "requirements/installer-release.json")
-
-    _add(
-        archive_members,
-        "acquisition_tool/installer/wheels/" + installer_pin["name"],
-        wheel_bytes(wheel_pool / installer_pin["name"], installer_pin),
-    )
-
-    dependency_hashes[installer_pin["name"]] = installer_pin["sha256"]
+    proxy_members: dict[str, bytes] = {}
 
     with zipfile.ZipFile(core_wheel) as core_archive:
         core_members = core_archive.namelist()
@@ -229,7 +203,59 @@ def contents(
             if not (member_count == 1):
                 raise ValueError(f"{member_count=} should be one for {member_name=} in {reprlib.repr(core_wheel)=}")
 
-            _add(archive_members, member_name, core_archive.read(member_name))
+            proxy_members[member_name] = core_archive.read(member_name)
+
+    return assemble_contents(
+        wheel_pool=wheel_pool,
+        repository_root=repository_root,
+        wheel_hashes=wheel_hashes,
+        proxy_members=proxy_members,
+        release_version=release_version,
+        source_revision=source_revision,
+    )
+
+
+def assemble_contents(
+    *,
+    wheel_pool: Path,
+    repository_root: Path,
+    wheel_hashes: dict[str, str],
+    proxy_members: dict[str, bytes],
+    release_version: str,
+    source_revision: str,
+) -> tuple[dict[str, bytes], dict[str, Any]]:
+    """Share authored payload and manifest assembly between release and stage zero."""
+    (archive_members, dependency_hashes) = dependency_files(wheel_pool=wheel_pool, wheel_hashes=wheel_hashes)
+
+    for member_name in SOURCE_FILES:
+        authored_file = repository_root / "host" / member_name
+
+        if member_name.startswith("acquisition_tool/"):
+            authored_file = repository_root / "packages/acquisition" / member_name
+
+        _add(archive_members, member_name, authored_file.read_bytes())
+
+    _add(
+        archive_members,
+        "compose/acquisition.yml",
+        (repository_root / "packages/acquisition/compose/acquisition.yml").read_bytes(),
+    )
+
+    for (installer_source, issued_name) in INSTALLER_SOURCES:
+        _add(archive_members, issued_name, (repository_root / installer_source).read_bytes())
+
+    installer_pin = installer_release(repository_root / "requirements/installer-release.json")
+
+    _add(
+        archive_members,
+        "acquisition_tool/installer/wheels/" + installer_pin["name"],
+        wheel_bytes(wheel_pool / installer_pin["name"], installer_pin),
+    )
+
+    dependency_hashes[installer_pin["name"]] = installer_pin["sha256"]
+
+    for (member_name, member_bytes) in proxy_members.items():
+        _add(archive_members, member_name, member_bytes)
 
     payload_inventory = {
         member_name: {
@@ -288,6 +314,16 @@ def build(
         source_revision=source_revision,
     )
 
+    return write_archive(archive_path, archive_members, source_record)
+
+
+def write_archive(
+    archive_path: Path,
+    archive_members: dict[str, bytes],
+    source_record: dict[str, Any],
+) -> dict[str, Any]:
+    """Retain the existing deterministic archive publication for both callers."""
+
     with tempfile.NamedTemporaryFile(
         prefix="." + archive_path.name + ".",
         suffix=".part",
@@ -314,3 +350,75 @@ def build(
         fsync_directory(archive_path.parent)
 
     return source_record
+
+
+def bootstrap_build(
+    *,
+    wheel_pool: Path,
+    archive_path: Path,
+    repository_root: Path,
+    issued_source: Path,
+    source_revision: str,
+) -> dict[str, Any]:
+    """Assemble candidate authored code over the verified issued dependency graph.
+
+    The caller imports the already-issued verifier and mounts its source read-only.
+    No resolution, lock generation, runtime package build or public issuance occurs.
+    """
+
+    # Only stage zero mounts the issued verifier; normal release assembly uses
+    # the newly qualified wheel and does not import a prior source distribution.
+    from acquisition_tool.source_update import verify
+
+    issued_manifest = verify(issued_source)
+    installer_pin = installer_release(repository_root / "requirements/installer-release.json")
+    issued_hashes = issued_manifest["dependency_inputs"]
+
+    if not (issued_hashes.get(installer_pin["name"]) == installer_pin["sha256"]):
+        raise ValueError("Cannot bootstrap source: current installer differs from the issued dependency identity")
+
+    if not re.fullmatch(r"[0-9a-f]{40}", source_revision):
+        raise ValueError("Cannot bootstrap source: candidate source revision must identify one commit")
+
+    # The installer is embedded by its existing owner at its existing location.
+    # Every other dependency is retained from the complete issued hash map.
+    wheel_hashes = {
+        wheel_name: expected_sha256
+        for (wheel_name, expected_sha256) in issued_hashes.items()
+        if wheel_name != installer_pin["name"]
+    }
+
+    proxy_members = {}
+
+    for (member_name, member_identity) in issued_manifest["payload_files"].items():
+        if PurePosixPath(member_name).parts[0] == "provider_core":
+            with regular_file(issued_source / member_name) as proxy_stream:
+                member_bytes = proxy_stream.read()
+
+            if not (
+                (len(member_bytes) == member_identity["size"]) and
+                (hashlib.sha256(member_bytes).hexdigest() == member_identity["sha256"])
+            ):
+                raise ValueError(f"Cannot bootstrap source: issued proxy member {member_name} changed after verification")
+
+            proxy_members[member_name] = member_bytes
+
+    (archive_members, source_record) = assemble_contents(
+        wheel_pool=wheel_pool,
+        repository_root=repository_root,
+        wheel_hashes=wheel_hashes,
+        proxy_members=proxy_members,
+        release_version=issued_manifest["release_version"],
+        source_revision=source_revision,
+    )
+
+    archive_record = write_archive(archive_path, archive_members, source_record)
+
+    return archive_record | {
+        "candidate": True,
+        "publicly_issued": False,
+        "source_revision": source_revision,
+        "issued_proxy_version": issued_manifest["release_version"],
+        "issued_source_revision": issued_manifest["source_revision"],
+        "archive_sha256": hashlib.sha256(archive_path.read_bytes()).hexdigest(),
+    }

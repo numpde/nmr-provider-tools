@@ -1947,3 +1947,64 @@ Production delta: 16,249 added, 39,000 deleted; net -22,751 lines.
 Test delta: 11,700 added, 53,105 deleted; net -41,405 lines.
 Documentation delta: 552 added, 693 deleted; net -141 lines.
 Generated declarations/locks delta: 3,591 added, 14,899 deleted; net -11,308 lines.
+
+19. Bootstrap and affected API caller closure
+============================================
+
+The source panel above does not establish an executable bootstrap. Reading the
+actual issued inputs found a cycle: the new SDK environments require Tool groups,
+constraints and seed support, while the Tool's new maintainer entrypoint requires
+the new shared source distribution. Tool 0.2.0 can resolve the first ungrouped
+Tool environment, but the pinned SDK 0.15.9 source has no provider.mk/package.sh.
+The retained issued 0.15.10 archive also lacks container_operation.sh. The dirty
+Chef/Mol 0.15.10 candidate has a different digest and is not an issued substitute.
+
+SDK source-maintenance and help goals now parse without the ordinary shared Make
+fragment. Normal operations still require it; there is no old execution fallback.
+Only Make dry-run parsing and diff checks were performed for this correction.
+
+The stage-0 boundary is source assembly, not dependency resolution. The existing
+bundler can construct candidate authored host/acquisition code using an already
+verified distribution's exact dependency identities and proxy sources. Its
+issued acquisition_scope owns the offline assembly worker. This requires no
+new Tool capability, generic compiler or alternative cleanup owner. Candidate
+source revision and archive hash must be recorded separately from the reused
+issued proxy version; no public release is claimed. The concrete recipe belongs
+in provider_core.sh and build_acquisition_bundle.py, not another bootstrap tree.
+
+[x] Implement that fixed candidate-source action using the issued owner and
+    unchanged issued dependencies; retain the source/byte identities and outcome.
+[ ] Explicitly import the candidate for local qualification, use issued Tool
+    0.2.0 for the first ungrouped Tool environment, and qualify/publish the new Tool.
+[ ] Adopt the new Tool, resolve SDK environments, qualify/publish the complete
+    SDK release, then replace every candidate selection by ordinary public import.
+
+The fixed action is:
+  bash packages/provider-core/sdk_build/provider_core.sh bootstrap-source \
+    unix:///explicit/engine.sock sha256:<preloaded-Python-image-ID> \
+    /absolute/wheel-pool /absolute/private-empty-output
+It captures committed source on the host through the existing native owner,
+then grants only that capture, issued source and pool read-only to the assembly
+worker. The worker can write only outputs. Git is not required in its image.
+One nonblocking checkout lease spans capture and joined acquisition cleanup.
+The successful command identifies the candidate archive and private import pin;
+both candidate metadata and the exact retired receipt must be retained. The
+ordinary importer takes that private pin explicitly for local qualification.
+No candidate archive has been built or imported in this source phase.
+
+The affected API caller also requires a real port. acquire_dependencies.sh
+derives wheelhouse-tool-<SDK version>.pyz from the acquisition manifest; the new
+distribution deliberately contains no such Tool. A separate old Tool pin would
+retain the displaced implementation, so it is not the cutover.
+
+[ ] Move API acquisition to current Wheelhouse constraints/lock/acquire/check.
+    Its existing parser supplies each entire admitted API lock set as project
+    roots and hash constraints. The Tool owns resolution; exact selection checks
+    retain the API's existing package/version/hash and publication contract.
+[ ] Declare the actual Tool compiler with the API's unchanged Python 3.13 base
+    and pinned uv, using the shared resolver stage and image owner. The existing
+    API compiler has no uv; do not silently use it or introduce a local builder.
+[ ] Acquire the qualified Tool independently through shared public_release,
+    remove manifest-derived selection and the copied downloader, then qualify
+    the actual caller after public shared-source adoption. API application images,
+    database, signing, upload and web behavior are outside this host-tool change.
