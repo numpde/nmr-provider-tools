@@ -468,6 +468,28 @@ rather than scientific reasons to retain other lock controllers:
 - Magnet needs captured issued SDK constraints, previous-lock preferences and
   an explicit selected upgrade set. Net needs the same previous-selection and
   selective-upgrade semantics before removing its reviewed stage/apply owner.
+  Wheelhouse candidate `0c2c892` on the same cutover branch now supplies
+  `--constraints`, `--seed-lock` and repeatable `--upgrade-package` at the
+  existing resolver owner. Issued named requirements constrain both versions
+  and selected wheel hashes; resolver/source directives and context-dependent
+  extra/group markers are refused. A complete valid prior Wheelhouse document
+  supplies uv's soft version preferences, with current artifact and metadata
+  evidence reconstructed independently. Seeds do not undergo installation
+  selection for the old target, and an atomic in-place seeded update preserves
+  the previous output on failure. Unselected constraints do not add unrelated
+  kernel identity restrictions.
+  The final delegated offline lane passes 63 tests with real uv 0.10.0,
+  including selective upgrades, incompatible preferences, changed publisher
+  evidence, issued hash refusal, target independence, CLI composition and
+  bounded special-file refusal. All 143 repository checks pass. Two independent
+  source/failure reviews and the coordinator review are clear after corrections.
+  Ruffer checker/formatter ran before and after; unrelated checker findings
+  remain. Final local formatting corrections preserve the tested AST, and
+  strict repository checks remain enabled. This is candidate capability proof,
+  not a Tool release, actual provider-graph qualification or consumer adoption.
+  The initial conversion of existing non-Wheelhouse selections still needs an
+  evidence-backed migration; neither fabricated artifact records nor hard pins
+  masquerading as soft preferences are acceptable substitutes.
 - Chef/Mol/SECS already use the Wheelhouse envelope. The canonical application
   selection will be `wheelhouse.lock`; hashed pip requirements and other needed
   install forms are mechanical projections. Keep distinct target locks and
