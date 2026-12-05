@@ -4,6 +4,7 @@ from tools.container_guard import require_container
 
 require_container()
 
+import fcntl
 import json
 import os
 import shutil
@@ -43,35 +44,63 @@ class TestOperationLogsTests(unittest.TestCase):
 
         self.engine_script.write_text(r'''set -eu
 printf '%s\n' "$*" >> "$PROBE_CALLS"
-identifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+identifier=${@: -1}
 case "$1" in
     create)
+        sequence=1
+        if [[ -f $PROBE_CALLS.sequence ]]; then read -r sequence < "$PROBE_CALLS.sequence"; fi
+        printf -v identifier '%064x' "$sequence"
+        printf '%s\n' "$((sequence + 1))" > "$PROBE_CALLS.sequence"
         shift
         while [[ $1 != --cidfile ]]; do shift; done
         printf '%s' "$identifier" > "$2"
-        printf 'true 0\n' > "$PROBE_STATE"
+        mkdir -p "$PROBE_STATE"
+        printf 'true 0\n' > "$PROBE_STATE/$identifier"
         printf '%s\n' "$identifier"
         [[ $PROBE_SCENARIO != uncertain-create && $PROBE_SCENARIO != uncertain-retry ]] || exit 7 ;;
     start)
-        printf 'worker stdout\n'
-        printf 'worker stderr\n' >&2
+        prefix=worker
+        if [[ $identifier == *2 ]]; then prefix='second worker'; fi
+        printf '%s stdout\n' "$prefix"
+        printf '%s stderr\n' "$prefix" >&2
         touch "$PROBE_STARTED"
-        if [[ $PROBE_SCENARIO == cancel ]]; then sleep 20; fi
+        if [[ $PROBE_SCENARIO == cancel || $PROBE_SCENARIO == held-cleanup ]]; then sleep 20; fi
         status=0
-        if [[ $PROBE_SCENARIO == worker-failure || $PROBE_SCENARIO == both-failures ]]; then status=23; fi
-        printf 'false %s\n' "$status" > "$PROBE_STATE"
+        if [[ $PROBE_SCENARIO == worker-failure || $PROBE_SCENARIO == both-failures || $PROBE_SCENARIO == handled-failure || $PROBE_SCENARIO == swallowed-failure ]]; then status=23; fi
+        printf 'false %s\n' "$status" > "$PROBE_STATE/$identifier"
         exit "$status" ;;
-    inspect) cat "$PROBE_STATE" ;;
-    kill) printf 'false 137\n' > "$PROBE_STATE" ;;
+    inspect) cat "$PROBE_STATE/$identifier" ;;
+    kill) printf 'false 137\n' > "$PROBE_STATE/$identifier" ;;
     wait) printf '137\n' ;;
     logs)
-        [[ -e $PROBE_STATE ]] || exit 97
+        [[ -e $PROBE_STATE/$identifier ]] || exit 97
         if [[ $PROBE_SCENARIO == oversized-logs ]]; then head -c 20000000 /dev/zero; fi
-        printf 'worker stdout\n'
-        printf 'worker stderr\n' >&2
+        if [[ $PROBE_SCENARIO == aggregate-logs ]]; then
+            if [[ $identifier == *1 ]]; then
+                head -c 4194304 /dev/zero
+                head -c 4194304 /dev/zero >&2
+            else
+                head -c 20000000 /dev/zero
+            fi
+        fi
+        prefix=worker
+        if [[ $identifier == *2 ]]; then prefix='second worker'; fi
+        printf '%s stdout\n' "$prefix"
+        printf '%s stderr\n' "$prefix" >&2
         [[ $PROBE_SCENARIO != log-failure && $PROBE_SCENARIO != both-failures ]] || exit 17 ;;
-    ps) [[ ! -e $PROBE_STATE ]] || printf '%s\n' "$identifier" ;;
-    rm) [[ $PROBE_SCENARIO == cleanup-failure ]] || rm "$PROBE_STATE" ;;
+    ps)
+        if [[ -d $PROBE_STATE ]]; then
+            for state in "$PROBE_STATE"/*; do printf '%s\n' "${state##*/}"; done
+        fi ;;
+    rm)
+        if [[ $PROBE_SCENARIO == held-cleanup ]]; then
+            touch "$PROBE_CLEANUP_STARTED"
+            while [[ ! -e $PROBE_CLEANUP_RELEASE ]]; do sleep 0.01; done
+        fi
+        if [[ $PROBE_SCENARIO != cleanup-failure ]]; then
+            rm "$PROBE_STATE/$identifier"
+            if [[ -z $(ls -A "$PROBE_STATE") ]]; then rmdir "$PROBE_STATE"; fi
+        fi ;;
     *) exit 99 ;;
 esac
 ''')
@@ -84,6 +113,8 @@ esac
             "PROBE_STATE": str(self.fixture_directory / "state"),
             "PROBE_STARTED": str(self.fixture_directory / "started"),
             "PROBE_OPERATION": str(self.fixture_directory / "operation"),
+            "PROBE_CLEANUP_STARTED": str(self.fixture_directory / "cleanup-started"),
+            "PROBE_CLEANUP_RELEASE": str(self.fixture_directory / "cleanup-release"),
         }
 
     def command(self) -> list[str]:
@@ -103,7 +134,15 @@ operation_begin sdk-fixture
 printf '%s\n' "$operation_directory" "$docker_client_directory" > "$PROBE_OPERATION"
 engine=(bash "$PROBE_ENGINE")
 if [[ $PROBE_SCENARIO == pre-dispatch ]]; then exit 19; fi
-if [[ $PROBE_SCENARIO == two-workers ]]; then operation_run untimed --network none fixture-image; fi
+if [[ $PROBE_SCENARIO == refused-log-directory || $PROBE_SCENARIO == swallowed-refusal ]]; then printf 'occupied\n' > "$operation_test_run/logs/worker-1"; fi
+if [[ $PROBE_SCENARIO == swallowed-failure || $PROBE_SCENARIO == swallowed-refusal ]]; then
+    if operation_run untimed --network none fixture-image; then exit 99; fi
+    exit 0
+fi
+if [[ $PROBE_SCENARIO == two-workers || $PROBE_SCENARIO == aggregate-logs ]]; then operation_run untimed --network none fixture-image; fi
+if [[ $PROBE_SCENARIO == handled-failure ]]; then
+    if operation_run untimed --network none fixture-image; then exit 99; fi
+fi
 if [[ $PROBE_SCENARIO == uncertain-retry ]]; then
     if operation_run untimed --network none fixture-image; then exit 99; fi
 fi
@@ -128,6 +167,8 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         return test_run
 
     def run_probe(self, engine_scenario: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+        (self.fixture_directory / "calls.sequence").unlink(missing_ok=True)
+
         lane_process_result = subprocess.run(
             self.command(),
             env=self.environment | {"PROBE_SCENARIO": engine_scenario},
@@ -148,7 +189,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         self.assertFalse(test_run.name.endswith((".failed", ".in-progress")))
 
         for channel_name in ("stdout", "stderr"):
-            log_path = test_run / "logs" / f"{channel_name}.log"
+            log_path = test_run / "logs/worker-1" / f"{channel_name}.log"
 
             self.assertEqual(f"worker {channel_name}\n", log_path.read_text())
             self.assertEqual(0o600, log_path.stat().st_mode & 0o777)
@@ -160,6 +201,8 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         self.assertTrue(test_result["logs_collected"])
         self.assertEqual(8388608, test_result["engine_log_rotation_bytes"])
         self.assertEqual(16777216, test_result["log_file_limit_bytes"])
+        self.assertEqual(33554432, test_result["operation_log_limit_bytes"])
+        self.assertEqual(0, test_result["workers"][0]["container_exit_status"])
         engine_calls = (self.fixture_directory / "calls").read_text().splitlines()
 
         self.assertIn("--log-driver json-file --log-opt max-size=8388608 --log-opt max-file=1", engine_calls[0])
@@ -190,7 +233,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
 
                 self.assertEqual(23, test_result["exit_status"])
                 self.assertEqual(engine_scenario == "worker-failure", test_result["logs_collected"])
-                self.assertEqual("worker stdout\n", (test_run / "logs/stdout.log").read_text())
+                self.assertEqual("worker stdout\n", (test_run / "logs/worker-1/stdout.log").read_text())
                 shutil.rmtree(test_run)
 
     def test_log_failure_fails_success_without_claiming_unretired_resources(self) -> None:
@@ -213,7 +256,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
 
         self.assertNotEqual(0, test_result["log_capture_status"])
         self.assertFalse(test_result["logs_collected"])
-        self.assertEqual(16777216, (test_run / "logs/stdout.log").stat().st_size)
+        self.assertEqual(16777216, (test_run / "logs/worker-1/stdout.log").stat().st_size)
         self.assertFalse((self.fixture_directory / "state").exists())
 
     def test_pre_dispatch_refusal_publishes_failure_without_engine_calls(self) -> None:
@@ -225,6 +268,28 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
 
         self.assertFalse(test_result["logs_collected"])
         self.assertNotIn("create ", (self.fixture_directory / "calls").read_text())
+
+    def test_log_directory_refusal_is_known_failed_without_worker_creation(self) -> None:
+        (lane_process_result, test_run) = self.run_probe("refused-log-directory")
+
+        self.assertNotEqual(0, lane_process_result.returncode)
+        self.assertTrue(test_run.name.endswith(".failed"))
+        self.assertEqual([], json.loads((test_run / "result.json").read_text())["workers"])
+        self.assertNotIn("create ", (self.fixture_directory / "calls").read_text())
+
+    def test_later_worker_cannot_exceed_the_whole_lane_log_budget(self) -> None:
+        (lane_process_result, test_run) = self.run_probe("aggregate-logs")
+
+        self.assertNotEqual(0, lane_process_result.returncode)
+        self.assertTrue(test_run.name.endswith(".failed"))
+        test_result = json.loads((test_run / "result.json").read_text())
+
+        self.assertEqual(2, len(test_result["workers"]))
+        self.assertTrue(test_result["workers"][0]["logs_collected"])
+        self.assertFalse(test_result["workers"][1]["logs_collected"])
+        retained_bytes = sum(private_log.stat().st_size for private_log in (test_run / "logs").glob("worker-*/*.log"))
+
+        self.assertLessEqual(retained_bytes, test_result["operation_log_limit_bytes"])
 
     def test_unknown_create_keeps_unfinished_record(self) -> None:
         (lane_process_result, test_run) = self.run_probe("uncertain-create")
@@ -251,17 +316,67 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         self.assertNotEqual(0, lane_process_result.returncode)
         self.assertTrue(test_run.name.endswith(".in-progress"))
         self.assertFalse((test_run / "result.json").exists())
-        self.assertEqual("worker stdout\n", (test_run / "logs/stdout.log").read_text())
+        self.assertEqual("worker stdout\n", (test_run / "logs/worker-1/stdout.log").read_text())
         self.assertTrue((self.fixture_directory / "state").exists())
 
-    def test_second_worker_is_refused_before_another_create(self) -> None:
+    def test_sequential_workers_keep_distinct_output_and_ordered_results(self) -> None:
         (lane_process_result, test_run) = self.run_probe("two-workers")
 
-        self.assertEqual(2, lane_process_result.returncode, lane_process_result.stderr)
+        self.assertEqual(0, lane_process_result.returncode, lane_process_result.stderr)
+        self.assertFalse(test_run.name.endswith((".failed", ".in-progress")))
+        engine_calls = (self.fixture_directory / "calls").read_text().splitlines()
+
+        self.assertEqual(2, sum(engine_call.startswith("create ") for engine_call in engine_calls))
+
+        self.assertIn("worker stdout\n"
+            "second worker stdout\n",
+            lane_process_result.stdout)
+
+        for (worker_number, output_prefix) in ((1, "worker"), (2, "second worker")):
+            for output_channel in ("stdout", "stderr"):
+                private_log = test_run / f"logs/worker-{worker_number}/{output_channel}.log"
+
+                self.assertEqual(f"{output_prefix} {output_channel}\n", private_log.read_text())
+                self.assertEqual(0o600, private_log.stat().st_mode & 0o777)
+
+        worker_results = json.loads((test_run / "result.json").read_text())["workers"]
+
+        self.assertEqual(
+            [
+                f"{worker_number:064x}"
+                for worker_number in (1, 2)
+            ],
+            [
+                worker_result["container_id"]
+                for worker_result in worker_results
+            ],
+        )
+
+        self.assertTrue(all(worker_result["logs_collected"] for worker_result in worker_results))
+        self.assertEqual([0, 0], [worker_result["container_exit_status"] for worker_result in worker_results])
+
+    def test_caller_cannot_turn_worker_failure_or_refusal_into_success(self) -> None:
+        for engine_scenario in ("swallowed-failure", "swallowed-refusal"):
+            with self.subTest(engine_scenario=engine_scenario):
+                (lane_process_result, test_run) = self.run_probe(engine_scenario)
+
+                self.assertNotEqual(0, lane_process_result.returncode)
+
+                if engine_scenario == "swallowed-failure":
+                    self.assertEqual(23, lane_process_result.returncode)
+
+                self.assertTrue(test_run.name.endswith(".failed"))
+                self.assertEqual("failure", json.loads((test_run / "result.json").read_text())["outcome"])
+                shutil.rmtree(test_run)
+
+    def test_handled_worker_failure_still_refuses_another_dispatch(self) -> None:
+        (lane_process_result, test_run) = self.run_probe("handled-failure")
+
+        self.assertEqual(23, lane_process_result.returncode, lane_process_result.stderr)
         self.assertTrue(test_run.name.endswith(".failed"))
         engine_calls = (self.fixture_directory / "calls").read_text().splitlines()
 
-        self.assertEqual(1, sum(call.startswith("create ") for call in engine_calls))
+        self.assertEqual(1, sum(engine_call.startswith("create ") for engine_call in engine_calls))
 
     def test_cancellation_stops_then_captures_before_removal_and_keeps_143(self) -> None:
         with subprocess.Popen(
@@ -270,20 +385,20 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-        ) as caller_process:
+        ) as test_lane_process:
             startup_deadline = time.monotonic() + 10
 
             while not (self.fixture_directory / "started").exists() and (time.monotonic() < startup_deadline):
-                if caller_process.poll() is not None:
+                if test_lane_process.poll() is not None:
                     break
 
                 time.sleep(0.01)
 
             self.assertTrue((self.fixture_directory / "started").exists())
-            os.kill(caller_process.pid, signal.SIGTERM)
-            (stdout, stderr) = caller_process.communicate(timeout=15)
+            os.kill(test_lane_process.pid, signal.SIGTERM)
+            (stdout, stderr) = test_lane_process.communicate(timeout=15)
 
-        lane_process_result = subprocess.CompletedProcess(self.command(), caller_process.returncode, stdout, stderr)
+        lane_process_result = subprocess.CompletedProcess(self.command(), test_lane_process.returncode, stdout, stderr)
         test_run = self.outcome(lane_process_result)
 
         self.assertEqual(143, lane_process_result.returncode, lane_process_result.stderr)
@@ -297,4 +412,61 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
 
         self.assertLess(engine_operations.index("kill"), engine_operations.index("logs"))
         self.assertLess(engine_operations.index("logs"), engine_operations.index("rm"))
+        self.assertFalse((self.fixture_directory / "state").exists())
+
+    def test_repeated_signals_cannot_release_lease_or_publish_during_cleanup(self) -> None:
+        with subprocess.Popen(
+            self.command(),
+            env=self.environment | {"PROBE_SCENARIO": "held-cleanup"},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as test_lane_process:
+            try:
+                for marker_name in ("started", "cleanup-started"):
+                    wait_deadline = time.monotonic() + 10
+
+                    while not (self.fixture_directory / marker_name).exists() and (time.monotonic() < wait_deadline):
+                        self.assertIsNone(test_lane_process.poll())
+                        time.sleep(0.01)
+
+                    self.assertTrue((self.fixture_directory / marker_name).exists())
+
+                    if marker_name == "started":
+                        os.kill(test_lane_process.pid, signal.SIGTERM)
+
+                (unfinished_run,) = (self.checkout_root / "tmp").glob("*_test.in-progress")
+
+                self.assertFalse((unfinished_run / "result.json").exists())
+                self.assertEqual("worker stdout\n", (unfinished_run / "logs/worker-1/stdout.log").read_text())
+                checkout_descriptor = os.open(self.checkout_root, os.O_RDONLY | os.O_DIRECTORY)
+
+                try:
+                    for repeated_signal in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+                        os.kill(test_lane_process.pid, repeated_signal)
+
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(checkout_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+                    self.assertIsNone(test_lane_process.poll())
+                    self.assertFalse((unfinished_run / "result.json").exists())
+                    (self.fixture_directory / "cleanup-release").touch()
+                    (stdout, stderr) = test_lane_process.communicate(timeout=15)
+
+                    fcntl.flock(checkout_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(checkout_descriptor)
+            finally:
+                (self.fixture_directory / "cleanup-release").touch()
+
+                if test_lane_process.poll() is None:
+                    test_lane_process.terminate()
+                    test_lane_process.communicate(timeout=15)
+
+        lane_process_result = subprocess.CompletedProcess(self.command(), test_lane_process.returncode, stdout, stderr)
+        test_run = self.outcome(lane_process_result)
+
+        self.assertEqual(143, lane_process_result.returncode, lane_process_result.stderr)
+        self.assertTrue(test_run.name.endswith(".failed"))
+        self.assertTrue(json.loads((test_run / "result.json").read_text())["logs_collected"])
         self.assertFalse((self.fixture_directory / "state").exists())

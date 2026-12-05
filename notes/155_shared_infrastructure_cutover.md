@@ -22,7 +22,8 @@ and runtime/operations ownership. Fresh workers made pass two over evolution
 scenarios and failure/coverage boundaries without receiving pass one's results.
 The coordinator checked the actual sources, duplicate hashes, package contracts,
 deployment adapters, public configuration paths and archive construction.
-These are source/design findings, not executed cutover qualification.
+These are source/design findings, not executed cutover qualification. Candidate
+implementation evidence is recorded separately below.
 
 Already shared:
 
@@ -179,7 +180,7 @@ an old effect owner. No unlisted public lane is silently outside the cutover.
 
 The SDK is also a consumer: checker, package/release qualification, delivery/proxy
 build/test/deploy operations and network/identity tests must use the shipped
-operation owner. Currently its recorded test operation admits only one worker.
+operation owner. At the census its recorded test operation admitted only one worker.
 The replacement must own an ordered set of exact workers and their individual
 logs without closing a multi-worker lane after the first one. Sequential science
 stages and parallel independent suites remain distinguishable.
@@ -408,6 +409,61 @@ semantics; independent test work challenges the contract rather than mirroring
 the implementation. Small audited commits keep work reviewable, but completion
 is judged once against the entire map. There is no repeated design/release/
 provider-pilot loop for each individual infrastructure function.
+
+## Candidate implementation and remaining design gates — 2026-12-05
+
+Work now proceeds on `shared-infrastructure-cutover`; the complete replacement
+and qualification gates still apply before publication or activation.
+
+The existing SDK test operation now admits ordered sequential workers, retains
+separate private `logs/worker-N/{stdout,stderr}.log` files and records exact IDs,
+client/capture status and observed container exit. Direct live output is
+preserved. Limits are 64 workers, 16 MiB per file and 32 MiB of retained host
+logs per lane. Engine rotation remains a separate per-container limit.
+An unsuccessful worker or known local refusal cannot become success merely
+because a caller catches its status. Unknown creation/removal stays protected.
+
+The maintained focused lanes pass 15 operation/log tests, 15 existing native
+operation tests and four ordered-retirement tests. Their normal records are
+`tmp/20261205-063841-541430_test`, `tmp/20261205-063933-520340_test` and
+`tmp/20261205-063933-511411_test`. Coverage includes distinct sequential logs,
+aggregate bounds, swallowed failures/refusals, live output, repeated signals
+during held cleanup, retained input and checkout lease, and uncertain Engine
+outcomes. Independent actual-diff review confirmed the swallowed-failure defect;
+the correction and its regressions are included. Ruffer checker/formatter ran
+before and after; relevant hot findings were corrected, existing unreviewed
+findings remain. Two adjacent distribution files have formatter-only changes
+whose Python ASTs are unchanged. This is not yet a shipped, root-independent
+host operation owner or all-consumer adoption.
+
+The concrete package-contract audit also identified prerequisites at Wheelhouse,
+rather than scientific reasons to retain other lock controllers:
+
+- Peak needs explicit PEP 735 group selection. Current Wheelhouse reads static
+  project dependencies; its CPU Torch artifact already fits the existing exact
+  wheel/source declaration.
+- Magnet needs captured issued SDK constraints, previous-lock preferences and
+  an explicit selected upgrade set. Net needs the same previous-selection and
+  selective-upgrade semantics before removing its reviewed stage/apply owner.
+- Chef/Mol/SECS already use the Wheelhouse envelope. The canonical application
+  selection will be `wheelhouse.lock`; hashed pip requirements and other needed
+  install forms are mechanical projections. Keep distinct target locks and
+  issued SDK release locks with their actual owners.
+
+The tool must support and prove those contracts before replacement lock APIs
+are frozen; no blind fresh solve, hand-edited lock or dropped constraint counts
+as migration.
+
+Read-only host probes confirm normal-user WLAN socket binding on both FW and
+ProArt. Both have Podman and Python 3.12, while their selected science engines
+are Docker with containerd image storage. Thus a pull into Podman's separate
+store is not successful acquisition for the selected Docker engine. The route
+candidate reuses the existing interface-bound proxy and an established OCI
+tool, but still requires proof of exact digest/platform preservation through
+local import and offline use in the selected store. Host proxy admission and
+its dependency closure also need an explicit supported entrypoint; forging a
+container marker is excluded. No image pull, transfer, new service or rollout
+is claimed by those permission/store probes.
 
 ## Completion decision
 

@@ -217,16 +217,22 @@ remain serial. No additional test dependency or image is required.
 
 Normal installed SDK tests and repository checks print their dated `tmp/*_test`
 record on stderr. Live stdout and stderr remain separate. Before removing the
-exact worker, the operation collects its engine logs into private
-`logs/stdout.log` and `logs/stderr.log`; no caller redirection is needed.
+exact workers, the operation collects their engine logs into private
+`logs/worker-N/stdout.log` and `logs/worker-N/stderr.log`; no caller redirection
+is needed. A lane records up to 64 sequential workers and stops at its first
+failure, even when a caller handles the failing command's status.
 Engine logs rotate at 8 MiB with one retained file, so older output may be
-omitted. Each collected file has a 16 MiB write limit. `result.json` records
-the command and capture statuses separately; `logs_collected` confirms retrieval,
+omitted. Each collected file has a 16 MiB write limit, with at most 32 MiB across
+the lane. `result.json` records ordered worker IDs, observed container exits,
+client and capture statuses separately; `logs_collected` confirms retrieval,
 not a complete transcript. A capture failure fails an otherwise successful lane
 without replacing an existing failure. Unconfirmed cleanup keeps the run
 `.in-progress`; confirmed failures publish `.failed`. The shared run owner
 applies its existing retention policy. Explicit HTML and release-artifact
 destinations remain separate from these automatic logs.
+Engine-side logs have their separate per-worker rotation limit and remain until
+the operation retires its exact containers; the 32 MiB limit covers retained
+host files rather than all Engine storage.
 Interrupted workers retain the existing force-removal termination policy;
 unflushed worker-side buffers may be lost.
 
