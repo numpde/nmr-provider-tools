@@ -1,6 +1,8 @@
 """Own dated operation records, output suggestions, retention and checkout leases."""
 
 from contextlib import contextmanager
+from collections.abc import Iterator
+from typing import Any
 import fcntl
 import hashlib
 import json
@@ -317,27 +319,46 @@ def recent_wheelhouses(root):
     )[:5]
 
 
-def latest_output(root, operation, engine, profile):
-    """Read the newest completed output in one scope while cleanup is excluded."""
+@contextmanager
+def selected_output(
+    repository_root: Path,
+    operation_name: str,
+    engine_endpoint: str | None,
+    profile_name: str
+) -> Iterator[tuple[Path, dict[str, Any]]]:
+    """Keep the selected output protected until its consumer finishes copying."""
 
-    with run_lock(root) as parent:
-        (entries, _protected) = run_snapshot(parent)
+    with run_lock(repository_root) as retained_parent:
+        (retained_entries, _protected) = run_snapshot(retained_parent)
 
-        candidates = [
-            entry
-            for entry in entries.values()
+        successful_runs = [
+            run_entry
+            for run_entry in retained_entries.values()
             if
-            (entry[2] is not None) and
-            (entry[2]['outcome'] == 'success') and
-            ((entry[1]['operation'], entry[1]['engine'], entry[1]['profile']) == (operation, engine, profile))
+            (run_entry[2] is not None) and
+            (run_entry[2]['outcome'] == 'success') and
+            (
+                (run_entry[1]['operation'], run_entry[1]['engine'], run_entry[1]['profile'])
+                == (operation_name, engine_endpoint, profile_name)
+            )
         ]
 
-        if not candidates:
-            raise NoRetainedOutput(f'Cannot select {operation=} output for {profile=} on {engine=}: no successful retained run exists')
+        if not successful_runs:
+            raise NoRetainedOutput(f'Cannot select {operation_name=} output for {profile_name=} on {engine_endpoint=}: no successful retained run exists')
 
-        (directory, request, facts, _completed) = max(candidates, key=lambda entry: (entry[3], entry[0].name))
+        (run_directory, run_request, output_facts, _completed) = max(
+            successful_runs,
+            key=lambda run_entry: (run_entry[3], run_entry[0].name)
+        )
 
-        return (directory / request['output'], facts)
+        yield (run_directory / run_request['output'], output_facts)
+
+
+def latest_output(root, operation, engine, profile):
+    """Read the newest completed output's facts while cleanup is excluded."""
+
+    with selected_output(root, operation, engine, profile) as selection:
+        return selection
 
 
 def clean_runs(root, *, now=None):
