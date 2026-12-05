@@ -81,11 +81,14 @@ class _AsyncioDiagnosticObserver(logging.Handler):
         if "\n" in original_context:
             # Preserve the original handle_traceback, protocol, and transport
             # details in unittest's full error report, not the short index.
+            # Bound that remaining context; mark truncation only when text is removed.
             context_limit = 8192
 
-            event_details = original_context.partition('\n')[2][:context_limit]
+            event_details = original_context.partition('\n')[2]
 
-            if len(original_context) > context_limit:
+            if len(event_details) > context_limit:
+                event_details = event_details[:context_limit]
+
                 event_details += (
                     "\n"
                     "... further asyncio context truncated"
