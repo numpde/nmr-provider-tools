@@ -1,0 +1,419 @@
+# Shared provider infrastructure: complete cutover
+
+2026-12-05. This plan supersedes adapter-by-adapter infrastructure repair as the
+execution strategy for [the common-floor checklist](141_common_provider_floor_checklist.md).
+The existing functional requirements and scientific exclusions remain in force.
+
+The end-state is one released implementation of provider infrastructure, consumed
+by all six repositories and their applicable maintainer-tool clients. Provider
+repositories declare their products and science; they do not maintain competing
+implementations of process, Engine, network,
+build, test, deployment, logging or cleanup lifecycles.
+
+Small private commits can make this work reviewable. They do not define separate
+completion claims. The deliverable is the shared owner, all applicable consumers,
+deletion of the displaced paths, and operational acceptance together.
+
+## Review and current state
+
+Implementation was paused for two independent review passes and a separate
+coordinator source review. Pass one independently mapped host/package ownership
+and runtime/operations ownership. Fresh workers made pass two over evolution
+scenarios and failure/coverage boundaries without receiving pass one's results.
+The coordinator checked the actual sources, duplicate hashes, package contracts,
+deployment adapters, public configuration paths and archive construction.
+These are source/design findings, not executed cutover qualification.
+
+Already shared:
+
+- All six repositories select host archive 0.15.9 with SHA-256
+  `61aff2bb903b8741a754366ae2f0f4a6063540a79c17634476f19a333d0cf972`.
+  Their verified bootstrap copies are distribution of one implementation.
+- All six `make/deploy.sh` callers use the same released deployment owner.
+  Checkout leasing, offline probes, cooperative retirement, Compose mutation,
+  before/after project records and publication already belong there.
+- SDK runtime owners already cover API clients, Attempts, execution and native
+  calls, uploads/workspaces, interpreter composition and diagnostic projection.
+- Wheelhouse owns package resolution and verified wheel selection; scientific
+  libraries and model implementations remain separate product authorities.
+
+Concrete incomplete adoption or missing shared capability:
+
+- Chef/Mol `make/build.py` are byte-identical, 722 lines each. Their
+  `make/runtime.py` are also byte-identical, 191 lines each. Their Python parents
+  still launch Engine clients through ordinary `subprocess.run`.
+- Other repositories implement their own package/build transactions and test
+  controllers around common low-level primitives. Identical primitive versions
+  do not establish common end-to-end ownership.
+- The SDK's new test/log owner is in
+  [`operations/docker/container_operation.sh`](../operations/docker/container_operation.sh);
+  the published acquisition bundle's
+  [`SOURCE_FILES`](../packages/acquisition/build/build_acquisition_bundle.py)
+  does not ship it. Providers cannot adopt it through the regular
+  source updater yet. Exporting and generalizing that existing owner is required;
+  writing six new log collectors is not the solution.
+- Status/config/log commands, image-retirement policy, package/build capture,
+  known pre-dispatch failure handling and test retention remain uneven.
+- Public provider configuration is at `deployments/<name>/config/provider.toml`
+  in some deployments and `deployments/<name>/provider.toml` in others. Container
+  configuration paths also differ. These names have no scientific meaning.
+- The SDK itself still documents checker base-image preparation as Docker
+  default routing ([`operations/docker/docker.sh`](../operations/docker/docker.sh),
+  `checks/base-image/download`).
+  Its stdlib source updater has no interface selection. The WLAN/cold-bootstrap
+  requirement therefore needs a correction at the common owner, beyond adding
+  flags to individual providers.
+- There is no shared durable background conversation recorder in the inspected
+  SDK. This is a missing shared feature, not a reason for six provider writers.
+
+Five local CPU providers have accepted the current diagnostic patch; Magnet
+still runs its prior qualified version. All 17 current local provider/native
+containers were running with zero restarts at the last recorded readback.
+That operational patch acceptance does not close this infrastructure cutover.
+Magnet's 11-path uncommitted lock/WLAN candidate is frozen and unqualified. Its
+useful counterexamples may become shared regressions; its local controller
+implementation has no presumption of surviving this redesign.
+
+## Genuine differences and their owning declarations
+
+| Product | Facts that remain local | What those facts do not justify |
+| --- | --- | --- |
+| Chef | Formula/peak input, model code and weights, ANTLR preparation, declared CPU and utility toolchains. No spectral-upload or source-capacity duty. | A second build controller, a no-source capacity probe, or a private test/cleanup implementation. |
+| Mol | Uploaded-spectrum selection, calibration and window policy; installed application/reader capacity functions; scientific model and dependency declarations. | Reimplementing upload transport, capacity transport, package transactions or Engine lifetime. |
+| SECS | Spectrum selection/processing, source-staging calculation, candidate/index assets and explicit mock-mode configuration. | Different network, capture, cancellation, logging or run-publication rules. |
+| Magnet | Per-offering identities, model runners and native contracts, committed scientific/image inputs, provider product variants. | Separate provider/runner lifecycle machinery merely because package sets differ. |
+| Peak | Typed/prose routing, multiplicity and scientific validators, HF/CHF checkpoints and role-specific read-only grants. Its benchmark is a separate scientific environment. | A private interpreter transport, a different test controller or dropping required checkpoint grants in a generic probe. |
+| Net | Structure/spectrum input adapters, prediction/reader/SMILES roles, model identities, selected archive members and durable prepared scientific inputs. | A private generic test/build/acquisition dispatcher or different settlement semantics. |
+
+Python versions, wheel ABIs, platforms, package sets, scientific tolerances,
+checkpoint mounts and source-capacity duties are real inputs. Controller
+language, resolver wrapper, flag spelling, primary lock format and configuration
+directory history are not automatically justified differences. An alternative
+format survives only when an actual artifact consumer requires it; otherwise
+it is a projection of one authoritative selection.
+
+Protected CUDA/GPU declarations, locks, assets and services stay untouched.
+Generic infrastructure must preserve their existing declared interfaces without
+claiming GPU scientific qualification. A shared replacement that cannot preserve
+a protected interface is an explicit cutover blocker, not permission to change
+CUDA incidentally or retain a second generic owner indefinitely.
+
+## Finished ownership model
+
+| Duty | Shared authority and final behavior | Provider contribution and deletion boundary |
+| --- | --- | --- |
+| Bootstrap and operator inputs | Existing SDK source updater, manifest verification, engine selection and route validation. One normal cold-start path, including WLAN-bound DNS/TCP and base-image acquisition. | Exact release pin and product/profile selection. Delete divergent input parsing, default-route aliases and handwritten helper forks. |
+| Package prepare/lock/acquire/check | Wheelhouse owns resolution and wheel/hash semantics. SDK owns captured inputs, selected toolchain/image, isolated execution, output admission and atomic publication. Issued SDK installation locks remain owned release artifacts. | Existing package intent, scientific pins, sources and target ABI. Remove direct local UV orchestration and duplicated worker/receipt/cache transactions; derive any required pip requirements mechanically. Extend the package owner if a necessary current constraint cannot be represented. |
+| Base images and offline builds | SDK owns acquisition of declared immutable image references, complete role build plans, selected wheel evidence, checkout lease, offline builder invocation, settlement and image publication/reuse. | Existing Dockerfile/Compose/Bake/input declarations and genuine materialization recipes. Delete duplicated transactions, whole-HEAD reuse guards, image identity algorithms and native-client controllers. Do not introduce a second handwritten profile registry or Dockerfile parser. |
+| Test execution and logs | Promote the existing SDK operation owner into the shipped host closure and use it in the SDK itself and every provider. It owns exact worker identities, granted input snapshots, cancellation/join, bounded private stdout/stderr, live output, outcomes and retention. | Suite names, literal test commands, role images and required scientific fixtures/assets. Delete raw `run --rm`, local signal/wait loops, ad hoc capture scripts and per-repo log collectors. Operator tests must run without requiring the product lock they are intended to generate. |
+| Deployment and read-only operations | Extend the existing shared deployment owner for config/status/logs. Keep its fixed up/down sequence and exact preflight grants; centralize remaining common capacity request mechanics there. | Pure Compose selection and scientific/image/contract admission. Remove generic parts of `make/runtime.py` and repeated probe/capacity transport, retaining application and reader calculations. |
+| Runs, cleanup and recovery | Existing SDK run authority, completed-run sealing, artifact borrowing and one shared image-retirement policy. Protect live/container-referenced, selected build and genuinely unfinished work. Recover through the original effect owner using actual identity/settlement evidence. | Declarations of durable scientific assets and scientific equivalence. Add the missing Chef/Mol retirement callers and replace other copied retirement policy. No daemon-wide prune, permanent completed-run pins, timeout-based settlement or hand-edited recovery JSON. |
+| Runtime error/reporting contracts | Existing SDK operation snapshots, typed causes, source ownership, batches, interpreter and terminal delivery owners. All six bindings use the same contracts. | Domain failure facts, real validators, allowed configuration policy and scientific results. Delete flattening/reclassification adapters and prove actual correction/terminal/next-Job behavior. |
+| Background processing/conversation evidence | Missing shared SDK feature with the authorized contract described below. It is a separate feature deliverable, not an alternative local implementation of host infrastructure. | Provider configuration and operation identity only. No six transcript stores or assumed API storage/consent contract. |
+
+The host distribution stays self-contained and usable offline after acquisition;
+it must not require an adjacent SDK checkout or files borrowed from another
+provider. Generic process/container ownership is implemented once in the SDK,
+not copied there as a second version of each existing Python controller. Host
+callbacks project data and domain admission. The shared owner controls effects
+in the process that owns its cancellation and cleanup contract.
+Retain the verified checked-in bootstrap closure so a normal Git checkout can
+start maintenance without first downloading a Docker image or borrowing another
+repository's tools. Source updates and base/frontend image acquisition must also
+obey the selected route; they cannot be exceptions hidden below the common API.
+
+SDK owner code and package-owned algorithms remain distinct: package metadata
+resolution stays in Wheelhouse, scientific decoding in nmr-input, model-specific
+transformation in the provider, and API/storage protocols in their existing
+owners. A universal workflow interpreter, backend registry or duplicated profile
+schema is not an acceptable replacement for the current duplication.
+
+The concrete replacement set is:
+
+- Keep and extend `host/tools/deployment.{sh,py}` and the existing acquisition,
+  native, operator and run owners.
+- Make `operations/docker/container_operation.sh`'s existing behavior one public,
+  project-root-aware host operation owner. Bundle that canonical implementation;
+  SDK-internal lanes must delegate to it too.
+- Supply fixed shared package, image-build and test operations in the host
+  distribution. Each consumes the domain's existing declarations and literal
+  plan; it does not interpret a provider-authored workflow language.
+- Delete both copies of Chef/Mol `make/build.py` and `make/runtime.py` after
+  moving genuine manual/scientific commands to pure local projections. Remove
+  corresponding generic transactions from SECS's Make/tool callers, Magnet's
+  lock/build/test scripts, Peak's lock/build/test scripts and Net's
+  `tools/container.sh`/acquisition/build dispatchers.
+- Replace copied image-retirement implementations with one shipped owner, add
+  its absent Chef/Mol front doors, and retain only product asset/role facts.
+
+A caller already using `inference_native`, `acquisition_scope` or `work.py` has
+adopted that primitive. It has not thereby acquired a separate entitlement to
+own the same generic transaction. Move that sequence once even when it is
+currently correct. Conversely, do not delete an entire scientific tool merely
+because its outer execution moves. The SDK owns common identity algorithms;
+the product owns declarations of the inputs that contribute to its identities.
+
+The common front doors use `DOCKER_CONTEXT`, `WHEELHOUSE`, `PROFILE`,
+`DEPLOYMENT`, `NETWORK_INTERFACE`, `TEST` and `TEST_WORKERS` consistently where
+applicable. An explicitly supported upstream-proxy transport belongs to the
+shared route owner; a historical `PROXY_URL` spelling or `none` alias must not
+silently choose a different route. Do not narrow a currently supported transport
+without classifying its actual consumers and replacement in the coverage map.
+
+## Source census and replacement map
+
+The following is the two-pass source census, including utility and test roles.
+It names public lane families and owning source boundaries; it is not a claim
+that those lanes were executed. Each consuming change must account for the
+concrete targets in its current Make/help surface. New aliases must not conceal
+an old effect owner. No unlisted public lane is silently outside the cutover.
+
+| Repository and current profile/role set | Public lane families covered | Replacement and retained domain boundary |
+| --- | --- | --- |
+| Chef: `provider`, `worker-cpu`, utility `weights-sanitize`; protected `worker-cuda` | `images/pull`; `wheelhouse/acquire`, `prepare`, `lock`, `acquire`, `build`; `test/operator`, `test/provider`, `test/unit` and their normative/adversarial branches; `test/model`; `up/down/config/status/logs`, `manual/config`, `manual`; `weights/download/verify/sanitize/watch`; `antlr/acquire/prepare`; `provider-tools/*`, `tmp/*`. | Delete generic `make/build.py` and `make/runtime.py`. Retain pure package/profile intent, manual-client/model-test arguments, sanitizer and ANTLR recipe. Strip Build/controller dependencies from `make/prepare_antlr.py` while preserving its exact captured inputs, worker sequence, selected prepared output and dependency edge. Add the absent image-retirement lane. |
+| Mol: `provider`, `worker-cpu`, utility `weights-sanitize`; protected `worker-cuda` | Same package, base-image, operator/provider/unit/model test, deployment/manual, weights and maintenance families as Chef; no ANTLR family. | Delete the same two byte-identical generic classes. Preserve real InputReader/model/checkpoint gates and scientific test scheduling. Its existing combined worker/test API dependency is an explicit role requirement, not an excuse for another test controller. Add image retirement. |
+| SECS: `provider`, `native`, `packages-cpu`; protected `packages-gpu` | `provider/wheelhouse`, `provider/native-wheelhouse`, `provider/image`; `packages/base-images/pull`, `packages/locks/write`, `packages/*/wheelhouse`, `packages/*/image`, `packages/images/retire`; `wheelhouse/tool/prepare/lock/acquire/check`; `test/input`, `test/provider/configuration`, `test/integration` including Bruker/JCAMP references, `test/deployment` including wheelhouse/release-asset/acquisition-network/e2e, provider/mock-runner e2e; checkpoint/manifest, MolFormer cache and candidate/qualification tools; maintenance. | Replace generic capture/worker/build/publication in `make/wheelhouse.mk`, `make/packages.mk`, `make/provider.mk`, `make/tests.mk` and `tools/wheelhouse.sh`; preserve `tools/wheelhouse_inputs.py`'s actual scientific/profile declarations and package selection. Keep source/index calculations, reference/e2e assertions, checkpoint conversion and cache contents. `interpreter/model-behavior` and GPU challenge/candidate lanes are source-classified only, with no authorized external-model execution. |
+| Magnet: `provider-default`, `provider-proart`, `runner-e01-cpu`, `runner-e02-cpu`, `runner-g01-cpu`; separately protected CUDA lock targets | `build`; `provider/lock/write/check`, `runner/lock/write/check/upgrade`, wheel acquisition; `test/unit/contract/integration`, `check/test-image`, `test-image/base/build`; `up/down/config/status/logs`; explicit online `check-api`; image retirement and source maintenance. | Strip generic transaction ownership from `make/build.py`, `scripts/dependency-lock.sh`, `scripts/runner-lock.sh`, `scripts/test-base-build.sh` and Make test dispatch. Keep role/profile declarations in `make/image_profiles.py`, model contracts, committed input sets, installed-source and scientific tests. Preserve offline `validate-startup`; online `check-api` stays explicit. Replace the frozen local WLAN controller rather than completing it as an extra owner. |
+| Peak: provider, HF/CHF CPU runners, test image; separate `benchmark-cu128` scientific environment | `runner/lock/stage/apply/check/compiler/check`, runner/provider wheelhouse acquisition; CPU role builds; `test-image/base/build`, `check/test-image`, test/unit/contract/integration/repository and focused suites; checkpoint import/recover and weights download/check; deployment/maintenance; benchmark build/lock/verify/devices/report families. | Strip generic worker, build, log and publication sequences from `scripts/runner-lock.sh`, `scripts/test-image-base.sh`, `scripts/container-test.sh` and `make/test.py`; preserve compiler/lock admission, target declarations, test selection and scientific results. Keep checkpoint allowlists and exact volume mutation/recovery, plus benchmark measurement/format/matching. Preserve Docker/Podman compatibility where an actual selected backend needs it; do not retain aliases that fabricate identity. Protected benchmark execution is excluded. |
+| Net: `provider`, `geometry`, `worker-cpu`, `checker`, baseline/test roles; no exposed GPU provider profile | Profile builds, `provider/prepare`; checker dependencies/download/check and native-image suites; Uni-Core prepare/offline, geometry/inference/provider tests; package/preparation lock stage/apply and wheelhouse; baseline prepare/run, tensor/model/state parity and qualification; weights download/check/inspect/extract; deployment/maintenance. | Strip common dispatch/transactions from `tools/container.sh`, `tools/checker.sh`, `tools/packages.sh`, `tools/package_inputs.sh`, `tools/wheelhouse.sh` and image/acquisition launchers. Preserve package compiler/selection and explicit reviewed-stage admission, checker inputs, Uni-Core/geometry recipes, reference/science/parity comparisons, and model preparation. Preserve `tools/artifacts.py` hash/member validation, partial resume and durable `data/prepared`; move only its generic execution/log lifetime. |
+
+The SDK is also a consumer: checker, package/release qualification, delivery/proxy
+build/test/deploy operations and network/identity tests must use the shipped
+operation owner. Currently its recorded test operation admits only one worker.
+The replacement must own an ordered set of exact workers and their individual
+logs without closing a multi-worker lane after the first one. Sequential science
+stages and parallel independent suites remain distinguishable.
+
+Two additional host clients are in the change-impact set:
+
+- **nmr-input:** `test`, `test/operator`, `test/package`, `package/build`, fixture
+  acquisition/generation and release prepare/publish. Replace the generic
+  subprocess/create/CID/attach/remove and base-image acquisition in
+  `infrastructure/container.py` and `infrastructure/fixtures/run.py`; preserve
+  specimen generation, parser assertions, package/wheel construction and its
+  release artifacts. It becomes a seventh host adopter. It must not depend on
+  borrowing a provider checkout to maintain its package.
+- **nmr-api-v1:** its separate host pin is 0.6.17. It does not consume the shared
+  deployment API, but its acquisition/cleanup callers do consume native signal
+  and acquisition owners. The old native owner rearms ignored cleanup signals;
+  `tools/host/acquire_dependencies.sh` ignores them before a nested cleanup
+  call. Include an ordinary source refresh and that real cancellation regression
+  for the affected contract. Do not infer that an absent deployment dependency
+  makes every host change irrelevant. This is a narrow host compatibility
+  obligation, not a rewrite or activation of the API service.
+
+Reference and science lanes retain their exact assertions and run requirements.
+Their Engine execution, route, logs, cleanup and publication do not become
+domain science merely because they live in a scientific test script. Other
+clients of a changed public host API must be found before that API is released;
+changes to unaffected APIs do not justify unrelated repository rewrites.
+
+### Authorized recording feature
+
+The user explicitly selected initially enabling recording for all Jobs, operator
+access, SDK/provider ownership, and background-only behavior with no effect on
+normal operations. The API's possible future opt-in/out signal is TBD; that does
+not revoke the initial authorization or make API storage part of this feature.
+
+Before implementing the single SDK writer, freeze its capture/read/retention
+contract: which provider-stage events and model/tool messages are retained;
+known-secret redaction; private operator access and supported retrieval;
+bounded storage and deletion of finished versus active records; explicit gaps;
+and shutdown/storage-outage behavior that cannot block or replay work. Recording
+must not become the model-handoff history store or ordinary public Attempt
+history. Each applicable provider adopts that one SDK feature when qualified.
+It remains part of the broader common-floor goal. It is not a prerequisite for
+replacing the host controllers, nor may the host cutover be counted as recording
+completion.
+
+Feature acceptance is separate from the host cutover: exercise recording
+disabled/enabled, queue pressure, storage outage and shutdown, with identical
+normal operation outcomes, explicit recording gaps and private operator access.
+
+## Common repository and operator contract
+
+- One normal vocabulary for prepare, lock, acquire, offline build, test,
+  config/status/logs, up/down, image retirement, temporary-run cleanup and
+  source update. Use the established explicit engine, profile, deployment,
+  wheelhouse, interface and test selectors consistently. Product profile names
+  remain meaningful; old generic aliases disappear in the cutover.
+- Independent unit modules use the common parallel runner, normally four
+  workers, with a warning for unintended serial execution. Explicitly
+  timing-sensitive tests and heavy scientific gates retain their declared
+  scheduling/resource constraints.
+- Discover supported profiles and role membership from existing authored
+  declarations. Adding a normal CPU role must not require editing another
+  allowlist, a copied controller or SDK provider-name cases.
+- Authorized CPU deployment configuration has one home:
+  `deployments/<deployment>/config/provider.toml`, presented through one common
+  read-only runtime configuration directory. Preserve per-Attempt snapshots and
+  make supported atomic host updates visible to subsequent operations.
+  Keep credential locations and grants explicit; this convention does not move
+  keys into public configuration or give them to scientific workers.
+  Protected GPU deployment declarations and the configuration paths they consume
+  stay unchanged; they are an explicit unconverted interface, not an alias or
+  duplicate configuration created for the CPU cutover. Do not claim uniform
+  layout for those excluded deployments or edit their Compose paths incidentally.
+- Locks and generated install projections have one authority. Remove redundant
+  consumer pins for dependencies owned by the shared SDK; retain independently
+  required scientific/runtime constraints. Resolve conflicts at their owner and
+  test them; never bypass the resolver or hand-edit generated locks.
+- Durable model/checkpoint/prepared data live outside bounded temporary cleanup.
+  A normal invocation owns its inputs, outputs and private logs. Finalized runs
+  are read-only after writers/borrowers have joined; this is filesystem policy,
+  not a claim that the Unix owner cannot undo permissions.
+
+## One complete cutover
+
+The unit of acceptance is the whole SDK-plus-consumer candidate set. Source work
+can proceed in parallel and be committed in coherent pieces on the cutover
+branches. No provider-by-provider permanent partial architecture is an endpoint.
+
+### 1. Close the design and coverage contract
+
+- [x] Complete two independent worker passes and a coordinator source pass.
+- [x] Census exposed maintained operator lane families and current CPU
+  role/profile in the six repositories, including scientific utilities and
+  test-only roles, and the affected nmr-input/API host clients, as mapped above.
+- [ ] Confirm each exact current target against that family census while
+  preparing its consuming patch; classify unrepresented behavior before deleting
+  the old path. Protected/live exclusions require an explicit source row.
+- [ ] Freeze the shared operation interfaces and the exact old-code deletion
+  map. For each retained adapter, identify the fact or scientific decision that
+  the SDK cannot derive. Historical layout is insufficient justification.
+- [ ] Decide the common package-lock path and derived-format requirements by
+  exercising the actual CPU dependency graphs, SDK constraints and toolchain
+  declarations. Tool limitations are fixed once at the tool owner.
+- [ ] Prove an interface-bound cold-bootstrap/base-image design at the common
+  route owner using an established OCI tool/protocol implementation. Docker
+  daemon `pull` cannot promise binding to a host interface. Do not hide that
+  capability gap behind an environment variable or introduce a handwritten
+  registry protocol implementation to bypass it.
+- [ ] Replace the frozen local Magnet experiment with the selected shared
+  contract; do not merge its extra controller as a separate workaround.
+
+### 2. Construct the entire replacement before production activation
+
+- [ ] Consolidate the shared operation, build/package, test/log, image-retirement
+  and read-only deployment paths in the SDK. Reuse existing code/authorities;
+  delete displaced SDK-internal copies as well as provider copies.
+- [ ] Close shared runtime/reporting gaps required by current caller adoption at
+  their existing owners. Keep the separately specified recording feature at the
+  SDK owner; no provider-local interim writer.
+- [ ] Prepare all six provider consuming patch sets together: ordinary Make front doors,
+  pure domain projections, normalized authorized CPU configuration homes, exact pins,
+  generated locks and the full deletion set. Include nmr-input as an explicit
+  seventh host adopter/qualification set: `infrastructure/container.py`,
+  `infrastructure/fixtures/run.py` and the maintainer package acquisition calls
+  must use the shared engine/network/cleanup owner, while its package artifact
+  construction and publication remain its separate product contract. Census
+  other host-archive clients, including the API repository, for affected public
+  interfaces; either prepare their necessary adoption in the same candidate set
+  or demonstrate why their consumed contract is unchanged.
+- [ ] Prepare common SDK conformance support through the existing qualified
+  test-support distribution. Each provider supplies its real Session/tool/input
+  binding and a contained scientific port; generic TLS/API/queue/lifecycle
+  fixtures and protocol assertions are shared.
+- [ ] Qualify candidate archives and all consuming callers in contained captures
+  before publication. Candidate testing may use the normal explicit importer;
+  production adoption uses the public release and regular acquisition. Record
+  consumer compatibility in the normal qualification owner, without cyclic
+  committed release hashes or hand-authored qualification scripts.
+
+### 3. Prove the complete architecture, not just current examples
+
+- [ ] A normal new CPU profile is added in its declarations and is discovered by
+  the shared prepare/lock/acquire/build/test/cleanup path without copied code.
+- [ ] One shared cancellation or logging correction reaches all applicable
+  consumers without mirrored policy edits.
+- [ ] Source/manifest, missing image/tool, permissions and local output failures
+  before dispatch become known failed/refused operations with no false Engine
+  obligation. The owner, not client status or a caller flag, establishes that
+  no effect was dispatched.
+- [ ] A held worker and held cleanup survive repeated caller signals; no next
+  phase, publication, lease release or input deletion precedes actual join.
+  Ordinary exits 129/130/143 remain distinct from observed cancellation.
+- [ ] Lost or unobserved Engine outcomes remain unfinished and protected. The
+  normal recovery lane uses the original job/resource identity and actual
+  backend evidence. Missing containers, elapsed time and a readable IID alone
+  cannot manufacture settlement. A backend that cannot provide required proof
+  is a blocking capability gap, not six caller-specific exceptions.
+- [ ] Actual merged grants preserve platform, mapped identity, limits, read-only
+  inputs and required checkpoints. No duplicate mounts, dropped resources,
+  leaked credentials, hidden default network or incidental writable source.
+- [ ] Console output and bounded private stdout/stderr are both exercised;
+  truncation and reporting/storage failures remain explicit. No extra pipeline
+  or output drainer may outrun the operation's cleanup owner.
+- [ ] All six real provider bindings pass refusal, malformed correction,
+  endpoint exhaustion, deadline, exclusion and following-Job cases through
+  signed/local API and delivery boundaries. Assert meaningful permitted type,
+  step and values, no foreign input/secrets, no rejected science, terminal ACK
+  ordering and exact retirement. Do not inject a prebuilt AnalysisFailure as
+  proof of the real interpreter path.
+- [ ] Schema constraints and optional/null values come from the same scientific
+  definitions as validators. Test actual advertised schemas and dispatchers.
+- [ ] Normal retirement reclaims obsolete owned images/runs while preserving
+  active graphs, borrowed assets, selected outputs and genuinely unsettled work.
+  Terminal sealing and normal cleanup work together without manual chmod/editing.
+- [ ] Run a clean-relevant-cache WLAN-only acquisition and offline build for the
+  applicable ProArt CPU graphs. Acquire sources, tools, base/frontend images,
+  wheels and models through maintained owners. No FW bundles or image transfers,
+  warm-cache assumptions, implicit pulls or default-route fallback.
+- [ ] Independently audit absence of displaced generic authority across all
+  repositories, and verify every exposed lane is accounted for. Ruffer checker
+  and formatter run before and after changed Python code; fix the hot findings
+  without unrelated sweeps. Parallelize independent checks; serialize genuinely
+  timing-sensitive or heavy scientific runs.
+
+### 4. Publish and switch the complete consumer set
+
+- [ ] Publish the qualified shared release through the normal release owner,
+  then verify exact public bytes and acquire them through each ordinary updater.
+  Recheck candidate/public identity and dependency compatibility before starting
+  the activation window. Host archive and runtime wheel versions are separate
+  artifacts; rebuild/advance only the roles whose actual inputs changed.
+- [ ] Commit/push all six complete provider consuming changes and nmr-input's
+  host adoption, including their deletion sets and ordinary exact-release
+  acquisition. Complete the API's narrow source refresh and cancellation
+  compatibility proof as well; neither library nor API needs service activation
+  for this host obligation. Remove displaced CPU configuration paths, aliases,
+  loaders and generic controllers in the same cutover. Preserve the explicitly
+  excluded protected configuration interfaces. Update current documentation and
+  normal help together.
+- [ ] Activate the qualified six local CPU graphs through maintained up/down
+  paths, then the four authorized ProArt CPU graphs through their own WLAN
+  acquisition/build/deployment paths. Preserve scientific assets, credentials,
+  queues and non-target services; no protected GPU activation or new live Jobs.
+- [ ] Verify installed dependencies, image identities, actual grants, expected
+  health/readiness, zero early restarts and accepted post-start Hellos. Distinguish
+  source, candidate qualification, built image and deployed acceptance.
+- [ ] Perform a final whole-cutover audit against this contract and note 141.
+  Close only demonstrated obligations; name genuine external/protected blockers
+  precisely. No remaining CPU generic controller may be classified as a
+  scientific difference to make the checklist green.
+
+## Parallel work and integration order
+
+| Workstream | Concrete result | Dependencies and gate |
+| --- | --- | --- |
+| Shared effects and tests | One project-root-aware host operation owner, multi-worker logs, run settlement/cleanup and shared retirement; SDK self-adoption. | Build on the existing native/acquisition/run owners. Prove the actual Make cancellation boundaries before exposing a public interface. |
+| Bootstrap and package/build | Normal selected-route acquisition including cold bases; fixed package/build operations consuming current product declarations and actual Wheelhouse selections. | Route/bootstrap proof and real dependency-format compatibility precede interface freeze. Use the shared effects owner; do not create another native supervisor. |
+| Consumer replacements | Complete Chef/Mol, SECS/Magnet and Peak/Net patch sets, nmr-input host adoption and the narrow API source compatibility update, with mapped deletions and uniform authorized CPU config/front doors. | Read-only role/grant/recipe work can run in parallel. Effect edits consume the frozen shared interface. No provider-local alternative when that interface is insufficient; no library or API service activation. |
+| Conformance and change-impact proof | Shared fixture support plus all real provider bindings, nmr-input host callers, narrow API compatibility and evolution/cancellation/cleanup regressions. | Tests can be developed independently of implementations against the explicit contract. Auditors receive criteria and current bytes without a requested score or conclusion. |
+| Integration, release and adoption | One coherent qualified candidate set, normal public release/readback/acquisition, then FW six/ProArt four CPU acceptance. | Coordinator adjudicates findings and owns tracked integration. Finish all replacements before activation; serialize heavy/timing-sensitive tests and host mutation windows. |
+
+The coordinator checks the complete candidate for duplicate authority and real
+ordinary-change behavior. Independent workers challenge ownership and failure
+semantics; independent test work challenges the contract rather than mirroring
+the implementation. Small audited commits keep work reviewable, but completion
+is judged once against the entire map. There is no repeated design/release/
+provider-pilot loop for each individual infrastructure function.
+
+## Completion decision
+
+The cutover is complete when an ordinary maintainer changes common behavior at
+one shared owner and every applicable provider receives it through its normal
+workflow; product changes remain local declarations/science; old authority is
+gone; and failure, recovery, logs, cleanup and deployment work through those same
+front doors. Matching versions, helpers present on disk, passing SDK tests alone
+or five successful provider rollouts do not establish that end-state.

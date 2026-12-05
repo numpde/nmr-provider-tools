@@ -6,7 +6,86 @@ common-floor implementation. On 2026-12-04 the user authorized updating and
 booting the ProArt CPU deployments; that priority supersedes earlier ProArt
 deferrals below. Protected GPU science changes and GPU activation remain held.
 
-## Immediate priority: ProArt CPU rollout — 2026-12-04
+The active infrastructure execution contract is now
+[the complete shared-infrastructure cutover](155_shared_infrastructure_cutover.md).
+It was synthesized from two independent worker passes and a coordinator source
+review after the user stopped local adapter repair. Existing acceptances below
+remain evidence for their stated scopes; they do not close that whole cutover.
+
+## Current diagnostic capture rollout — 2026-12-05
+
+SDK 0.15.10 is public from source `f1a5ad93`, with immutable package index
+`9d162fe0`. Its normal four-worker qualification passes 1,426 unit tests in
+191 modules, 18 contract, 352 integration, 18 rebuilt-contract and 319 native
+tests. The existing source-rebuild checks also pass. Exact artifacts and logs
+belong to `release-artifacts/v0.15.10`; publication is separate from adoption.
+
+nmr-input 0.2.6 is public from `c4a6e20`, index `8c2530e`. Its public dependency
+range accepts compatible diagnostics 0.1 patch releases, while qualification
+and deployment locks select exact artifacts. The old exact 0.1.1 library pin
+would conflict with SDK 0.15.10's diagnostics 0.1.2 selection. The normal package
+suite passes 132 tests at the 0.1.1 minimum, then 13 operator tests and 132 tests
+on each issued/rebuilt wheel at selected 0.1.2. Parser and science source are
+unchanged. Normal release records are under `nmr-input/tmp/release/v0.2.6`.
+
+| Local CPU provider | Source and normal deployment | Current patch acceptance |
+| --- | --- | --- |
+| Chef | `4b45607`; `chefnmr2-repro/tmp/20261205-044334-485914_deployment` | Both roles report SDK 0.15.10 / diagnostics 0.1.2, run without devices and have zero restarts. Accepted Hello `2026-12-05T04:43:50.606019Z` follows their `04:43:40Z` starts. Both offline builds pass; a coordinator rerun confirms 3 normative plus 36 adversarial provider tests, 39 total. |
+| Peak | `91b7388`; `nmrpeak-repro/tmp/20261205-044406-811173_deployment` | All three roles report SDK 0.15.10 / diagnostics 0.1.2, run without devices and have zero restarts. Accepted Hello `2026-12-05T04:44:36.112259Z` follows their `04:44:18Z` starts. All three offline builds and the 12 installed provider-composition tests pass. |
+| Mol | `5cd0fef`; `moldetr-repro/tmp/20261205-050049-279987_deployment` | All three roles report SDK 0.15.10 / diagnostics 0.1.2 / input 0.2.6, run without devices and have zero restarts. Accepted Hello `2026-12-05T05:01:09.327776Z` follows their `05:01:00Z` starts. Both offline builds and 12 provider tests pass. |
+| SECS | Dependency source `979537d`, test-only successor `8e7c2ac`; `secs-repro/tmp/20261205-050725-892655_deployment` | Both roles report SDK 0.15.10 / diagnostics 0.1.2 / input 0.2.6, run without devices and have zero restarts. Established `localhost-mock-index` mode is preserved. Accepted Hello `2026-12-05T05:07:48.835447Z` follows their `05:07:38Z` starts. Both offline builds, 95 provider tests and 81 input tests with 16/16 support checks pass. |
+| Net | `9483023`; `nmrnet-repro/tmp/20261205-050236-082775_deployment` | All four roles report SDK 0.15.10 / diagnostics 0.1.2; both geometry consumers report input 0.2.6. API and prediction roles intentionally do not install nmr-input. All run without devices and have zero restarts; the three native healthchecks are healthy. Accepted Hello `2026-12-05T05:05:51.891856Z` follows the provider's `05:02:45Z` start. Provider, geometry and prediction builds and the signed service lane pass. |
+
+Chef's build records are `tmp/20261205-043828-207424_build` and
+`tmp/20261205-043840-300095_build`. Its provider test lane emits console output
+without a dated worker log; the verified test count is retained above and
+lane-owned durable logging remains open. Peak's installed test record is
+`tmp/20261205-044204-515743_test`, with its normal `logs/tests.log`.
+
+The Hello timestamps are coordinator read-only PostgreSQL observations retained
+in this note, rather than fields in the deployment records. A coordinator
+comparison of all 27 public container records before and after the five cutovers
+found exactly the 14 selected replacements and 13 unchanged records; that
+comparison's result is retained here, while the normal deployment records cover
+their selected projects only. All 17 current provider/native containers,
+including Magnet's unchanged graph, are running with zero restarts. Net's three
+native roles have Docker healthchecks; the other updated roles have
+`State.Health` absent. Compose progress wording does not establish a Docker
+healthcheck result. Source commits are pushed. The updates preserve scientific
+package versions and advance SDK, diagnostics and the compatible input-library
+metadata; Chef, Mol, Peak and Net also select IDNA 3.21. The SDK runtime implementation itself is
+byte-identical to 0.15.6; the selected diagnostics dependency supplies this fix.
+Magnet source/build/runtime acceptance for this patch remains open. Its provider
+lock/acquisition path is part of the shared-owner cutover linked above; the
+local WLAN candidate is frozen and unqualified. Its runner scientific locks do not need regeneration:
+the changed SDK packages are installed separately from that scientific closure.
+No ProArt patch rollout is claimed by these local results.
+
+SECS's broader input run exposed one old fixture that supplied an untyped
+namespace instead of an SDK-validated acknowledged Attempt. The test-only
+successor constructs the real start/admission chain and uses its execution ref
+consistently; all existing correction, source and recovery assertions remain.
+The input rerun is `secs-repro/tmp/20261205-050555-969709_build`; the provider
+run is `tmp/20261205-050025-315101_build`. Ruffer checker and formatter ran before
+and after; scoped findings decreased from 216 to 214, with unrelated findings
+left outside the change. Normal up emitted different SECS image IDs after this
+test-only commit. Direct comparison proves that both final images have the
+same ordered rootfs layers, complete image configuration, OS and architecture as
+their tested predecessors; no scientific rerun is needed for that metadata
+difference. Net's service test is
+`nmrnet-repro/tmp/20261205-045847-076526_test`. Its automatic image pruning remains
+correctly blocked by the older unsettled `20261202-125845-014167_test.in-progress`;
+this rollout did not reinterpret or settle that unknown operation.
+
+Peak's test-only `95cd29d` also adds real local-TLS endpoint exhaustion and a held
+request deadline to its signed two-Job service fixture. The original model-report
+and history assertions remain. Each case checks FAIL acceptance and actual
+interpreter retirement before the following typed Job starts, retained FAIL bytes
+after queue reopen, no first scientific call, and exactly one next-Job scientific
+call. The 12-case suite passes on SDK 0.15.10 at
+`nmrpeak-repro/tmp/20261205-044204-515743_test`; this is not six-provider closure.
+
+## ProArt CPU rollout accepted — 2026-12-04
 
 Advance the existing SDK dependency owners, including shared API/native pins,
 through the qualified public 0.15.6 runtime correction and 0.15.9 host archive;
@@ -1342,8 +1421,9 @@ layout and remaining structural cleanup must not delay these failure-path repair
       Two independent source audits are clear. Ruffer checker and formatter
       ran before and after; unrelated findings remain. This does not make
       `omitted=False` a completeness predicate or change disclosure defaults.
-      SDK 0.15.10 dependency adoption and applicable provider source/build/runtime
-      acceptance remain pending; publication alone does not raise their runtime
+      SDK 0.15.10 is qualified and public, with Chef, Mol, SECS, Peak and Net
+      locally accepted as recorded above. Magnet and the ProArt patch
+      acceptances remain open; publication alone does not raise their runtime
       floor. Other adjacent findings in this item remain open.
 - [x] Keep interpreter handoff concise by default and make the admitted model
       explanation available through the existing history tool. The SDK already
