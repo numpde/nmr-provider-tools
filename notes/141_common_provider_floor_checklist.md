@@ -1254,11 +1254,35 @@ layout and remaining structural cleanup must not delay these failure-path repair
       Completion requires maintained success, pre-dispatch refusal, command
       failure and interruption tests, plus adoption by every applicable consumer;
       missing coverage stays open.
-      The current correction exposed concrete test-lane gaps: SDK installed
-      unit/quality tests and SECS `test/provider` emit results only to tool stdout;
-      Net's dated test record retains status and retirement but no worker-output
-      log. These are not durable-log proofs. Fix their existing lane owners;
-      caller-written redirection or qualification wrappers are not the remedy.
+      The current correction exposed concrete test-lane gaps. SDK installed
+      test and repository/quality lanes now retain output automatically through
+      their existing exact-container operation owner. Live attached stdout and
+      stderr remain separate; the owner retrieves private engine logs before
+      removing that worker. Engine rotation is 8 MiB/one file, collected files
+      are limited to 16 MiB each, and records explicitly distinguish capture
+      status from command status. Successful retrieval is not a full-transcript
+      claim; older output and unflushed interrupted-worker buffers may be lost.
+      The existing force-removal policy remains unchanged. Ten new contained
+      cases pass, covering success, refusal, combined command/capture failure,
+      real file-size overflow, caller TERM, cleanup residue, and handled unknown
+      create followed by retry. Fifteen existing operation and four ordered
+      retirement cases also pass. The actual installed SDK unit lane passes
+      four parallel-runner tests with `TEST_WORKERS=4` and retains its setup and
+      test output. Exact final records, including private channel logs:
+      `tmp/20261205-033020-025755_test` and
+      `tmp/20261205-032628-570878_test`. Ruffer checker and formatter ran before
+      and after Python edits; relevant structure, annotations and naming were
+      corrected, with conventional/unreviewed findings left explicit. Independent
+      review caught and corrected a second-dispatch path that could overwrite
+      an uncertain create; the fix reuses the existing creation counter.
+      This is SDK host-test infrastructure only; it changes no runtime package
+      or public host archive and needs no provider release or activation.
+      SECS `test/provider` remains stdout-only. Net's dated test record retains
+      status and retirement but no worker-output log; Chef/Mol raw test callers
+      also remain open. These are not durable-log proofs. Fix their existing
+      lane owners; caller-written redirection or qualification wrappers are not
+      the remedy. The broad item remains open until applicable consumers and
+      failure/interruption evidence converge.
       Deployment snapshot source `4b4bd8c4` now records one selected-project
       before/after schema under the existing lane's logs, uses the before
       observation for admission and retains partial readbacks separately.

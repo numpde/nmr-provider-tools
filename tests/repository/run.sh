@@ -87,7 +87,7 @@ source "$root/operations/docker/container_operation.sh"
 if [[ $printing == 1 ]]; then
     if ! docker_client_prepare print; then printf '%s' "$docker_client_diagnostic" >&2; exit 2; fi
 else
-    operation_begin
+    operation_begin "$1"
     if [[ $diagnostics_runtime == 0 ]]; then
         checker_admit_image "$fingerprint" checker
         image=$checker_image

@@ -10,6 +10,7 @@ source "$root/operations/docker/validation/upstream/container_state.sh"
 source "$root/host/tools/inference_native.sh"
 
 operation_begin() {
+    local test_profile=${1-} revision variable
     source "$root/operations/docker/image_lifecycle.sh"
     image_lifecycle_lock shared || return "$?"
     image_retire_after_success=false
@@ -26,6 +27,12 @@ operation_begin() {
     operation_container=
     operation_diagnostic=
     operation_success=
+    # These belong to the operation, rather than a worker invocation: EXIT must
+    # retain logs and publish only after the same container cleanup has joined.
+    operation_test_run=
+    operation_test_container=
+    operation_test_log_status=0
+    operation_test_logs_collected=false
     trap operation_finish EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
@@ -33,6 +40,16 @@ operation_begin() {
     if docker_client_prepare run; then :; else
         operation_diagnostic+=$docker_client_diagnostic
         return 2
+    fi
+    if [[ -n $test_profile ]]; then
+        revision=$(
+            for variable in ${!GIT_@}; do unset "$variable"; done
+            git -C "$root" rev-parse --verify HEAD
+        ) || return "$?"
+        operation_test_run=$(python3 -I -S -B "$root/host/tools/work.py" --root "$root" begin \
+            --operation test --profile "$test_profile" --engine "$NMR_SELECTED_DOCKER_ENDPOINT" \
+            --revision "$revision" --output result.json) || return "$?"
+        printf 'Test record: %s\n' "$operation_test_run" >&2
     fi
 }
 
@@ -102,8 +119,58 @@ operation_create() {
 operation_run() {
     local budget=$1
     shift
-    operation_create "$@" || return "$?"
+    if [[ -n $operation_test_run ]]; then
+        [[ $container_sequence == 0 ]] || {
+            operation_diagnostic+=$'A recorded test operation owns one worker; refusing a second dispatch.\n'
+            return 2
+        }
+        operation_create --log-driver json-file --log-opt max-size=8388608 --log-opt max-file=1 "$@" || return "$?"
+        operation_test_container=$operation_container
+    else
+        operation_create "$@" || return "$?"
+    fi
     operation_call 'container attachment' "$budget" stdio "${engine[@]}" start --attach "$operation_container"
+}
+
+operation_collect_test_logs() {
+    local state=$operation_directory/log-state running exit_code extra kill_status=0
+    docker_inspect_container_state "$state" "$operation_test_container" || return "$?"
+    read -r running exit_code extra < "$state" || return 2
+    if [[ $running == true ]]; then
+        # Preserve rm --force's SIGKILL policy, while retaining engine output
+        # before removal. This does not promise to flush worker-side buffers.
+        operation_call 'test worker termination' 30 discard "${engine[@]}" kill "$operation_test_container" || kill_status=$?
+        "$inference_retirement_confirmed" || return 2
+        operation_metadata "$operation_directory/log-wait" wait "$operation_test_container" || return "$?"
+        docker_inspect_container_state "$state" "$operation_test_container" || return "$?"
+        read -r running exit_code extra < "$state" || return 2
+    fi
+    [[ $running == false && $exit_code =~ ^[0-9]+$ && -z $extra ]] || return 2
+    cmp -s "$state" <(printf 'false %s\n' "$exit_code") || return 2
+    operation_call 'test worker logs' 30 stdio bash -eu -c '
+        directory=$1; shift; umask 077; set -o noclobber; ulimit -f 16384
+        exec "$@" > "$directory/stdout.log" 2> "$directory/stderr.log"
+    ' bash "$operation_test_run/logs" "${engine[@]}" logs "$operation_test_container" || return "$?"
+    operation_test_logs_collected=true
+    return "$kill_status"
+}
+
+operation_publish_test_record() {
+    python3 -I -S -B - "$root" "$operation_test_run" "$1" "$operation_test_log_status" "$operation_test_logs_collected" <<'PY'
+import pathlib
+import sys
+
+root, run = map(pathlib.Path, sys.argv[1:3])
+sys.path.insert(0, str(root / 'host/tools'))
+from work import complete_run
+
+status, capture_status = map(int, sys.argv[3:5])
+facts = {'exit_status': status, 'log_capture_status': capture_status,
+         'logs_collected': sys.argv[5] == 'true', 'engine_log_rotation_bytes': 8388608,
+         'log_file_limit_bytes': 16777216}
+complete_run(root, run, facts, 'failure' if status else 'success')
+print(str(run).removesuffix('.in-progress') + ('.failed' if status else ''))
+PY
 }
 
 # The published owner retires its probe and original native client before
@@ -153,6 +220,13 @@ operation_finish() {
     for receipt in "${operation_acquisition_receipts[@]}"; do
         if ! cmp -s "$receipt" <(printf 'retired\n'); then retain_operation=true; fi
     done
+    if [[ -n ${operation_test_container-} ]] && "$inference_retirement_confirmed" && ! "$retain_operation"; then
+        if operation_collect_test_logs; then :; else
+            operation_test_log_status=$?
+            operation_diagnostic+=$'Test log collection did not complete; retained output may be partial.\n'
+            if [[ $status == 0 ]]; then status=$operation_test_log_status; fi
+        fi
+    fi
     if "$inference_retirement_confirmed" && [[ -n $docker_client_directory ]]; then
         if operation_teardown ps --all --quiet --no-trunc --filter "label=$operation_label" > "$operation_directory/containers"; then
             mapfile -t identifiers < "$operation_directory/containers"
@@ -229,6 +303,17 @@ operation_finish() {
         if bash "$root/operations/docker/image_retirement.sh" --automatic >&2; then :; else
             printf '%s\n' 'Build completed; automatic image retirement failed. Retry make packages/images/retire with the same Docker context.' >&2
         fi
+    fi
+    if [[ -n ${operation_test_run-} ]]; then
+        if ! "$create_pending" && ! "$retain_operation" && ! "$failed"; then
+            local published
+            if published=$(operation_publish_test_record "$status"); then
+                operation_test_run=$published
+            elif [[ $status == 0 ]]; then
+                status=2
+            fi
+        fi
+        printf 'Test record: %s (engine logs rotate at 8 MiB; older output may be omitted).\n' "$operation_test_run" >&2
     fi
     if [[ -n $operation_diagnostic ]]; then printf '%s' "$operation_diagnostic" >&2; fi
     if [[ $status == 0 && -n $operation_success ]]; then printf '%s' "$operation_success"; fi

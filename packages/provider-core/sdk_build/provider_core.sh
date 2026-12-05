@@ -230,7 +230,10 @@ if "$printing"; then
     printf '\n'
     exit
 fi
-operation_begin
+case "$action" in
+    unit|native|contract|integration|integration/delivery|fuzz) operation_begin "provider-core-$action" ;;
+    *) operation_begin ;;
+esac
 checker_admit_tools
 for index in "${!arguments[@]}"; do
     if [[ ${arguments[index]} == "$tool_image" ]]; then arguments[index]=$checker_image; fi

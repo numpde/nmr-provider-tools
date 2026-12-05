@@ -215,6 +215,21 @@ stay together; complete module logs and timings are reported on completion.
 Each module has a 300-second budget. Contract, integration and native suites
 remain serial. No additional test dependency or image is required.
 
+Normal installed SDK tests and repository checks print their dated `tmp/*_test`
+record on stderr. Live stdout and stderr remain separate. Before removing the
+exact worker, the operation collects its engine logs into private
+`logs/stdout.log` and `logs/stderr.log`; no caller redirection is needed.
+Engine logs rotate at 8 MiB with one retained file, so older output may be
+omitted. Each collected file has a 16 MiB write limit. `result.json` records
+the command and capture statuses separately; `logs_collected` confirms retrieval,
+not a complete transcript. A capture failure fails an otherwise successful lane
+without replacing an existing failure. Unconfirmed cleanup keeps the run
+`.in-progress`; confirmed failures publish `.failed`. The shared run owner
+applies its existing retention policy. Explicit HTML and release-artifact
+destinations remain separate from these automatic logs.
+Interrupted workers retain the existing force-removal termination policy;
+unflushed worker-side buffers may be lost.
+
 Installed SDK test failures end with a **PROVIDER-CORE FAILURE SUMMARY**:
 test and subtest names, source locations and short causes, with full unittest
 tracebacks preserved above it. An unowned asyncio ERROR (including SSL handshake
