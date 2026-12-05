@@ -21,26 +21,6 @@ from tests.repository.quality.sources import ROOT
 
 
 class LauncherTests(unittest.TestCase):
-    def test_sdk_unit_cpu_budget_follows_parallel_workers(self):
-        pool = tempfile.TemporaryDirectory()
-        self.addCleanup(pool.cleanup)
-        environment = os.environ | {
-            "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/test.sock",
-            "WHEELHOUSE_INPUT_ORIGIN": "command line",
-            "WHEELHOUSE_INPUT": pool.name,
-        }
-        for workers, cpus in (("1", "2"), ("2", "2"), ("3", "3"), ("4", "4")):
-            with self.subTest(workers=workers):
-                completed = subprocess.run(
-                    ["bash", "packages/provider-core/sdk_build/provider_core.sh", "--print", "unit"],
-                    cwd=ROOT, env=environment | {"TEST_WORKERS_INPUT": workers},
-                    capture_output=True, text=True, check=False,
-                )
-                self.assertEqual(completed.returncode, 0, completed.stderr)
-                arguments = shlex.split(completed.stdout)
-                self.assertEqual(arguments[arguments.index("--cpus") + 1], cpus)
-                self.assertIn("PROVIDER_CORE_TEST_WORKERS=" + workers, arguments)
-
     def test_quality_filter_selects_a_test_and_rejects_invalid_selection(self):
         environment = os.environ | {"NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/test.sock"}
         command = ["bash", "tests/repository/run.sh", "--print", "tests/repository/quality"]
@@ -52,15 +32,31 @@ class LauncherTests(unittest.TestCase):
         ):
             with self.subTest(origin=origin, pattern=pattern):
                 environment.update(TEST_PATTERN_INPUT_ORIGIN=origin, TEST_PATTERN_INPUT=pattern)
-                completed_process = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True, check=False)
+
+                completed_process = subprocess.run(
+                    command,
+                    cwd=ROOT,
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    check=False
+                )
 
                 self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
                 arguments = shlex.split(completed_process.stdout)
 
-                self.assertEqual(expected, arguments[arguments.index("-p") + 1])
+                self.assertEqual(expected, arguments[arguments.index("--pattern") + 1])
 
         command[-1] = "tests/repository/quality/report"
-        completed_process = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True, check=False)
+
+        completed_process = subprocess.run(
+            command,
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False
+        )
 
         self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
         arguments = shlex.split(completed_process.stdout)
@@ -72,7 +68,15 @@ class LauncherTests(unittest.TestCase):
         for pattern in ("test_missing_quality_file.py", "../test_escape.py", "test_*.py", ""):
             with self.subTest(pattern=pattern):
                 environment.update(TEST_PATTERN_INPUT_ORIGIN="command line", TEST_PATTERN_INPUT=pattern)
-                completed_process = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True, check=False)
+
+                completed_process = subprocess.run(
+                    command,
+                    cwd=ROOT,
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    check=False
+                )
 
                 self.assertNotEqual(0, completed_process.returncode)
                 self.assertIn("Cannot select repository test", completed_process.stderr)
@@ -80,7 +84,15 @@ class LauncherTests(unittest.TestCase):
 
         environment.update(TEST_PATTERN_INPUT_ORIGIN="command line", TEST_PATTERN_INPUT="test_makefile.py")
         command[-1] = "tests/repository/runtime"
-        completed_process = subprocess.run(command, cwd=ROOT, env=environment, capture_output=True, text=True, check=False)
+
+        completed_process = subprocess.run(
+            command,
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False
+        )
 
         self.assertNotEqual(0, completed_process.returncode)
         self.assertIn("requires tests/repository or tests/repository/quality", completed_process.stderr)
@@ -116,7 +128,13 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn("--privileged", arguments)
 
     def test_missing_context_without_terminal_refuses_before_engine_use(self):
-        environment = os.environ | {"DOCKER_CONTEXT": "unreviewed", "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/poison.sock", "DOCKER_CONTEXT_INPUT_ORIGIN": "command line", "DOCKER_CONTEXT_INPUT": "local-test", "MAKELEVEL": "1"}
+        environment = os.environ | {
+            "DOCKER_CONTEXT": "unreviewed",
+            "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/poison.sock",
+            "DOCKER_CONTEXT_INPUT_ORIGIN": "command line",
+            "DOCKER_CONTEXT_INPUT": "local-test",
+            "MAKELEVEL": "1",
+        }
 
         completed_process = subprocess.run(
             ["make", "--no-print-directory", "tests/repository/command"],
@@ -135,7 +153,14 @@ class LauncherTests(unittest.TestCase):
 
     def test_selected_context_is_resolved_to_local_socket_and_remote_is_refused(self):
         directory = ROOT / "tests/repository/fixtures/docker-context"
-        env = os.environ | {"PATH": f"{directory}:{os.environ['PATH']}", "DOCKER_CONTEXT": "local-test", "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/poison.sock", "MAKELEVEL": "1"}
+
+        env = os.environ | {
+            "PATH": f"{directory}:{os.environ['PATH']}",
+            "DOCKER_CONTEXT": "local-test",
+            "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/poison.sock",
+            "MAKELEVEL": "1",
+        }
+
         command = ["make", "--no-print-directory", "tests/repository/command", "DOCKER_CONTEXT=local-test"]
         completed_process = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, check=False)
 
@@ -154,7 +179,13 @@ class LauncherTests(unittest.TestCase):
         environment = {
             key: environment_value
             for (key, environment_value) in os.environ.items()
-            if key not in {"DOCKER_CONTEXT_INPUT_ORIGIN", "DOCKER_CONTEXT_INPUT", "NMR_SELECTED_DOCKER_CONTEXT", "NMR_SELECTED_DOCKER_ENDPOINT"}
+            if key
+            not in {
+                "DOCKER_CONTEXT_INPUT_ORIGIN",
+                "DOCKER_CONTEXT_INPUT",
+                "NMR_SELECTED_DOCKER_CONTEXT",
+                "NMR_SELECTED_DOCKER_ENDPOINT",
+            }
         }
 
         environment["PATH"] = f"{fixture}:{os.environ['PATH']}"
@@ -275,8 +306,12 @@ class LauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
 
-            for name in ("tools", "host", "requirements", "operations"):
+            for name in ("tools", "requirements", "operations"):
                 shutil.copytree(ROOT / name, root / name)
+
+            # Capture the current shared implementation at its shipped path;
+            # the domain caller does not source an SDK-only host wrapper.
+            shutil.copytree(ROOT / "host/tools", root / "bootstrap/acquisition/tools")
 
             shutil.copytree(ROOT / "packages/type-requirements", root / "packages/type-requirements")
 
@@ -299,7 +334,12 @@ class LauncherTests(unittest.TestCase):
 
             self.assertIn(f"type=bind,src={root}/future-source,dst=/workspace/future-source,readonly", arguments)
             self.assertNotIn(f"type=bind,src={root}/.aws,dst=/workspace/.aws,readonly", arguments)
-            self.assertNotIn(f"type=bind,src={root}/release-artifacts,dst=/workspace/release-artifacts,readonly", arguments)
+
+            self.assertNotIn(
+                f"type=bind,src={root}/release-artifacts,dst=/workspace/release-artifacts,readonly",
+                arguments
+            )
+
             self.assertIn(f"type=bind,src={root}/.work,dst=/workspace/.work,readonly", arguments)
             (root / "linked").symlink_to(root / "future-source", target_is_directory=True)
             completed_process = subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
@@ -341,11 +381,22 @@ class LauncherTests(unittest.TestCase):
     def test_empty_unittest_discovery_is_not_success(self):
         with tempfile.TemporaryDirectory() as directory:
             completed_process = subprocess.run(
-                [sys.executable, "-B", "-m", "unittest", "discover", "-s", directory, "-v"],
+                [
+                    sys.executable,
+                    "-B",
+                    str(ROOT / "host/tools/test_suite.py"),
+                    directory,
+                    "--top-level",
+                    directory,
+                    "--pattern",
+                    "test*.py",
+                    "--workers",
+                    "1",
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
             )
 
             self.assertNotEqual(0, completed_process.returncode)
-            self.assertIn("NO TESTS RAN", completed_process.stderr)
+            self.assertIn("Selected pattern contains no tests", completed_process.stderr)

@@ -60,8 +60,8 @@ if [[ $uid == 0 || $gid == 0 ]]; then
     exit 2
 fi
 source "$root/operations/checker/image_identity.sh"
-fingerprint=$(checker_fingerprint checker)
-image="nmr-provider-tools/checker:$fingerprint"
+# Preview is symbolic; only a real run selects and inspects a completed image.
+image=PRINT
 mounts=()
 shopt -s dotglob nullglob
 for entry in ./*; do
@@ -77,12 +77,13 @@ done
 # The preview does not create files or contact an engine. The real invocation
 # substitutes a private host snapshot of root names/types, without their contents.
 metadata=/tmp/nmr-provider-tools-root-entries
-source "$root/operations/docker/sdk_operation.sh"
+shared=$root/bootstrap/acquisition/tools
+source "$shared/container_operation.sh"
 if [[ $printing == 1 ]]; then
     if ! docker_client_prepare print; then printf '%s' "$docker_client_diagnostic" >&2; exit 2; fi
 else
-    sdk_operation_begin "$1"
-    checker_admit_image "$fingerprint" checker
+    operation_begin "$root" test "$1" tests.json
+    checker_admit_tools
     image=$checker_image
     metadata=$operation_directory/root-entries
     find . -mindepth 1 -maxdepth 1 -printf '%y\t%f\0' > "$metadata"
@@ -99,6 +100,7 @@ arguments=(--init --pull=never --network=none --read-only
     "${mounts[@]}"
     "${selection_mounts[@]}" "${selection_environment[@]}"
     --mount "type=bind,src=$metadata,dst=/repository-source-inventory/root-entries,readonly"
+    --mount "type=bind,src=$shared/test_suite.py,dst=/shared-test-suite.py,readonly"
     --entrypoint python3 "$image" -B -m)
 if [[ $1 == tests/repository/quality/report ]]; then
     # HTML travels over stdout; the checker receives no writable host mount
@@ -116,11 +118,9 @@ else
 fi
 if [[ $diagnostics_selection == 1 && $pattern == 'test*.py' ]]; then
     arguments+=(tests.repository.quality.test_diagnostic_message_posture tests.repository.quality.test_debug_fstring_posture tests.repository.quality.test_diagnostic_flow_posture -v)
-elif [[ $suite == packages/nmr-diagnostics/tests ]]; then
-    arguments+=(discover -s "$suite" -p "$pattern" -v)
 elif [[ $suite == release ]]; then
     arguments+=(tests.repository.test_publish tests.repository.test_package_artifacts tests.repository.test_acquisition_bundle tests.repository.test_acquisition_source_update tests.repository.test_host_workflows
-                tests.repository.test_delivery_release tests.repository.test_wheelhouse
+                tests.repository.test_delivery_release
                 tests.repository.test_provider_core_acquire tests.repository.test_provider_core_refresh -v)
 elif [[ $suite == installer ]]; then
     arguments+=(tests.repository.test_installer_image tests.repository.test_checker_dependencies tests.repository.test_checker_provisioning -v)
@@ -134,15 +134,25 @@ elif [[ $suite == acquisition-compose ]]; then
 elif [[ $suite == acquisition-owner ]]; then
     arguments+=(tests.repository.test_acquisition_scope tests.repository.test_acquisition_dns -v)
 elif [[ $suite == network ]]; then
-    arguments+=(tests.repository.test_network_gate tests.repository.test_acquisition_bootstrap tests.repository.test_acquisition_scope -v)
+    arguments+=(tests.repository.test_acquisition_bootstrap tests.repository.test_acquisition_scope -v)
 elif [[ $suite == network-identity ]]; then
     arguments+=(tests.repository.test_acquisition_scope.AcquisitionScopeTests.test_worker_result_names_do_not_collide
                 tests.repository.test_acquisition_scope.AcquisitionScopeTests.test_failed_worker_or_relay_removal_retains_dependencies_and_receipt -v)
 elif [[ $suite == *.py ]]; then
     module=${suite%.py}
     arguments+=("${module//\//.}")
-else
+elif [[ $1 == tests/repository/quality/report ]]; then
+    # The existing HTML reporter owns its specialized unittest result.
     arguments+=(discover -s "$suite" -t . -p "$pattern" -v)
+else
+    # Ordinary discovery uses the shipped runner, including empty-selection and
+    # unowned asyncio failure reporting. Explicit scenario lists above stay exact.
+    discovery_top=/workspace
+    # This existing flat suite has no package marker; preserve its local
+    # discovery root rather than inventing package imports or new __init__ files.
+    if [[ $suite == packages/nmr-diagnostics/tests ]]; then discovery_top=/workspace/$suite; fi
+    arguments=("${arguments[@]:0:${#arguments[@]}-3}" -B /shared-test-suite.py
+        "/workspace/$suite" --top-level "$discovery_top" --pattern "$pattern" --workers 1)
 fi
 if [[ $printing == 1 ]]; then
     printf '%q ' "${engine[@]}" create --label org.nmr-provider-tools.operation=PRINT --cidfile /tmp/nmr-provider-tools.PRINT/container.cid "${arguments[@]}"

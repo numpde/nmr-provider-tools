@@ -1,122 +1,36 @@
 #!/usr/bin/env bash
-# Build a science-independent runtime from the issued wheel, never package source.
+# Assemble the issued delivery service from the common checked environment.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-[[ $# == 0 ]] || exit 2
-source "$root/operations/docker/base_image.sh"
-source "$root/host/tools/wheelhouse_path.sh"
+acquire=false
+if [[ $# == 1 && $1 == --acquire ]]; then acquire=true; elif [[ $# != 0 ]]; then exit 2; fi
+source "$root/bootstrap/acquisition/tools/docker_context.sh"
+select_docker_context
+source "$root/bootstrap/acquisition/tools/operator.sh" "$root"
 select_wheelhouse
+if "$acquire"; then mkdir -p -- "$wheelhouse_directory"; fi
 require_wheelhouse_pool
 uid=$(id -u) gid=$(id -g)
-if [[ $uid == 0 || $gid == 0 || $root =~ [[:cntrl:],] ]]; then
-    printf '%s\n' 'Cannot build shared delivery: use a nonzero caller and repository path without mount delimiters.' >&2; exit 2
-fi
-source "$root/operations/docker/sdk_operation.sh"
-source "$root/operations/checker/image_identity.sh"
-source "$root/operations/delivery/image_identity.sh"
-recipe=$(delivery_recipe_identity)
-sdk_operation_begin
-checker_admit_tools
-operation_host_identity "$root/bootstrap/acquisition" "$checker_image" /usr/local/bin/python3 "$uid" "$gid" || exit "$?"
-inputs=("${delivery_recipe_inputs[@]}")
-expected=$(image_fingerprint checker "${inputs[@]}")
-[[ $recipe == "$expected" ]] || { printf '%s\n' 'Delivery recipe changed before capture; retry.' >&2; exit 2; }
-context=$operation_directory/context
-mkdir -- "$context"
-for path in "${inputs[@]}"; do
-    (cd -- "$root"; cp --parents --preserve=mode -- "$path" "$context/")
-done
-captured=$(root=$context image_fingerprint checker "${inputs[@]}")
-if [[ $captured != "$expected" ]]; then
-    operation_diagnostic+=$'Cannot build shared delivery: construction sources changed during capture; retry after edits finish.\n'
-    exit 2
-fi
-base_image_reference=$(bash -eu -c 'source "$1"; printf "%s" "$base_image"' bash "$context/operations/docker/base_image.sh")
-if docker_inspect_image_id_and_platform "$operation_directory/base-image" "$base_image_reference"; then :; else
-    base_status=$?
-    operation_diagnostic+=$'Cannot inspect the pinned Linux/amd64 base image; verify Docker and acquire the base before building shared delivery.\n'
-    exit "$base_status"
-fi
-read -r build_base_image base_platform < "$operation_directory/base-image"
-docker_full_image_id "$build_base_image" && [[ $base_platform == linux/amd64 ]] \
-    || { operation_diagnostic+=$'Cannot build shared delivery: the pinned base is not a Linux/amd64 image.\n'; exit 2; }
-operation_run 120 --pull never --network none --read-only --user "$operation_host_uid:$operation_host_gid" --cap-drop ALL --security-opt no-new-privileges:true \
-    --cpus 2 --memory 512m --memory-swap 512m --pids-limit 64 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=128m \
-    --workdir /workspace --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1 --env PYTHONDONTWRITEBYTECODE=1 --env PYTHONPATH=/workspace \
-    --mount "type=bind,src=$context/tools,dst=/workspace/tools,readonly" \
-    --mount "type=bind,src=$context/packages/type-requirements/src/type_requirements.py,dst=/workspace/type_requirements.py,readonly" \
-    --mount "type=bind,src=$context/packages/provider-core/sdk_build/provider_core_acquire.py,dst=/workspace/sdk_build/provider_core_acquire.py,readonly" \
-    --mount "type=bind,src=$context/operations/delivery/build_inputs.py,dst=/workspace/operations/delivery/build_inputs.py,readonly" \
-    --mount "type=bind,src=$context/requirements/delivery-release.json,dst=/delivery-release.json,readonly" \
-    --mount "type=bind,src=$context/requirements/delivery-runtime.lock,dst=/delivery-runtime.lock,readonly" \
-    --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly" \
-    --mount "type=bind,src=$context,dst=/capture" \
-    --entrypoint python3 "$checker_image" -B -m operations.delivery.build_inputs capture --pin /delivery-release.json --runtime-lock /delivery-runtime.lock --pool /wheelhouse --destination /capture
-for path in delivery-release.json delivery-runtime.lock provider-core-install.lock provider-core-stream.json operations/delivery/image/Dockerfile.selected; do
-    [[ -f $context/$path && ! -L $context/$path ]] || exit 2
-    inputs+=("$path")
-done
-fingerprint=$(root=$context image_fingerprint checker "${inputs[@]}")
-if ! python3 -I -S -B -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
-    operation_diagnostic+=$'Cannot build shared delivery: host Python 3.11 or newer is needed to stream build inputs.\n'; exit 2
-fi
-python3 -I -S -B "$context/operations/delivery/build_context.py" "$context" \
-    "$operation_directory/context-manifest.json" "$wheelhouse_directory" "${inputs[@]}"
-[[ $(root=$context image_fingerprint checker "${inputs[@]}") == "$fingerprint" ]] || {
-    operation_diagnostic+=$'Cannot build shared delivery: captured inputs changed before streaming.\n'; exit 2;
+[[ $uid != 0 && $gid != 0 && ! $root =~ [[:cntrl:],] ]] || {
+    printf '%s\n' 'Run delivery assembly as a nonzero caller with a mountable checkout path.' >&2; exit 2;
 }
-# BuildKit cannot resolve a config ID in FROM. Give this operation a private tag
-# for that exact image; the tag and inputs remain if build retirement is uncertain.
-base_tag="nmr-provider-tools/base-operation:${operation_directory##*.}"
-docker_inspect_image_references "$operation_directory/base-references" "$build_base_image"
-base_reference=
-while IFS= read -r reference; do
-    [[ -n $reference && $reference != nmr-provider-tools/base-operation:* ]] || continue
-    base_reference=$reference
-    break
-done < "$operation_directory/base-references"
-if [[ -z $base_reference ]]; then
-    operation_diagnostic+=$'Cannot build shared delivery: the pinned base needs a persistent image reference before temporary tagging.\n'; exit 2
+if "$acquire"; then
+    source "$root/bootstrap/acquisition/tools/operator.sh" "$root"
+    route=$(choose_network_interface "${NETWORK_INTERFACE_INPUT-}" "${NETWORK_INTERFACE_INPUT_ORIGIN-}")
 fi
-operation_metadata "$operation_directory/base-tag-existing" image ls --quiet --no-trunc "$base_tag"
-if [[ -s $operation_directory/base-tag-existing ]]; then
-    operation_diagnostic+=$'Cannot build shared delivery: the operation base tag already exists.\n'; exit 2
+source "$root/bootstrap/acquisition/tools/image_build.sh"
+package_begin build "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$wheelhouse_directory" --profile delivery
+if "$acquire"; then
+    package_route=$route
+    package_worker online "$package_base" true acquire -B /stage/wheelhouse.pyz acquire --lock /stage/wheelhouse.lock --pool /pool
 fi
-printf '%s\n' "$base_tag" > "$operation_directory/base-tag-name"
-retain_operation=true
-operation_call 'tag verified shared delivery base' 30 stdio "${engine[@]}" image tag "$build_base_image" "$base_tag"
-docker_inspect_image_id "$operation_directory/base-tag" "$base_tag"
-if ! cmp -s "$operation_directory/base-tag" <(printf '%s\n' "$build_base_image"); then
-    operation_diagnostic+=$'Cannot build shared delivery: the operation base tag does not identify the pinned image.\n'; exit 2
-fi
-operation_call 'offline shared delivery image build' 900 stdio bash -o pipefail -c '
-    exporter=$1 manifest=$2
-    shift 2
-    python3 -I -S -B "$exporter" --manifest "$manifest" | "$@"
-' bash "$context/packages/acquisition/acquisition_tool/context.py" "$operation_directory/context-manifest.json" "${engine[@]}" build --builder default --platform linux/amd64 \
-    --network none --pull=false --build-arg "BASE_IMAGE=$base_tag" --label "org.nmr-provider-tools.inputs=$fingerprint" --label "org.nmr-provider-tools.recipe=$recipe" --label org.nmr-provider-tools.role=delivery \
-    --iidfile "$operation_directory/built-image" --file operations/delivery/image/Dockerfile.selected -
-image=
-if [[ -f $operation_directory/built-image && ! -L $operation_directory/built-image && $(stat -c %s -- "$operation_directory/built-image") -le 72 ]]; then
-    if IFS= read -r -N 71 image < "$operation_directory/built-image"; then :; else image=; fi
-fi
-if ! docker_full_image_id "$image" \
-    || ! { cmp -s "$operation_directory/built-image" <(printf '%s' "$image") || cmp -s "$operation_directory/built-image" <(printf '%s\n' "$image"); }; then
-    operation_diagnostic+=$'Cannot admit shared delivery build: BuildKit did not publish an immutable image ID.\n'; exit 2
-fi
-docker_inspect_image_label "$operation_directory/built-label" "$image" org.nmr-provider-tools.inputs
-if ! cmp -s "$operation_directory/built-label" <(printf '%s\n' "$fingerprint"); then
-    operation_diagnostic+=$'Cannot admit shared delivery build: image label differs from captured construction inputs.\n'; exit 2
-fi
-docker_inspect_image_id "$operation_directory/base-tag-after-build" "$base_tag"
-docker_inspect_image_id "$operation_directory/base-reference-after-build" "$base_reference"
-if ! cmp -s "$operation_directory/base-tag-after-build" <(printf '%s\n' "$build_base_image") \
-    || ! cmp -s "$operation_directory/base-reference-after-build" <(printf '%s\n' "$build_base_image"); then
-    operation_diagnostic+=$'Cannot retire the shared delivery base tag: the tag or persistent base reference changed; inspect the retained operation.\n'; exit 2
-fi
-operation_call 'shared delivery image publication' 30 stdio "${engine[@]}" image tag "$image" "nmr-provider-tools/delivery:$fingerprint"
-operation_call 'shared delivery recipe publication' 30 stdio "${engine[@]}" image tag "$image" "nmr-provider-tools/delivery-recipe:$recipe"
-operation_call 'remove shared delivery operation base tag' 30 stdio "${engine[@]}" image rm --no-prune "$base_tag"
-retain_operation=false
-image_retire_after_success=true
-printf -v operation_success 'Prepared shared delivery %s with input fingerprint %s.\n' "$image" "$fingerprint"
+package_install
+package_project source "$root" "$package_run" requirements/delivery-release.json operations/delivery/build_inputs.py
+operation_call 'issued delivery release admission' 30 stdio python3 -I -S -B \
+    "$package_stage/repository/operations/delivery/build_inputs.py" \
+    --pin "$package_stage/repository/requirements/delivery-release.json" \
+    --checked "$package_stage/checked.json" > "$package_run/logs/delivery-release.json"
+operation_call 'delivery Bake plan' 30 stdio "${engine[@]}" buildx bake \
+    -f "$package_stage/declaration/compose/images.yaml" --print delivery > "$package_stage/target.json"
+package_project contexts "$root" "$package_run" delivery
+image_build_run delivery

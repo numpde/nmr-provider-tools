@@ -1,8 +1,7 @@
-"""Qualify the exact GitHub release artifacts, including their source rebuild.
+"""Qualify immutable SDK artifacts, then exercise each complete installed role.
 
-Follows pay-to-play-wire 4c92a3b tools/ops/package.py. The pre-backend source
-inventory is independent of setuptools' file list; tests run against installed
-wheels with only source-distribution test files on their test path.
+The shell owns phase ordering and resource retirement. Only its successful
+artifacts/installed/installed/installed/installed sequence may call seal.
 """
 
 from tools.container_guard import require_container
@@ -12,35 +11,37 @@ require_container()
 import argparse
 import hashlib
 import json
+import pathlib
 import re
 import reprlib
 import shutil
 import subprocess
 import tarfile
-import tempfile
 import time
-from contextlib import contextmanager
 import tomllib
 import zipfile
-import pathlib
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import PurePosixPath
+from typing import Any, Literal
 
 from tools.artifacts import regular_file
 from tools.artifact_metadata import metadata_mismatch
 from build_acquisition_bundle import build as build_acquisition_bundle
-from sdk_build.core_environment import behavioral_install_lock, build_candidate, install_environment, package_listing
-from sdk_build.core_environment import SDK_TYPE_REQUIREMENTS, TYPE_REQUIREMENTS_SOURCE, native_requirements
-from tools.wheelhouse import digest, requirements
+
+from sdk_build.core_environment import (
+    SDK_TYPE_REQUIREMENTS,
+    TYPE_REQUIREMENTS_SOURCE,
+    assert_prepared_environment,
+    build_candidate,
+    digest,
+    install_candidate,
+    issued_constraints_bytes,
+    package_listing,
+    read_evidence,
+)
+
 from type_requirements import require_type
-
-
-# Preserve ordinary artifact names and digests while bounding malformed metadata
-# repo-check: allow-module-constant
-_RELEASE_EVIDENCE = reprlib.Repr()
-
-_RELEASE_EVIDENCE.maxstring = 256
-_RELEASE_EVIDENCE.maxother = _RELEASE_EVIDENCE.maxstring
 
 
 def artifact_names(version):
@@ -226,7 +227,7 @@ def unpack_source(archive, destination, version, *, distribution="provider_core"
             member_path = PurePosixPath(member.name)
 
             if not (member.name not in member_names):
-                raise ValueError(f"{archive=}: {_RELEASE_EVIDENCE.repr(member.name)=} should appear only once")
+                raise ValueError(f"{archive=}: {reprlib.repr(member.name)=} should appear only once")
 
             if not (
                 (member.name) and
@@ -237,18 +238,15 @@ def unpack_source(archive, destination, version, *, distribution="provider_core"
                 (member_path.parts[0] == expected_source_root)  # Keep one issued distribution root
             ):
                 raise ValueError(
-                    f"{archive=}: {_RELEASE_EVIDENCE.repr(member.name)=} should be a canonical relative path "
+                    f"{archive=}: {reprlib.repr(member.name)=} should be a canonical relative path "
                     f"under {expected_source_root=}"
                 )
 
             if not (member.isfile() or member.isdir()):
-                raise ValueError(
-                    f"{archive=}: {_RELEASE_EVIDENCE.repr(member.name)=} has {member.type=}; "
-                    f"expected a regular file or directory"
-                )
+                raise ValueError(f"{archive=}: {reprlib.repr(member.name)=} has {member.type=}; expected a regular file or directory")
 
             if not ((shared_write_bits := member.mode & 0o022) == 0):
-                raise ValueError(f"{archive=}: {_RELEASE_EVIDENCE.repr(member.name)=} has {shared_write_bits=:#o}; should be zero")
+                raise ValueError(f"{archive=}: {reprlib.repr(member.name)=} has {shared_write_bits=:#o}; should be zero")
 
             member_names.add(member.name)
 
@@ -293,7 +291,7 @@ def source_payload(source, source_inventory):
             )
         ):
             raise ValueError(
-                f"{_RELEASE_EVIDENCE.repr(source_member_name)=} should be a canonical relative path "
+                f"{reprlib.repr(source_member_name)=} should be a canonical relative path "
                 f"in {expected_metadata_names=} or under {expected_source_prefixes=}"
             )
 
@@ -301,7 +299,7 @@ def source_payload(source, source_inventory):
         source_member_fields = set(source_member_metadata)
 
         if source_member_fields != expected_source_member_fields:
-            raise ValueError(f"{_RELEASE_EVIDENCE.repr(source_member_name)=}: {_RELEASE_EVIDENCE.repr(source_member_fields)=} ≠ {expected_source_member_fields=}")
+            raise ValueError(f"{reprlib.repr(source_member_name)=}: {reprlib.repr(source_member_fields)=} ≠ {expected_source_member_fields=}")
 
         source_file = source / source_member_name
 
@@ -350,7 +348,7 @@ def source_payload(source, source_inventory):
         missing_source_files = sorted(expected_source_files - observed_files)
         unexpected_source_files = sorted(observed_files - expected_source_files)
 
-        raise ValueError(f"{_RELEASE_EVIDENCE.repr(missing_source_files)=} and {_RELEASE_EVIDENCE.repr(unexpected_source_files)=} should be empty")
+        raise ValueError(f"{reprlib.repr(missing_source_files)=} and {reprlib.repr(unexpected_source_files)=} should be empty")
 
     return {
         source_member_name.removeprefix("src/"): (source / source_member_name).read_bytes()
@@ -370,7 +368,7 @@ def wheel_payload(wheel, expected_source_payload, version):
             wheel_member_counts = Counter(archive_members)
             extra_wheel_member_occurrences = wheel_member_counts - Counter(wheel_member_counts.keys())
 
-            raise ValueError(f"{wheel=}: {_RELEASE_EVIDENCE.repr(extra_wheel_member_occurrences)=} should be empty")
+            raise ValueError(f"{wheel=}: {reprlib.repr(extra_wheel_member_occurrences)=} should be empty")
 
         unexpected_wheel_member = next(
             (
@@ -382,14 +380,14 @@ def wheel_payload(wheel, expected_source_payload, version):
         )
 
         if not (unexpected_wheel_member is None):
-            raise ValueError(f"{wheel=}: {_RELEASE_EVIDENCE.repr(unexpected_wheel_member)=} should be absent")
+            raise ValueError(f"{wheel=}: {reprlib.repr(unexpected_wheel_member)=} should be absent")
 
         wheel_files = {name: archive.read(name) for name in archive_members if not name.startswith(metadata_prefix)}
 
         missing_wheel_members = expected_source_payload.keys() - wheel_files.keys()
 
         if not (len(missing_wheel_members) == 0):
-            raise ValueError(f"{wheel=}: {_RELEASE_EVIDENCE.repr(missing_wheel_members)=} should be empty")
+            raise ValueError(f"{wheel=}: {reprlib.repr(missing_wheel_members)=} should be empty")
 
         for (wheel_member_name, source_member_bytes) in expected_source_payload.items():
             wheel_member_bytes = wheel_files[wheel_member_name]
@@ -398,10 +396,7 @@ def wheel_payload(wheel, expected_source_payload, version):
                 wheel_member_sha256 = hashlib.sha256(wheel_member_bytes).hexdigest()
                 source_member_sha256 = hashlib.sha256(source_member_bytes).hexdigest()
 
-                raise ValueError(
-                    f"{wheel=}: {_RELEASE_EVIDENCE.repr(wheel_member_name)=}; "
-                    f"{wheel_member_sha256=} ≠ {source_member_sha256=}"
-                )
+                raise ValueError(f"{wheel=}: {reprlib.repr(wheel_member_name)=}; {wheel_member_sha256=} ≠ {source_member_sha256=}")
 
         return {
             name.removeprefix(metadata_prefix): archive.read(name)
@@ -437,35 +432,19 @@ def timed_phase(name):
         print(f"PHASE_TIME {name} status={status} seconds={time.monotonic() - started:.3f}", flush=True)
 
 
-def qualify_installed(wheel, lock, source, pool, root, suites):
-    # The wheel and runtime-install lock remain exactly as issued.
-    # Behavioral tests get the source archive's own test lock; contract/native proofs do not.
-    with timed_phase(f"{root.name}/install-runtime"):
-        runtime_python = install_environment(
-            root / "runtime",
-            lock,
-            pool,
-            extra_pools=(wheel.parent,),
-            required_files={wheel.name: wheel},
-        )
-
-    behavioral_python = None
-
-    if any((suite in ("unit", "integration")) for suite in suites):
-        behavioral_lock = behavioral_install_lock(
-            lock,
-            source / "tests/requirements.lock",
-            root / "behavioral-install.lock",
-        )
-
-        with timed_phase(f"{root.name}/install-test-environment"):
-            behavioral_python = install_environment(
-                root / "behavioral",
-                behavioral_lock,
-                pool,
-                extra_pools=(wheel.parent,),
-                required_files={wheel.name: wheel},
-            )
+def qualify_installed(
+    *,
+    wheel: pathlib.Path,
+    source: pathlib.Path,
+    root: pathlib.Path,
+    prepared_python: pathlib.Path,
+    suites: tuple[str, ...],
+) -> None:
+    runtime_python = install_candidate(
+        candidate_wheel=wheel,
+        runtime_root=root / 'environment',
+        prepared_python=prepared_python
+    )
 
     test_root = root / "run"
 
@@ -478,7 +457,7 @@ def qualify_installed(wheel, lock, source, pool, root, suites):
     )
 
     for suite in suites:
-        selected_python = behavioral_python if suite in ("unit", "integration") else runtime_python
+        selected_python = runtime_python
 
         test_command = [
             str(selected_python),  # Use the environment containing the candidate wheel
@@ -503,304 +482,368 @@ def qualify_installed(wheel, lock, source, pool, root, suites):
                 )
 
 
-def check(artifacts, revision):
-    with tempfile.TemporaryDirectory(prefix="package-proof-") as temporary:
-        scratch = pathlib.Path(temporary)
+def artifacts_phase(
+    *,
+    artifacts: pathlib.Path,
+    revision: str,
+    builder_python: pathlib.Path,
+    environment_evidence: pathlib.Path,
+    bootstrap_selection: pathlib.Path,
+    bootstrap_wheels: pathlib.Path,
+    output: pathlib.Path,
+) -> None:
+    evidence = read_evidence(environment_evidence)
 
-        for artifact in artifacts.iterdir():
-            with regular_file(artifact):
-                pass
+    assert_prepared_environment(evidence=evidence, role='backend')
+    output.mkdir(parents=True)
+    scratch = output
 
-        captured_wheels = list(artifacts.glob("*.whl"))
-        expected_wheel_count = 1
+    for artifact in artifacts.iterdir():
+        with regular_file(artifact):
+            pass
 
-        if len(captured_wheels) != expected_wheel_count:
-            raise ValueError(f"{artifacts=}: {len(captured_wheels)=} ≠ {expected_wheel_count=}")
+    captured_wheels = list(artifacts.glob("*.whl"))
+    expected_wheel_count = 1
 
-        expected_wheel_name_pattern = (
-            r"provider_core-((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))-py3-none-any.whl"
+    if len(captured_wheels) != expected_wheel_count:
+        raise ValueError(f"{artifacts=}: {len(captured_wheels)=} ≠ {expected_wheel_count=}")
+
+    expected_wheel_name_pattern = (
+        r"provider_core-((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))-py3-none-any.whl"
+    )
+
+    wheel_filename = re.fullmatch(
+        expected_wheel_name_pattern,
+        captured_wheels[0].name,
+    )
+
+    if wheel_filename is None:
+        raise ValueError(f"{captured_wheels[0].name=} should match {expected_wheel_name_pattern=}")
+
+    release_version = wheel_filename[1]
+    artifact_prefix = f"provider_core-{release_version}"  # machine-string: Release wheel and source filenames share this exact versioned distribution prefix
+
+    observed_artifact_names = {artifact.name for artifact in artifacts.iterdir()}
+    expected_artifact_names = artifact_names(release_version)
+
+    if observed_artifact_names != expected_artifact_names:
+        missing_artifact_names = expected_artifact_names - observed_artifact_names
+        unexpected_artifact_names = observed_artifact_names - expected_artifact_names
+
+        raise ValueError(
+            f"{artifacts=}: {reprlib.repr(missing_artifact_names)=} and "
+            f"{reprlib.repr(unexpected_artifact_names)=} should be empty"
         )
 
-        wheel_filename = re.fullmatch(
-            expected_wheel_name_pattern,
-            captured_wheels[0].name,
+    checksum_manifest_path = artifacts / (artifact_prefix + "-sha256.json")
+    original_manifest_digest = digest(checksum_manifest_path)
+    recorded_hashes = json.loads(checksum_manifest_path.read_text())
+
+    observed_hashes = {
+        artifact.name: digest(artifact)
+        for artifact in artifacts.iterdir()
+        if not artifact.name.endswith("-sha256.json")
+    }
+
+    if recorded_hashes != observed_hashes:
+        raise ValueError(
+            f"{checksum_manifest_path=}: "
+            + metadata_mismatch(
+                recorded_metadata=recorded_hashes,
+                captured_metadata=observed_hashes,
+            )
         )
 
-        if wheel_filename is None:
-            raise ValueError(f"{captured_wheels[0].name=} should match {expected_wheel_name_pattern=}")
+    release_record_path = artifacts / (artifact_prefix + "-release.json")
+    release_record = json.loads(release_record_path.read_text())
 
-        release_version = wheel_filename[1]
-        artifact_prefix = f"provider_core-{release_version}"  # machine-string: Release wheel and source filenames share this exact versioned distribution prefix
+    if release_record["source_revision"] != revision:
+        raise ValueError(f"{release_record_path=}: {reprlib.repr(release_record['source_revision'])=} ≠ {reprlib.repr(revision)=}")
 
-        observed_artifact_names = {artifact.name for artifact in artifacts.iterdir()}
-        expected_artifact_names = artifact_names(release_version)
+    recorded_artifact_files = release_record["files"]
 
-        if observed_artifact_names != expected_artifact_names:
-            missing_artifact_names = expected_artifact_names - observed_artifact_names
-            unexpected_artifact_names = observed_artifact_names - expected_artifact_names
+    captured_artifact_files = {
+        name: checksum
+        for (name, checksum) in observed_hashes.items()
+        if not name.endswith("-release.json")
+    }
 
-            raise ValueError(
-                f"{artifacts=}: {_RELEASE_EVIDENCE.repr(missing_artifact_names)=} and "
-                f"{_RELEASE_EVIDENCE.repr(unexpected_artifact_names)=} should be empty"
+    if recorded_artifact_files != captured_artifact_files:
+        raise ValueError(
+            f"{release_record_path=}: "
+            + metadata_mismatch(
+                recorded_metadata=recorded_artifact_files,
+                captured_metadata=captured_artifact_files,
             )
-
-        checksum_manifest_path = artifacts / (artifact_prefix + "-sha256.json")
-        original_manifest_digest = digest(checksum_manifest_path)
-        recorded_hashes = json.loads(checksum_manifest_path.read_text())
-
-        observed_hashes = {
-            artifact.name: digest(artifact)
-            for artifact in artifacts.iterdir()
-            if not artifact.name.endswith("-sha256.json")
-        }
-
-        if recorded_hashes != observed_hashes:
-            raise ValueError(
-                f"{checksum_manifest_path=}: "
-                + metadata_mismatch(
-                    recorded_metadata=recorded_hashes,
-                    captured_metadata=observed_hashes,
-                )
-            )
-
-        release_record_path = artifacts / (artifact_prefix + "-release.json")
-        release_record = json.loads(release_record_path.read_text())
-
-        if release_record["source_revision"] != revision:
-            raise ValueError(
-                f"{release_record_path=}: {_RELEASE_EVIDENCE.repr(release_record['source_revision'])=} "
-                f"≠ {_RELEASE_EVIDENCE.repr(revision)=}"
-            )
-
-        recorded_artifact_files = release_record["files"]
-
-        captured_artifact_files = {
-            name: checksum
-            for (name, checksum) in observed_hashes.items()
-            if not name.endswith("-release.json")
-        }
-
-        if recorded_artifact_files != captured_artifact_files:
-            raise ValueError(
-                f"{release_record_path=}: "
-                + metadata_mismatch(
-                    recorded_metadata=recorded_artifact_files,
-                    captured_metadata=captured_artifact_files,
-                )
-            )
-
-        acquisition_bundle = (
-            artifacts / f"acquisition-owner-{release_version}.tar.gz"
-        )  # machine-string: Release qualification opens this exact published bootstrap archive
-
-        rebuilt_acquisition_bundle = scratch / acquisition_bundle.name
-
-        acquisition_record = build_acquisition_bundle(
-            wheel_pool=pathlib.Path("/wheelhouse"),
-            archive_path=rebuilt_acquisition_bundle,
-            repository_root=pathlib.Path("/workspace"),
-            core_wheel=captured_wheels[0],
-            bootstrap_lock=pathlib.Path("/acquisition-bootstrap.pylock.toml"),
-            source_revision=revision,
         )
 
-        issued_acquisition_bytes = acquisition_bundle.read_bytes()
-        rebuilt_acquisition_bytes = rebuilt_acquisition_bundle.read_bytes()
+    acquisition_bundle = (
+        artifacts / f"acquisition-owner-{release_version}.tar.gz"
+    )  # machine-string: Release qualification opens this exact published bootstrap archive
 
-        if issued_acquisition_bytes != rebuilt_acquisition_bytes:
-            issued_acquisition_sha256 = hashlib.sha256(issued_acquisition_bytes).hexdigest()
-            rebuilt_acquisition_sha256 = hashlib.sha256(rebuilt_acquisition_bytes).hexdigest()
+    rebuilt_acquisition_bundle = scratch / acquisition_bundle.name
 
-            raise ValueError(f"{acquisition_bundle=}: {issued_acquisition_sha256=} ≠ {rebuilt_acquisition_sha256=}")
+    acquisition_record = build_acquisition_bundle(
+        wheel_pool=bootstrap_wheels,
+        archive_path=rebuilt_acquisition_bundle,
+        repository_root=pathlib.Path("/workspace"),
+        core_wheel=captured_wheels[0],
+        bootstrap_selection=bootstrap_selection,
+        source_revision=revision,
+    )
 
-        del issued_acquisition_bytes, rebuilt_acquisition_bytes
+    issued_acquisition_bytes = acquisition_bundle.read_bytes()
+    rebuilt_acquisition_bytes = rebuilt_acquisition_bundle.read_bytes()
 
-        if release_record["acquisition_source_files"] != acquisition_record["source_files"]:
-            raise ValueError(
-                f"{release_record_path=}: "
-                + metadata_mismatch(
-                    recorded_metadata=release_record["acquisition_source_files"],
-                    captured_metadata=acquisition_record["source_files"],
-                )
+    if issued_acquisition_bytes != rebuilt_acquisition_bytes:
+        issued_acquisition_sha256 = hashlib.sha256(issued_acquisition_bytes).hexdigest()
+        rebuilt_acquisition_sha256 = hashlib.sha256(rebuilt_acquisition_bytes).hexdigest()
+
+        raise ValueError(f"{acquisition_bundle=}: {issued_acquisition_sha256=} ≠ {rebuilt_acquisition_sha256=}")
+
+    del issued_acquisition_bytes, rebuilt_acquisition_bytes
+
+    if release_record["acquisition_source_files"] != acquisition_record["source_files"]:
+        raise ValueError(
+            f"{release_record_path=}: "
+            + metadata_mismatch(
+                recorded_metadata=release_record["acquisition_source_files"],
+                captured_metadata=acquisition_record["source_files"],
             )
-
-        if release_record["acquisition_dependency_inputs"] != acquisition_record["dependency_inputs"]:
-            raise ValueError(
-                f"{release_record_path=}: "
-                + metadata_mismatch(
-                    recorded_metadata=release_record["acquisition_dependency_inputs"],
-                    captured_metadata=acquisition_record["dependency_inputs"],
-                )
-            )
-
-        qualify_acquisition_bundle(acquisition_bundle, scratch, acquisition_record["source_files"])
-
-        extracted_source = unpack_source(
-            artifacts / (artifact_prefix + ".tar.gz"),
-            scratch / "source",
-            release_version,
         )
 
-        source_project = tomllib.loads((extracted_source / "pyproject.toml").read_text())
-
-        expected_project_name = "provider-core"
-
-        if source_project["project"]["name"] != expected_project_name:
-            raise ValueError(f"{_RELEASE_EVIDENCE.repr(source_project['project']['name'])=} ≠ {expected_project_name=}")
-
-        if source_project["project"]["version"] != release_version:
-            raise ValueError(f"{_RELEASE_EVIDENCE.repr(source_project['project']['version'])=} ≠ {release_version=}")
-
-        source_python_files = source_payload(extracted_source, release_record["source_files"])
-
-        sdist_requirements_source = extracted_source / SDK_TYPE_REQUIREMENTS
-        sdist_requirements_bytes = sdist_requirements_source.read_bytes()
-        captured_requirements_bytes = TYPE_REQUIREMENTS_SOURCE.read_bytes()
-
-        if sdist_requirements_bytes != captured_requirements_bytes:
-            sdist_requirements_sha256 = hashlib.sha256(sdist_requirements_bytes).hexdigest()
-            captured_requirements_sha256 = hashlib.sha256(captured_requirements_bytes).hexdigest()
-
-            raise ValueError(f"{sdist_requirements_source=}: {sdist_requirements_sha256=} ≠ {captured_requirements_sha256=}")
-
-        del sdist_requirements_bytes, captured_requirements_bytes
-
-        original_wheel_metadata = wheel_payload(captured_wheels[0], source_python_files, release_version)
-
-        check_package_listing(captured_wheels[0], release_version)
-
-        runtime_install_lock = artifacts / (artifact_prefix + "-install.lock")
-
-        issued_runtime_requirements = requirements(runtime_install_lock)
-
-        expected_runtime_requirements = requirements(pathlib.Path("/core-runtime.lock")) | {
-            ("provider-core", release_version): {digest(captured_wheels[0])}
-        }
-
-        if issued_runtime_requirements != expected_runtime_requirements:
-            raise ValueError(
-                f"{runtime_install_lock=}: "
-                + metadata_mismatch(
-                    recorded_metadata=issued_runtime_requirements,
-                    captured_metadata=expected_runtime_requirements,
-                )
+    if release_record["acquisition_dependency_inputs"] != acquisition_record["dependency_inputs"]:
+        raise ValueError(
+            f"{release_record_path=}: "
+            + metadata_mismatch(
+                recorded_metadata=release_record["acquisition_dependency_inputs"],
+                captured_metadata=acquisition_record["dependency_inputs"],
             )
-
-        native_install_lock = artifacts / (artifact_prefix + "-native-install.lock")
-
-        issued_native_requirements = requirements(native_install_lock)
-
-        expected_native_requirements = native_requirements(
-            captured_wheels[0],
-            pathlib.Path("/core-runtime.lock"),
-            pathlib.Path("/wheelhouse"),
         )
 
-        if issued_native_requirements != expected_native_requirements:
-            raise ValueError(
-                f"{native_install_lock=}: "
-                + metadata_mismatch(
-                    recorded_metadata=issued_native_requirements,
-                    captured_metadata=expected_native_requirements,
-                )
-            )
+    qualify_acquisition_bundle(acquisition_bundle, scratch, acquisition_record["source_files"])
 
-        rebuild_output = scratch / "rebuilt"
+    extracted_source = unpack_source(
+        artifacts / (artifact_prefix + ".tar.gz"),
+        scratch / "source",
+        release_version,
+    )
 
-        rebuild_output.mkdir()
+    source_project = tomllib.loads((extracted_source / "pyproject.toml").read_text())
 
-        with timed_phase("source-rebuild"):
-            (rebuilt_wheel, rebuilt_lock, rebuilt_dependency_inputs) = build_candidate(
-                extracted_source,
-                pathlib.Path("/core-runtime.lock"),
-                pathlib.Path("/core-build.lock"),
-                pathlib.Path("/wheelhouse"),
-                rebuild_output,
-            )
+    expected_project_name = "provider-core"
 
-        if rebuilt_dependency_inputs != release_record["dependency_inputs"]:
-            raise ValueError(
-                f"{release_record_path=}: "
-                + metadata_mismatch(
-                    recorded_metadata=release_record["dependency_inputs"],
-                    captured_metadata=rebuilt_dependency_inputs,
-                )
-            )
+    if source_project["project"]["name"] != expected_project_name:
+        raise ValueError(f"{reprlib.repr(source_project['project']['name'])=} ≠ {expected_project_name=}")
 
-        rebuilt_wheel_metadata = wheel_payload(rebuilt_wheel, source_python_files, release_version)
+    if source_project["project"]["version"] != release_version:
+        raise ValueError(f"{reprlib.repr(source_project['project']['version'])=} ≠ {release_version=}")
 
-        if rebuilt_wheel_metadata != original_wheel_metadata:
-            raise ValueError(
-                f"{rebuilt_wheel=}: "
-                + metadata_mismatch(
-                    recorded_metadata=rebuilt_wheel_metadata,
-                    captured_metadata=original_wheel_metadata,
-                )
-            )
+    source_python_files = source_payload(extracted_source, release_record["source_files"])
 
-        runtime_root = pathlib.Path("/runtime/package-proof")
+    sdist_requirements_source = extracted_source / SDK_TYPE_REQUIREMENTS
+    sdist_requirements_bytes = sdist_requirements_source.read_bytes()
+    captured_requirements_bytes = TYPE_REQUIREMENTS_SOURCE.read_bytes()
 
-        runtime_root.mkdir()
+    if sdist_requirements_bytes != captured_requirements_bytes:
+        sdist_requirements_sha256 = hashlib.sha256(sdist_requirements_bytes).hexdigest()
+        captured_requirements_sha256 = hashlib.sha256(captured_requirements_bytes).hexdigest()
 
-        qualify_installed(
-            captured_wheels[0],
-            runtime_install_lock,
-            extracted_source,
-            pathlib.Path("/wheelhouse"),
-            runtime_root / "original",
-            ("unit", "contract", "integration"),
+        raise ValueError(f"{sdist_requirements_source=}: {sdist_requirements_sha256=} ≠ {captured_requirements_sha256=}")
+
+    del sdist_requirements_bytes, captured_requirements_bytes
+
+    original_wheel_metadata = wheel_payload(captured_wheels[0], source_python_files, release_version)
+
+    check_package_listing(captured_wheels[0], release_version)
+
+    runtime_install_lock = artifacts / (artifact_prefix + "-install.lock")
+
+    if runtime_install_lock.read_bytes() != issued_constraints_bytes(
+        candidate_wheel=captured_wheels[0],
+        version=release_version,
+        checked=evidence['api']
+    ):
+        raise ValueError('Issued API constraints differ from the checked complete API selection and candidate wheel')
+
+    native_install_lock = artifacts / (artifact_prefix + '-native-install.lock')
+
+    if native_install_lock.read_bytes() != issued_constraints_bytes(
+        candidate_wheel=captured_wheels[0],
+        version=release_version,
+        checked=evidence['native']
+    ):
+        raise ValueError('Issued native constraints differ from the checked complete native selection and candidate wheel')
+
+    rebuild_output = scratch / "rebuilt"
+
+    rebuild_output.mkdir()
+
+    with timed_phase("source-rebuild"):
+        (rebuilt_wheel, _rebuilt_lock, rebuilt_dependency_inputs) = build_candidate(
+            source=extracted_source,
+            output=rebuild_output,
+            builder_python=builder_python,
+            environment_evidence=environment_evidence,
         )
 
-        qualify_installed(
-            rebuilt_wheel,
-            rebuilt_lock,
-            extracted_source,
-            pathlib.Path("/wheelhouse"),
-            runtime_root / "rebuilt",
-            ("contract",),
-        )
-
-        qualify_installed(
-            captured_wheels[0],
-            native_install_lock,
-            extracted_source,
-            pathlib.Path("/wheelhouse"),
-            runtime_root / "native",
-            ("native",),
-        )
-
-        final_manifest_digest = digest(checksum_manifest_path)
-
-        if final_manifest_digest != original_manifest_digest:
-            raise ValueError(f"{checksum_manifest_path=}: {final_manifest_digest=} ≠ {original_manifest_digest=}")
-
-        final_artifact_hashes = {
-            artifact.name: digest(artifact)
-            for artifact in artifacts.iterdir()
-            if not artifact.name.endswith("-sha256.json")
-        }
-
-        if final_artifact_hashes != observed_hashes:
-            raise ValueError(
-                f"{artifacts=}: "
-                + metadata_mismatch(
-                    recorded_metadata=final_artifact_hashes,
-                    captured_metadata=observed_hashes,
-                )
+    if rebuilt_dependency_inputs != release_record["dependency_inputs"]:
+        raise ValueError(
+            f"{release_record_path=}: "
+            + metadata_mismatch(
+                recorded_metadata=release_record["dependency_inputs"],
+                captured_metadata=rebuilt_dependency_inputs,
             )
+        )
 
-        for (name, checksum) in sorted(
-            (observed_hashes | {checksum_manifest_path.name: original_manifest_digest}).items()
-        ):
-            print("QUALIFIED_SHA256", checksum, name, flush=True)
+    rebuilt_wheel_metadata = wheel_payload(rebuilt_wheel, source_python_files, release_version)
+
+    if rebuilt_wheel_metadata != original_wheel_metadata:
+        raise ValueError(
+            f"{rebuilt_wheel=}: "
+            + metadata_mismatch(
+                recorded_metadata=rebuilt_wheel_metadata,
+                captured_metadata=original_wheel_metadata,
+            )
+        )
+
+    final_manifest_digest = digest(checksum_manifest_path)
+
+    if final_manifest_digest != original_manifest_digest:
+        raise ValueError(f"{checksum_manifest_path=}: {final_manifest_digest=} ≠ {original_manifest_digest=}")
+
+    final_artifact_hashes = {
+        artifact.name: digest(artifact)
+        for artifact in artifacts.iterdir()
+        if not artifact.name.endswith("-sha256.json")
+    }
+
+    if final_artifact_hashes != observed_hashes:
+        raise ValueError(
+            f"{artifacts=}: "
+            + metadata_mismatch(
+                recorded_metadata=final_artifact_hashes,
+                captured_metadata=observed_hashes,
+            )
+        )
+
+    (output / 'artifact-proof.json').write_text(
+        json.dumps(
+            {
+                'version': release_version,
+                'revision': revision,
+                'source': str(extracted_source.relative_to(output)),
+                'rebuilt_wheel': str(rebuilt_wheel.relative_to(output)),
+                'manifest_sha256': original_manifest_digest,
+                'hashes': observed_hashes | {checksum_manifest_path.name: original_manifest_digest},
+            },
+            sort_keys=True,
+            indent=2,
+        )
+        + '\n'
+    )
 
 
-if __name__ == "__main__":
+def proof_inputs(*, artifacts: pathlib.Path, proof: pathlib.Path) -> dict[str, Any]:
+    record = json.loads((proof / 'artifact-proof.json').read_text())
+    actual = {artifact.name: digest(artifact) for artifact in artifacts.iterdir()}
+
+    if actual != record['hashes']:
+        raise ValueError('SDK artifacts changed after their independent artifact proof')
+
+    return record
+
+
+def installed_phase(
+    *,
+    artifacts: pathlib.Path,
+    proof: pathlib.Path,
+    candidate: Literal['original', 'rebuilt'],
+    role: Literal['api', 'native', 'qualification'],
+    prepared_python: pathlib.Path,
+    environment_evidence: pathlib.Path,
+    runtime_root: pathlib.Path,
+) -> None:
+    record = proof_inputs(artifacts=artifacts, proof=proof)
+
+    assert_prepared_environment(evidence=read_evidence(environment_evidence), role=role)
+
+    if (candidate == 'rebuilt') and (role != 'api'):
+        raise ValueError('The independent rebuilt-wheel installed proof uses the complete API environment')
+
+    wheel = (
+        (artifacts / f"provider_core-{record['version']}-py3-none-any.whl")
+        if candidate == 'original'
+        else proof / record['rebuilt_wheel']
+    )
+
+    suites = ('unit', 'integration') if role == 'qualification' else ('native',) if role == 'native' else ('contract',)
+
+    runtime_root.mkdir(parents=True)
+
+    qualify_installed(
+        wheel=wheel,
+        source=proof / record['source'],
+        root=runtime_root,
+        prepared_python=prepared_python,
+        suites=suites
+    )
+
+
+def seal(*, artifacts: pathlib.Path, proof: pathlib.Path) -> None:
+    record = proof_inputs(artifacts=artifacts, proof=proof)
+
+    for (name, checksum) in sorted(record['hashes'].items()):
+        print('QUALIFIED_SHA256', checksum, name, flush=True)
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
 
-    parser.add_argument("--artifacts", type=pathlib.Path, required=True)
-    parser.add_argument("--revision", required=True)
+    parser.add_argument('action', choices=('artifacts', 'installed', 'seal'))
+    parser.add_argument('--artifacts', required=True, type=pathlib.Path)
+    parser.add_argument('--revision')
+
+    for option in (
+        'builder-python',
+        'environment-evidence',
+        'bootstrap-selection',
+        'bootstrap-wheels',
+        'output',
+        'proof',
+        'prepared-python',
+        'runtime-root',
+    ):
+        parser.add_argument('--' + option, type=pathlib.Path)
+
+    parser.add_argument('--candidate', choices=('original', 'rebuilt'))
+    parser.add_argument('--role', choices=('api', 'native', 'qualification'))
     args = parser.parse_args()
 
-    with timed_phase("qualification-total"):
-        check(args.artifacts, args.revision)
+    with timed_phase('qualification-' + args.action):
+        if args.action == 'artifacts':
+            artifacts_phase(
+                artifacts=args.artifacts,
+                revision=args.revision,
+                builder_python=args.builder_python,
+                environment_evidence=args.environment_evidence,
+                bootstrap_selection=args.bootstrap_selection,
+                bootstrap_wheels=args.bootstrap_wheels,
+                output=args.output,
+            )
+        elif args.action == 'installed':
+            installed_phase(
+                artifacts=args.artifacts,
+                proof=args.proof,
+                candidate=args.candidate,
+                role=args.role,
+                prepared_python=args.prepared_python,
+                environment_evidence=args.environment_evidence,
+                runtime_root=args.runtime_root,
+            )
+        else:
+            seal(artifacts=args.artifacts, proof=args.proof)
+
+
+if __name__ == '__main__':
+    main()

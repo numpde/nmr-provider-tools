@@ -1,28 +1,11 @@
 {
-  "install_lock_sha256": "d813c0df471ce3bb40f07b30a95f29600de32d12adb9b1fae1f867b196fe7ca9",
-  "runtime_sources": {
-    "nmr_diagnostics-0.1.1-py3-none-any.whl": "https://github.com/numpde/nmr-provider-tools/releases/download/nmr-diagnostics-v0.1.1/nmr_diagnostics-0.1.1-py3-none-any.whl"
-  },
-  "runtime_wheels": {
-    "annotated_types-0.8.0-py3-none-any.whl": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
-    "anyio-4.16.0-py3-none-any.whl": "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026",
-    "certifi-2026.11.20-py3-none-any.whl": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f",
-    "cffi-2.1.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl": "b0431303acaea1089ad4b3e9ce4e6518193def1118d4073ca848635ee4ea2e96",
-    "cryptography-50.0.0-cp311-abi3-manylinux_2_34_x86_64.whl": "82148ec5bddac30b51a5b3c1945075f896fa022cb93f8e4a01e9f6ee95292c5f",
-    "h11-0.16.0-py3-none-any.whl": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
-    "http_sf-1.2.1-py3-none-any.whl": "63f9c761e58d9a35646bb9ab253a802a51a60423bab5495d9710d148f9dbe5a7",
-    "httpcore-1.0.9-py3-none-any.whl": "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
-    "httpx-0.28.1-py3-none-any.whl": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
-    "idna-3.20-py3-none-any.whl": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
-    "nmr_diagnostics-0.1.1-py3-none-any.whl": "ed3bb50ee332efb54a0feb9ef139f9351ffe51ddaf774fe1261f852f9c7d8d68",
-    "pycparser-3.12-py3-none-any.whl": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
-    "pydantic-2.14.3-py3-none-any.whl": "3f7b347782ab7e4cf4c798496ae3a82787d9f21ec12676a9c564355eeef8daa8",
-    "pydantic_core-2.50.4-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.whl": "f1d62fb172db35c6478c9323da34ff37d1f3d37d7d44337a9d94ba8c583e5730",
-    "tomli_w-1.2.0-py3-none-any.whl": "188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90",
-    "typing_extensions-4.16.0-py3-none-any.whl": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
-    "typing_inspection-0.4.5-py3-none-any.whl": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
-  },
   "source_revision": "d6008d9e9b6aff0871cb8436fbf0e9431d70c6cf",
+  "sources": {
+    "nmr-diagnostics": {
+      "sha256": "ed3bb50ee332efb54a0feb9ef139f9351ffe51ddaf774fe1261f852f9c7d8d68",
+      "wheel": "https://github.com/numpde/nmr-provider-tools/releases/download/nmr-diagnostics-v0.1.1/nmr_diagnostics-0.1.1-py3-none-any.whl"
+    }
+  },
   "version": "0.15.5",
   "wheel_sha256": "b359690b9daee2a2fe7d941203bf10fbdff0d0439a0335a5c40358e20a60f47e"
 }

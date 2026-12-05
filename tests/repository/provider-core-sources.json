@@ -2861,21 +2861,24 @@
       "mode": "100644",
       "git_blob": "31465db0750e09db2f0656695136988695998eec",
       "sha256": "f6dad15c3a5102ff3ad70f920ba21ba9d132b2b373eb374dd2bd578050392d36",
-      "test_methods": []
+      "test_methods": [],
+      "retired": "Component lock removed. Canonical SDK metadata projects complete role intent; Wheelhouse owns each resolved environment and its ordinary acquisition."
     },
     {
       "path": "requirements/provider-core.in",
       "mode": "100644",
       "git_blob": "a2cc1d722bd818b13e867fd7887ecf7a38fc3209",
       "sha256": "d8d00aa0c4f7ba64567d21ae736cc05fd8bdff0e0014c1e2464b3f1e3add5d00",
-      "test_methods": []
+      "test_methods": [],
+      "retired": "Unused flat dependency list removed. Package metadata is the sole SDK intent authority; refresh_locks.py derives complete environment projects for Wheelhouse."
     },
     {
       "path": "requirements/provider-core.lock",
       "mode": "100644",
       "git_blob": "8fbdd116889d4af8e1ccf9febbcdcd6b62bdf62a",
       "sha256": "79c90c01283941561cbc6f5838f700f5dd932388890ba7510e55bf5d23a11dac",
-      "test_methods": []
+      "test_methods": [],
+      "retired": "Component lock removed. Canonical SDK metadata projects complete role intent; Wheelhouse owns each resolved environment and its ordinary acquisition."
     },
     {
       "path": "packages/provider-core/src/provider_core/bound_http_proxy.py",

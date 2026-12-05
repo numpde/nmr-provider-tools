@@ -1,8 +1,7 @@
-"""Build and qualify the installed core and standalone consumer examples.
+"""Exercise installed candidate SDK and actual standalone consumer artifacts.
 
-Provider-core tests run from the candidate wheel with no checkout on its import
-path. The integration lane separately builds and installs each standalone
-example, then runs its own tests outside all source trees.
+The shell chooses a complete native/API/qualification image. This program adds
+only candidate application/test wheels, never a dependency graph.
 """
 
 from tools.container_guard import require_container
@@ -10,26 +9,24 @@ from tools.container_guard import require_container
 require_container()
 
 import argparse
+import pathlib
 import re
 import shutil
 import subprocess
 import tempfile
 import tomllib
-import pathlib
+from typing import Literal
 
 from type_requirements import require_instance
+from tools.adapters.pip_install import check_environment_command, pip_command
 
 from sdk_build.core_environment import (
     TYPE_REQUIREMENTS_SOURCE,
-    behavioral_install_lock,
-    build_candidate,
+    assert_prepared_environment,
     build_source_wheel,
-    install_environment,
-    install_locked,
+    install_candidate,
+    read_evidence,
 )
-
-from tools.adapters.pip_install import check_environment_command, hashed_requirement
-from tools.wheelhouse import digest, requirements
 
 
 def _discover_projects(*, project_root: pathlib.Path) -> list[tuple[pathlib.Path, str, str]]:
@@ -165,27 +162,8 @@ def _discover_examples(
         if not (len(selected_sdk_dependencies) == 1):
             raise ValueError(f"Example must require exactly the candidate SDK or its API extra; {dependencies=}")
 
-        scientific_dependencies = set(dependencies) - selected_sdk_dependencies - mock_dependencies
-
-        if (not scientific_dependencies) and ((source / "requirements.lock").exists()):
-            raise ValueError("An example without scientific dependencies cannot install a scientific lock")
-
-        if scientific_dependencies:
-            scientific_lock = requirements(lock=source / "requirements.lock")
-
-            protected_projects = {"provider-core", *mock_names}
-
-            for (locked_project, _) in scientific_lock:
-                if locked_project in protected_projects:
-                    raise ValueError(f"An example scientific lock cannot replace a repository-built project; {locked_project=}")
-
-            locked_dependencies = {
-                f"{name}=={version}"  # machine-string: project metadata compares these exact package requirements
-                for (name, version) in scientific_lock
-            }
-
-            if not (scientific_dependencies <= locked_dependencies):
-                raise ValueError(f"Example scientific dependencies must be pinned in its hashed lock; {scientific_dependencies=}; {locked_dependencies=}")
+        # Complete qualification intent supplies every external dependency.
+        # pip check after each no-deps artifact install admits its actual metadata.
 
     return projects
 
@@ -198,7 +176,6 @@ def _build_and_install_project(
     distribution_version: str,
     builder_python: pathlib.Path,
     python: pathlib.Path,
-    pool: pathlib.Path,
 ) -> None:
     project_output = root / "release"
 
@@ -232,23 +209,9 @@ def _build_and_install_project(
     ):
         raise ValueError(f"Project {distribution_name=} did not produce its one expected wheel.")
 
-    project_install_lock = root / "project-install.lock"
-
-    project_install_lock.write_text(hashed_requirement(distribution_name, distribution_version, digest(project_wheel)))
-
-    scientific_lock_path = source / "requirements.lock"
-
-    if scientific_lock_path.is_file():
-        with project_install_lock.open(mode="a", encoding="utf-8") as install_lock_file:
-            install_lock_file.write(scientific_lock_path.read_text(encoding="utf-8"))
-
-    install_locked(
-        python,
-        project_install_lock,
-        pool,
-        root / "project-install.json",
-        extra_pools=(project_output,),
-        required_files={project_wheel.name: project_wheel},
+    subprocess.run(
+        [*pip_command(python), 'install', '--no-index', '--no-deps', '--no-cache-dir', str(project_wheel)],
+        check=True
     )
 
     subprocess.run(check_environment_command(python), check=True)
@@ -282,62 +245,45 @@ def _run_installed_suite(
         )
 
 
-def run_suite(suite: str, patterns: tuple[str, ...]) -> None:
-    with tempfile.TemporaryDirectory(prefix="core-tests-") as temporary:
+def run_suite(
+    *,
+    suite: str,
+    patterns: tuple[str, ...],
+    source: pathlib.Path,
+    wheel: pathlib.Path,
+    runtime_root: pathlib.Path,
+    prepared_python: pathlib.Path,
+    builder_python: pathlib.Path,
+    environment_evidence: pathlib.Path,
+    role: Literal['native', 'api', 'qualification'],
+    examples: pathlib.Path,
+    mocks: pathlib.Path,
+) -> None:
+    required_role = 'native' if suite == 'native' else 'api' if suite == 'contract' else 'qualification'
+
+    if role != required_role:
+        raise ValueError(f'{suite} requires the complete {required_role} environment, received {role}')
+
+    assert_prepared_environment(evidence=read_evidence(environment_evidence), role=role)
+    runtime_root.mkdir(parents=True)
+
+    runtime_python = install_candidate(
+        candidate_wheel=wheel,
+        runtime_root=runtime_root / 'environment',
+        prepared_python=prepared_python
+    )
+
+    with tempfile.TemporaryDirectory(prefix='core-tests-', dir=runtime_root) as temporary:
         scratch = pathlib.Path(temporary)
-        wheelhouse = pathlib.Path("/wheelhouse")
-        candidate_output = scratch / "release"
+        test_tree = scratch / 'run'
 
-        candidate_output.mkdir()
-
-        (candidate_wheel, candidate_lock, _) = build_candidate(
-            pathlib.Path("/package"),
-            pathlib.Path("/core-runtime.lock"),
-            pathlib.Path("/core-build.lock"),
-            wheelhouse,
-            candidate_output,
-        )
-
-        native_lock = candidate_output / candidate_wheel.name.replace(
-            "-py3-none-any.whl",
-            "-native-install.lock",
-        )
-
-        # Keep optional API and test dependencies out of native test environments
-        install_lock = native_lock if suite == "native" else candidate_lock
-
-        if suite in ("unit", "integration", "integration/delivery", "fuzz"):
-            install_lock = behavioral_install_lock(
-                candidate_lock,
-                pathlib.Path("/package/tests/requirements.lock"),
-                scratch / "behavioral-install.lock",
-            )
-
-        runtime_python = install_environment(
-            pathlib.Path("/runtime"),
-            install_lock,
-            wheelhouse,
-            extra_pools=(candidate_output,),
-            required_files={candidate_wheel.name: candidate_wheel},
-        )
-
-        test_tree = scratch / "run"
-
-        shutil.copytree(pathlib.Path("/package/tests"), test_tree / "tests")
-        shutil.copyfile(pathlib.Path("/shared-test-suite.py"), test_tree / "test_suite.py")
+        shutil.copytree(source / 'tests', test_tree / 'tests')
+        shutil.copyfile(pathlib.Path('/shared-test-suite.py'), test_tree / 'test_suite.py')
 
         if suite == "integration":
-            core_version = tomllib.loads((pathlib.Path("/package") / "pyproject.toml").read_text())["project"][
-                "version"
-            ]
+            core_version = tomllib.loads((source / "pyproject.toml").read_text())["project"]["version"]
 
-            builder_python = install_environment(
-                pathlib.Path("/runtime/example-builder"),
-                pathlib.Path("/core-build.lock"),
-                wheelhouse,
-            )
-
-            scientific_mocks = _discover_mocks(mocks_root=pathlib.Path("/mocks"))
+            scientific_mocks = _discover_mocks(mocks_root=mocks)
 
             mock_dependencies = frozenset(
                 f"{name}=={version}"  # machine-string: pip parses the exact scientific-mock version requirement
@@ -352,14 +298,13 @@ def run_suite(suite: str, patterns: tuple[str, ...]) -> None:
                     distribution_version=version,
                     builder_python=builder_python,
                     python=runtime_python,
-                    pool=wheelhouse,
                 )
 
                 namespace = "mock_" + name.replace("-", "_")
 
                 shutil.copytree(source / "tests", test_tree / "tests/integration" / namespace)
 
-            example_source = _candidate_examples(pathlib.Path('/examples'), scratch / 'example-inputs', core_version)
+            example_source = _candidate_examples(examples, scratch / 'example-inputs', core_version)
 
             examples = _discover_examples(
                 examples=example_source,
@@ -375,7 +320,6 @@ def run_suite(suite: str, patterns: tuple[str, ...]) -> None:
                     distribution_version=version,
                     builder_python=builder_python,
                     python=runtime_python,
-                    pool=wheelhouse,
                 )
 
                 namespace = "example_" + name.replace("-", "_")
@@ -402,59 +346,45 @@ def run_suite(suite: str, patterns: tuple[str, ...]) -> None:
                 test_tree / "tests/integration/example_contracts",
             )
 
-        # silent-defaults: allow-contract -- Fuzz selects both owned suites; every other admitted selector names one suite.
-        selections = ("integration", "unit") if suite == "fuzz" else (suite,)
+        selections = ('integration', 'unit') if suite == 'fuzz' else (suite,)
 
         for selection in selections:
             _run_installed_suite(
                 python=runtime_python,
                 staged_test_root=test_tree,
                 selection=selection,
-                patterns=patterns,
-            )
-
-        # A named unit test file is a focused run, not a full native qualification.
-        if (suite == "unit") and (patterns == ("test*.py",)):
-            native_python = install_environment(
-                pathlib.Path("/runtime/native-proof"),
-                native_lock,
-                wheelhouse,
-                extra_pools=(candidate_output,),
-                required_files={candidate_wheel.name: candidate_wheel},
-            )
-
-            _run_installed_suite(
-                python=native_python,
-                staged_test_root=test_tree,
-                selection="native",
-                patterns=("test*.py",),
+                patterns=patterns
             )
 
 
-if __name__ == "__main__":
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
 
-    parser.add_argument(
-        "suite",
-        choices=(
-            "unit",
-            "native",
-            "contract",
-            "integration",
-            "integration/delivery",
-            "fuzz",
-        ),
-    )
+    parser.add_argument('suite', choices=('unit', 'native', 'contract', 'integration', 'integration/delivery', 'fuzz'))
+    parser.add_argument('--pattern', action='append', required=True)
+    parser.add_argument('--role', choices=('native', 'api', 'qualification'), required=True)
 
-    parser.add_argument(
-        "--pattern",
-        action="append",
-        required=True,
-    )
+    for option in ('source', 'wheel', 'runtime-root', 'prepared-python', 'builder-python', 'environment-evidence'):
+        parser.add_argument('--' + option, required=True, type=pathlib.Path)
 
-    arguments = parser.parse_args()
+    parser.add_argument('--examples', type=pathlib.Path, default=pathlib.Path('/examples'))
+    parser.add_argument('--mocks', type=pathlib.Path, default=pathlib.Path('/mocks'))
+    args = parser.parse_args()
 
     run_suite(
-        arguments.suite,
-        tuple(arguments.pattern),
+        suite=args.suite,
+        patterns=tuple(args.pattern),
+        source=args.source,
+        wheel=args.wheel,
+        runtime_root=args.runtime_root,
+        prepared_python=args.prepared_python,
+        builder_python=args.builder_python,
+        environment_evidence=args.environment_evidence,
+        role=args.role,
+        examples=args.examples,
+        mocks=args.mocks,
     )
+
+
+if __name__ == '__main__':
+    main()

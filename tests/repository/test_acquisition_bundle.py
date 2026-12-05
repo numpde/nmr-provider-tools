@@ -335,7 +335,6 @@ class AcquisitionBundleTests(unittest.TestCase):
                 "weights.sh",
                 "acquire.sh",
                 "deployment.sh",
-                "deployment_probe.sh",
                 "container_operation.sh",
                 "docker_context.sh",
                 "image_lifecycle.sh",
@@ -556,16 +555,19 @@ operation_run untimed --network none fixture-image
         with zipfile.ZipFile(identity, "w") as archive:
             archive.writestr("linux_idmap/__init__.py", "# qualified identity\n")
 
-        pin = root / "bootstrap.pylock.toml"
+        pin = root / "bootstrap-checked.json"
 
         pin.write_text(
-            'lock-version = "1.0"\n'
-            '[[packages]]\n'
-            'name = "linux-idmap"\n'
-            'version = "0.3.0"\n'
-            '[[packages.wheels]]\n'
-            'url = "https://example.invalid/' + identity.name + '"\n'
-            'hashes = { sha256 = "' + hashlib.sha256(identity.read_bytes()).hexdigest() + '" }\n'
+            json.dumps(
+                {
+                    "artifact_entries": [
+                        {
+                            "filename": identity.name,
+                            "sha256": hashlib.sha256(identity.read_bytes()).hexdigest(),
+                        }
+                    ]
+                }
+            )
         )
 
         return (source, wheel, identity, pin)
@@ -576,7 +578,7 @@ operation_run untimed --network none fixture-image
             archive_path=output,
             repository_root=source,
             core_wheel=wheel,
-            bootstrap_lock=pin,
+            bootstrap_selection=pin,
             source_revision="a" * 40,
         )
 

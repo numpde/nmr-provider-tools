@@ -2,19 +2,18 @@
 # Exercise the cold identity adapter against its exact released dependency.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-source "$root/host/tools/docker_context.sh"
+shared=$root/bootstrap/acquisition/tools
+source "$shared/docker_context.sh"
 select_docker_context
-source "$root/operations/docker/base_image.sh"
-source "$root/host/tools/wheelhouse_path.sh"
-select_wheelhouse
-require_wheelhouse_pool
-source "$root/operations/docker/sdk_operation.sh"
-sdk_operation_begin
+source "$shared/container_operation.sh"
+operation_begin "$root" test acquisition-identity tests.json
+# Use the ordinary build's complete bootstrap environment. This test neither
+# reparses a dependency lock nor creates an unrecorded image of its own.
+bootstrap_image=$(python3 -I -S -B "$shared/image_build.py" selected-image \
+    "$root" acquisition-bootstrap "$NMR_SELECTED_DOCKER_ENDPOINT")
 operation_run 60 --pull never --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --pids-limit 64 --memory 128m \
     --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m \
-    --mount "type=bind,src=$root/requirements/acquisition-bootstrap.pylock.toml,dst=/bootstrap.pylock.toml,readonly" \
-    --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly" \
     --mount "type=bind,src=$root/packages/acquisition/acquisition_tool,dst=/source/acquisition_tool,readonly" \
     --mount "type=bind,src=$root/tests/acquisition_identity,dst=/tests,readonly" \
-    --entrypoint python3 "$base_image" -I -S -B /tests/run_tests.py
+    --entrypoint python "$bootstrap_image" -I -B /tests/run_tests.py

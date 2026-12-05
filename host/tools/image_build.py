@@ -193,19 +193,35 @@ def immutable_image(image_reference: str) -> str:
 
 
 def acquired_image(repository_root: Path, engine_endpoint: str, image_reference: str) -> str:
-    """Resolve an issued registry digest to the ID imported by this checkout."""
+    """Select the latest completed batch that imported this immutable source.
+
+    The run owner admits records and keeps them stable during selection. An
+    unrelated later batch does not change the identity of this requested source.
+    """
     immutable_image(image_reference)
 
     if image_reference.startswith('sha256:'):
         return image_reference
 
-    (_, acquisition_facts) = latest_output(repository_root, 'image-acquire', engine_endpoint, image_reference)
-    acquired_images = acquisition_facts['images']
+    with run_lock(repository_root) as retained_parent:
+        (retained_entries, _protected) = run_snapshot(retained_parent)
 
-    if not ((len(acquired_images) == 1) and (acquired_images[0]['reference'] == image_reference)):
-        raise ValueError(f'Cannot use acquired image {image_reference}: its retained result names another source')
+        acquisitions = [
+            (completed_at, run_directory.name, selected_image['id'])
+            for (run_directory, request, facts, completed_at) in retained_entries.values()
+            if
+            (request['operation'] == 'image-acquire') and
+            (request['engine'] == engine_endpoint) and
+            (facts is not None) and
+            (facts['outcome'] == 'success')
+            for selected_image in facts['images']
+            if selected_image['reference'] == image_reference
+        ]
 
-    return image_id(acquired_images[0]['id'])
+        if not acquisitions:
+            raise FileNotFoundError(f'Cannot select {image_reference}: this checkout has no completed acquisition into {engine_endpoint}')
+
+        return image_id(max(acquisitions)[2])
 
 
 def package_selection(*, repository_root: Path, operation_run: Path, selection_arguments: list[str]) -> None:

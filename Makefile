@@ -18,42 +18,6 @@ override DOCKER_CONTEXT_INPUT := $(value DOCKER_CONTEXT)
 export DOCKER_CONTEXT_INPUT
 endif
 
-ifneq ($(filter tests/acquisition/network tests/acquisition/shared-network,$(MAKECMDGOALS)),)
-ifneq ($(origin DOCKER_CONTEXT),command line)
-$(error Acquisition network tests require DOCKER_CONTEXT=<local-name> on the command line)
-endif
-endif
-
-# Query and dry-run modes, including shell completion's -qp, must not select
-# resources. Make normalizes short options into the first MAKEFLAGS word;
-# long options such as --no-print-directory do not imply a query.
-ifeq ($(origin MAKEFLAGS),command line)
-$(error MAKEFLAGS is reserved; pass Make options as flags rather than MAKEFLAGS=...)
-endif
-override MAKE_PRIMARY_FLAGS := $(firstword $(MAKEFLAGS))
-override MAKE_INTROSPECTION_ONLY := no
-ifeq ($(filter -%,$(MAKE_PRIMARY_FLAGS)),)
-ifneq ($(findstring n,$(MAKE_PRIMARY_FLAGS))$(findstring q,$(MAKE_PRIMARY_FLAGS)),)
-override MAKE_INTROSPECTION_ONLY := yes
-endif
-endif
-
-# Select once for every Docker goal in this invocation. Help and publish/release
-# use no Docker; child processes inherit the captured endpoint.
-ifneq ($(strip $(filter-out help publish/release checks/python-cache/clean provider-tools/verify-checked-in-source-hashes provider-tools/update-checked-in-source-from-pinned-release provider-tools/import-checked-in-source,$(MAKECMDGOALS))),)
-ifneq ($(MAKE_INTROSPECTION_ONLY),yes)
-ifeq ($(origin DOCKER_CONTEXT),command line)
-docker_context_quote = '$(subst ','"'"',$(1))'
-override export NMR_SELECTED_DOCKER_ENDPOINT := $(shell env -u NMR_SELECTED_DOCKER_ENDPOINT -u DOCKER_CONTEXT_INPUT -u DOCKER_CONTEXT_INPUT_ORIGIN DOCKER_CONTEXT_INPUT_ORIGIN='command line' DOCKER_CONTEXT_INPUT=$(call docker_context_quote,$(value DOCKER_CONTEXT)) bash host/tools/docker_context.sh --endpoint)
-else
-override export NMR_SELECTED_DOCKER_ENDPOINT := $(shell env -u NMR_SELECTED_DOCKER_ENDPOINT -u DOCKER_CONTEXT_INPUT -u DOCKER_CONTEXT_INPUT_ORIGIN bash host/tools/docker_context.sh --endpoint)
-endif
-ifeq ($(strip $(NMR_SELECTED_DOCKER_ENDPOINT)),)
-$(error Select a local Docker context for this operation)
-endif
-endif
-endif
-
 unexport ENGINE_CONFIG ENGINE_CONFIG_INPUT ENGINE_CONFIG_INPUT_ORIGIN
 override export ENGINE_CONFIG_INPUT_ORIGIN := $(origin ENGINE_CONFIG)
 ifeq ($(origin ENGINE_CONFIG),command line)
@@ -93,7 +57,7 @@ export PRIVACY_TESTS_INPUT
 endif
 
 unexport TEST_WORKERS PROVIDER_CORE_TEST_WORKERS
-override export TEST_WORKERS_INPUT := 1
+override export TEST_WORKERS_INPUT := 4
 ifeq ($(origin TEST_WORKERS),command line)
 override TEST_WORKERS_INPUT := $(value TEST_WORKERS)
 ifneq ($(words $(MAKECMDGOALS)),1)
@@ -272,13 +236,25 @@ override PROJECT_INPUT := $(value PROJECT)
 export PROJECT_INPUT
 endif
 
+# SDK maintainer inputs use the same released front doors as consumers.
+override REPOSITORY_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+include $(REPOSITORY_ROOT)/bootstrap/acquisition/tools/provider.mk
+
+.PHONY: packages/intent packages/intent/check
+packages/intent: ## Refresh reviewable environment projects from canonical SDK metadata.
+	@python3 -I -S -B packages/provider-core/sdk_build/refresh_locks.py --source "$(REPOSITORY_ROOT)" --output "$(REPOSITORY_ROOT)/requirements"
+
+packages/intent/check:
+	@python3 -I -S -B packages/provider-core/sdk_build/refresh_locks.py --source "$(REPOSITORY_ROOT)" --output "$(REPOSITORY_ROOT)/requirements" --check
+
+packages/tool packages/prepare packages/lock packages/stage packages/apply packages/acquire packages/check build: packages/intent/check
+
 .PHONY: engine/cache/gc engine/cache/gc/install
-.PHONY: packages/images/retire
 .PHONY: tests/acquisition/identity tests/acquisition/network help tests tests/repository tests/repository/quality tests/repository/runtime tests/repository/command tests/repository/provisioning tests/repository/release tests/repository/network tests/repository/network/identity
 .PHONY: checks/base-image/download checks/dependencies/download checks/dependencies/check checks/image/build checks/prepare
 .PHONY: delivery/deployment/up delivery/deployment/update delivery/deployment/proxy/restart delivery/deployment/down delivery/deployment/status delivery/deployment/logs delivery/deployment/held delivery/deployment/discard delivery/deployment/retire-old
 .PHONY: delivery/prepare publish/prepare publish/release tests/deployment tests/deployment/route tests/deployment/route/literal delivery/image/build tests/package
-.PHONY: packages/provider-core/download packages/provider-core/check package/build tests/unit/provider-core tests/native/provider-core tests/contract/provider-core tests/integration/provider-core tests/integration/provider-core/delivery tests/fuzz/provider-core
+.PHONY: package/build tests/unit/provider-core tests/native/provider-core tests/contract/provider-core tests/integration/provider-core tests/integration/provider-core/delivery tests/fuzz/provider-core
 .PHONY: tests/delivery/publisher
 .PHONY: checks/python-cache/clean
 
@@ -319,9 +295,9 @@ help:
 	  ''
 	@printf '%s\n' \
 	  '== Provider-core package and installed tests ==' \
-	  'make packages/provider-core/locks/refresh NETWORK_INTERFACE=<system|interface> Resolve runtime, build and test requirements from direct intent; review resulting locks.' \
-	  'make packages/provider-core/download WHEELHOUSE=<cache-dir> NETWORK_INTERFACE=<system|interface> Acquire checker/bootstrap tools, then locked SDK wheels.' \
-	  'make packages/provider-core/check WHEELHOUSE=<cache-dir> Verify locked wheels offline.' \
+	  'make packages/lock PROFILE=<role> WHEELHOUSE=<cache-dir> NETWORK_INTERFACE=<interface> Resolve one complete declared environment.' \
+	  'make packages/acquire PROFILE=<role> WHEELHOUSE=<cache-dir> NETWORK_INTERFACE=<interface> Acquire one complete locked environment.' \
+	  'make packages/check PROFILE=<role> WHEELHOUSE=<cache-dir> Verify the selected complete lock offline.' \
 	  'make tests/unit/provider-core WHEELHOUSE=<cache-dir> [TEST_PATTERN=test_<name>.py] Run one unit file when selected; otherwise run all unit and native tests.' \
 	  'make tests/native/provider-core WHEELHOUSE=<cache-dir> [TEST_PATTERN=test_<name>.py] Run installed SDK tests without optional API or test dependencies.' \
 	  'make tests/fuzz/provider-core WHEELHOUSE=<cache-dir> [FUZZ_PROFILE=extended] Run shrinking lifecycle sequences.' \
@@ -339,7 +315,7 @@ help:
 	  'make tests/acquisition/identity WHEELHOUSE=<cache-dir> Test cold identity mapping and retirement receipts offline.' \
 	  'make tests/acquisition/owner Test common session cancellation, streams and retirement offline.' \
 	  'make tests/acquisition/compose Test Compose worker results, cancellation and retirement offline.' \
-	  'make checks/base-image/download Preload pinned Python and uv images using Docker daemon routing.' \
+	  'make checks/base-image/download NETWORK_INTERFACE=<interface> Acquire declared immutable images into the selected Docker store.' \
 	  'make checks/bootstrap/build Build the checker bootstrap offline from the preloaded pinned images.' \
 	  'make checks/dependencies/download WHEELHOUSE=<cache-dir> NETWORK_INTERFACE=<system|interface> Acquire declared artifacts.' \
 	  'make checks/dependencies/check WHEELHOUSE=<cache-dir> Verify cached artifacts offline.' \
@@ -368,7 +344,7 @@ help:
 	  '== Repository checks and host maintenance ==' \
 	  'make help                        Show maintained commands.' \
 	  'make tests                       Run all current validation lanes.' \
-	  'make packages/images/retire DOCKER_CONTEXT=<context> Retire exact obsolete project images, preserving current selections and borrowers.' \
+	  'make images/retire DOCKER_CONTEXT=<context> Retire exact obsolete project images, preserving current selections and borrowers.' \
 	  'make engine/cache/gc/install DOCKER_CONTEXT=<context> ENGINE_CONFIG=/absolute/daemon.json Install per-engine cache GC without restarting Docker.' \
 	  'make engine/cache/gc DOCKER_CONTEXT=<context> ENGINE_CONFIG=/absolute/daemon.json Apply the native cache thresholds now.' \
 	  'make tests/repository [TEST_PATTERN=test_<name>.py] Run repository conventions and detector fixtures offline.' \
@@ -388,14 +364,8 @@ help:
 	  'make tests/repository/command    Print the repository checker command without starting it.' \
 	  ''
 
-packages/provider-core/download: checks/prepare
-	bash packages/provider-core/sdk_build/provider_core.sh download
-
 tests/delivery/publisher:
 	bash operations/delivery/check_publisher.sh
-
-packages/provider-core/check:
-	bash packages/provider-core/sdk_build/provider_core.sh check
 
 tests/deployment/route:
 	bash operations/delivery/test_routes.sh
@@ -406,7 +376,7 @@ tests/deployment/route/literal:
 tests/deployment:
 	bash operations/delivery/test_deployment.sh
 
-delivery/prepare: checks/prepare
+delivery/prepare: packages/intent/check
 	bash operations/delivery/prepare.sh
 
 delivery/image/build:
@@ -436,12 +406,11 @@ tests/integration/provider-core:
 tests/integration/provider-core/delivery:
 	bash packages/provider-core/sdk_build/provider_core.sh integration/delivery
 
-checks/base-image/download:
-	bash operations/checker/prepare.sh base-download
+checks/base-image/download: images/acquire
 
 .PHONY: checks/bootstrap/build
 checks/bootstrap/build:
-	bash operations/checker/prepare.sh bootstrap-build
+	@$(provider_inputs); exec bash "$(provider_tools)/image_build.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" checker-bootstrap -
 
 checks/dependencies/download: checks/bootstrap/build
 	bash operations/checker/prepare.sh download
@@ -449,11 +418,13 @@ checks/dependencies/download: checks/bootstrap/build
 checks/dependencies/check:
 	bash operations/checker/prepare.sh check
 
-checks/image/build: checks/bootstrap/build
-	bash operations/checker/prepare.sh build
+checks/dependencies/capture: checks/dependencies/download
+	@bash operations/checker/prepare.sh capture
 
-checks/prepare:
-	bash operations/checker/prepare.sh prepare
+checks/image/build: packages/intent/check checks/dependencies/capture
+	@$(provider_inputs); pool=$$(choose WHEELHOUSE); exec bash "$(provider_tools)/image_build.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" checker "$$pool"
+
+checks/prepare: checks/image/build
 
 checks/python-cache/clean:
 	bash host/tools/python_cache_clean.sh
@@ -575,13 +546,6 @@ engine/cache/gc:
 	[[ $$DOCKER_CONTEXT_INPUT_ORIGIN == 'command line' && $$ENGINE_CONFIG_INPUT_ORIGIN == 'command line' && -v ENGINE_CONFIG_INPUT && -n $$ENGINE_CONFIG_INPUT ]] || { printf '%s\n' 'Supply DOCKER_CONTEXT=<context> and ENGINE_CONFIG=/absolute/daemon.json on the Make command line.' >&2; exit 2; }
 	bash operations/docker/engine_cache_gc.sh run "$$DOCKER_CONTEXT_INPUT" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$ENGINE_CONFIG_INPUT"
 
-packages/images/retire:
-	bash -eu -o pipefail -c 'root=$$PWD; source operations/docker/image_fingerprint.sh; sdk_image_retirement'
-
 .PHONY: tests/acquisition/compose
 tests/acquisition/compose:
 	@bash tests/repository/run.sh tests/acquisition/compose
-
-.PHONY: packages/provider-core/locks/refresh
-packages/provider-core/locks/refresh:
-	bash packages/provider-core/sdk_build/refresh_locks.sh

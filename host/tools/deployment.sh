@@ -25,15 +25,33 @@ deployment_volumes() {
 }
 
 deployment_probe() {
-    local name=$1
-    local -a volumes
-    mapfile -d '' -t volumes < "$run/inputs/$name.volumes"
+    local name=$1 user
+    local prefix="$run/inputs/$name"
+    local -a images=() options=() grants=() application=() volumes=()
+    mapfile -d '' -t images < "$prefix.image"
+    mapfile -d '' -t options < "$prefix.options"
+    mapfile -d '' -t grants < "$prefix.grants"
+    mapfile -d '' -t application < "$prefix.application"
+    mapfile -d '' -t volumes < "$prefix.volumes"
+    [[ ${#images[@]} == 1 && -n ${images[0]} ]] || return 2
+    if [[ ${#options[@]} == 0 ]]; then
+        # Private capacity request files must be readable as their host owner.
+        # The common identity operation owns mapping and its exact scope receipt.
+        operation_host_identity "$bundle" "${images[0]}" /usr/local/bin/python "$(id -u)" "$(id -g)" || return "$?"
+        user=$operation_host_uid:$operation_host_gid
+    elif [[ ${#options[@]} == 2 && ${options[0]} == --container-user && ${options[1]} =~ ^[0-9]+:[0-9]+$ ]]; then
+        user=${options[1]}
+    else
+        printf '%s\n' 'Cannot run deployment preflight: expected mapped host identity or one numeric container user.' >&2
+        return 2
+    fi
     if [[ ${#volumes[@]} != 0 ]]; then
         deployment_volumes "$run/logs/$name.volumes" "${volumes[@]}"
     fi
-    operation_call --controller --acquisition-receipt "$run/logs/$name.retired" 'offline deployment preflight' untimed stdio \
-        bash "$deployment_tools/deployment_probe.sh" "$bundle" "$endpoint" \
-        "$run/inputs/$name" "$run/logs/$name.retired" \
+    # One operation owns worker creation, attachment, logs and retirement.
+    # This preserves the projected offline grants without another worker scope.
+    operation_run untimed --pull never --network none --user "$user" "${grants[@]}" \
+        "${images[0]}" "${application[@]}" \
         > "$run/logs/$name.stdout" 2> "$run/logs/$name.stderr"
 }
 
@@ -132,6 +150,9 @@ deployment_run() {
     operation_effect_pending=false
     printf '0\n' > "$run/logs/$operation.exit-status"
     printf '{"operation":"%s","compose_completed":true}\n' "$operation" > "$run/deployment.json"
+    # This phase already succeeded even if observation or private cleanup fails.
+    # Report that fact once; the shared owner retains the later failure cause.
+    printf -v operation_diagnostic '%sCompose %s completed.\n' "$operation_diagnostic" "$operation"
     _deployment_snapshot after
     exit 0
 }

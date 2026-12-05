@@ -26,14 +26,8 @@ class AcquisitionScopeTests(unittest.TestCase):
         shutil.copytree(repository / 'packages/acquisition/acquisition_tool', bundle / 'acquisition_tool')
         shutil.copytree(repository / 'packages/acquisition/compose', bundle / 'compose')
         (bundle / 'tools').mkdir()
-        (bundle / 'tools/validation/upstream').mkdir(parents=True)
         shutil.copyfile(repository / 'host/tools/inference_native.sh', bundle / 'tools/inference_native.sh')
         shutil.copyfile(repository / 'host/tools/docker_client.sh', bundle / 'tools/docker_client.sh')
-
-        shutil.copyfile(
-            repository / 'host/tools/validation/upstream/container_ids.sh',
-            bundle / 'tools/validation/upstream/container_ids.sh',
-        )
 
         return bundle
 

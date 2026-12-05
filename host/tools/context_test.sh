@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Qualify real context selection and endpoint propagation with private client state.
 # The selected engine runs one read-only cache check; no image build or download
-# is part of this lane. The existing checker owner retires its temporary workers.
+# is part of this lane. The common operation retires its temporary workers.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-source "$root/host/tools/docker_context.sh"
+shared=$root/bootstrap/acquisition/tools
+source "$shared/docker_context.sh"
 select_docker_context
-source "$root/host/tools/wheelhouse_path.sh"
+source "$shared/operator.sh" "$root"
 select_wheelhouse
 require_wheelhouse_pool
-source "$root/operations/docker/sdk_operation.sh"
-sdk_operation_begin
+source "$shared/container_operation.sh"
+operation_begin "$root" test context tests.json
 
 context_token=${operation_directory##*.}
 selected_context=sdk-selected-$context_token
@@ -28,7 +29,7 @@ operation_call 'select ambient test context' 30 stdio "${engine[@]}" context use
 operation_call 'resolve real test context' 30 stdio env -u NMR_SELECTED_DOCKER_ENDPOINT \
     DOCKER_CONFIG="$private_config" DOCKER_HOST="unix://$operation_directory/poison.sock" \
     DOCKER_CONTEXT="$ambient_context" DOCKER_CONTEXT_INPUT="$selected_context" DOCKER_CONTEXT_INPUT_ORIGIN='command line' \
-    bash "$root/host/tools/docker_context.sh" --endpoint > "$operation_directory/endpoint"
+    bash "$shared/docker_context.sh" --endpoint > "$operation_directory/endpoint"
 if ! cmp -s "$operation_directory/endpoint" <(printf '%s\n' "$NMR_SELECTED_DOCKER_ENDPOINT"); then
     printf '%s\n' 'Cannot qualify Docker context selection: the resolved endpoint differs from the selected engine.' >&2
     exit 2

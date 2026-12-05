@@ -6,12 +6,19 @@ if [[ $root =~ [[:cntrl:],] ]]; then
     printf '%s\n' 'Cannot mount test inputs: checkout path contains a comma or control character.' >&2
     exit 2
 fi
-source "$root/host/tools/docker_context.sh"
+shared=$root/bootstrap/acquisition/tools
+source "$shared/docker_context.sh"
 select_docker_context
-source "$root/operations/docker/base_image.sh"
-source "$root/operations/docker/sdk_operation.sh"
-source "$root/host/tools/validation/upstream/image_ids.sh"
-sdk_operation_begin
+source "$shared/container_operation.sh"
+operation_begin "$root" test acquisition-network tests.json
+operation_call 'render test base declaration' 30 stdio "${engine[@]}" compose \
+    --project-directory "$root" --env-file /dev/null -f "$root/compose/images.yaml" \
+    config --format json > "$operation_record_run/inputs/images.json"
+base_reference=$(python3 -I -S -B -c \
+    'import json,sys; print(json.load(open(sys.argv[1]))["services"]["acquisition-bootstrap"]["image"])' \
+    "$operation_record_run/inputs/images.json")
+base_image=$(python3 -I -S -B "$shared/image_build.py" acquired-image \
+    "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$base_reference")
 ordered_container_retirement=true
 record_container() {
     operation_retire_order=("$operation_container" "${operation_retire_order[@]}")

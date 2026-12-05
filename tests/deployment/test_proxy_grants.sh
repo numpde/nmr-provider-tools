@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 [[ $# == 1 && -d $1 ]] || exit 2
 directory=$1
 source "$root/operations/delivery/validation/upstream/docker_inspection.sh"
-source "$root/operations/delivery/adapters/docker_inspection.sh"
+source "$root/operations/delivery/deploy.sh"
 identifier=$(printf 'a%.0s' {1..64})
 project=joint-proxy
 volume=joint-proxy-socket

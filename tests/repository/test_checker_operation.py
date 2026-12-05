@@ -114,8 +114,6 @@ if operation_run "$budget" inert-image; then exit 0; else exit "$?"; fi
         shadow = self.directory / "identity-checkout"
 
         (shadow / "host/tools").mkdir(parents=True)
-        (shadow / "host/tools/adapters").mkdir(parents=True)
-        (shadow / "host/tools/validation/upstream").mkdir(parents=True)
 
         shutil.copyfile(ROOT / "host/tools/inference_native.sh", shadow / "host/tools/inference_native.sh")
 
@@ -123,9 +121,6 @@ if operation_run "$budget" inert-image; then exit 0; else exit "$?"; fi
             "container_operation.sh",
             "docker_client.sh",
             "image_lifecycle.sh",
-            "adapters/docker_inspection.sh",
-            "validation/upstream/container_ids.sh",
-            "validation/upstream/container_state.sh",
         ):
             shutil.copyfile(ROOT / "host/tools" / name, shadow / "host/tools" / name)
 
@@ -295,102 +290,6 @@ exit "$status"
         self.assertEqual(["create", "start", "ps", "rm", "ps"], (self.directory / "calls").read_text().splitlines())
         self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
 
-    def run_build(self, scenario: str) -> subprocess.CompletedProcess[str]:
-        """Run the actual SDK adapter with an observable image-retirement port."""
-        sdk_checkout = self.directory / "checkout"
-
-        (sdk_checkout / "host/tools").mkdir(parents=True)
-        (sdk_checkout / "host/tools/adapters").mkdir(parents=True)
-        (sdk_checkout / "host/tools/validation/upstream").mkdir(parents=True)
-
-        shutil.copyfile(ROOT / "host/tools/inference_native.sh", sdk_checkout / "host/tools/inference_native.sh")
-
-        for relative_source in (
-            "container_operation.sh",
-            "docker_client.sh",
-            "image_lifecycle.sh",
-            "adapters/docker_inspection.sh",
-            "validation/upstream/container_ids.sh",
-            "validation/upstream/container_state.sh",
-        ):
-            shutil.copyfile(ROOT / "host/tools" / relative_source, sdk_checkout / "host/tools" / relative_source)
-
-        (sdk_checkout / "operations/docker").mkdir(parents=True)
-
-        shutil.copyfile(
-            ROOT / "operations/docker/sdk_operation.sh",
-            sdk_checkout / "operations/docker/sdk_operation.sh"
-        )
-
-        (sdk_checkout / "operations/docker/image_fingerprint.sh").write_text(
-            '''sdk_image_retirement() {
-set -eu
-[[ $1 == --automatic ]]
-[[ ! -e $PROBE_STATE ]]
-readarray -t paths < "$PROBE_REPORT"
-[[ ! -e ${paths[0]} && ! -e ${paths[1]} ]]
-exec {borrow}< "$root"
-flock --exclusive --nonblock "$borrow"
-printf 'retired\\n' > "$PROBE_REPORT.retired"
-}
-'''
-        )
-
-        (build_command, build_environment) = self.invocation(scenario)
-        build_command[-1] = str(sdk_checkout)
-
-        build_command[2] = build_command[2].replace(
-            'host/tools/container_operation.sh',
-            'operations/docker/sdk_operation.sh'
-        )
-
-        build_command[2] = build_command[2].replace('operation_begin "$root"', 'sdk_operation_begin')
-
-        build_command[2] = build_command[2].replace(
-            'budget=10',
-            (
-                'image_retire_after_success=true\n'
-                'operation_success=$\'build completed\\n\'\n'
-                'if [[ $PROBE_SCENARIO == reporter-unknown ]]; then\n'
-                '    operation_report() {\n'
-                '        inference_retirement_confirmed=false\n'
-                '        printf "false\\n" > "$PROBE_REPORT.reported"\n'
-                '        return 17\n'
-                '    }\n'
-                'fi\n'
-                'budget=10'
-            ),
-        )
-
-        return subprocess.run(
-            build_command,
-            env=build_environment,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False
-        )
-
-    def test_successful_build_retires_images_only_after_cleanup_and_lock_release(self) -> None:
-        completed_process = self.run_build("success")
-
-        self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
-        self.assertEqual("retired\n", pathlib.Path(self.environment["PROBE_REPORT"] + ".retired").read_text())
-        self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
-
-    def test_unconfirmed_reporter_cannot_start_automatic_image_retirement(self) -> None:
-        """Settled build success survives reporting uncertainty without a new effect."""
-        completed_process = self.run_build("reporter-unknown")
-
-        self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
-        self.assertEqual("false\n", pathlib.Path(self.environment["PROBE_REPORT"] + ".reported").read_text())
-        self.assertFalse(pathlib.Path(self.environment["PROBE_REPORT"] + ".retired").exists())
-        self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
-        self.assertEqual(["create", "start", "ps", "rm", "ps"], (self.directory / "calls").read_text().splitlines())
-
-        with checkout_image_lease(self.directory / "checkout", exclusive=True):
-            pass
-
     def test_failed_client_preparation_keeps_private_cause_without_false_engine_unknown(self) -> None:
         consumer_root = self.directory / "consumer"
 
@@ -529,9 +428,7 @@ exit 23
             "work.py",
             "image_build.sh",
             "image_build.py",
-            "adapters/docker_inspection.sh",
-            "validation/upstream/container_ids.sh",
-            "validation/upstream/container_state.sh",
+            "package.sh",
         ):
             destination = bundle / "tools" / relative
 
@@ -542,7 +439,7 @@ exit 23
 
         acquisition.mkdir()
 
-        for name in ("__init__.py", "context.py"):
+        for name in ("__init__.py", "context.py", "source_update.py"):
             shutil.copyfile(ROOT / "packages/acquisition/acquisition_tool" / name, acquisition / name)
 
         with (acquisition / "context.py").open("a") as adapter:
@@ -555,11 +452,35 @@ def source_git(root, *arguments):
     ])
 """)
 
+        base = "sha256:" + "c" * 64
+
+        project_text = (
+            '[project]\n'
+            'dependencies=[]\n'
+        )
+
+        lock_text = json.dumps(
+            {
+                "inputs": {"pyproject.toml": hashlib.sha256(project_text.encode()).hexdigest()},
+                "requested-groups": [],
+            }
+        )
+
         committed_sources = {
-            "compose/images.yaml": "services: {provider: {build: {context: .}}}\n",
-            "Dockerfile": "FROM scratch\n"
+            "compose/images.yaml": (
+                f"services:\n"
+                f"  provider:\n"
+                f"    build: {{context: ., dockerfile: Dockerfile}}\n"
+                f"    x-package:\n"
+                f"      project: ../pyproject.toml\n"
+                f"      lock: ../pylock.toml\n"
+                f"      base: {base}\n"
+            ),
+            "Dockerfile": "FROM environment\n"
                 "COPY payload.py /payload.py\n",
             "payload.py": 'VALUE = "committed"\n',
+            "pyproject.toml": project_text,
+            "pylock.toml": lock_text,
         }
 
         for (name, contents) in committed_sources.items():
@@ -584,17 +505,12 @@ docker_client_prepare() {
 '''
         )
 
-        (project / "pyproject.toml").write_text('[project]\n'
-            'dependencies=[]\n')
-
-        project_hash = hashlib.sha256((project / "pyproject.toml").read_bytes()).hexdigest()
-
-        (project / "pylock.toml").write_text(json.dumps({"project-sha256": project_hash}))
         (pool / "wheelhouse.pyz").write_bytes(b"selected tool fixture")
         (pool / "fixture.whl").write_bytes(b"selected wheel bytes")
         (pool / "unselected.whl").write_bytes(b"not in the verified selection")
+        (project / "builds").mkdir()
 
-        (project / "tool.json").write_text(
+        (project / "builds/wheelhouse-release.json").write_text(
             json.dumps(
                 {
                     "name": "wheelhouse.pyz",
@@ -603,23 +519,55 @@ docker_client_prepare() {
             )
         )
 
-        (project / "projection.py").write_text(r'''import json, pathlib, sys
-sys.path.insert(0, __import__('os').environ['BUILD_SOURCE_TOOLS'])
-from image_build import capture_inputs
-from work import read_record, write_record
-action, stage, profile, pool = sys.argv[1:]
-stage, pool = pathlib.Path(stage), pathlib.Path(pool)
-root = pathlib.Path(__file__).parent
-if action == 'capture':
-    pin = read_record(root / 'tool.json')
-    capture_inputs(project_file=root / 'pyproject.toml', lock_file=root / 'pylock.toml', wheelhouse_archive=pool / pin['name'], tool_sha256=pin['sha256'], captured_inputs=stage)
-elif action == 'target':
-    selected = read_record(stage / 'target.json')['target'][profile]
-    write_record(stage / 'bake.json', {'target': {profile: selected}})
-    (stage / 'base.txt').write_text(selected['args']['PYTHON_BASE'] + '\n')
-else:
-    raise ValueError(action)
+        (bundle / "images").mkdir()
+        shutil.copyfile(ROOT / "host/images/python.Dockerfile", bundle / "images/python.Dockerfile")
+        shutil.copyfile(ROOT / "packages/type-requirements/src/type_requirements.py", bundle / "type_requirements.py")
+
+        # Identity projection is an already qualified external port. The real
+        # source verifier still admits the complete captured fixture inventory.
+        (acquisition / "owner.sh").write_text(r'''acquisition_project_ids() {
+    [[ $2 == 2 && $3 == unix:///fixture.sock && $4 == sha256:$(printf 'c%.0s' {1..64}) ]]
+    printf 'retired\n' > "$5"
+    local -n values=$1
+    values=("$(id -u)" "$(id -g)")
+}
 ''')
+
+        with (bundle / "tools/work.py").open("a") as publication:
+            publication.write(r'''
+_fixture_publish_images = publish_images
+def publish_images(*arguments):
+    import time
+    if os.environ.get('PROOF_GATE_PUBLISH'):
+        evidence = Path(os.environ['PROOF_DIR'])
+        (evidence / 'publish.ready').touch()
+        while not (evidence / 'publish.release').exists():
+            time.sleep(.01)
+    return _fixture_publish_images(*arguments)
+''')
+
+        payload_files = {}
+
+        for captured in sorted(bundle.rglob("*")):
+            if captured.is_file():
+                captured.chmod(0o644)
+
+                payload_files[captured.relative_to(bundle).as_posix()] = {
+                    "mode": 0o644,
+                    "size": captured.stat().st_size,
+                    "sha256": hashlib.sha256(captured.read_bytes()).hexdigest(),
+                }
+
+        (bundle / "acquisition-manifest.json").write_text(
+            json.dumps(
+                {
+                    "release_version": "1.2.3",
+                    "source_revision": "a" * 40,
+                    "payload_files": payload_files,
+                    "dependency_inputs": {},
+                }
+            )
+        )
 
         self.engine.write_text(r'''import hashlib, json, os, pathlib, sys, time
 if sys.argv[1:2] == ['--git']:
@@ -630,7 +578,11 @@ if sys.argv[1:2] == ['--git']:
     arguments = arguments[6:]
     sources = {name: contents.encode() for name, contents in json.loads(os.environ['PROOF_COMMITTED_SOURCE']).items()}
     blobs = {hashlib.sha1(b'blob ' + str(len(contents)).encode() + b'\0' + contents).hexdigest(): (name, contents) for name, contents in sources.items()}
-    if arguments[:2] == ['cat-file', 'blob'] and len(arguments) == 3:
+    if arguments[0] == 'show':
+        revision, name = arguments[1].split(':', 1)
+        if revision != 'a' * 40: raise SystemExit('Unexpected dependency revision')
+        sys.stdout.buffer.write(sources[name])
+    elif arguments[:2] == ['cat-file', 'blob'] and len(arguments) == 3:
         sys.stdout.buffer.write(blobs[arguments[2]][1])
     elif arguments[0] == 'ls-tree':
         recursive, terminated = '-r' in arguments, '-z' in arguments
@@ -657,7 +609,11 @@ while a and a[0] in ('--config','--host'):
         with (p/'private-paths').open('a') as output: output.write(str(pathlib.Path(a[1]).parent)+'\n')
     a=a[2:]
 with (p/'calls.jsonl').open('a') as f: f.write(json.dumps(a)+'\n')
-if a[0]=='create':
+if a[0]=='compose':
+    declaration={'services':{'provider':{'build':{'context':'.','dockerfile':'Dockerfile'},
+        'x-package':{'project':'../pyproject.toml','lock':'../pylock.toml','base':'sha256:'+'c'*64}}}}
+    print(json.dumps(declaration))
+elif a[0]=='create':
     label=next(value for value in a if value.startswith('org.nmr-provider-tools.operation='))
     with (p/'private-paths').open('a') as output: output.write('/tmp/'+label.split('=',1)[1]+'\n')
     n=len(list(state.iterdir()))+1;identity=f'{n:064x}'
@@ -675,9 +631,15 @@ elif a[0]=='start':
     result={'artifact_entries':[{'filename':wheel.name,'source_path':'/pool/'+wheel.name,'sha256':hashlib.sha256(wheel.read_bytes()).hexdigest()}]}
     if '--requirements' in args: (stage/'scratch/install.txt').write_text('file:///wheels/fixture.whl --hash=sha256:'+result['artifact_entries'][0]['sha256']+'\n')
     print(json.dumps(result))
+elif a[0]=='inspect':
+    print('false 0')
+elif a[0]=='logs':
+    args=json.loads((state/a[-1]).read_text())
+    wheel=pathlib.Path(os.environ['PROOF_POOL'])/'fixture.whl'
+    print(json.dumps({'artifact_entries':[{'filename':wheel.name,'source_path':'/pool/'+wheel.name,'sha256':hashlib.sha256(wheel.read_bytes()).hexdigest()}]}))
 elif a[:2]==['buildx','bake']:
     if '--print' in a:
-        print(json.dumps({'target':{a[-1]:{'args':{'PYTHON_BASE':'fixture-base'},'tags':['fixture:original'],'context':'.','dockerfile':'Dockerfile'}}}))
+        print(json.dumps({'target':{a[-1]:{'args':{'PYTHON_BASE':'sha256:'+'c'*64},'tags':['fixture:original'],'context':'.','dockerfile':'Dockerfile'}}}))
     else:
         (p/'bake.ready').touch()
         while not (p/'bake.release').exists(): time.sleep(.01)
@@ -685,7 +647,22 @@ elif a[:2]==['buildx','bake']:
         if not status: pathlib.Path(a[a.index('--metadata-file')+1]).write_text(json.dumps({'provider':{'containerimage.digest':os.environ.get('PROOF_IDENTITY','sha256:'+'a'*64)}}))
         sys.exit(status)
 elif a[0]=='info': print('["name=rootless"]')
-elif a[:2]==['image','inspect']: print(os.environ.get('PROOF_OBSERVED_ID','sha256:'+'b'*64))
+elif a[:2]==['image','inspect']:
+    aliases=json.loads((p/'image-aliases').read_text()) if (p/'image-aliases').exists() else {}
+    if a[-1] in aliases: print(aliases[a[-1]])
+    elif a[-1]=='sha256:'+'c'*64:
+        print(json.dumps({'id':a[-1],'os':'linux','architecture':'amd64'}))
+    else: print(os.environ.get('PROOF_OBSERVED_ID','sha256:'+'b'*64))
+elif a[:2]==['image','ls']:
+    aliases=json.loads((p/'image-aliases').read_text()) if (p/'image-aliases').exists() else {}
+    if a[-1] in aliases: print(aliases[a[-1]])
+elif a[:2]==['image','tag']:
+    aliases=json.loads((p/'image-aliases').read_text()) if (p/'image-aliases').exists() else {}
+    aliases[a[-1]]=a[-2]
+    (p/'image-aliases').write_text(json.dumps(aliases))
+elif a[:2]==['image','rm']:
+    aliases=json.loads((p/'image-aliases').read_text()); del aliases[a[-1]]
+    (p/'image-aliases').write_text(json.dumps(aliases))
 elif a[0]=='ps':
     for f in state.iterdir(): print(f.name)
 elif a[0]=='rm':
@@ -717,15 +694,8 @@ git() {
     [[ ! -v GIT_DIR ]]
     printf 'a%.0s' {1..40}; printf '\n'
 }
-python3() {
-    if [[ -n ${PROOF_GATE_PUBLISH-} && ${4-} == "$BUILD_SOURCE_TOOLS/image_build.py" && ${5-} == publish ]]; then
-        touch "$PROOF_DIR/publish.ready"
-        while [[ ! -e $PROOF_DIR/publish.release ]]; do sleep 0.01; done
-    fi
-    "$PROOF_REAL_PYTHON" "$@"
-}
-export -f git python3
-exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provider "$3" projection
+export -f git
+exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provider "$3"
 ''',
             "bash",
             str(project),
@@ -848,7 +818,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         captured_source = run / "inputs/source-capture/source"
 
         self.assertEqual(
-            {"Dockerfile", "payload.py", "compose/images.yaml"},
+            {"Dockerfile", "payload.py", "compose/images.yaml", "pyproject.toml", "pylock.toml"},
             {
                 item["path"]
                 for item in json.loads((run / "inputs/sources.json").read_text())["contexts"]
@@ -891,9 +861,14 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
                 self.assertNotEqual(0, status)
                 self.assertTrue(run.name.endswith(".failed"), (evidence / "stderr").read_text())
-                self.assertEqual([], calls)
+                self.assertTrue(all((call[0] == "compose") for call in calls), calls)
                 self.assertEqual("failure", json.loads((run / "images.json").read_text())["outcome"])
-                self.assertTrue((run / "inputs/pyproject.toml").exists())
+
+                if kind in ("missing-lock", "stale-lock"):
+                    self.assertEqual(
+                        (project / "pyproject.toml").read_bytes(),
+                        (run / "inputs/intent/pyproject.toml").read_bytes(),
+                    )
 
     def test_fixed_build_uncertain_bake_or_unadmitted_image_keeps_inputs_unpublished(self):
         fixture = self.transaction_fixture()

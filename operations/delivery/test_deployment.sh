@@ -6,13 +6,17 @@ source "$root/operations/testing/privacy.sh"
 [[ $# == 0 ]] || exit 2
 uid=$(id -u) gid=$(id -g)
 if [[ $uid == 0 || $gid == 0 || $root =~ [[:cntrl:],] ]]; then exit 2; fi
-source "$root/host/tools/validation/upstream/image_ids.sh"
+source "$root/bootstrap/acquisition/tools/docker_client.sh"
 [[ -v SHARED_RUNTIME_IMAGE_INPUT_ORIGIN && $SHARED_RUNTIME_IMAGE_INPUT_ORIGIN == 'command line' \
     && -v SHARED_RUNTIME_IMAGE_INPUT ]] && docker_full_image_id "$SHARED_RUNTIME_IMAGE_INPUT" \
     || { printf '%s\n' 'Use tests/deployment with explicit SHARED_RUNTIME_IMAGE from delivery/image/build.' >&2; exit 2; }
 image=$SHARED_RUNTIME_IMAGE_INPUT
-source "$root/operations/docker/sdk_operation.sh"
-sdk_operation_begin
+source "$root/bootstrap/acquisition/tools/docker_context.sh"
+select_docker_context
+source "$root/bootstrap/acquisition/tools/container_operation.sh"
+operation_begin "$root" test delivery-deployment
+source "$root/operations/delivery/image_identity.sh"
+delivery_admit_release "$image"
 docker_inspect_image_id_and_label "$operation_directory/image" "$image" org.nmr-provider-tools.role
 cmp -s "$operation_directory/image" <(printf '%s delivery\n' "$image") || exit 2
 operation_run untimed --pull never --network none --init --read-only --user "$uid:$gid" --cap-drop ALL \
@@ -21,7 +25,7 @@ operation_run untimed --pull never --network none --init --read-only --user "$ui
     --env "PRIVACY_TESTS=$privacy_tests" \
     --mount "type=bind,src=$root/packages/provider-core/tests,dst=/test-support/tests,readonly" \
     --mount "type=bind,src=$root/tests/deployment,dst=/qualification,readonly" \
-    --entrypoint /opt/provider-core/environment/bin/python "$image" -I -B -c '
+    --entrypoint /usr/local/bin/python "$image" -I -B -c '
 import runpy
 import sys
 sys.path.insert(0, "/test-support")

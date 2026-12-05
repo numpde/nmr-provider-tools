@@ -3,16 +3,20 @@
 set -euo pipefail
 umask 077
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-source "$root/operations/delivery/validation/upstream/docker_inspection.sh"
+source "$root/bootstrap/acquisition/tools/docker_client.sh"
+source "$root/operations/delivery/deploy.sh"
 [[ $# == 2 && $1 =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] && docker_full_image_id "$2" || {
     printf '%s\n' 'Cannot retire old delivery sockets: select the project and immutable shared delivery image.' >&2
     exit 2
 }
 project=$1 image=$2 uid=$(id -u) gid=$(id -g)
 [[ $uid != 0 && $gid != 0 ]] || { printf '%s\n' 'Cannot retire old delivery sockets as root; use the installing account.' >&2; exit 2; }
-source "$root/operations/docker/sdk_operation.sh"
-source "$root/operations/delivery/adapters/docker_inspection.sh"
-sdk_operation_begin
+source "$root/bootstrap/acquisition/tools/docker_context.sh"
+select_docker_context
+source "$root/bootstrap/acquisition/tools/container_operation.sh"
+operation_begin "$root" retire delivery
+source "$root/operations/delivery/image_identity.sh"
+delivery_admit_release "$image"
 removal_requested=false
 report_failure() {
     printf 'Cannot retire old delivery sockets: %s\n' "$1" >&2
@@ -21,7 +25,7 @@ report_failure() {
     fi
 }
 retain_uncertain_removal() {
-    trap - EXIT
+    retain_operation=true
     printf 'Removal may still be running; retained operation %q and client %q, including its project reservation. Inspect before retrying.\n' \
         "$operation_directory" "$docker_client_directory" >&2
     if [[ -n $operation_diagnostic ]]; then printf '%s' "$operation_diagnostic" >&2; fi

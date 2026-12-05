@@ -16,15 +16,13 @@ import json
 import os
 import re
 import reprlib
-import shutil
-import tempfile
 import pathlib
 
 from tools.adapters import debian
-from tools.adapters.http_download import https_download_opener
+from acquisition_tool.adapters.public_release import fetch_sized_artifact
 from tools.artifacts import fsync_directory, regular_file, require_download_proxy
 from tools.installer import duplicate_json_fields
-from tools.installer import install as install_pip, release as installer_release
+from tools.installer import release as installer_release
 from tools.validation.upstream.debian import require_binary_package_filename
 from type_requirements import require_instance, require_type
 
@@ -42,7 +40,9 @@ def declaration(path):
 
     require_instance(dependency_declaration, dict)
 
-    if not ((declaration_fields := set(dependency_declaration)) == (expected_declaration_fields := {"platform", "packages"})):
+    if not (
+        (declaration_fields := set(dependency_declaration)) == (expected_declaration_fields := {"platform", "packages"})
+    ):
         raise ValueError(f"{reprlib.repr(declaration_fields)=} should match {expected_declaration_fields=}")
 
     if not ((declared_platform := dependency_declaration["platform"]) == (expected_platform := "linux/amd64")):
@@ -59,7 +59,10 @@ def declaration(path):
 
     require_instance(package, dict)
 
-    if not ((package_fields := set(package)) == (expected_package_fields := {"name", "version", "file", "url", "size", "sha256"})):
+    if not (
+        (package_fields := set(package))
+        == (expected_package_fields := {"name", "version", "file", "url", "size", "sha256"})
+    ):
         raise ValueError(f"{reprlib.repr(package_fields)=} should match {expected_package_fields=}")
 
     require_instance(package["name"], str)
@@ -81,9 +84,18 @@ def declaration(path):
     if not re.fullmatch(version_pattern, package_version):
         raise ValueError(f"{reprlib.repr(package_version)=} should match {version_pattern=}")
 
-    require_binary_package_filename(filename, package_name=package_name, package_version=package_version, architecture="amd64")
+    require_binary_package_filename(
+        filename,
+        package_name=package_name,
+        package_version=package_version,
+        architecture="amd64"
+    )
+
     download_url = package["url"]
-    expected_download_url = f"https://deb.debian.org/debian/pool/main/m/make-dfsg/{filename}"  # machine-string: selected Debian archive URL
+
+    expected_download_url = (
+        f"https://deb.debian.org/debian/pool/main/m/make-dfsg/{filename}"  # machine-string: selected Debian archive URL
+    )
 
     if not (download_url == expected_download_url):
         raise ValueError(f"{reprlib.repr(download_url)=} should match {reprlib.repr(expected_download_url)=}")
@@ -160,52 +172,19 @@ def capture(packages, pool, destination):
     fsync_directory(destination)
 
 
-def publish(package, staged, destination):
-    """Publish without replacing an existing cache inode, including a peer's win."""
-    verify(package, staged)
-
-    with regular_file(staged) as stream:
-        os.fchmod(stream.fileno(), 0o644)
-        os.fsync(stream.fileno())
-
-    try:
-        os.link(staged, destination, follow_symlinks=False)
-    except FileExistsError:
-        verify(package, destination)
-
-    fsync_directory(destination.parent)
-
-
-def download(packages, pool):
+def download(packages: list[dict[str, object]], pool: pathlib.Path) -> None:
+    """Keep Debian identity policy here; shared transfer owns bytes and publication."""
     require_download_proxy()
 
-    if (pool.is_symlink()) or (not pool.is_dir()):
-        raise ValueError(f"{pool=} should be a directory without a symlink")
-
     for package in packages:
-        destination = pool / package["file"]
-
-        if destination.exists() or destination.is_symlink():
-            verify(package, destination)
-            continue
-
-        print(f"Downloading {package['file']=} into {pool=}", flush=True)
-        opener = https_download_opener()
-
-        with tempfile.NamedTemporaryFile(prefix=".checker-download-", suffix=".part", dir=pool) as target:
-            with opener.open(package["url"], timeout=60) as response:
-                remaining = package["size"] + 1
-
-                while remaining and (chunk := response.read(min(remaining, 1024 * 1024))):
-                    target.write(chunk)
-                    remaining -= len(chunk)
-
-            target.flush()
-            os.fchmod(target.fileno(), 0o644)
-            os.fsync(target.fileno())
-            publish(package, pathlib.Path(target.name), destination)
-
-        fsync_directory(pool)
+        fetch_sized_artifact(
+            pool,
+            url=package["url"],
+            name=package["file"],
+            size=package["size"],
+            digest=package["sha256"],
+            algorithm="sha256",
+        )
 
 
 def install(packages, directory):
@@ -240,7 +219,7 @@ def main():
     if args.installer is not None:
         record = installer_release(args.installer)
 
-        artifacts.append(record | { "file": record["name"] })
+        artifacts.append(record | {"file": record["name"]})
 
     if args.action == "capture":
         if args.destination is None:
@@ -251,9 +230,6 @@ def main():
         download(artifacts, args.directory)
     elif args.action == "install":
         install(packages, args.directory)
-
-        if args.installer is not None:
-            install_pip(args.directory, record)
     else:
         check(artifacts, args.directory)
 

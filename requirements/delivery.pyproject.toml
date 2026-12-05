@@ -1,0 +1,18 @@
+# Generated from SDK package/release intent by sdk_build.refresh_locks.
+# Change that intent, then run make packages/intent; do not edit this view.
+[project]
+name = "provider-core-delivery"
+version = "0"
+requires-python = ">=3.14"
+dependencies = ["provider-core[api]==0.15.5"]
+
+[tool.wheelhouse]
+index = "https://pypi.org/simple"
+
+[tool.wheelhouse.sources."provider-core"]
+wheel = "https://github.com/numpde/nmr-provider-tools/releases/download/v0.15.5/provider_core-0.15.5-py3-none-any.whl"
+sha256 = "b359690b9daee2a2fe7d941203bf10fbdff0d0439a0335a5c40358e20a60f47e"
+
+[tool.wheelhouse.sources."nmr-diagnostics"]
+sha256 = "ed3bb50ee332efb54a0feb9ef139f9351ffe51ddaf774fe1261f852f9c7d8d68"
+wheel = "https://github.com/numpde/nmr-provider-tools/releases/download/nmr-diagnostics-v0.1.1/nmr_diagnostics-0.1.1-py3-none-any.whl"

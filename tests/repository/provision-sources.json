@@ -4,9 +4,9 @@
   "files": [
     {
       "source": "tools/inference_native.sh",
-      "target": "tools/inference_native.sh",
+      "target": "host/tools/inference_native.sh",
       "sha256": "662428e243eb0d61b0c8de9d08a1e027bba01fa0384c4637fa2a39b6d93d8862",
-      "adaptation": "Local guard and operator variable names, test references and current official Python base pin; predicates unchanged."
+      "adaptation": "Native process joining now has one shared host owner."
     },
     {
       "source": "tools/docker_client.sh",
@@ -16,9 +16,9 @@
     },
     {
       "source": "tools/docker.sh",
-      "target": "operations/docker/docker.sh",
+      "target": "host/tools/acquire.sh",
       "sha256": "1f67f94061695282b03cae5762e4e639eef13e55d7f7148e03f6505c6f5bad70",
-      "adaptation": "Local guard and operator variable names, test references and current official Python base pin; predicates unchanged."
+      "adaptation": "Private SDK acquisition controller removed; all callers use the shared acquisition and container-operation owners."
     },
     {
       "source": "tools/bound_http_proxy.py",
@@ -46,13 +46,13 @@
     },
     {
       "source": "tests/test_network_gate.py",
-      "target": "tests/repository/test_network_gate.py",
+      "target": "tests/repository/test_acquisition_scope.py",
       "sha256": "542a05dda04a739174799c0d15c601450a55284447ce40c2ae5b5cee868980be",
-      "adaptation": "Direct transport coverage. Donor offline-lane and daemon-pull rejection methods depend on unported launchers; replacement coverage belongs to the local checker provisioning tests. Worker grants here are explicit test caller inputs; the proxy grants are production-owned."
+      "adaptation": "Private preview-only wrapper tests removed; the shared acquisition scope owns actual routing and retirement behavior."
     },
     {
       "source": "tools/wheelhouse_path.sh",
-      "target": "host/tools/wheelhouse_path.sh",
+      "target": "host/tools/operator.sh",
       "sha256": "f1e5508d6498a67215e08722e18928dbba8f059ee3968137702b81336224d423",
       "adaptation": "Operator aliases renamed. Missing forwarded values still fail as empty input. Unused wheel-population helper functions are omitted; directory selection and explicit-origin admission are retained.",
       "repository": "https://github.com/numpde/pay-to-play",

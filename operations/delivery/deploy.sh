@@ -1,5 +1,131 @@
 #!/usr/bin/env bash
-# Operator config/secrets are inputs. Docker owns queues, sockets and lifecycle.
+# Delivery owns its queue/socket grants and lifecycle decisions. Shared operation
+# functions execute commands and retire their resources. The field projections
+# below are also used by the delivery socket-retirement recipe.
+
+delivery_inspect_image() {
+    operation_metadata "$1" image inspect --format '{{.Id}} {{index .Config.Labels "org.nmr-provider-tools.role"}}' "$2"
+}
+
+delivery_list_project_containers() {
+    operation_metadata "$1" ps --all --quiet --no-trunc --filter "label=com.docker.compose.project=$2"
+}
+
+delivery_list_project_service_containers() {
+    operation_metadata "$1" ps --all --quiet --no-trunc \
+        --filter "label=com.docker.compose.project=$2" --filter "label=com.docker.compose.service=$3"
+}
+
+delivery_list_running_service_containers() {
+    operation_metadata "$1" ps --quiet --no-trunc --filter "label=com.docker.compose.project=$2" \
+        --filter "label=com.docker.compose.service=$3" --filter 'status=running'
+}
+
+delivery_list_healthy_service_containers() {
+    operation_metadata "$1" ps --quiet --no-trunc --filter "label=com.docker.compose.project=$2" \
+        --filter "label=com.docker.compose.service=$3" --filter 'health=healthy'
+}
+
+delivery_inspect_container_owner() {
+    operation_metadata "$1" inspect --type container --format '{{.Id}}|{{index .Config.Labels "org.nmr-provider-tools.delivery"}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}' "$2"
+}
+
+delivery_inspect_container_process() {
+    operation_metadata "$1" inspect --type container --format '{{.State.Status}}|{{.State.ExitCode}}|{{.State.OOMKilled}}' "$2"
+}
+
+delivery_inspect_container_image() {
+    operation_metadata "$1" inspect --type container --format '{{.Image}}' "$2"
+}
+
+delivery_inspect_running_proxy_socket() {
+    operation_metadata "$1" inspect --type container --format \
+        '{{.Id}}|{{.State.Running}}|{{index .Config.Labels "org.nmr-provider-tools.delivery"}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{range .Mounts}}{{if eq .Destination "/route"}}{{.Name}}{{end}}{{end}}' "$2"
+}
+
+delivery_inspect_proxy_liveness() {
+    operation_call 'check the shared proxy process status' 30 stdio "${engine[@]}" exec --user "$3" "$2" \
+        /usr/local/bin/python -I -B -m provider_core.process_status /run/status.json proxy > "$1" 2>&1
+}
+
+delivery_inspect_proxy_image_socket() {
+    operation_metadata "$1" inspect --type container --format \
+        '{{.Image}}|{{range .Mounts}}{{if eq .Destination "/route"}}{{.Name}}{{end}}{{end}}' "$2"
+}
+
+delivery_inspect_proxy_grants() {
+    operation_metadata "$1" inspect --type container --format \
+        '{"user":{{json .Config.User}},"entrypoint":{{json .Config.Entrypoint}},"command":{{json .Config.Cmd}},"network_mode":{{json .HostConfig.NetworkMode}},"dns":{{json .HostConfig.Dns}},"groups":{{json .HostConfig.GroupAdd}},"mounts":{{json .Mounts}},"healthcheck":{{json .Config.Healthcheck}}}' "$2"
+}
+
+delivery_inspect_volume_name() {
+    operation_metadata "$1" volume inspect --format '{{.Name}}' "$2"
+}
+
+delivery_list_volumes_with_prefix() {
+    operation_metadata "$1" volume ls --filter "name=^$2" --format '{{.Name}}'
+}
+
+delivery_inspect_volume_owner() {
+    operation_metadata "$1" volume inspect --format \
+        '{{.Name}}|{{index .Labels "com.docker.compose.project"}}|{{index .Labels "com.docker.compose.volume"}}|{{.Driver}}|{{json .Options}}|{{.CreatedAt}}' "$2"
+}
+
+delivery_list_volume_borrowers() {
+    operation_metadata "$1" ps --all --quiet --no-trunc --filter "volume=$2"
+}
+
+
+
+delivery_image_fields_match() {
+    local observed=$1 expected_image=$2 expected_role=$3
+    [[ $observed == "$expected_image $expected_role" ]]
+}
+
+delivery_container_process_fields_match() {
+    local observed=$1 expected_state=$2
+    [[ $observed =~ ^"$expected_state"\|[0-9]+\|(true|false)$ ]]
+}
+
+# An explicit replacement admits a new command and network policy after proving
+# the incumbent is the same SDK executable with its existing settings grant.
+delivery_proxy_replacement_fields_match() {
+    cmp -s "$1" <(printf '%s|true|%s|%s|proxy|%s\n' "$4" "$5" "$5" "$6") || return 2
+    jq -e --slurpfile actual "$2" '
+        .services.proxy as $expected | $actual[0] as $observed |
+        $observed.user == $expected.user and
+        $observed.entrypoint == $expected.entrypoint and
+        (($observed.groups // []) | type == "array" and all(.[]; type == "string" and test("^[0-9]+$"))) and
+        ([$observed.mounts[] | select(.Destination == "/settings")] |
+            length == 1 and .[0].Type == "bind" and .[0].RW == false and
+            (.[0].Source | type == "string" and startswith("/")))
+    ' "$3" > /dev/null
+}
+
+# Ordinary outbox up borrows the existing proxy only when all fixed proxy
+# grants, including every exact public CA file, still match the selected plan.
+delivery_proxy_reuse_fields_match() {
+    cmp -s "$1" <(printf '%s|true|%s|%s|proxy|%s\n' "$4" "$5" "$5" "$6") || return 2
+    jq -e --slurpfile actual "$2" '
+        .services.proxy as $expected | $actual[0] as $observed |
+        $observed.user == $expected.user and
+        $observed.entrypoint == $expected.entrypoint and
+        $observed.command == $expected.command and
+        $observed.network_mode == $expected.network_mode and
+        $observed.dns == $expected.dns and
+        ($observed.groups // []) == ($expected.group_add // []) and
+        $observed.healthcheck.Test == $expected.healthcheck.test and
+        $observed.healthcheck.Interval == ($expected.healthcheck.interval | rtrimstr("s") | tonumber * 1000000000) and
+        $observed.healthcheck.Timeout == ($expected.healthcheck.timeout | rtrimstr("s") | tonumber * 1000000000) and
+        $observed.healthcheck.Retries == $expected.healthcheck.retries and
+        ([$observed.mounts[] | select(.Type == "bind") | [.Source, .Destination, (.RW | not)]] | sort) ==
+        ([$expected.volumes[] | select(.type == "bind") | [.source, .target, .read_only]] | sort)
+    ' "$3" > /dev/null
+}
+
+# The direct entrypoint runs in this process, so PID-directed cancellation stays
+# with the common owner. Sourcing only exposes delivery's field projections.
+delivery_main() {
 set -euo pipefail
 umask 077
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
@@ -13,10 +139,10 @@ mountable_path() {
     [[ $1 == /* && $1 != / && $(realpath -m -- "$1") == "$1" && ! -L $1 && ! $1 =~ [[:cntrl:],] ]] \
         || { refuse 'input paths must be canonical absolute files without links or mount delimiters.'; return 2; }
 }
-source "$root/operations/docker/sdk_operation.sh"
-source "$root/operations/delivery/adapters/docker_inspection.sh"
-source "$root/operations/delivery/validation/upstream/docker_inspection.sh"
-sdk_operation_begin
+source "$root/bootstrap/acquisition/tools/docker_context.sh"
+select_docker_context
+source "$root/bootstrap/acquisition/tools/container_operation.sh"
+operation_begin "$root" deploy delivery
 
 admit_image() {
     docker_full_image_id "$image" || { refuse 'select an immutable SHARED_RUNTIME_IMAGE from delivery/image/build.'; return 2; }
@@ -33,14 +159,14 @@ helper() {
         --tmpfs /tmp:rw,nosuid,nodev,noexec,size=32m \
         --tmpfs "/run:rw,nosuid,nodev,noexec,size=64k,mode=0700,uid=$uid,gid=$gid" \
         --env PROVIDER_CORE_IN_CONTAINER=1 "${grants[@]}" \
-        --entrypoint /opt/provider-core/environment/bin/python "$image" -I -B "$@"
+        --entrypoint /usr/local/bin/python "$image" -I -B "$@"
 }
 grant_helper_input() {
     local mapped host_settings_gid
     local -a values=()
     host_settings_gid=$(stat -c %g -- "$definition") || return "$?"
-    operation_project_ids values 2 "$image" \
-        --interpreter /opt/provider-core/environment/bin/python --user-uid "$uid" --user-gid "$gid" \
+    operation_project_ids "$root/bootstrap/acquisition" values 2 "$image" \
+        --interpreter /usr/local/bin/python --user-uid "$uid" --user-gid "$gid" \
         --memory-bytes 67108864 --pids-limit 16 --nano-cpus 1000000000 \
         --map uid forward "$uid" --map gid inverse "$host_settings_gid" || return "$?"
     mapped=${values[0]}
@@ -118,14 +244,10 @@ select_shared_definition() {
         || { refuse 'select DEPLOYMENT on the Make command line.'; exit 2; }
     definition="$root/config/deployments/$DEPLOYMENT_INPUT/settings.toml"
     source "$root/operations/delivery/image_identity.sh"
-    recipe=$(delivery_recipe_identity)
-    if ! delivery_inspect_recipe_image "$operation_directory/recipe-image" "nmr-provider-tools/delivery-recipe:$recipe"; then
-        refuse 'the pinned delivery image is not prepared; run make delivery/prepare.'; exit 2
-    fi
-    IFS=' ' read -r image actual_recipe < "$operation_directory/recipe-image"
-    [[ $actual_recipe == "$recipe" ]] && cmp -s "$operation_directory/recipe-image" <(printf '%s %s\n' "$image" "$recipe") \
-        || { refuse 'the prepared image does not match the current release recipe; run make delivery/prepare.'; exit 2; }
+    delivery_select_image > "$operation_directory/selected-image"
+    IFS= read -r image < "$operation_directory/selected-image"
     admit_image
+    delivery_admit_release "$image"
     mountable_path "$definition"
     [[ -f $definition && $(stat -c %s -- "$definition") -le 65536 ]] \
         || { refuse 'the shared settings must be a regular file of at most 65536 bytes.'; exit 2; }
@@ -146,7 +268,7 @@ select_shared_definition() {
         "$operation_directory/shared.toml" > "$operation_directory/interface"
     IFS= read -r proxy_interface < "$operation_directory/interface"
     operation_call 'capture shared proxy resolvers' 10 stdio python3 -I -S -B \
-        "$root/packages/acquisition/acquisition_tool/dns.py" --interface "$proxy_interface" --output "$operation_directory/resolv.conf"
+        "$root/bootstrap/acquisition/acquisition_tool/dns.py" --interface "$proxy_interface" --output "$operation_directory/resolv.conf"
     grant_helper_input "$operation_directory/resolv.conf"
     grants=(--mount "type=bind,src=$operation_directory/shared.toml,dst=/input/shared.toml,readonly"
         --mount "type=bind,src=$operation_directory/resolv.conf,dst=/input/resolv.conf,readonly")
@@ -177,7 +299,7 @@ if [[ $action == proxy-restart ]]; then
     operation_run 30 --pull never --network none --read-only --user "$proxy_identity" "${settings_group_args[@]}" --cap-drop ALL \
         --security-opt no-new-privileges:true --cpus 1 --memory 64m --memory-swap 64m --pids-limit 16 \
         --mount "type=bind,src=$settings_directory,dst=/settings,readonly" \
-        --entrypoint /opt/provider-core/environment/bin/python "$image" -I -B -c \
+        --entrypoint /usr/local/bin/python "$image" -I -B -c \
         'import sys; f = open(sys.argv[1], "rb"); f.read(1); f.close()' "/settings/$settings_name" \
         || { refuse 'the proxy UID cannot read the shared settings; restore its read access before replacement.'; exit 2; }
     reserve_project
@@ -216,7 +338,7 @@ if [[ $action == up ]]; then
     operation_run 30 --pull never --network none --read-only --user "$proxy_identity" "${settings_group_args[@]}" --cap-drop ALL \
         --security-opt no-new-privileges:true --cpus 1 --memory 64m --memory-swap 64m --pids-limit 16 \
         --mount "type=bind,src=$settings_directory,dst=/settings,readonly" \
-        --entrypoint /opt/provider-core/environment/bin/python "$image" -I -B -c \
+        --entrypoint /usr/local/bin/python "$image" -I -B -c \
         'import sys; f = open(sys.argv[1], "rb"); f.read(1); f.close()' "/settings/$settings_name" \
         || { refuse 'the distinct proxy UID cannot read the shared settings directory and file; grant the shared group read access.'; exit 2; }
     reserve_project
@@ -291,6 +413,7 @@ if [[ $action == down && ${#identifiers[@]} != 0 ]]; then
     delivery_inspect_container_image "$operation_directory/runtime-image" "${identifiers[0]}"
     IFS= read -r image < "$operation_directory/runtime-image"
     admit_image
+    delivery_admit_release "$image"
     reserve_project
     # Reobserve under the project reservation; mutation follows these exact IDs.
     project_containers
@@ -312,7 +435,7 @@ elif [[ $action == status ]]; then
     if [[ ${#daemon_identifiers[@]} == 1 ]]; then
         printf '%s\n' 'Outbox observation (not proof of API acceptance):'
         if ! operation_call 'read outbox operator observation' 30 stdio "${engine[@]}" exec "${daemon_identifiers[0]}" \
-            /opt/provider-core/environment/bin/python -I -B -m provider_core.process_status /run/status.json delivery --details; then
+            /usr/local/bin/python -I -B -m provider_core.process_status /run/status.json delivery --details; then
             printf '%s\n' 'Outbox observation unavailable; check the running service and its logs.' >&2
         fi
     else
@@ -323,3 +446,7 @@ elif [[ $action == logs ]]; then
         operation_call 'bounded shared delivery logs' 30 stdio "${engine[@]}" logs --tail 80 "$identifier"
     done
 fi
+
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then delivery_main "$@"; fi

@@ -141,8 +141,8 @@ class CheckerSourceSelectionTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, msg=result.stderr)
         arguments = shlex.split(result.stdout)
 
-        self.assertIn("discover", arguments)
-        self.assertEqual("test_diagnostic_message_posture.py", arguments[arguments.index("-p") + 1])
+        self.assertIn("/shared-test-suite.py", arguments)
+        self.assertEqual("test_diagnostic_message_posture.py", arguments[arguments.index("--pattern") + 1])
         self.assertNotIn("tests.repository.quality.test_debug_fstring_posture", arguments)
 
     def test_private_missing_traversing_and_symlinked_files_are_refused_before_dispatch(self):

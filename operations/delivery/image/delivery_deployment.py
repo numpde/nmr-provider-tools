@@ -43,7 +43,7 @@ from provider_core.validation.upstream.host_resolver import nameserver_tokens
 
 # Both daemon and generic proxies use the installed application environment.
 # repo-check: allow-module-constant
-CORE_PYTHON = "/opt/provider-core/environment/bin/python"
+CORE_PYTHON = "/usr/local/bin/python"
 
 
 class DeliveryDeploymentRejected(ValueError):

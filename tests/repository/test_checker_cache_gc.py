@@ -135,16 +135,35 @@ class EngineCacheGCTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
 
-            (root / "host/tools").mkdir(parents=True)
+            common = root / "bootstrap/acquisition/tools"
+
+            common.mkdir(parents=True)
+
+            for name in (
+                "docker_context.sh",
+                "docker_client.sh",
+                "container_operation.sh",
+                "inference_native.sh",
+                "image_lifecycle.sh",
+                "work.py",
+            ):
+                shutil.copyfile(ROOT / "host/tools" / name, common / name)
+
+            binary = root / "bin"
+
+            binary.mkdir()
+            git = binary / "git"
+
+            git.write_text("#!/bin/sh\n"
+                "printf '%040d\\n' 0\n")
+
+            git.chmod(0o755)
             (root / "operations/docker").mkdir(parents=True)
 
             for name in ("engine_cache_gc.sh", "engine_cache_gc.py"):
                 shutil.copyfile(ROOT / "operations/docker" / name, root / "operations/docker" / name)
 
             for source_relative_path in (
-                "host/tools/docker_context.sh",
-                "host/tools/docker_client.sh",
-                "host/tools/adapters/docker_context.sh",
                 "operations/docker/adapters/cache_gc.py",
                 "operations/docker/adapters/cache_gc.sh",
                 "operations/docker/validation/upstream/cache_gc.py",
@@ -154,8 +173,6 @@ class EngineCacheGCTests(unittest.TestCase):
 
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / source_relative_path, target)
-
-            shutil.copyfile(ROOT / "host/tools/inference_native.sh", root / "host/tools/inference_native.sh")
 
             config = root / "daemon.json"
             daemon_policy = configured({})
@@ -177,7 +194,11 @@ class EngineCacheGCTests(unittest.TestCase):
                 text=True,
                 env=os.environ
                 | {
-                    "PATH": str(ROOT / "tests/repository/fixtures/cache-gc") + os.pathsep + os.environ["PATH"],
+                    "PATH": str(binary)
+                    + os.pathsep
+                    + str(ROOT / "tests/repository/fixtures/cache-gc")
+                    + os.pathsep
+                    + os.environ["PATH"],
                     "GC_PROBE": str(probe),
                     "DOCKER_HOST": "unix:///tmp/wrong.sock",
                     "HTTP_PROXY": "http://unselected.invalid",

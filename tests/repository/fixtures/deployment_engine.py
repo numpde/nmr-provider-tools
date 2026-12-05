@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 
 root = pathlib.Path(os.environ['TEST_ROOT'])
 port = pathlib.Path(sys.argv[0]).name
@@ -37,6 +38,92 @@ while args and (args[0] in ('--config', '--host')):
     args = args[2:]
 
 failure = os.environ.get('TEST_FAILURE')
+
+# These are Engine responses only. The production operation owns all create,
+# attach, state/log collection, cancellation and removal sequencing.
+workers = root / 'engine-workers'
+
+workers.mkdir(exist_ok=True)
+
+if args[0] == 'create':
+    counter = root / 'engine-sequence'
+    sequence = int(counter.read_text()) + 1 if counter.exists() else 1
+
+    counter.write_text(str(sequence))
+    identifier = f'{sequence:064x}'
+    record = {'name': args[-1], 'label': args[args.index('--label') + 1], 'running': False, 'exit': 0}
+
+    (workers / (identifier + '.json')).write_text(json.dumps(record))
+    cid = pathlib.Path(args[args.index('--cidfile') + 1])
+
+    cid.write_text(identifier if failure != 'malformed' else 'unadmitted-id')
+    print(identifier)
+    sys.exit(23 if failure == 'unknown' else 0)
+elif args[0] == 'start':
+    path = workers / (args[-1] + '.json')
+    record = json.loads(path.read_text())
+    name = record['name']
+
+    with (root / 'probes').open('a') as stream:
+        stream.write(name + '\n')
+
+    if (failure == 'held') and (name == 'projection'):
+        record['running'] = True
+
+        path.write_text(json.dumps(record))
+        (root / 'ready').touch()
+
+        while True:
+            time.sleep(0.01)
+
+    record['exit'] = 23 if failure == name else 0
+
+    path.write_text(json.dumps(record))
+
+    if (failure == 'null') and (name == 'projection'):
+        print('null')
+    elif name == 'projection':
+        print('{"service":"input-worker","retained_bytes":64,"working_bytes":64}')
+    elif name == 'native':
+        print('true')
+
+    sys.exit(record['exit'])
+elif args[0] in ('inspect', 'logs', 'kill', 'wait'):
+    path = workers / (args[-1] + '.json')
+    record = json.loads(path.read_text())
+
+    if args[0] == 'inspect':
+        assert args[1:3] == ['--format', '{{.State.Running}} {{.State.ExitCode}}']
+        print(str(record['running']).lower(), record['exit'])
+    elif args[0] == 'kill':
+        record.update(running=False, exit=137)
+        path.write_text(json.dumps(record))
+    elif args[0] == 'wait':
+        print(record['exit'])
+
+    sys.exit(0)
+elif args[0] == 'ps':
+    selected = args[args.index('--filter') + 1]
+
+    assert selected.startswith('label=org.nmr-provider-tools.operation=')
+
+    for path in sorted(workers.glob('*.json')):
+        if json.loads(path.read_text())['label'] == selected.removeprefix('label='):
+            print(path.stem)
+
+    sys.exit(0)
+elif args[0] == 'rm':
+    path = workers / (args[-1] + '.json')
+    record = json.loads(path.read_text())
+
+    if (failure == 'held') and (record['name'] == 'projection'):
+        (root / 'cleanup').touch()
+
+        while not (root / 'release').exists():
+            time.sleep(0.01)
+
+    path.unlink()
+    sys.exit(0)
 
 if (args[:2] == ['volume', 'inspect']) and (failure == 'volume'):
     sys.exit(7)

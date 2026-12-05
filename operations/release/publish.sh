@@ -21,53 +21,11 @@ esac
     || { printf 'Supply TAG=%sX.Y.Z on the Make command line.\n' "$tag_prefix" >&2; exit 2; }
 tag=$TAG_INPUT
 version=${tag#"$tag_prefix"}
-source "$root/host/tools/inference_native.sh"
-inference_diagnostic=''
-inference_retirement_confirmed=true
-inference_cancellation_status=0
-scratch=''
-disposable_scratch=false
-finish() {
-    local status=$? report_status=0 message=$inference_diagnostic
-    trap - EXIT
-    if [[ -n $scratch ]]; then
-        if "$disposable_scratch" && "$inference_retirement_confirmed"; then
-            if rm -rf -- "$scratch"; then :; else
-                message+="Cannot remove temporary publication files at $scratch."$'\n'
-                if [[ $status == 0 ]]; then status=2; fi
-            fi
-        else
-            message+="Release inputs and receipts retained at $scratch."$'\n'
-        fi
-    fi
-    if "$inference_retirement_confirmed" && [[ -n $message ]]; then
-        inference_native 'release reporting' 10 stdio printf '%s' "$message" || report_status=$?
-        if [[ $status == 0 ]]; then status=$report_status; fi
-    fi
-    exit "$status"
-}
-trap finish EXIT
-native() {
-    local operation=$1 budget=$2 status=0
-    shift 2
-    inference_native "$operation" "$budget" stdio "$@" || status=$?
-    if ! "$inference_retirement_confirmed"; then
-        if [[ $status == 0 ]]; then status=2; fi
-        exit "$status"
-    fi
-    return "$status"
-}
-nested() {
-    local operation=$1 status=0 started=$SECONDS
-    shift
-    controller_native "$operation" untimed stdio "$@" || status=$?
-    if ! "$inference_retirement_confirmed" && [[ $status == 0 ]]; then status=2; fi
-    printf 'PHASE_TIME %s status=%s seconds=%s\n' "$operation" "$status" "$((SECONDS - started))"
-    if ! "$inference_retirement_confirmed"; then
-        exit "$status"
-    fi
-    return "$status"
-}
+# One shared owner encloses the complete fixed release transaction.
+# Prepare captures source once, builds and qualifies through its prepared roles.
+# Publish captures the reviewed bytes, admits immutable remote state, then writes.
+# Every uncertain remote write remains an unfinished operation with its evidence.
+source "$root/packages/provider-core/sdk_build/provider_core.sh"
 fail() { printf '%s\n' "$1" >&2; exit 2; }
 report_preparation_failure() {
     local stage=$1 status=$2 log=$3 summary="$scratch/release-failures.txt"
@@ -109,13 +67,13 @@ require_unchanged_source() {
     [[ $observed == "$commit" ]] || fail 'The source revision changed during release preparation; retain these inputs.'
     require_clean_source
 }
+for git_variable in ${!GIT_@}; do unset "$git_variable"; done
 require_clean_source
 commit=$(git rev-parse HEAD) || fail 'Cannot inspect the committed source revision.'
 shopt -s nullglob
 notes=("$root"/notes/*_release_"$tag".md)
 [[ ${#notes[@]} == 1 && -f ${notes[0]} && ! -L ${notes[0]} ]] \
     || fail 'Write exactly one authored notes/NNN_release_vX.Y.Z.md for this tag before committing the release source.'
-native 'release note checks' 30 python3 -B "$root/host/tools/release_notes.py" "${notes[0]}"
 wheel=$distribution-$version-py3-none-any.whl
 sdist=$distribution-$version.tar.gz
 lock=provider_core-$version-install.lock
@@ -140,14 +98,15 @@ if [[ $action == prepare ]]; then
     private_directory OUTPUT "$OUTPUT_INPUT"
     [[ -z $(find "$OUTPUT_INPUT" -mindepth 1 -maxdepth 1 -print -quit) ]] || fail 'OUTPUT must be empty; no files were written. Preserve previous evidence and use another empty directory with mode 0700.'
     scratch=$OUTPUT_INPUT
-    source "$root/host/tools/wheelhouse_path.sh"
-    select_wheelhouse
-    require_wheelhouse_pool
-    source "$root/host/tools/docker_context.sh"
-    select_docker_context
+    roles=(backend native api qualification acquisition-bootstrap)
+    if [[ $package == nmr-diagnostics ]]; then roles=(diagnostics-backend); fi
+    sdk_begin release-prepare "$package" "${roles[@]}"
+    operation_call 'release note checks' 30 stdio python3 -B "$sdk_source/host/tools/release_notes.py" "${notes[0]}"
+    [[ $sdk_revision == "$commit" ]] || fail 'Source changed before release capture; prepare the intended committed revision.'
     mkdir -m 700 -- "$scratch/artifacts"
     cp -- "${notes[0]}" "$scratch/release-notes.md"
-    if nested 'release package build' env WHEELHOUSE_INPUT_ORIGIN='command line' WHEELHOUSE_INPUT="$wheelhouse_directory" OUTPUT_INPUT_ORIGIN='command line' OUTPUT_INPUT="$scratch/artifacts" bash "$root/packages/provider-core/sdk_build/provider_core.sh" build > "$scratch/release-build.log" 2>&1; then
+    sdk_artifacts=$scratch/artifacts
+    if sdk_build_artifacts > "$scratch/release-build.log" 2>&1; then
         :
     else
         status=$?
@@ -155,7 +114,7 @@ if [[ $action == prepare ]]; then
         exit "$status"
     fi
     [[ -f $scratch/artifacts/$wheel && -f $scratch/artifacts/$sdist ]] || fail 'TAG must match the built package version.'
-    if nested 'exact release artifact qualification' env WHEELHOUSE_INPUT_ORIGIN='command line' WHEELHOUSE_INPUT="$wheelhouse_directory" ARTIFACTS_INPUT_ORIGIN='command line' ARTIFACTS_INPUT="$scratch/artifacts" bash "$root/packages/provider-core/sdk_build/provider_core.sh" package > "$scratch/release-test.log" 2>&1; then
+    if sdk_qualify_artifacts > "$scratch/release-test.log" 2>&1; then
         :
     else
         status=$?
@@ -176,17 +135,19 @@ private_directory ARTIFACTS "$ARTIFACTS_INPUT"
     || fail 'ARTIFACTS must point to the whole reviewed publish/prepare OUTPUT root containing artifacts/, release-build.log, release-test.log and release-notes.md; do not select the artifacts/ child.'
 publication_inputs=$ARTIFACTS_INPUT
 umask 077
-scratch=$(mktemp -d -t nmr-provider-publication.XXXXXXXX)
-# The reviewed preparation directory owns the qualified bytes; these copies
-# exist only while publishing and verifying the remote assets.
-disposable_scratch=true
+source "$sdk_tools/container_operation.sh"
+operation_begin --exclusive --host "$root" release-publish "$package" release.json
+scratch=$operation_record_run/inputs/publication
+mkdir -m 700 -- "$scratch"
+operation_call 'release note checks' 30 stdio python3 -B "$root/host/tools/release_notes.py" "${notes[0]}"
+# Retain the exact reviewed bytes and remote receipts under the ordinary lane.
 mkdir -m 700 -- "$scratch/assets"
 for name in "${names[@]}"; do
-    native 'capture qualified artifact' 30 cp --no-dereference -- "$publication_inputs/artifacts/$name" "$scratch/assets/$name"
+    operation_call 'capture qualified artifact' 30 stdio cp --no-dereference -- "$publication_inputs/artifacts/$name" "$scratch/assets/$name"
     [[ -f $scratch/assets/$name && ! -L $scratch/assets/$name ]] || fail 'Every release artifact must be a regular file without a link.'
 done
 for name in release-build.log release-test.log release-notes.md; do
-    native 'capture release evidence' 30 cp --no-dereference -- "$publication_inputs/$name" "$scratch/$name"
+    operation_call 'capture release evidence' 30 stdio cp --no-dereference -- "$publication_inputs/$name" "$scratch/$name"
     [[ -f $scratch/$name && ! -L $scratch/$name ]] || fail 'Release logs and authored notes must be regular files without links.'
 done
 cmp -s -- "${notes[0]}" "$scratch/release-notes.md" || fail 'Prepared release prose differs from the committed authored note; prepare the intended source again.'
@@ -220,7 +181,7 @@ case "$push_url" in
     *) fail 'Origin must use a canonical github.com push URL without embedded credentials.' ;;
 esac
 routing_status=0
-native 'Git URL routing inspection' 30 git config --null --get-regexp '^url\..*\.(insteadof|pushinsteadof)$' > "$scratch/url-rewrites" || routing_status=$?
+operation_call 'Git URL routing inspection' 30 stdio git config --null --get-regexp '^url\..*\.(insteadof|pushinsteadof)$' > "$scratch/url-rewrites" || routing_status=$?
 [[ $routing_status == 0 || $routing_status == 1 ]] || fail 'Cannot inspect Git URL routing; retain the response before retrying.'
 while IFS= read -r -d '' rule; do
     [[ $rule == *$'\n'* ]] || fail 'Git returned malformed URL routing configuration.'
@@ -230,11 +191,11 @@ done < "$scratch/url-rewrites"
 github_publication=$root/host/adapters/github_publication.sh
 source "$github_publication"
 source "$root/host/validation/upstream/github_release.sh"
-native 'GitHub repository inspection' 30 bash "$github_publication" inspect-repository "$push_url" > "$scratch/repository"
+operation_call 'GitHub repository inspection' 30 stdio bash "$github_publication" inspect-repository "$push_url" > "$scratch/repository"
 repository=$(cat "$scratch/repository")
 [[ $repository == numpde/nmr-provider-tools ]] || fail 'Origin must identify numpde/nmr-provider-tools.'
 resource_status=0
-native 'existing GitHub release inspection' 30 bash "$github_publication" inspect-release "$repository" "$tag" \
+operation_call 'existing GitHub release inspection' 30 stdio bash "$github_publication" inspect-release "$repository" "$tag" \
     > "$scratch/existing-release" 2> "$scratch/existing-release.stderr" || resource_status=$?
 case "$(github_release_lookup_result "$resource_status" "$scratch/existing-release")" in
     exists) fail 'This GitHub release already exists; published assets must never be replaced.' ;;
@@ -247,10 +208,12 @@ else
     git tag -a "$tag" "$commit" -m "Release $package $version"
 fi
 require_unchanged_source
-native 'release tag push' 120 bash "$github_publication" push-tag "$push_url" "refs/tags/$tag:refs/tags/$tag"
-native 'draft release creation' 120 bash "$github_publication" create-draft "$repository" "$tag" "$package $version" \
+operation_call --effect 'release tag push' 120 stdio bash "$github_publication" push-tag "$push_url" "refs/tags/$tag:refs/tags/$tag"
+operation_effect_pending=false
+operation_call --effect 'draft release creation' 120 stdio bash "$github_publication" create-draft "$repository" "$tag" "$package $version" \
     "$scratch/release-notes.md" "$scratch/assets/"* "$scratch/release-build.log" "$scratch/release-test.log"
-native 'uploaded draft acquisition' 120 bash "$github_publication" download-draft "$repository" "$tag" "$scratch/downloaded"
+operation_effect_pending=false
+operation_call 'uploaded draft acquisition' 120 stdio bash "$github_publication" download-draft "$repository" "$tag" "$scratch/downloaded"
 downloaded=("$scratch/downloaded/"*)
 [[ ${#downloaded[@]} == $((${#names[@]} + 2)) ]] || fail 'Downloaded draft asset set differs from the qualified public files.'
 for name in "${names[@]}"; do
@@ -261,9 +224,10 @@ for name in release-build.log release-test.log; do
     cmp -- "$scratch/$name" "$scratch/downloaded/$name" \
         || fail 'Downloaded qualification log differs; retain the draft for inspection.'
 done
-if ! native 'verified release publication' 30 bash "$github_publication" publish-draft "$repository" "$tag"; then
+if ! operation_call --effect 'verified release publication' 30 stdio bash "$github_publication" publish-draft "$repository" "$tag"; then
     fail 'Cannot confirm release publication; inspect the GitHub release before retrying. The checkout listing was not changed.'
 fi
+operation_effect_pending=false
 printf 'Published %s\n' "$(github_release_url "$repository" "$tag")"
 # Source qualification is finished. The subsequent index commit pins these published bytes.
 update_listing() (

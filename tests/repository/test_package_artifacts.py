@@ -22,7 +22,7 @@ from unittest.mock import call, patch
 from operations.release.qualify import (
     artifact_names,
     timed_phase,
-    check,
+    artifacts_phase,
     qualify_acquisition_bundle,
     check_package_listing,
     source_payload,
@@ -30,81 +30,132 @@ from operations.release.qualify import (
     wheel_payload,
 )
 
-from sdk_build.core_environment import behavioral_install_lock, build_source_wheel, normalize_sdist, package_listing, release
-from sdk_build.diagnostics_release import qualify as qualify_diagnostics
-from sdk_build.diagnostics_release import installed_tests as diagnostics_installed_tests
+from sdk_build.core_environment import (
+    build_source_wheel,
+    normalize_sdist,
+    package_listing,
+    release,
+)
+
+from sdk_build.diagnostics_release import artifacts as qualify_diagnostics_artifacts
 from sdk_build.core_environment import source_inventory
-from tools.wheelhouse import digest
+from sdk_build.core_environment import digest
 from tools.artifact_metadata import metadata_mismatch
 from tests.repository.quality.sources import ROOT, source_files
 
 
 class PackageArtifactTests(unittest.TestCase):
-    def test_common_installer_binds_exact_local_bytes_without_scanning_the_public_listing(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
-            wheel = root / "nmr_diagnostics-0.1.0-py3-none-any.whl"
-            # A minimal valid distribution exercises pip selection, not the
-            # diagnostics implementation, which has its own installed tests.
-            metadata_root = "nmr_diagnostics-0.1.0.dist-info/"
-            with zipfile.ZipFile(wheel, "w") as archive:
-                archive.writestr("nmr_diagnostics/__init__.py", "installed_value = 'local-wheel-selected'\n")
-                archive.writestr(metadata_root + "METADATA", "Metadata-Version: 2.1\nName: nmr-diagnostics\nVersion: 0.1.0\n")
-                archive.writestr(metadata_root + "WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
-                archive.writestr(metadata_root + "RECORD", "")
-            (root / "nmr_diagnostics-0.1.0-simple.html").write_text(
-                '<a href="https://must-not-fetch.invalid/' + wheel.name + '#sha256=' + digest(wheel) + '">wheel</a>')
-            tests = root / "tests"
-            tests.mkdir()
-            for name in ("test_core", "test_codec"):
-                (tests / (name + ".py")).write_text(
-                    "import unittest, nmr_diagnostics\n"
-                    "class InstalledWheelTests(unittest.TestCase):\n"
-                    "    def test_local_content(self):\n"
-                    "        self.assertEqual('local-wheel-selected', nmr_diagnostics.installed_value)\n")
-            diagnostics_installed_tests(wheel, root, root)
-
     def test_common_qualification_rejects_changed_source_assets_and_extra_files_before_execution(self):
         for damage in ("source", "artifact", "extra"):
             with self.subTest(damage=damage), tempfile.TemporaryDirectory() as temporary:
                 root = pathlib.Path(temporary)
                 source = root / "source"
+
                 source.mkdir()
-                (source / "pyproject.toml").write_text('[project]\nname="nmr-diagnostics"\nversion="0.1.0"\ndependencies=[]\n')
+
+                (source / "pyproject.toml").write_text(
+                    '[project]\n'
+                    'name="nmr-diagnostics"\n'
+                    'version="0.1.0"\n'
+                    'dependencies=[]\n'
+                )
+
                 output = root / "artifacts"
+
                 output.mkdir()
                 prefix = "nmr_diagnostics-0.1.0"
                 wheel = output / (prefix + "-py3-none-any.whl")
+
                 with zipfile.ZipFile(wheel, "w") as archive:
-                    archive.writestr(prefix + ".dist-info/METADATA", b"Name: nmr-diagnostics\nVersion: 0.1.0\n")
-                metadata, listing = package_listing(wheel, "0.1.0", distribution="nmr_diagnostics", tag="nmr-diagnostics-v0.1.0")
+                    archive.writestr(prefix + ".dist-info/METADATA",
+                        b"Name: nmr-diagnostics\n"
+                        b"Version: 0.1.0\n")
+
+                (metadata, listing) = package_listing(
+                    wheel,
+                    "0.1.0",
+                    distribution="nmr_diagnostics",
+                    tag="nmr-diagnostics-v0.1.0"
+                )
+
                 (output / (wheel.name + ".metadata")).write_bytes(metadata)
                 (output / (prefix + "-simple.html")).write_bytes(listing)
                 (output / (prefix + ".tar.gz")).write_bytes(b"must not be extracted")
                 record = output / (prefix + "-release.json")
                 build_lock = root / "build.lock"
+
                 build_lock.write_text("qualified build lock")
-                record.write_text(json.dumps({"source_revision": "1" * 40, "build_lock_sha256": digest(build_lock), "source_files": source_inventory(source),
-                    "files": {path.name: digest(path) for path in output.iterdir()}}))
+                environment_evidence = root / "environment-evidence.json"
+
+                environment_evidence.write_text(
+                    json.dumps({"diagnostics-backend": {"lock_sha256": digest(build_lock), "artifact_entries": []}})
+                )
+
+                record.write_text(
+                    json.dumps(
+                        {
+                            "source_revision": "1" * 40,
+                            "build_lock_sha256": digest(build_lock),
+                            "source_files": source_inventory(source),
+                            "files": {
+                                path.name: digest(path)
+                                for path in output.iterdir()
+                            },
+                        }
+                    )
+                )
+
                 manifest = {path.name: digest(path) for path in output.iterdir()}
+
                 (output / (prefix + "-sha256.json")).write_text(json.dumps(manifest))
+
                 if damage == "source":
                     (source / "changed.py").write_text("private = True\n")
                 elif damage == "artifact":
                     wheel.write_bytes(b"substituted wheel")
                 else:
                     (output / "unqualified.txt").write_text("extra asset")
+
                 output_text = io.StringIO()
-                with redirect_stdout(output_text), patch("sdk_build.diagnostics_release.subprocess.run", side_effect=AssertionError("Unqualified artifacts started an external tool")), self.assertRaises(ValueError):
-                    qualify_diagnostics(source, output, root / "pool", build_lock, "1" * 40)
+
+                with (
+                    redirect_stdout(output_text),
+                    patch(
+                        "sdk_build.diagnostics_release.subprocess.run",
+                        side_effect=AssertionError("Unqualified artifacts started an external tool"),
+                    ),
+                    self.assertRaises(ValueError),
+                ):
+                    qualify_diagnostics_artifacts(
+                        source=source,
+                        output=output,
+                        revision="1" * 40,
+                        builder_python=pathlib.Path(sys.executable),
+                        environment_evidence=environment_evidence,
+                        proof=root / "proof",
+                    )
+
                 self.assertNotIn("QUALIFIED_SHA256", output_text.getvalue())
 
     def test_common_listing_uses_the_namespaced_release_and_its_own_metadata(self):
         wheel = self.root / "nmr_diagnostics-0.1.0-py3-none-any.whl"
-        metadata = b"Metadata-Version: 2.3\nName: nmr-diagnostics\nVersion: 0.1.0\n"
+
+        metadata = (
+            b"Metadata-Version: 2.3\n"
+            b"Name: nmr-diagnostics\n"
+            b"Version: 0.1.0\n"
+        )
+
         with zipfile.ZipFile(wheel, "w") as archive:
             archive.writestr("nmr_diagnostics-0.1.0.dist-info/METADATA", metadata)
-        sidecar, listing = package_listing(wheel, "0.1.0", distribution="nmr_diagnostics", tag="nmr-diagnostics-v0.1.0")
+
+        (sidecar, listing) = package_listing(
+            wheel,
+            "0.1.0",
+            distribution="nmr_diagnostics",
+            tag="nmr-diagnostics-v0.1.0"
+        )
+
         self.assertEqual(metadata, sidecar)
         self.assertIn(b"/download/nmr-diagnostics-v0.1.0/", listing)
         self.assertIn(digest(wheel).encode(), listing)
@@ -114,21 +165,33 @@ class PackageArtifactTests(unittest.TestCase):
     def test_prerelease_candidate_cannot_prepare_a_stable_release(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = pathlib.Path(temporary)
-            (source / "pyproject.toml").write_text('[project]\nversion="0.8.0a6"\n')
+
+            (source / "pyproject.toml").write_text('[project]\n'
+                'version="0.8.0a6"\n')
 
             with patch("sdk_build.core_environment.build_candidate") as build:
-                with self.assertRaisesRegex(ValueError, "Cannot prepare a stable release"):
-                    release(source, source / "runtime.lock", source / "build.lock", source, source, "a" * 40)
+                with self.assertRaisesRegex(ValueError, "stable version"):
+                    release(
+                        source=source,
+                        output=source,
+                        revision="a" * 40,
+                        builder_python=pathlib.Path(sys.executable),
+                        environment_evidence=source / "environment-evidence.json",
+                        bootstrap_selection=source / "bootstrap-selection.json",
+                        bootstrap_wheels=source / "bootstrap-wheels",
+                    )
 
             build.assert_not_called()
 
     def test_phase_timer_reports_failure_without_replacing_it(self):
         failure = RuntimeError("phase failed")
         output = io.StringIO()
+
         with redirect_stdout(output), patch("operations.release.qualify.time.monotonic", side_effect=[10.0, 12.5]):
             with self.assertRaises(RuntimeError) as caught:
                 with timed_phase("fixture"):
                     raise failure
+
         self.assertIs(caught.exception, failure)
         self.assertIn("PHASE_TIME fixture status=failed seconds=2.500", output.getvalue())
 
@@ -156,7 +219,12 @@ class PackageArtifactTests(unittest.TestCase):
 
     def test_package_listing_describes_exact_wheel_and_sidecar(self):
         wheel = self.root / "provider_core-0.2.0-py3-none-any.whl"
-        metadata = b"Metadata-Version: 2.3\n" b"Name: provider-core\n" b"Version: 0.2.0\n"
+
+        metadata = (
+            b"Metadata-Version: 2.3\n"
+            b"Name: provider-core\n"
+            b"Version: 0.2.0\n"
+        )
 
         with zipfile.ZipFile(wheel, "w") as archive:
             archive.writestr("provider_core-0.2.0.dist-info/METADATA", metadata)
@@ -173,7 +241,10 @@ class PackageArtifactTests(unittest.TestCase):
         self.assertEqual(1, len(links))
 
         self.assertEqual(
-            "https://github.com/numpde/nmr-provider-tools/releases/download/v0.2.0/" + wheel.name + "#sha256=" + digest(wheel),
+            "https://github.com/numpde/nmr-provider-tools/releases/download/v0.2.0/"
+            + wheel.name
+            + "#sha256="
+            + digest(wheel),
             links[0]["href"],
         )
 
@@ -314,10 +385,8 @@ class PackageArtifactTests(unittest.TestCase):
         members = (
             (
                 "acquisition_tool/owner.sh",
-                (
-                    b"#!/bin/sh\n"
-                    b"exit 0\n"
-                ),
+                (b"#!/bin/sh\n"
+                    b"exit 0\n"),
                 tarfile.REGTYPE,
                 0o644,
             ),
@@ -352,9 +421,9 @@ class PackageArtifactTests(unittest.TestCase):
                         str(extracted / "acquisition_tool/source_update.py"),
                         "verify",
                         "--source-dir",
-                        str(extracted)
+                        str(extracted),
                     ],
-                    check=True
+                    check=True,
                 ),
                 call(
                     [
@@ -369,10 +438,24 @@ class PackageArtifactTests(unittest.TestCase):
                     ],
                     check=True,
                 ),
-                call(["python3", "-I", "-S", "-B", str(ROOT / "packages/acquisition/build/acquisition_import_check.py"), str(extracted)], check=True),
-                call(["python3", "-I", "-S", "-B", str(extracted / "acquisition_tool/identity.py"), "--help"], check=True, stdout=subprocess.DEVNULL),
+                call(
+                    [
+                        "python3",
+                        "-I",
+                        "-S",
+                        "-B",
+                        str(ROOT / "packages/acquisition/build/acquisition_import_check.py"),
+                        str(extracted),
+                    ],
+                    check=True,
+                ),
+                call(
+                    ["python3", "-I", "-S", "-B", str(extracted / "acquisition_tool/identity.py"), "--help"],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                ),
             ],
-            commands.call_args_list
+            commands.call_args_list,
         )
 
         for (name, payload, _, _) in members:
@@ -443,7 +526,7 @@ class PackageArtifactTests(unittest.TestCase):
             ("/absolute", tarfile.REGTYPE),
             ("provider_core-0.2.0/link", tarfile.SYMTYPE),
             ("provider_core-0.2.0/device", tarfile.CHRTYPE),
-            ("provider_core-0.2.0/duplicate", "duplicate")
+            ("provider_core-0.2.0/duplicate", "duplicate"),
         ):
             with self.subTest(name=name, kind=kind):
                 source_archive_path = self.root / "source.tar.gz"
@@ -472,16 +555,23 @@ class PackageArtifactTests(unittest.TestCase):
         (source / "src/provider_core").mkdir(parents=True)
         (source / "tests").mkdir()
 
-        for name in ("README.md", "MANIFEST.in", "pyproject.toml", "src/provider_core/__init__.py", "tests/test_contract.py"):
+        for name in (
+            "README.md",
+            "MANIFEST.in",
+            "pyproject.toml",
+            "src/provider_core/__init__.py",
+            "tests/test_contract.py",
+        ):
             (source / name).write_text("authored\n")
 
         inventory = {
             source_file_path.relative_to(source).as_posix(): {
                 "sha256": digest(source_file_path),
                 "size": source_file_path.stat().st_size,
-                "mode": source_file_path.stat().st_mode & 0o777
+                "mode": source_file_path.stat().st_mode & 0o777,
             }
-            for source_file_path in source.rglob("*") if source_file_path.is_file()
+            for source_file_path in source.rglob("*")
+            if source_file_path.is_file()
         }
 
         metadata = source / "src/provider_core.egg-info"
@@ -538,46 +628,19 @@ class PackageArtifactTests(unittest.TestCase):
 
                 self.assertIn(affected_member, str(rejected.exception))
 
-    def test_behavioral_test_closure_keeps_runtime_lock_pure(self):
-        runtime = self.root / "runtime.lock"
-        test = self.root / "tests.lock"
-        target = self.root / "installed-tests.lock"
-
-        runtime.write_text(
-            (
-                "core-runtime==1.0 \\\n"
-                "    --hash=sha256:"
-            ) + "a" * 64 + "\n"
-        )
-
-        test.write_text(
-            (
-                "test-only==2.0 \\\n"
-                "    --hash=sha256:"
-            ) + "b" * 64 + "\n"
-        )
-
-        original = runtime.read_bytes()
-
-        behavioral_install_lock(runtime, test, target)
-        self.assertEqual(original, runtime.read_bytes())
-        self.assertIn("core-runtime==1.0", target.read_text())
-        self.assertIn("test-only==2.0", target.read_text())
-
-        with self.assertRaises(ValueError):
-            behavioral_install_lock(runtime, runtime, target)
-
-        self.assertEqual(original, runtime.read_bytes())
-
     def test_corrupt_release_manifest_refuses_before_rebuild_and_emits_no_qualification_receipt(self):
         artifacts = self.root / "artifacts"
 
         artifacts.mkdir()
+        environment_evidence = self.root / "environment-evidence.json"
+
+        environment_evidence.write_text(json.dumps({"backend": {"artifact_entries": []}}))
 
         for name in artifact_names("0.2.0"):
             (artifacts / name).write_text("{}\n")
 
         checksum_manifest_path = artifacts / "provider_core-0.2.0-sha256.json"
+
         captured_hashes = {
             artifact.name: digest(artifact)
             for artifact in artifacts.iterdir()
@@ -586,17 +649,27 @@ class PackageArtifactTests(unittest.TestCase):
 
         last_artifact_name = max(captured_hashes)
 
-        for (recorded_hashes, expected_evidence) in (
-            ({}, checksum_manifest_path.name),
-            ([], checksum_manifest_path.name),
-            (captured_hashes | {last_artifact_name: "0" * 64}, last_artifact_name),
+        for (case_index, (recorded_hashes, expected_evidence)) in enumerate(
+            (
+                ({}, checksum_manifest_path.name),
+                ([], checksum_manifest_path.name),
+                (captured_hashes | {last_artifact_name: "0" * 64}, last_artifact_name),
+            )
         ):
             with self.subTest(recorded_hashes=recorded_hashes):
                 checksum_manifest_path.write_text(json.dumps(recorded_hashes))
                 qualification_output = io.StringIO()
 
                 with redirect_stdout(qualification_output), self.assertRaises(ValueError) as rejected:
-                    check(artifacts, "0" * 40)
+                    artifacts_phase(
+                        artifacts=artifacts,
+                        revision="0" * 40,
+                        builder_python=pathlib.Path(sys.executable),
+                        environment_evidence=environment_evidence,
+                        bootstrap_selection=self.root / "bootstrap-selection.json",
+                        bootstrap_wheels=self.root / "bootstrap-wheels",
+                        output=self.root / ("proof-" + str(case_index)),
+                    )
 
                 self.assertIn(expected_evidence, str(rejected.exception))
                 self.assertEqual("", qualification_output.getvalue())
@@ -633,7 +706,8 @@ class PackageArtifactTests(unittest.TestCase):
 
         original = {
             source_file_path.relative_to(source): digest(source_file_path)
-            for source_file_path in source.rglob("*") if source_file_path.is_file()
+            for source_file_path in source.rglob("*")
+            if source_file_path.is_file()
         }
 
         def simulate_backend(command, *, check, env):
@@ -662,7 +736,8 @@ class PackageArtifactTests(unittest.TestCase):
             original,
             {
                 source_file_path.relative_to(source): digest(source_file_path)
-                for source_file_path in source.rglob("*") if source_file_path.is_file()
+                for source_file_path in source.rglob("*")
+                if source_file_path.is_file()
             },
         )
 
@@ -674,6 +749,10 @@ class PackageArtifactTests(unittest.TestCase):
         package = source / "src/science"
 
         package.mkdir(parents=True)
+
+        (source / "pyproject.toml").write_text('[project]\n'
+            'name="science"\n')
+
         (package / "__init__.py").write_text("value = 1\\n")
         directories = (source, source / "src", package)
 
@@ -705,7 +784,9 @@ class PackageArtifactTests(unittest.TestCase):
         source = self.root / "source"
 
         source.mkdir()
-        (source / "pyproject.toml").write_text("[project]\\nname='fixture'\\n")
+
+        (source / "pyproject.toml").write_text("[project]\n"
+            "name='fixture'\n")
 
         with patch("sdk_build.core_environment.subprocess.run") as runner:
             with self.assertRaises(ValueError):
@@ -739,16 +820,20 @@ class PackageArtifactTests(unittest.TestCase):
             module = ast.parse(source_path.read_text(), filename=str(source_path))
 
             for function in (node for node in ast.walk(module) if isinstance(node, ast.FunctionDef)):
-                for call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
+                for wheel_call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
                     if (
-                        isinstance(call.func, ast.Attribute) and
-                        (call.func.attr == "run") and
+                        isinstance(wheel_call.func, ast.Attribute) and
+                        (wheel_call.func.attr == "run") and
                         any(
-                            ((isinstance(ast_node, ast.Constant) and (ast_node.value == "wheel")) or
-                            (isinstance(ast_node, ast.Call) and
-                             isinstance(ast_node.func, ast.Name) and
-                             (ast_node.func.id == "build_wheel_command")))
-                            for ast_node in ast.walk(call)
+                            (
+                                (isinstance(ast_node, ast.Constant) and (ast_node.value == "wheel")) or
+                                (
+                                    isinstance(ast_node, ast.Call) and
+                                    isinstance(ast_node.func, ast.Name) and
+                                    (ast_node.func.id == "build_wheel_command")
+                                )
+                            )
+                            for ast_node in ast.walk(wheel_call)
                         )
                     ):
                         wheel_calls.append((source_path.name, function.name))

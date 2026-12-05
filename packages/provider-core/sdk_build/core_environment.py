@@ -1,8 +1,7 @@
-"""Build the shared wheel and install its closed hash lock without networking.
+"""Build SDK artifacts from prepared environments and checked Tool evidence.
 
-The pip transaction follows nmrnet-repro d09b77b tools/core_environment.py and
-provider_core_tests.py. Consumers install the issued wheel; only this owner
-builds it. A fixed ZIP epoch makes equal source bytes produce equal wheel bytes.
+This domain recipe never resolves or installs a runtime dependency graph.
+The shared package/build owner supplies complete roles and immutable artifacts.
 """
 
 from tools.container_guard import require_container
@@ -12,61 +11,144 @@ require_container()
 import argparse
 import gzip
 import hashlib
+import importlib.metadata
 import json
 import os
+import pathlib
 import re
 import reprlib
 import shutil
 import stat
 import subprocess
-import sys
 import tarfile
 import tempfile
 import tomllib
 import zipfile
-import pathlib
+from typing import Any, Final
 
-from tools.validation.upstream import pip_installation_report
-from tools.validation.upstream.pip_requirements import parse_lock_line
-
-from tools.adapters.pip_install import (
-    pip_command,
-    build_wheel_command,
-    check_environment_command,
-    hashed_requirement,
-    install_locked_wheels_command,
-)
-
+from tools.adapters.pip_install import build_wheel_command, check_environment_command, hashed_requirement, pip_command
 from tools.artifacts import fsync_directory, regular_file
 from tools.artifact_metadata import metadata_mismatch
-from tools.installer import create_environment
 
-from tools.wheelhouse import (
-    digest,
-    pool_read_lock,
-    read_json,
-    required_wheel_constraints,
-    requirements,
-    select_wheels,
-    wheel_inputs_from_report,
-)
-
-from type_requirements import require_type
+TYPE_REQUIREMENTS_SOURCE: Final = pathlib.Path('/workspace/packages/type-requirements/src/type_requirements.py')
+SDK_TYPE_REQUIREMENTS: Final = pathlib.Path('src/provider_core/_type_requirements.py')
 
 
-# These paths identify the canonical build input and its SDK package destination
-# repo-check: allow-module-constant
-TYPE_REQUIREMENTS_SOURCE = pathlib.Path("/workspace/packages/type-requirements/src/type_requirements.py")
-
-# repo-check: allow-module-constant
-SDK_TYPE_REQUIREMENTS = pathlib.Path("src/provider_core/_type_requirements.py")
+def digest(artifact: pathlib.Path) -> str:
+    with regular_file(artifact) as artifact_stream:
+        return hashlib.file_digest(artifact_stream, 'sha256').hexdigest()
 
 
-# Keep ordinary release identifiers complete while bounding rejected metadata
-# repo-check: allow-module-constant
-_BUILD_EVIDENCE = reprlib.Repr()
+def read_evidence(evidence_file: pathlib.Path) -> dict[str, Any]:
+    with regular_file(evidence_file) as evidence_stream:
+        return json.load(evidence_stream)
 
-_BUILD_EVIDENCE.maxstring = 256
+
+def dependency_inputs(evidence: dict[str, Any]) -> dict[str, Any]:
+    """Keep public release provenance portable; no host cache paths escape."""
+
+    return {
+        role: {
+            'lock_sha256': checked['lock_sha256'],
+            'files': {
+                entry['filename']: entry['sha256']
+                for entry in checked['artifact_entries']
+            },
+        }
+        for (role, checked) in evidence.items()
+    }
+
+
+def issued_constraints_bytes(*, candidate_wheel: pathlib.Path, version: str, checked: dict[str, Any]) -> bytes:
+    """Encode SDK constraints from the already checked complete selection."""
+    selected = [(entry['package'], entry['version'], entry['sha256']) for entry in checked['artifact_entries']]
+
+    selected.append(('provider-core', version, digest(candidate_wheel)))
+
+    return (
+        ''
+        .join(
+            (hashed_requirement(name, selected_version, checksum).rstrip() + '\n')
+            for (name, selected_version, checksum) in sorted(selected)
+        )
+        .encode()
+    )
+
+
+def assert_prepared_environment(*, evidence: dict[str, Any], role: str) -> None:
+    """Check the selected role's installed metadata before touching a candidate."""
+    expected = {entry['package']: entry['version'] for entry in evidence[role]['artifact_entries']}
+    actual = {name: importlib.metadata.version(name) for name in expected}
+
+    if actual != expected:
+        raise ValueError(
+            'Prepared environment metadata differs from its checked complete selection: '
+            + metadata_mismatch(recorded_metadata=expected, captured_metadata=actual)
+        )
+
+    forbidden: set[str] = set()
+
+    if role == 'native':
+        forbidden = {entry['package'] for entry in evidence['api']['artifact_entries']} - set(expected)
+    elif role == 'api':
+        backend = {entry['package'] for entry in evidence['backend']['artifact_entries']}
+
+        forbidden = (
+            {
+                entry['package']
+                for entry in evidence['qualification']['artifact_entries']
+            } - set(expected) - backend
+        )
+
+    installed = {
+        distribution.metadata['Name'].lower().replace('_', '-')
+        for distribution in importlib.metadata.distributions()
+    }
+
+    leaked = forbidden & installed
+
+    if leaked:
+        raise ValueError(f'Prepared {role} environment contains packages from another runtime role: {sorted(leaked)}')
+
+
+def install_candidate(
+    *,
+    candidate_wheel: pathlib.Path,
+    runtime_root: pathlib.Path,
+    prepared_python: pathlib.Path
+) -> pathlib.Path:
+    """Create only a writable candidate layer over the immutable selected role."""
+
+    subprocess.run(
+        [str(prepared_python), '-I', '-B', '-m', 'venv', '--without-pip', '--system-site-packages', str(runtime_root)],
+        check=True,
+    )
+
+    candidate_python = runtime_root / 'bin/python'
+
+    subprocess.run(
+        [*pip_command(candidate_python), 'install', '--no-index', '--no-deps', '--no-cache-dir', str(candidate_wheel)],
+        check=True,
+    )
+
+    subprocess.run(check_environment_command(candidate_python), check=True)
+    distribution = 'nmr-diagnostics' if candidate_wheel.name.startswith('nmr_diagnostics-') else 'provider-core'
+    package = distribution.replace('-', '_')
+
+    subprocess.run(
+        [
+            str(candidate_python),
+            '-I',
+            '-B',
+            '-c',
+            'import importlib, pathlib, sys; module=importlib.import_module(sys.argv[1]); '
+            'assert pathlib.Path(module.__file__).is_relative_to(sys.prefix)',
+            package,
+        ],
+        check=True,
+    )
+
+    return candidate_python
 
 
 def build_source_wheel(
@@ -90,7 +172,15 @@ def build_source_wheel(
     if source.is_symlink():
         raise ValueError(f"{source=} should not be a symlink")
 
+    project_name = tomllib.loads((source / 'pyproject.toml').read_text())['project']['name']
+
+    def product_members(directory: str, _names: list[str]) -> set[str]:
+        return {'sdk_build'} if (project_name == 'provider-core') and (pathlib.Path(directory) == source) else set()
+
     for source_entry in source.rglob("*"):
+        if (project_name == 'provider-core') and (source_entry.relative_to(source).parts[0] == 'sdk_build'):
+            continue
+
         if source_entry.is_symlink():
             raise ValueError(f"{source_entry=} should not be a symlink")
 
@@ -100,7 +190,7 @@ def build_source_wheel(
     if resolved_staged_source.is_relative_to(resolved_source):
         raise ValueError(f"{resolved_staged_source=} should be outside {resolved_source=}")
 
-    shutil.copytree(source, staged_source)
+    shutil.copytree(source, staged_source, ignore=product_members)
 
     for directory in (staged_source, *staged_source.rglob("*")):
         if directory.is_dir():
@@ -119,303 +209,14 @@ def build_source_wheel(
     return staged_source
 
 
-# silent-defaults: allow-contract -- Installation accepts explicit optional immutable extra wheel pools; an omitted pool is the empty collection, while missing required files has a separate None sentinel.
-def install_locked(python, lock, wheels, report, extra_pools=(), required_files=None, lock_fd=None):
-    borrowed_descriptors = ()
-
-    if lock_fd is not None:
-        borrowed_descriptors = (lock_fd,)
-
-    with required_wheel_constraints(required_files) as constraints:
-        subprocess.run(
-            install_locked_wheels_command(python, lock, wheels, report, extra_pools, constraints=constraints),
-            check=True,  # Reject an incomplete installation
-            pass_fds=borrowed_descriptors,  # Keep shared pool protection alive in pip
-        )
-
-    return wheel_inputs_from_report(lock, wheels, report, extra_pools, required_files)
-
-
-def native_requirements(wheel, runtime_lock, pool):
-    """Let pip derive the native dependency subset from the issued wheel metadata."""
-    locked = requirements(runtime_lock)
-
-    with tempfile.TemporaryDirectory(prefix="native-selection-") as temporary:
-        scratch = pathlib.Path(temporary)
-        constraints = scratch / "constraints.txt"
-
-        constraints.write_text(
-            "".join(
-                f"{name}=={version}\n"  # machine-string: pip constraints require distribution pins
-                for (name, version) in locked
-            )
-        )
-
-        report = scratch / "report.json"
-
-        subprocess.run(
-            [
-                *pip_command(sys.executable),
-                "install",
-                "--dry-run",
-                "--ignore-installed",
-                "--no-index",
-                "--only-binary=:all:",
-                "--no-cache-dir",
-                "--quiet",
-                "--find-links",
-                str(pool),
-                "--constraint",
-                str(constraints),
-                "--report",
-                str(report),
-                str(wheel),
-            ],
-            check=True,
-        )
-
-        selected = {}
-
-        for distribution in pip_installation_report.install_records(read_json(report)):
-            metadata = distribution["metadata"]
-            distribution_pin = f"{metadata['name']}=={metadata['version']}"  # machine-string: pip requirement syntax supplies the distribution name and version
-            identity = parse_lock_line(distribution_pin.encode())
-
-            # silent-defaults: allow-contract -- The built SDK wheel supplies its own digest; dependency hashes come from the trusted runtime lock
-            hashes = {digest(wheel)} if identity[0] == "provider-core" else locked[identity]
-
-            selected_hash = pip_installation_report.archive_sha256(distribution)
-
-            if not (selected_hash in hashes):
-                raise ValueError(f"{identity=}; {selected_hash=} should be in {hashes=}")
-
-            selected[identity] = hashes
-
-    return selected
-
-
-def build_candidate(source, runtime_lock, build_lock, pool, output):
-    """Freeze locks and select shared-pool wheels before building a release."""
-
-    with pool_read_lock(pool) as lock_fd:
-        return _build_candidate(source, runtime_lock, build_lock, pool, output, lock_fd)
-
-
-def _build_candidate(source, runtime_lock, build_lock, pool, output, lock_fd):
-    if output.is_symlink():
-        raise ValueError(f"{output=} should not be a symlink")
-
-    if not output.is_dir():
-        raise ValueError(f"{output=} should be a directory")
-
-    existing_output_entry = next(output.iterdir(), None)
-
-    if existing_output_entry is not None:
-        raise ValueError(f"{existing_output_entry=} should be absent from {output=}")
-
-    with tempfile.TemporaryDirectory(prefix="core-build-") as temporary:
-        scratch = pathlib.Path(temporary)
-        identities = {}
-        locks = {}
-
-        for (role, lock) in (("runtime", runtime_lock), ("build", build_lock)):
-            frozen = scratch / f"{role}.lock"  # machine-string: temporary lock filename selected by the build role
-
-            shutil.copyfile(lock, frozen)
-            requirements(frozen)
-            identities[role] = select_wheels(frozen, pool, lock_fd=lock_fd)
-            locks[role] = frozen
-
-        project_metadata = tomllib.loads((source / "pyproject.toml").read_text())
-        release_version = project_metadata["project"]["version"]
-
-        project_name = project_metadata["project"]["name"]
-        expected_project_name = "provider-core"
-
-        if not (project_name == expected_project_name):
-            raise ValueError(f"{_BUILD_EVIDENCE.repr(project_name)=} should match {expected_project_name=}")
-
-        require_type(release_version, str)
-
-        release_version_pattern = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:(?:a|b|rc)(0|[1-9][0-9]*))?"
-
-        if not re.fullmatch(release_version_pattern, release_version):
-            raise ValueError(f"{_BUILD_EVIDENCE.repr(release_version)=} should match {release_version_pattern=}")
-
-        builder = scratch / "builder"
-        builder_python = create_environment(builder)
-
-        installed_build_inputs = install_locked(
-            python=builder_python,
-            lock=locks["build"],
-            wheels=pool,
-            report=scratch / "build-install.json",
-            lock_fd=lock_fd,
-        )
-
-        if installed_build_inputs != identities["build"]:
-            raise ValueError(f"{builder_python=}: " + metadata_mismatch(installed_build_inputs, identities["build"]))
-
-        staged_package = build_source_wheel(
-            source=source,
-            staged_source=scratch / "package",
-            python=builder_python,
-            output=output,
-            bundled_sources={SDK_TYPE_REQUIREMENTS: TYPE_REQUIREMENTS_SOURCE},
-        )
-
-        sdist_builder = pathlib.Path(__file__).with_name("build_sdist.py")
-
-        subprocess.run(
-            [
-                str(builder_python),  # Use the environment with the pinned backend
-                "-I",  # Ignore PYTHON* settings and the user site
-                "-B",  # Suppress bytecode writes
-                str(sdist_builder),  # Invoke the source distribution backend
-                str(output),  # Write the archive alongside the candidate wheel
-            ],
-            cwd=staged_package,  # Give the backend the staged project
-            env=os.environ | {"SOURCE_DATE_EPOCH": "315532800"},  # Fix build timestamps
-            check=True,  # Stop if the source distribution build fails
-        )
-
-        wheel = (
-            output / f"provider_core-{release_version}-py3-none-any.whl"
-        )  # machine-string: wheel filename consumed by installers
-
-        sdist = (
-            output / f"provider_core-{release_version}.tar.gz"
-        )  # machine-string: source archive filename consumed by publishers
-
-        built_artifacts = set(output.iterdir())
-        expected_artifacts = {wheel, sdist}
-
-        if built_artifacts != expected_artifacts:
-            raise ValueError(f"{output=}: " + metadata_mismatch(built_artifacts, expected_artifacts))
-
-        for distribution in (wheel, sdist):
-            if not distribution.is_file():
-                raise ValueError(f"{distribution=} should be a regular file")
-
-            if distribution.is_symlink():
-                raise ValueError(f"{distribution=} should not be a symlink")
-
-        normalize_sdist(sdist)
-
-        install_lock = (
-            output / f"provider_core-{release_version}-install.lock"
-        )  # machine-string: lock filename consumed by the install environment
-
-        runtime_lock_text = locks["runtime"].read_text()
-
-        requirements(locks["runtime"])
-
-        install_lock.write_text(
-            runtime_lock_text.rstrip() + ("\n" + hashed_requirement("provider-core", release_version, digest(wheel)))
-        )
-
-        expected_requirements = requirements(locks["runtime"]) | {("provider-core", release_version): {digest(wheel)}}
-
-        observed_requirements = requirements(install_lock)
-
-        if observed_requirements != expected_requirements:
-            raise ValueError(f"{install_lock=}: " + metadata_mismatch(observed_requirements, expected_requirements))
-
-        native_lock = (
-            output / f"provider_core-{release_version}-native-install.lock"
-        )  # machine-string: lock filename consumed by native verification
-
-        expected_native_requirements = native_requirements(wheel, locks["runtime"], pool)
-
-        native_lock.write_text(
-            "".join(
-                (
-                    f"{name}=={version} \\\n"  # machine-string: pip hash-lock requirement with a continued line
-                    + " \\\n".join(
-                        f"    --hash=sha256:{checksum}"  # machine-string: pip's allowed archive hash option
-                        for checksum in sorted(hashes)
-                    )
-                    + "\n"
-                )
-                for ((name, version), hashes) in sorted(expected_native_requirements.items())
-            )
-        )
-
-    return (wheel, install_lock, identities)
-
-
-# silent-defaults: allow-contract -- An optional caller-supplied wheel pool is immutable and empty by default; the expected-inputs and required-files None values signal distinct checks.
-def install_environment(root, lock, pool, expected_inputs=None, extra_pools=(), required_files=None):
-    """Install one complete application lock using the image's approved pip."""
-
-    with pool_read_lock(pool) as lock_fd:
-        return _install_environment(root, lock, pool, expected_inputs, extra_pools, required_files, lock_fd)
-
-
-def _install_environment(root, lock, pool, expected_inputs, extra_pools, required_files, lock_fd):
-    environment_python = create_environment(root / "environment")
-
-    selected_wheel_inputs = select_wheels(
-        lock,
-        pool,
-        extra_pools,
-        required_files,
-        lock_fd,
-    )
-
-    if (expected_inputs is not None) and (selected_wheel_inputs != expected_inputs):
-        raise ValueError(f"{lock=}: " + metadata_mismatch(selected_wheel_inputs, expected_inputs))
-
-    with tempfile.NamedTemporaryFile(prefix="core-install-report-", suffix=".json") as report:
-        installed_wheel_inputs = install_locked(
-            python=environment_python,
-            lock=lock,
-            wheels=pool,
-            report=pathlib.Path(report.name),
-            extra_pools=extra_pools,
-            required_files=required_files,
-            lock_fd=lock_fd,
-        )
-
-        if installed_wheel_inputs != selected_wheel_inputs:
-            raise ValueError(f"{environment_python=}: " + metadata_mismatch(installed_wheel_inputs, selected_wheel_inputs))
-
-    subprocess.run(check_environment_command(environment_python), check=True)
-    shutil.copyfile(lock, root / "provider-core-install.lock")
-
-    return environment_python
-
-
-def behavioral_install_lock(runtime_lock, test_lock, destination):
-    """Combine the exact installed runtime wheel lock with test-only wheels.
-
-    Issued runtime and native locks are never mutated. Consumers receive a
-    temporary complete lock, and duplicate package identities are refused.
-    """
-    runtime_requirements = requirements(runtime_lock)
-    test_requirements = requirements(test_lock)
-    overlapping_requirements = set(runtime_requirements).intersection(test_requirements)
-
-    if overlapping_requirements:
-        overlapping_requirement_list = sorted(overlapping_requirements)
-
-        raise ValueError(f"{overlapping_requirement_list=} should be empty")
-
-    destination.write_text(runtime_lock.read_text().rstrip() + "\n" + test_lock.read_text().strip() + "\n")
-
-    merged_requirements = requirements(destination)
-    expected_merged_requirements = runtime_requirements | test_requirements
-
-    if merged_requirements != expected_merged_requirements:
-        raise ValueError(f"{destination=}: " + metadata_mismatch(merged_requirements, expected_merged_requirements))
-
-    return destination
-
-
-def source_inventory(source):
+def source_inventory(source: pathlib.Path) -> dict[str, Any]:
     inventory = {}
+    project_name = tomllib.loads((source / 'pyproject.toml').read_text())['project']['name']
 
     for source_entry in sorted(source.rglob("*")):
+        if (project_name == 'provider-core') and (source_entry.relative_to(source).parts[0] == 'sdk_build'):
+            continue
+
         if source_entry.is_symlink():
             raise ValueError(f"{source_entry=} should not be a symlink")
 
@@ -427,7 +228,7 @@ def source_inventory(source):
     return inventory
 
 
-def source_file_identity(source_file):
+def source_file_identity(source_file: pathlib.Path) -> dict[str, str | int]:
     source_stat = source_file.stat()
 
     return {
@@ -437,7 +238,7 @@ def source_file_identity(source_file):
     }
 
 
-def normalize_sdist(path):
+def normalize_sdist(path: pathlib.Path) -> None:
     """Remove host account metadata and use the same fixed epoch as the wheel."""
 
     # Keep replacement on the same filesystem, with automatic failure cleanup.
@@ -449,7 +250,7 @@ def normalize_sdist(path):
                 with tarfile.open(fileobj=compressed, mode="w") as normalized_archive:
                     for member in sorted(source_archive.getmembers(), key=lambda member: member.name):
                         if not (member.isfile() or member.isdir()):
-                            raise ValueError(f"{_BUILD_EVIDENCE.repr(member.name)=} should be a regular file or directory; {member.type=}")
+                            raise ValueError(f"{reprlib.repr(member.name)=} should be a regular file or directory; {member.type=}")
 
                         member.uid = member.gid = 0
                         member.uname = member.gname = ""
@@ -465,7 +266,13 @@ def normalize_sdist(path):
         normalized_path.replace(path)
 
 
-def package_listing(wheel, version, *, distribution="provider_core", tag=None):
+def package_listing(
+    wheel: pathlib.Path,
+    version: str,
+    *,
+    distribution: str = "provider_core",
+    tag: str | None = None
+) -> tuple[bytes, bytes]:
     """Derive one release's discovery page and sidecar from its exact wheel."""
 
     metadata_member = f"{distribution}-{version}.dist-info/METADATA"  # machine-string: Read the versioned wheel's standard metadata member
@@ -483,65 +290,131 @@ def package_listing(wheel, version, *, distribution="provider_core", tag=None):
     return (metadata, listing)
 
 
-def release(source, runtime_lock, build_lock, pool, output, revision):
-    from build_acquisition_bundle import build as build_acquisition_bundle
+def build_candidate(
+    *,
+    source: pathlib.Path,
+    output: pathlib.Path,
+    builder_python: pathlib.Path,
+    environment_evidence: pathlib.Path
+) -> tuple[pathlib.Path, pathlib.Path, dict[str, Any]]:
+    evidence = read_evidence(environment_evidence)
 
-    expected_revision_pattern = r"[0-9a-f]{40}"
+    assert_prepared_environment(evidence=evidence, role='backend')
 
-    if not re.fullmatch(expected_revision_pattern, revision):
-        raise ValueError(f"{_BUILD_EVIDENCE.repr(revision)=} should match {expected_revision_pattern=}")
+    if output.is_symlink() or not output.is_dir() or any(output.iterdir()):
+        raise ValueError(f'Candidate output must be an existing empty directory: {output}')
 
-    release_version = tomllib.loads((source / "pyproject.toml").read_text())["project"]["version"]
-    stable_version_pattern = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+    project = tomllib.loads((source / 'pyproject.toml').read_text())['project']
+    version = project['version']
 
-    if not re.fullmatch(stable_version_pattern, release_version):
-        raise ValueError(f"Cannot prepare a stable release: {release_version=} should match {stable_version_pattern=}")
+    if (
+        (project['name'] != 'provider-core') or
+        (
+            re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:(?:a|b|rc)(0|[1-9][0-9]*))?', version)
+            is None
+        )
+    ):
+        raise ValueError(f'Candidate project must identify provider-core and its complete version: {project}')
 
-    source_files = source_inventory(source)
-    source_files[SDK_TYPE_REQUIREMENTS.as_posix()] = source_file_identity(TYPE_REQUIREMENTS_SOURCE)
+    with tempfile.TemporaryDirectory(prefix='core-build-') as temporary:
+        staged_source = build_source_wheel(
+            source=source,
+            staged_source=pathlib.Path(temporary) / 'package',
+            python=builder_python,
+            output=output,
+            bundled_sources={SDK_TYPE_REQUIREMENTS: TYPE_REQUIREMENTS_SOURCE},
+        )
 
-    (wheel, install_lock, dependency_inputs) = build_candidate(
-        source=source,
-        runtime_lock=runtime_lock,
-        build_lock=build_lock,
-        pool=pool,
-        output=output,
+        subprocess.run(
+            [str(builder_python), '-I', '-B', str(pathlib.Path(__file__).with_name('build_sdist.py')), str(output)],
+            cwd=staged_source,
+            env=os.environ | {'SOURCE_DATE_EPOCH': '315532800'},
+            check=True,
+        )
+
+    wheel = output / f'provider_core-{version}-py3-none-any.whl'
+    sdist = output / f'provider_core-{version}.tar.gz'
+
+    if set(output.iterdir()) != {wheel, sdist}:
+        raise ValueError('Candidate build returned an unexpected artifact inventory')
+
+    normalize_sdist(sdist)
+    api_constraints = output / f'provider_core-{version}-install.lock'
+    native_constraints = output / f'provider_core-{version}-native-install.lock'
+
+    api_constraints.write_bytes(
+        issued_constraints_bytes(candidate_wheel=wheel, version=version, checked=evidence['api'])
     )
 
-    artifact_prefix = wheel.name.removesuffix("-py3-none-any.whl")
-    sdist = output / (artifact_prefix + ".tar.gz")
-    native_lock = output / (artifact_prefix + "-native-install.lock")
+    native_constraints.write_bytes(
+        issued_constraints_bytes(candidate_wheel=wheel, version=version, checked=evidence['native'])
+    )
 
-    acquisition_bundle = output / ("acquisition-owner-" + artifact_prefix.removeprefix("provider_core-") + ".tar.gz")
+    return (wheel, api_constraints, dependency_inputs(evidence))
 
-    acquisition_record = build_acquisition_bundle(
-        wheel_pool=pool,
-        archive_path=acquisition_bundle,
-        repository_root=pathlib.Path("/workspace"),
+
+def release(
+    *,
+    source: pathlib.Path,
+    output: pathlib.Path,
+    revision: str,
+    builder_python: pathlib.Path,
+    environment_evidence: pathlib.Path,
+    bootstrap_selection: pathlib.Path,
+    bootstrap_wheels: pathlib.Path,
+) -> None:
+    from build_acquisition_bundle import build as build_acquisition_bundle
+
+    if re.fullmatch(r'[0-9a-f]{40}', revision) is None:
+        raise ValueError('Release source must identify one committed revision')
+
+    version = tomllib.loads((source / 'pyproject.toml').read_text())['project']['version']
+
+    if re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version) is None:
+        raise ValueError(f'Release requires a stable version: {version}')
+
+    inventory = source_inventory(source)
+    inventory[SDK_TYPE_REQUIREMENTS.as_posix()] = source_file_identity(TYPE_REQUIREMENTS_SOURCE)
+
+    (wheel, api_constraints, dependencies) = build_candidate(
+        source=source,
+        output=output,
+        builder_python=builder_python,
+        environment_evidence=environment_evidence
+    )
+
+    prefix = f'provider_core-{version}'
+    sdist = output / (prefix + '.tar.gz')
+    native_constraints = output / (prefix + '-native-install.lock')
+    bundle = output / f'acquisition-owner-{version}.tar.gz'
+
+    acquisition = build_acquisition_bundle(
+        wheel_pool=bootstrap_wheels,
+        archive_path=bundle,
+        repository_root=pathlib.Path('/workspace'),
         core_wheel=wheel,
-        bootstrap_lock=pathlib.Path("/requirements/acquisition-bootstrap.pylock.toml"),
+        bootstrap_selection=bootstrap_selection,
         source_revision=revision,
     )
 
-    (metadata_bytes, listing_bytes) = package_listing(wheel, artifact_prefix.removeprefix("provider_core-"))
-    metadata_sidecar = output / (wheel.name + ".metadata")
-    listing_page = output / (artifact_prefix + "-simple.html")
+    (metadata, listing) = package_listing(wheel, version)
+    sidecar = output / (wheel.name + '.metadata')
+    page = output / (prefix + '-simple.html')
 
-    metadata_sidecar.write_bytes(metadata_bytes)
-    listing_page.write_bytes(listing_bytes)
+    sidecar.write_bytes(metadata)
+    page.write_bytes(listing)
+    release_files = (wheel, sdist, api_constraints, native_constraints, bundle, sidecar, page)
+    record = output / (prefix + '-release.json')
 
-    release_files = (wheel, sdist, install_lock, native_lock, acquisition_bundle, metadata_sidecar, listing_page)
-    release_record = output / (artifact_prefix + "-release.json")
-
-    release_record.write_text(
+    record.write_text(
         json.dumps(
             {
-                "source_revision": revision,
-                "dependency_inputs": dependency_inputs,
-                "source_files": source_files,
-                "acquisition_source_files": acquisition_record["source_files"],
-                "acquisition_dependency_inputs": acquisition_record["dependency_inputs"],
-                "files": {
+                'source_revision': revision,
+                'dependency_inputs': dependencies,
+                'source_files': inventory,
+                'acquisition_source_files': acquisition['source_files'],
+                'acquisition_dependency_inputs': acquisition['dependency_inputs'],
+                'files': {
                     artifact.name: digest(artifact)
                     for artifact in release_files
                 },
@@ -549,66 +422,61 @@ def release(source, runtime_lock, build_lock, pool, output, revision):
             sort_keys=True,
             indent=2,
         )
-        + "\n"
+        + '\n'
     )
 
-    checksum_manifest = output / (artifact_prefix + "-sha256.json")
+    manifest = output / (prefix + '-sha256.json')
 
-    checksum_manifest.write_text(
-        json.dumps(
-            {
-                artifact.name: digest(artifact)
-                for artifact in (*release_files, release_record)
-            },
-            sort_keys=True,
-            indent=2,
-        )
-        + "\n"
+    manifest.write_text(
+        json.dumps({
+            artifact.name: digest(artifact)
+            for artifact in (*release_files, record)
+        }, sort_keys=True, indent=2)
+        + '\n'
     )
 
-    for artifact in (*release_files, release_record, checksum_manifest):
-        with regular_file(artifact) as stream:
-            os.fchmod(stream.fileno(), 0o644)
-            os.fsync(stream.fileno())
+    for artifact in (*release_files, record, manifest):
+        with regular_file(artifact) as artifact_stream:
+            os.fchmod(artifact_stream.fileno(), 0o644)
+            os.fsync(artifact_stream.fileno())
 
     fsync_directory(output)
-    print(json.dumps({"source_revision": revision, "wheel": wheel.name, "sha256": digest(wheel)}, sort_keys=True))
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
 
-    parser.add_argument("action", choices=("release", "install"))
-    parser.add_argument("--pool", type=pathlib.Path, required=True)
-    parser.add_argument("--root", type=pathlib.Path)
-    parser.add_argument("--lock", type=pathlib.Path)
-    parser.add_argument("--source", type=pathlib.Path)
-    parser.add_argument("--runtime-lock", type=pathlib.Path)
-    parser.add_argument("--build-lock", type=pathlib.Path)
-    parser.add_argument("--output", type=pathlib.Path)
-    parser.add_argument("--revision")
-    parser.add_argument("--expected-inputs", type=pathlib.Path)
+    parser.add_argument('action', choices=('build', 'release'))
+
+    for option in ('source', 'output', 'builder-python', 'environment-evidence'):
+        parser.add_argument('--' + option, type=pathlib.Path, required=True)
+
+    parser.add_argument('--revision', required=True)
+    parser.add_argument('--bootstrap-selection', type=pathlib.Path)
+    parser.add_argument('--bootstrap-wheels', type=pathlib.Path)
     args = parser.parse_args()
 
-    if args.action == "install":
-        if (args.root is None) or (args.lock is None):
-            parser.error("install requires --root and --lock")
-
-        expected_inputs = None
-
-        if args.expected_inputs is not None:
-            expected_inputs = read_json(args.expected_inputs)
-
-        install_environment(args.root, args.lock, args.pool, expected_inputs)
+    if args.action == 'build':
+        build_candidate(
+            source=args.source,
+            output=args.output,
+            builder_python=args.builder_python,
+            environment_evidence=args.environment_evidence,
+        )
     else:
-        if any(
-            (argument is None)
-            for argument in (args.source, args.runtime_lock, args.build_lock, args.output, args.revision)
-        ):
-            parser.error("release requires --source, --runtime-lock, --build-lock, --output and --revision")
+        if (args.bootstrap_selection is None) or (args.bootstrap_wheels is None):
+            parser.error('release requires bootstrap-selection and bootstrap-wheels')
 
-        release(args.source, args.runtime_lock, args.build_lock, args.pool, args.output, args.revision)
+        release(
+            source=args.source,
+            output=args.output,
+            revision=args.revision,
+            builder_python=args.builder_python,
+            environment_evidence=args.environment_evidence,
+            bootstrap_selection=args.bootstrap_selection,
+            bootstrap_wheels=args.bootstrap_wheels,
+        )
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

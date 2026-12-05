@@ -29,7 +29,14 @@ class DeploymentTests(unittest.TestCase):
 
         (bundle / 'tools').mkdir(parents=True)
 
-        for name in ('deployment.sh', 'deployment.py', 'work.py', 'inference_native.sh'):
+        for name in (
+            'deployment.sh',
+            'deployment.py',
+            'container_operation.sh',
+            'image_lifecycle.sh',
+            'work.py',
+            'inference_native.sh',
+        ):
             shutil.copyfile(ROOT / 'host/tools' / name, bundle / 'tools' / name)
 
         shutil.copyfile(ROOT / 'host/tools/docker_client.sh', bundle / 'tools/docker_client.sh')
@@ -47,7 +54,15 @@ source "$root/make/bootstrap/acquisition/tools/deployment.sh"
 deployment_compose_argv() { printf 'compose\0--project-directory\0%s\0' "$1" > "$3"; }
 deployment_admit() {
     [[ ! -v GIT_DIR && ! -v GIT_WORK_TREE && ! -v GIT_CONFIG_COUNT ]]
-    for name in projection native config; do : > "$3/inputs/$name.volumes"; done
+    for name in projection native config; do
+        deployment_plan python3 -B -c '
+import json,sys
+from make.bootstrap.acquisition.tools.deployment import service_probe
+rendered = json.load(open(sys.argv[1]))
+image = {"id": "sha256:" + "a" * 64, "user": "65532:65532"}
+service_probe(rendered, "provider", image, sys.argv[2], [sys.argv[3]], [])
+' "$2" "$3/inputs/$name" "$name"
+    done
     if [[ ${TEST_FAILURE-} == volume ]]; then printf 'missing-checkpoint\0' > "$3/inputs/config.volumes"; fi
     deployment_probe projection
     deployment_probe native
@@ -85,25 +100,6 @@ printf 'unreachable\n' > "$root/after-owner"
 
         for name in ('git', 'docker', 'rm'):
             (self.root / 'bin' / name).symlink_to(ROOT / 'tests/repository/fixtures/deployment_engine.py')
-
-        (bundle / 'tools/deployment_probe.sh').write_text(r'''set -euo pipefail
-name=${3##*/}
-printf '%s\n' "$name" >> "$TEST_ROOT/probes"
-if [[ ${TEST_FAILURE-} == held && $name == projection ]]; then
-    trap 'trap "" HUP INT TERM; touch "$TEST_ROOT/cleanup"; while [[ ! -f $TEST_ROOT/release ]]; do sleep .01; done; printf "retired\n" > "$4"; exit 143' TERM
-    touch "$TEST_ROOT/ready"
-    while :; do sleep .01; done
-fi
-if [[ ${TEST_FAILURE-} == unknown ]]; then exit 23; fi
-if [[ ${TEST_FAILURE-} == malformed ]]; then printf 'bad\n' > "$4"; exit 0; fi
-printf 'retired\n' > "$4"
-if [[ ${TEST_FAILURE-} == "$name" ]]; then exit 23; fi
-if [[ ${TEST_FAILURE-} == null && $name == projection ]]; then printf 'null\n'; exit 0; fi
-case $name in
-projection) printf '%s\n' '{"service":"input-worker","retained_bytes":64,"working_bytes":64}' ;;
-native) printf 'true\n' ;;
-esac
-''')
 
         self.environment = dict(
             os.environ,
@@ -154,6 +150,17 @@ esac
         )
 
         self.assertEqual(['projection', 'native', 'config'], (self.root / 'probes').read_text().splitlines())
+        creates = [command for command in commands if 'create' in command]
+
+        self.assertEqual(3, len(creates))
+
+        for command in creates:
+            self.assertEqual('none', command[command.index('--network') + 1])
+            self.assertEqual('65532:65532', command[command.index('--user') + 1])
+            self.assertIn('--read-only', command)
+            self.assertIn(f'type=bind,src={self.root}/provider.toml,dst=/config.toml,readonly', command)
+
+        self.assertLess(commands.index(creates[-1]), commands.index(stop))
         self.assertEqual('success', json.loads((self.run_directory() / 'deployment.json').read_text())['outcome'])
         self.assertFalse((self.root / 'after-owner').exists())
 
@@ -224,7 +231,19 @@ esac
                 result = self.execute(TEST_FAILURE=failure)
 
                 self.assertEqual(23, result.returncode, result.stderr)
-                self.assertFalse(any((word in command) for command in self.commands() for word in ('ps', 'stop', 'up')))
+
+                self.assertFalse(
+                    any(
+                        (
+                            (('compose' in command) and ('ps' in command)) or
+                            any(
+                                (word in command)
+                                for word in ('stop', 'up')
+                            )
+                        )
+                        for command in self.commands()
+                    )
+                )
 
         for run in (self.root / 'tmp').iterdir():
             self.assertFalse((run / 'logs/containers.after.jsonl').exists())
@@ -237,6 +256,14 @@ esac
                 result = self.execute(TEST_FAILURE=failure)
 
                 self.assertNotEqual(0, result.returncode)
+
+                self.assertFalse(
+                    any(
+                        (word in command)
+                        for command in self.commands()
+                        for word in ('start', 'stop', 'up')
+                    )
+                )
 
         self.assertTrue(
             all(
@@ -323,7 +350,8 @@ esac
                 run = self.run_directory()
 
                 self.assertTrue(run.name.endswith('.in-progress'))
-                self.assertFalse((run / 'logs/projection.retired').exists())
+                self.assertTrue(any((self.root / 'engine-workers').glob('*.json')))
+                self.assertFalse((run / 'deployment.json').exists())
                 contender = self.execute()
 
                 self.assertEqual(75, contender.returncode, contender.stderr)
@@ -336,7 +364,8 @@ esac
         run = self.run_directory()
 
         self.assertTrue(run.name.endswith('.failed'), run)
-        self.assertEqual(b'retired\n', (run / 'logs/projection.retired').read_bytes())
+        self.assertFalse(any((self.root / 'engine-workers').glob('*.json')))
+        self.assertTrue(json.loads((run / 'deployment.json').read_text())['logs_collected'])
         self.assertEqual(process.returncode, json.loads((run / 'deployment.json').read_text())['exit_status'])
         self.assertFalse(any(('up' in command) for command in self.commands()))
 
@@ -374,7 +403,7 @@ esac
         result = self.execute(TEST_FAILURE='after-inspect', TEST_CONTAINERS='provider\n')
 
         self.assertEqual(7, result.returncode, result.stderr)
-        self.assertIn('Compose up completed. Later deployment logging or client cleanup failed', result.stderr)
+        self.assertIn('Compose up completed.', result.stderr)
         run = self.run_directory()
 
         self.assertTrue(run.name.endswith('.failed'))
@@ -446,7 +475,18 @@ esac
         self.assertEqual(7, result.returncode, result.stderr)
         self.assertEqual(['projection', 'native'], (self.root / 'probes').read_text().splitlines())
         self.assertTrue(self.run_directory().name.endswith('.failed'))
-        self.assertFalse(any((word in command) for command in self.commands() for word in ('ps', 'stop', 'up')))
+
+        self.assertFalse(
+            any(
+                ((('compose' in command) and ('ps' in command)) or
+                any(
+                    (word in command)
+                    for word in ('stop', 'up')
+                ))
+                for command in self.commands()
+            )
+        )
+
         inspection = next(command for command in self.commands() if 'volume' in command)
 
         self.assertEqual('missing-checkpoint', inspection[-1])

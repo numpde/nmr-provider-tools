@@ -18,7 +18,6 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sdk_build.provider_core_acquire import bootstrap_wheels
 from tools.artifacts import fsync_directory, regular_file
 from tools.installer import release as installer_release, wheel_bytes
 
@@ -58,11 +57,6 @@ SOURCE_FILES = (
     "tools/provider.mk",
     "images/python.Dockerfile",
     "tools/image_lifecycle.sh",
-    "tools/adapters/docker_context.sh",
-    "tools/adapters/docker_inspection.sh",
-    "tools/validation/upstream/container_ids.sh",
-    "tools/validation/upstream/container_state.sh",
-    "tools/validation/upstream/image_ids.sh",
     "tools/work.py",
     "tools/operator.sh",
     "tools/acquire.sh",
@@ -70,7 +64,6 @@ SOURCE_FILES = (
     "tools/weights.py",
     "tools/deployment.sh",
     "tools/deployment.py",
-    "tools/deployment_probe.sh",
 )
 
 # The proxy and its logging formatter use the SDK's canonical sources.
@@ -116,12 +109,15 @@ def _add(archive_members: dict[str, bytes], member_name: str, member_bytes: byte
     archive_members[member_name] = member_bytes
 
 
-def dependency_files(*, wheel_pool: Path, bootstrap_lock: Path) -> tuple[dict[str, bytes], dict[str, str]]:
+def dependency_files(*, wheel_pool: Path, bootstrap_selection: Path) -> tuple[dict[str, bytes], dict[str, str]]:
     """Capture the locked bootstrap wheels and retain their exact byte identities."""
     (archive_members, dependency_hashes) = ({}, {})
 
-    for locked_wheel in bootstrap_wheels(bootstrap_lock):
-        wheel_name = locked_wheel["name"]
+    with regular_file(bootstrap_selection) as selection_stream:
+        checked_selection = json.load(selection_stream)
+
+    for locked_wheel in checked_selection["artifact_entries"]:
+        wheel_name = locked_wheel["filename"]
 
         # Hash the captured bytes so pool replacement cannot rebind the payload.
         with regular_file(wheel_pool / wheel_name) as wheel_stream:
@@ -150,7 +146,7 @@ def contents(
     wheel_pool: Path,
     repository_root: Path,
     core_wheel: Path,
-    bootstrap_lock: Path,
+    bootstrap_selection: Path,
     source_revision: str
 ) -> tuple[dict[str, bytes], dict[str, Any]]:
     """Assemble the source payload and its published inventory without writing it."""
@@ -166,7 +162,10 @@ def contents(
     if not re.fullmatch(expected_version_pattern, release_version):
         raise ValueError(f"{reprlib.repr(release_version)=} should match {expected_version_pattern=} for {reprlib.repr(core_wheel.name)=}")
 
-    (archive_members, dependency_hashes) = dependency_files(wheel_pool=wheel_pool, bootstrap_lock=bootstrap_lock)
+    (archive_members, dependency_hashes) = dependency_files(
+        wheel_pool=wheel_pool,
+        bootstrap_selection=bootstrap_selection
+    )
 
     for member_name in SOURCE_FILES:
         authored_file = repository_root / "host" / member_name
@@ -263,7 +262,7 @@ def contents(
 
     _add(archive_members, "acquisition-manifest.json", manifest_bytes)
 
-    # Legacy importers still need every member in the external SDK issuer.
+    # The public issuer identifies every archive member, including the manifest.
     # Only the embedded inventory excludes itself; the archive digest covers it.
     source_inventory = dict(payload_inventory)
 
@@ -282,7 +281,7 @@ def build(
     archive_path: Path,
     repository_root: Path,
     core_wheel: Path,
-    bootstrap_lock: Path,
+    bootstrap_selection: Path,
     source_revision: str,
 ) -> dict[str, Any]:
     """Publish the deterministic archive only after tar/gzip closure and file fsync."""
@@ -291,7 +290,7 @@ def build(
         wheel_pool=wheel_pool,
         repository_root=repository_root,
         core_wheel=core_wheel,
-        bootstrap_lock=bootstrap_lock,
+        bootstrap_selection=bootstrap_selection,
         source_revision=source_revision,
     )
 

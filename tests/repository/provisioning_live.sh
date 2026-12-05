@@ -6,13 +6,14 @@ if [[ ! -v DOCKER_CONTEXT_INPUT_ORIGIN || $DOCKER_CONTEXT_INPUT_ORIGIN != 'comma
     printf '%s\n' 'Select DOCKER_CONTEXT explicitly for live checker provisioning: make tests/repository/provisioning/live DOCKER_CONTEXT=<name> NETWORK_INTERFACE=<system|interface>.' >&2
     exit 2
 fi
-source "$root/host/tools/docker_context.sh"
+shared=$root/bootstrap/acquisition/tools
+source "$shared/docker_context.sh"
 select_docker_context
-source "$root/host/tools/operator.sh" "$root"
+source "$shared/operator.sh" "$root"
 interface=$(choose_network_interface "${NETWORK_INTERFACE_INPUT-}" "${NETWORK_INTERFACE_INPUT_ORIGIN-}")
 export NETWORK_INTERFACE_INPUT=$interface
-source "$root/operations/docker/sdk_operation.sh"
-sdk_operation_begin
+source "$shared/container_operation.sh"
+operation_begin "$root" test checker-provisioning-live tests.json
 cache="$operation_directory/cache \$literal 'quoted'"
 mkdir -m 755 -- "$cache"
 

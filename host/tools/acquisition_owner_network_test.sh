@@ -6,23 +6,20 @@ if [[ $root =~ [[:cntrl:],] ]]; then
     printf '%s\n' 'Cannot mount test inputs: checkout path contains a comma or control character.' >&2
     exit 2
 fi
-source "$root/host/tools/docker_context.sh"
+shared=$root/bootstrap/acquisition/tools
+source "$shared/docker_context.sh"
 select_docker_context
-source "$root/operations/docker/base_image.sh"
-source "$root/operations/docker/sdk_operation.sh"
-source "$root/host/tools/validation/upstream/image_ids.sh"
-sdk_operation_begin
+source "$shared/container_operation.sh"
+operation_begin "$root" test acquisition-owner-network tests.json
+operation_call 'render test base declaration' 30 stdio "${engine[@]}" compose \
+    --project-directory "$root" --env-file /dev/null -f "$root/compose/images.yaml" \
+    config --format json > "$operation_record_run/inputs/images.json"
+base_reference=$(python3 -I -S -B -c \
+    'import json,sys; print(json.load(open(sys.argv[1]))["services"]["acquisition-bootstrap"]["image"])' \
+    "$operation_record_run/inputs/images.json")
+base_image=$(python3 -I -S -B "$shared/image_build.py" acquired-image \
+    "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$base_reference")
 ordered_container_retirement=true
-owner_started=false
-owner_receipt=$operation_directory/acquisition-retired
-owner_checker_finish() {
-    local status=$?
-    if "$owner_started" && ! cmp -s "$owner_receipt" <(printf 'retired\n'); then
-        retain_operation=true
-    fi
-    _sdk_operation_exit "$status"
-}
-trap owner_checker_finish EXIT
 if [[ ! -v ARTIFACTS_INPUT_ORIGIN || $ARTIFACTS_INPUT_ORIGIN != 'command line' || ! -v ARTIFACTS_INPUT || -z $ARTIFACTS_INPUT || -L $ARTIFACTS_INPUT ]]; then
     printf '%s\n' 'Select ARTIFACTS as an existing owned release directory on the Make command line.' >&2
     exit 2
@@ -136,7 +133,7 @@ shared_owner_sequence() {
 records=("$artifacts"/provider_core-*-release.json)
 for iteration in 1 2; do
     owner_receipt=$operation_directory/acquisition-retired-$iteration
-    owner_started=true
+    operation_reserve_acquisition_receipt "$owner_receipt"
     acquisition_scope --endpoint "$NMR_SELECTED_DOCKER_ENDPOINT" --bootstrap-image "$base_image" \
         --retired-receipt "$owner_receipt" -- shared_owner_sequence > "$operation_directory/worker-result"
     cmp -s "$owner_receipt" <(printf 'retired\n')

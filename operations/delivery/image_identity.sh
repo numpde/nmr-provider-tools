@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
-# Identity of the committed recipe, independent of any caller's wheelhouse path.
-source "$root/operations/docker/image_fingerprint.sh"
-delivery_recipe_inputs=(operations/docker/base_image.sh tools/container_guard.py tools/artifacts.py tools/artifact_metadata.py tools/wheelhouse.py
-    tools/adapters/__init__.py tools/adapters/pip_install.py tools/adapters/http_download.py tools/adapters/github_release.py
-    tools/validation/__init__.py tools/validation/upstream/__init__.py
-    tools/validation/upstream/pip_installation_report.py tools/validation/upstream/pip_requirements.py
-    tools/installer.py requirements/installer-release.json
-    packages/type-requirements/src/type_requirements.py
-    operations/delivery/build_inputs.py operations/delivery/image/delivery_deployment.py packages/provider-core/sdk_build/provider_core_acquire.py operations/delivery/build_context.py packages/acquisition/acquisition_tool/context.py
-    requirements/delivery-release.json requirements/delivery-runtime.lock
-    operations/delivery/image/Dockerfile operations/delivery/image/install_runtime.py operations/delivery/image/check_runtime.py)
-delivery_recipe_identity() {
-    image_fingerprint checker "${delivery_recipe_inputs[@]}"
+# Select an explicitly published installed artifact, not current-source equality.
+delivery_select_image() {
+    operation_call 'select published delivery image' 30 stdio python3 -I -S -B \
+        "$root/bootstrap/acquisition/tools/image_build.py" selected-image \
+        "$root" delivery "$NMR_SELECTED_DOCKER_ENDPOINT"
+}
+
+delivery_admit_release() {
+    local selected_image=$1
+    operation_run 30 --pull never --network none --read-only --cap-drop ALL \
+        --security-opt no-new-privileges:true --memory 128m --pids-limit 16 \
+        --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m \
+        --entrypoint /usr/local/bin/python "$selected_image" -I -B -c '
+import importlib.metadata, json, pathlib
+release = json.loads(pathlib.Path("/opt/provider-tools/delivery-release.json").read_bytes())
+if importlib.metadata.version("provider-core") != release["version"]:
+    raise SystemExit("Installed provider-core differs from the issued delivery release")
+print(json.dumps({key: release[key] for key in ("version", "wheel_sha256")}, sort_keys=True))
+' > "$operation_directory/delivery-release.json"
+    operation_call 'admit installed delivery release' 30 stdio python3 -I -S -B -c '
+import json, pathlib, sys
+expected, actual = (json.loads(pathlib.Path(name).read_bytes()) for name in sys.argv[1:])
+if actual != {key: expected[key] for key in ("version", "wheel_sha256")}:
+    raise SystemExit("Selected delivery image differs from the issued SDK release")
+' "$root/requirements/delivery-release.json" "$operation_directory/delivery-release.json"
 }

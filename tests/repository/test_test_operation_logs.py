@@ -34,9 +34,6 @@ class TestOperationLogsTests(unittest.TestCase):
             "host/tools/container_operation.sh",
             "host/tools/docker_client.sh",
             "host/tools/image_lifecycle.sh",
-            "host/tools/adapters/docker_inspection.sh",
-            "host/tools/validation/upstream/container_ids.sh",
-            "host/tools/validation/upstream/container_state.sh",
             "host/tools/inference_native.sh",
             "host/tools/work.py",
         ):

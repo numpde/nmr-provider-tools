@@ -8,10 +8,38 @@
 # handlers must join the same operation; invoke it directly, never a subshell.
 operation_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$operation_tools/docker_client.sh"
-source "$operation_tools/adapters/docker_inspection.sh"
-source "$operation_tools/validation/upstream/container_ids.sh"
-source "$operation_tools/validation/upstream/container_state.sh"
 source "$operation_tools/inference_native.sh"
+
+# Metadata projections use this operation's held client and native command owner.
+docker_inspect_container_state() {
+    local receipt=$1 container_ref=$2
+    operation_metadata "$receipt" inspect --format '{{.State.Running}} {{.State.ExitCode}}' "$container_ref"
+}
+
+docker_inspect_image_id_and_label() {
+    local receipt=$1 image_ref=$2 label=$3
+    operation_metadata "$receipt" image inspect --format "{{.Id}} {{index .Config.Labels \"$label\"}}" "$image_ref"
+}
+
+docker_inspect_image_label() {
+    local receipt=$1 image_ref=$2 label=$3
+    operation_metadata "$receipt" image inspect --format "{{index .Config.Labels \"$label\"}}" "$image_ref"
+}
+
+docker_inspect_image_id_and_platform() {
+    local receipt=$1 image_ref=$2
+    operation_metadata "$receipt" image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image_ref"
+}
+
+docker_inspect_image_references() {
+    local receipt=$1 image_ref=$2
+    operation_metadata "$receipt" image inspect --format '{{range .RepoTags}}{{println .}}{{end}}{{range .RepoDigests}}{{println .}}{{end}}' "$image_ref"
+}
+
+docker_inspect_image_id() {
+    local receipt=$1 image_ref=$2
+    operation_metadata "$receipt" image inspect --format '{{.Id}}' "$image_ref"
+}
 
 operation_begin() {
     local lease_mode=shared host_only=false

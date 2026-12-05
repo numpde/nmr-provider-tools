@@ -1807,3 +1807,57 @@ endpoint-name finding. Existing broader-file style findings remain. The unittest
 callback keeps its required positional signature and forwards unittest-owned
 constructor options. Syntax/whitespace checks passed; no tests, product builds,
 image deletion, release publication or deployments were run for this slice.
+
+18. Parallel caller cutover: authored source, 2026-12-06
+=====================================================
+
+This section records the source phase only. The main completion checklist still
+requires actual complete locks, public acquisition, qualification and rollout.
+Unresolved generated selections are not substituted with invented hashes or
+hand-edited resolution results.
+
+[x] ChefNMR2: 905f8a0. Shared declarations and front doors replace its private
+    package/build/runtime controllers; ANTLR and model admission remain domain
+    recipes. CPU and CUDA both have declared environment intent.
+[x] MolDeTr: d606d17. Same ordinary owners, retaining InputReader, source
+    capacity and actual model-batch semantics.
+[x] SECS: through 366e88b. CPU/GPU environments, index modes and reference
+    preparation use the shared transactions; component installation controllers
+    and copied lifecycle tests are removed.
+[x] MAGNeT: 61deb3f2. All declared model targets use shared build/test/deployment
+    owners; scientific image/input contracts remain at the product boundary.
+[x] NMRPeak: through 50a6ab9. Checkpoints, benchmark and scientific-service
+    campaigns use the common operation. The fixed scientific topology retains
+    all 17 normal/fault choices; shared cleanup owns its exact containers and
+    initializer-owned anonymous volumes.
+[x] NMRNet: a6e2941. Package, source, image, test and baseline front doors use
+    the shared owners. Uni-Core preparation remains a real source-artifact
+    dependency, whose issued result must precede runtime lock resolution.
+[x] Wheelhouse: through 19a0186. Its maintainer commands consume the shared
+    owners while the Tool retains package semantics.
+[x] nmr-input: 329de6a. Maintainer effects move to the shared operation; input
+    decoding and package contracts remain local.
+[x] SDK maintainer source: declared complete environments, common acquisition,
+    checker/delivery construction and one release operation. Artifact recipes
+    retain exact inventory, source reproduction, installed-origin and issued
+    constraint checks. Private pip resolution, lock merging, Docker wrappers
+    and displaced implementation tests are deleted.
+
+The SDK's existing runtime/qualification tests are ported to prepared-role and
+artifact-phase seams. They were not run in this source phase. Ruffer checker and
+formatter ran; syntax and diff checks do not establish execution acceptance.
+
+Source integration found that finalizing individual OCI images and then starting
+another image could lose cancellation during final cleanup. One image-acquisition
+operation now owns the whole requested batch. A consumer selects the newest
+completed batch containing its immutable reference on the selected engine.
+
+[ ] Resolve the bootstrap dependency order before running the new maintainer
+    front doors: current installed distributions do not yet expose this contract.
+[ ] Issue complete environments through the qualified Tool, including GPU and
+    benchmark environments and source-built artifact dependencies.
+[ ] Qualify the final composed source and scientific/lifecycle behavior, publish
+    immutable releases, acquire them ordinarily, then activate the deployments.
+
+The earlier scores in sections 14 and 17 cover their stated earlier slices.
+They are not acceptance scores for this larger caller cutover.

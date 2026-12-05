@@ -6,7 +6,6 @@ require_container()
 
 import ast
 import json
-import re
 import unittest
 
 from tests.repository.quality.sources import ROOT
@@ -18,7 +17,11 @@ class PortInventoryTests(unittest.TestCase):
         dispositions = json.loads((ROOT / "tests/repository/port-dispositions.json").read_text())
         targets = [entry["target"] for entry in manifest["files"]]
 
-        self.assertEqual(len(targets), len(set(targets)), msg="Copied targets must not have duplicate source authorities.")
+        self.assertEqual(
+            len(targets),
+            len(set(targets)),
+            msg="Copied targets must not have duplicate source authorities."
+        )
 
         for entry in manifest["files"]:
             target = ROOT / entry["target"]
@@ -53,7 +56,12 @@ class PortInventoryTests(unittest.TestCase):
                 # requires preservation or its exact explicit disposition.
                 self.assertLessEqual(expected, present | missing)
 
-                self.assertEqual(set(), present & missing, msg="A disposition cannot silently hide a still-present test.")
+                self.assertEqual(
+                    set(),
+                    present & missing,
+                    msg="A disposition cannot silently hide a still-present test."
+                )
+
                 self.assertEqual(excluded, {name.split(".")[-1] for name in missing})
 
     def test_donor_module_classification_covers_each_copied_module_once(self):
@@ -72,16 +80,17 @@ class PortInventoryTests(unittest.TestCase):
                 for entry in manifest["files"]
                 if entry["source"].startswith("repository_checks/") and entry["source"].endswith(".py")
             },
-            {entry["source"] for entry in modules if entry["disposition"] == "ported"},
+            {
+                entry["source"]
+                for entry in modules
+                if entry["disposition"] == "ported"
+            },
         )
 
         for entry in modules:
             self.assertTrue(entry["reason"].strip())
-            self.assertIn(entry["disposition"], {"ported", "provider-owned", "on-owner-extraction", "no-current-consumer"})
 
-    def test_checker_identity_is_one_exact_immutable_image_input(self):
-        base_image_script = ROOT / "operations/docker/base_image.sh"
-
-        self.assertFalse(base_image_script.is_symlink())
-        self.assertEqual(1, len(re.findall(rb"python:3\.14\.[0-9]+-slim-bookworm@sha256:[0-9a-f]{64}", base_image_script.read_bytes())))
-        self.assertFalse((ROOT / "config/checker-image.txt").exists())
+            self.assertIn(
+                entry["disposition"],
+                {"ported", "provider-owned", "on-owner-extraction", "no-current-consumer"}
+            )

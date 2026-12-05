@@ -27,9 +27,8 @@ class DeliveryRetireOldTests(unittest.TestCase):
             shutil.copyfile(ROOT / 'operations/delivery/retire_old.sh', retirement_script)
 
             for source_relative_path in (
-                'operations/delivery/adapters/docker_inspection.sh',
-                'operations/delivery/validation/upstream/docker_inspection.sh',
-                'host/tools/validation/upstream/image_ids.sh',
+                'operations/delivery/deploy.sh',
+                'host/tools/docker_client.sh',
             ):
                 target = root / source_relative_path
 

@@ -1,30 +1,16 @@
 #!/usr/bin/env bash
-# Check a complete pool without requiring any network grant.
+# Check the declared complete environment and its issued SDK artifact offline.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-source "$root/operations/docker/base_image.sh"
-source "$root/operations/docker/sdk_operation.sh"
-source "$root/operations/checker/image_identity.sh"
-uid=$(id -u) gid=$(id -g)
-sdk_operation_begin
-checker_admit_tools
-operation_run 120 --pull never --network none --read-only --user "$uid:$gid" --cap-drop ALL \
-    --security-opt no-new-privileges:true --cpus 2 --memory 512m --memory-swap 512m --pids-limit 64 \
-    --tmpfs /tmp:rw,nosuid,nodev,noexec,size=128m --workdir /workspace \
-    --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1 --env PYTHONDONTWRITEBYTECODE=1 --env PYTHONPATH=/workspace \
-    --mount "type=bind,src=$root/tools,dst=/workspace/tools,readonly" \
-    --mount "type=bind,src=$root/packages/type-requirements/src/type_requirements.py,dst=/workspace/type_requirements.py,readonly" \
-    --mount "type=bind,src=$root/packages/provider-core/sdk_build/provider_core_acquire.py,dst=/workspace/sdk_build/provider_core_acquire.py,readonly" \
-    --mount "type=bind,src=$root/operations/delivery/build_inputs.py,dst=/workspace/operations/delivery/build_inputs.py,readonly" \
-    --mount "type=bind,src=$root/requirements/delivery-release.json,dst=/delivery-release.json,readonly" \
-    --mount "type=bind,src=$root/requirements/delivery-runtime.lock,dst=/delivery-runtime.lock,readonly" \
-    --mount "type=bind,src=$1,dst=/wheelhouse,readonly" \
-    --entrypoint python3 "$checker_image" -B -m operations.delivery.build_inputs check \
-    --pin /delivery-release.json --runtime-lock /delivery-runtime.lock --pool /wheelhouse > "$operation_directory/result"
-docker_inspect_container_state "$operation_directory/check-exit" "$operation_container"
-docker_container_state_matches "$operation_directory/check-exit" false 0 || {
-    operation_diagnostic+=$'Cannot inspect the delivery pool: the checker did not retire successfully.\n'; exit 2;
-}
-IFS= read -r result < "$operation_directory/result"
-[[ $result == complete || $result == missing ]] && cmp -s "$operation_directory/result" <(printf '%s\n' "$result")
-printf -v operation_success '%s\n' "$result"
+[[ $# == 1 ]] || exit 2
+source "$root/bootstrap/acquisition/tools/docker_context.sh"
+select_docker_context
+source "$root/bootstrap/acquisition/tools/package.sh"
+package_begin check "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$1" --profile delivery
+package_check
+package_project source "$root" "$package_run" requirements/delivery-release.json operations/delivery/build_inputs.py
+operation_call 'issued delivery release admission' 30 stdio python3 -I -S -B \
+    "$package_stage/repository/operations/delivery/build_inputs.py" \
+    --pin "$package_stage/repository/requirements/delivery-release.json" \
+    --checked "$package_stage/checked.json" > "$package_run/logs/delivery-release.json"
+operation_success=$'complete\n'

@@ -1,7 +1,8 @@
 """Publication preserves authored notes, inspected routing and qualified bytes.
 
 Ports the release-only cases from pay-to-play-wire 4c92a3b test_publish.py.
-Fixture Git/GitHub/Make tools model host effects; real installed-artifact proof
+Fixture Git/GitHub tools and domain SDK phases model remote/build effects.
+The real shared operation owner encloses publication; installed-artifact proof
 belongs to tests/package, which qualified the issued release independently.
 """
 
@@ -92,10 +93,9 @@ class PublicationTests(unittest.TestCase):
 
         for name in (
             "operations/release/publish.sh",
+            "packages/provider-core/sdk_build/provider_core.sh",
             "host/adapters/github_publication.sh",
-            "host/tools/inference_native.sh",
             "host/tools/release_notes.py",
-            "host/tools/wheelhouse_path.sh",
             "host/validation/upstream/github_release.sh",
         ):
             target = self.root / name
@@ -103,20 +103,29 @@ class PublicationTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(name, target)
 
-        (self.root / "operations/docker").mkdir(parents=True)
-        (self.root / "host/tools/docker_context.sh").write_text("select_docker_context() { :; }\n")
+        # Assemble the shared tools at their issued distribution path. Publication
+        # uses the actual operation, process-retirement, lease and record owners.
+        shutil.copytree("host/tools", self.root / "bootstrap/acquisition/tools")
 
-        (self.root / "packages/provider-core/sdk_build").mkdir(parents=True)
+        sdk_recipe = self.root / "packages/provider-core/sdk_build/provider_core.sh"
 
-        (self.root / "packages/provider-core/sdk_build/provider_core.sh").write_text(
-            '#!/usr/bin/env bash\n'
-            'set -euo pipefail\n'
-            'if [[ $1 == build ]]; then\n'
-            '  make --no-print-directory package/build "WHEELHOUSE=$WHEELHOUSE_INPUT" "OUTPUT=$OUTPUT_INPUT"\n'
-            'else\n'
-            '  make --no-print-directory tests/package "WHEELHOUSE=$WHEELHOUSE_INPUT" "ARTIFACTS=$ARTIFACTS_INPUT"\n'
-            'fi\n'
-        )
+        with sdk_recipe.open("a") as recipe:
+            recipe.write(
+                '\n'
+                '# Replace only domain environment capture/build/qualification.\n'
+                'sdk_begin() {\n'
+                '  source "$sdk_tools/container_operation.sh"\n'
+                '  operation_begin --exclusive --host "$sdk_root" "$1" "$2" result.json\n'
+                '  sdk_source=$sdk_root\n'
+                '  sdk_revision=$operation_source_revision\n'
+                '}\n'
+                'sdk_build_artifacts() {\n'
+                '  make --no-print-directory package/build "WHEELHOUSE=$WHEELHOUSE_INPUT" "OUTPUT=$sdk_artifacts"\n'
+                '}\n'
+                'sdk_qualify_artifacts() {\n'
+                '  make --no-print-directory tests/package "WHEELHOUSE=$WHEELHOUSE_INPUT" "ARTIFACTS=$sdk_artifacts"\n'
+                '}\n'
+            )
 
         self.note = self.root / "notes/005_release_v0.2.0.md"
 
@@ -157,7 +166,19 @@ class PublicationTests(unittest.TestCase):
         (self.inputs / "release-build.log").write_text("qualified build\n")
         shutil.copyfile(self.note, self.inputs / "release-notes.md")
         self.trace = self.root / "calls"
-        self.bin = pathlib.Path("tests/fixtures/publish-tools").resolve()
+        self.bin = self.root / "bin"
+
+        shutil.copytree("tests/fixtures/publish-tools", self.bin)
+        git = self.bin / "git"
+
+        git.write_text(
+            git
+            .read_text()
+            .replace(
+                "while [[ $1 == -c ]]; do shift 2; done",
+                "while [[ $1 == -c || $1 == -C ]]; do shift 2; done",
+            )
+        )
 
     def run_publisher(self, scenario, action, *, environment=None):
         selected_environment = {}
@@ -322,7 +343,7 @@ class PublicationTests(unittest.TestCase):
                 self.assertRegex(publisher_process.stderr, "Git URL rewrite|Git URL routing")
                 self.assertNotIn("gh ", calls)
                 self.assertNotIn("git push", calls)
-                self.assertEqual([], list(self.root.glob("nmr-provider-publication.*")))
+                self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
 
     def test_existing_release_and_uncertain_api_result_never_push(self):
         for scenario in ("existing", "api-error", "api-aborted"):
@@ -362,7 +383,7 @@ class PublicationTests(unittest.TestCase):
         self.assertIn("gh release download", calls)
         self.assertNotIn("gh release edit", calls)
         self.assertFalse((self.root / "simple/provider-core.html").exists())
-        self.assertEqual([], list(self.root.glob("nmr-provider-publication.*")))
+        self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
         self.assertTrue((self.inputs / "artifacts").is_dir())
 
     def test_uncertain_publication_preserves_previous_listing(self):
@@ -403,13 +424,16 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(11, len(list(pathlib.Path(str(self.trace) + ".uploads").iterdir())))
         self.assertEqual(b"package listing", (self.root / "simple/provider-core.html").read_bytes())
         self.assertIn("--draft=false", calls)
-        self.assertEqual([], list(self.root.glob("nmr-provider-publication.*")))
+        self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
         self.assertTrue((self.inputs / "artifacts").is_dir())
 
     def test_unknown_native_retirement_stops_before_any_tag_or_draft_effect(self):
-        (self.root / "host/tools/inference_native.sh").write_text(
+        (self.root / "bootstrap/acquisition/tools/inference_native.sh").write_text(
             """inference_native() {
     local operation=$1 status=0
+    inference_dispatch_attempted=true
+    inference_cancellation_status=0
+    inference_diagnostic=
     shift 3
     if ! "$inference_retirement_confirmed"; then
         printf 'continued after unknown retirement\\n' >> "$PUBLISH_TEST_TRACE"
@@ -418,6 +442,7 @@ class PublicationTests(unittest.TestCase):
     "$@" || status=$?
     if [[ $operation == 'existing GitHub release inspection' ]]; then
         inference_retirement_confirmed=false
+        printf '%s\\n' "$operation_directory" > "$PUBLISH_TEST_TRACE.retained"
         return 1
     fi
     return "$status"
@@ -434,7 +459,11 @@ class PublicationTests(unittest.TestCase):
         self.assertNotIn("continued after unknown retirement", calls)
         self.assertNotIn("gh release create", calls)
         self.assertNotIn("refs/tags/v0.2.0:refs/tags/v0.2.0", calls)
-        self.assertEqual(1, len(list(self.root.glob("nmr-provider-publication.*"))))
+        self.assertEqual(1, len(list(self.root.glob("tmp/*_release-publish.in-progress"))))
+        retained_control = pathlib.Path(pathlib.Path(str(self.trace) + ".retained").read_text().strip())
+
+        self.addCleanup(shutil.rmtree, retained_control)
+        self.assertTrue(retained_control.is_dir())
 
     def test_failed_git_status_cannot_be_treated_as_clean_source(self):
         publisher_process = self.run_publisher("status-error", "release")

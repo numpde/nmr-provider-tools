@@ -59,9 +59,7 @@ packages/tool packages/prepare packages/lock packages/stage packages/apply packa
 .PHONY: test images/acquire images/retire tmp/clean tmp/timer/install
 images/acquire: ## Acquire all declared immutable base/context images through the selected interface into this Docker store.
 	@$(provider_inputs); route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN"); \
-	image_sources=$$(env -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES docker --host "$$NMR_SELECTED_DOCKER_ENDPOINT" compose --project-directory "$(REPOSITORY_ROOT)" --env-file /dev/null -f "$(REPOSITORY_ROOT)/compose/images.yaml" config --no-path-resolution --format json | python3 -I -S -B "$(provider_tools)/image_build.py" image-sources); \
-	mapfile -t images <<< "$$image_sources"; \
-	exec bash "$(provider_tools)/acquire.sh" --images "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$route" "$${images[@]}"
+	exec bash "$(provider_tools)/acquire.sh" --images "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$route"
 
 test: ## Run TEST_SUITE from compose/test.yml against PROFILE's built image; TEST_WORKERS defaults to 4.
 	@$(provider_inputs); profiles=$$($(provider_profiles)); profile=$$(choose PROFILE "$$profiles"); suite=$$(choose TEST_SUITE); \

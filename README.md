@@ -17,22 +17,22 @@ Prepare the checked-in delivery release in the shared wheelhouse, then start the
 named deployment:
 
 ```sh
-make delivery/prepare DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse NETWORK_INTERFACE=system
+make delivery/prepare DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse NETWORK_INTERFACE=<wlan-interface>
 make delivery/deployment/up DOCKER_CONTEXT=science DEPLOYMENT=localhost
 ```
 
-On a new host, first run `make checks/base-image/download DOCKER_CONTEXT=science` to acquire the pinned
-container base through Docker. Preparation downloads missing pinned wheels,
-verifies them, and builds offline.
-`system` uses the host's normal network routing; an interface name binds
-acquisition to that interface. When selecting a new delivery release, update
-`requirements/delivery-release.json` and `requirements/delivery-runtime.lock`
-together. Verify the issued `provider_core-<version>-install.lock` against the
-pin's `install_lock_sha256`, then copy the bytes before its final `provider-core`
-requirement into the runtime lock. Download the issued lock directly over HTTPS
-from GitHub Releases if you need a copy. Record non-PyPI wheel URLs in the pin's
-`runtime_sources`; their hashes remain in `runtime_wheels`. Preparation acquires
-these declared sources before resolving the unchanged hashed lock.
+On a new host, first run `make images/acquire DOCKER_CONTEXT=science
+NETWORK_INTERFACE=<wlan-interface>` to acquire declared immutable images through
+that interface into the selected Docker store. Preparation acquires and checks
+the complete locked environment, then builds offline.
+When selecting a delivery release, update `requirements/delivery-release.json`
+with its issued wheel identity and first-party source identities. Run
+`make packages/intent`, then resolve and review the complete delivery environment
+with `make packages/stage PROFILE=delivery` and apply that exact reviewed stage
+with `make packages/apply PROFILE=delivery STAGE=<run>`. Supply `DOCKER_CONTEXT`,
+`WHEELHOUSE` and the selected acquisition interface to those package operations.
+The generated project and `requirements/delivery.wheelhouse.lock` are the
+declaration view and complete resolved selection; no component locks are merged.
 Prepare the new release to build its
 image. Starting the outbox retains its queue and leaves an
 existing proxy running. `make delivery/deployment/proxy/restart DOCKER_CONTEXT=science DEPLOYMENT=localhost`
@@ -271,9 +271,9 @@ on the operator's host. `packages/acquisition/acquisition_tool/` owns the author
 owner and resolver/identity sources. Host Python does not depend on the
 container-only `tools` package.
 
-`operations/docker/` owns local Docker context selection, client setup, image
-lifecycle and engine cache maintenance. Its container runner handles cleanup
-for SDK builds, delivery deployments and repository checks.
+`host/tools/` owns Docker selection, client setup, capture, execution, image
+lifecycle and retained outcomes for every caller. `operations/docker/` retains
+only the engine-cache maintenance policy and its shared-owner entrypoint.
 
 `operations/checker/` prepares the checker image from its Dockerfile and
 declared dependencies. The repository test launcher and the live checker
@@ -283,31 +283,32 @@ provisioning check live alongside their suites in `tests/repository/`.
 deployment. Its `image/` directory contains the Dockerfile, the deployment
 entry point installed in the image and the runtime check used during its build.
 
-SDK acquisition, offline checks, installed tests and release builds use the same
-hashed requirements locks: `requirements/provider-core.lock`,
-`requirements/provider-core-build.lock`, and
-`packages/provider-core/tests/requirements.lock`. The checker image supplies
-pinned pip and uv; no separately released dependency-management tool is needed.
-Bootstrap dependencies have exact URLs and hashes in
-`requirements/acquisition-bootstrap.pylock.toml`.
+`compose/images.yaml` declares the SDK's build, runtime, qualification, checker
+and delivery environments. Package metadata remains the dependency authority;
+`make packages/intent` derives the corresponding project views. The public
+Wheelhouse Tool resolves, acquires and checks one complete `*.wheelhouse.lock`
+per environment. Bootstrap dependency intent and exact first-party artifacts
+live in `requirements/acquisition-bootstrap.pyproject.toml`.
 
-Refresh the runtime, build and test locks from the package's direct declarations,
-then review the version and hash changes before committing:
+For a selected role, refresh its intent, resolve a reviewable selection, apply
+that selection, acquire its wheels and build the immutable environment:
 
 ```sh
-make packages/provider-core/locks/refresh DOCKER_CONTEXT=science \
-  NETWORK_INTERFACE=system
-make packages/provider-core/download DOCKER_CONTEXT=science \
-  WHEELHOUSE=/path/to/wheelhouse NETWORK_INTERFACE=system
-make packages/provider-core/check DOCKER_CONTEXT=science \
+make packages/intent
+make packages/stage PROFILE=<role> DOCKER_CONTEXT=science \
+  WHEELHOUSE=/path/to/wheelhouse NETWORK_INTERFACE=<wlan-interface>
+make packages/apply PROFILE=<role> STAGE=<reviewed-run> DOCKER_CONTEXT=science \
   WHEELHOUSE=/path/to/wheelhouse
+make packages/acquire PROFILE=<role> DOCKER_CONTEXT=science \
+  WHEELHOUSE=/path/to/wheelhouse NETWORK_INTERFACE=<wlan-interface>
+make build PROFILE=<role> DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse
 ```
 
-Acquisition uses pip to download hash-locked wheels into private staging, then
-publishes verified files without replacing existing cache files. Bootstrap and
-delivery SDK wheels use their exact declared HTTPS sources. Offline checks and
+Acquisition uses the Tool's verified artifact publication. Offline checks and
 builds read the shared cache with networking disabled. Lock refresh is explicit;
-acquisition and builds never update dependency selections.
+acquisition and builds never update dependency selections. SDK artifact recipes
+select the completed environment records and install only the candidate wheel
+into a disposable layer; they never resolve another dependency graph.
 
 Private diagnostics candidates use the same commands with an explicitly selected
 private `WHEELHOUSE`, containing the exact locked public wheels and the issued

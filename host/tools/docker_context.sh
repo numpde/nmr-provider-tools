@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 # Select one local engine for the whole Make operation and its child processes.
 set -euo pipefail
+
+# Context CLI projections belong to the same selected-context owner.
+docker_context_names() {
+    local -n context_client=$1
+    "${context_client[@]}" context ls --format '{{.Name}}'
+}
+
+docker_context_endpoint() {
+    local -n context_client=$1
+    "${context_client[@]}" context inspect --format '{{.Endpoints.docker.Host}}' "$2"
+}
+
 select_docker_context() {
     local name endpoint listing tty_fd answer index origin
     local -a choices=() endpoints=()
@@ -10,7 +22,6 @@ select_docker_context() {
         [[ $endpoint == unix:///* && ! $endpoint =~ [[:cntrl:]] ]] || { printf '%s\n' 'Selected Docker endpoint is not a local Unix socket.' >&2; return 2; }
         return 0
     fi
-    source "$(dirname -- "${BASH_SOURCE[0]}")/adapters/docker_context.sh" || return 2
     local -a selected_context_client=(env -u DOCKER_HOST -u DOCKER_CONTEXT -u DOCKER_TLS -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH docker)
     if [[ $origin == 'command line' ]]; then
         name=
