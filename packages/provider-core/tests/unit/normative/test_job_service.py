@@ -9,6 +9,8 @@ from unittest.mock import patch, AsyncMock
 from nmr_diagnostics import DiagnosticError, Sensitivity, sensitivity
 
 from provider_core.analysis import AnalysisFailure, AnalysisOutcomeUnresolved
+from provider_core.attempt_record import TerminalOperation
+from provider_core.validation.upstream.nmr.v1.attempt_request import read_complete_body, read_fail_body
 from tests.fakes.outcomes import FailureCode
 from provider_core.chat import ChatFailed
 from provider_core.api_errors import ApiFailure
@@ -35,22 +37,165 @@ class ResidentWorker:
 
 
 class JobServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preparation_fail_acceptance_precedes_next_start_and_complete(self) -> None:
+        """A held local ACK blocks the next START without an API publication gate."""
+
+        stopping = asyncio.Event()
+        events = []
+        fixture = JobApi()
+
+        fixture.jobs = {
+            "job:first": ("nmr_predict", b"first"),
+            "job:second": ("nmr_predict", b"second"),
+        }
+
+        class Starts(list):
+            def append(self, job_ref: str) -> None:
+                events.append(("start", job_ref))
+                super().append(job_ref)
+
+        class RefusingSession(LiveSession):
+            async def prepare(self, acknowledged, instructions, *, report_condition) -> AnalysisFailure:
+                self.events.append("prepare")
+                self.instructions = instructions
+
+                return AnalysisFailure(
+                    code=FailureCode.INPUT_REJECTED,
+                    message="The first input cannot be interpreted.",
+                    error=DiagnosticError("The supplied peaks have no calibrated region."),
+                )
+
+        class LocalAcceptance(CausalDelivery):
+            async def submit(self, item):
+                accepted = await super().submit(item)
+
+                events.append(("accepted", item.job_ref))
+
+                if item.job_ref == "job:second":
+                    stopping.set()
+
+                return accepted
+
+        fixture.started = Starts()
+        refused = RefusingSession()
+        following = LiveSession()
+        sessions = iter((refused, following))
+        delivery = LocalAcceptance()
+
+        service = JobService(
+            provider_ref="provider:example",
+            offerings=(
+                JobOffering(
+                    AnalysisOffering("nmr_predict", "Test science"),
+                    ResidentWorker(),
+                    "test-provider",
+                    "one",
+                    lambda: next(sessions),
+                ),
+            ),
+            host_failure_policy=HostFailurePolicy.STOP,
+            limits=LiveAttemptLimits(1, 262144, 131072),
+            display_name="Test provider",
+            description="A serial preparation refusal and following success",
+            policy=JobServicePolicy(0.01, 10, 1, 0.02, 1),
+            new_api=fixture.new_api,
+            new_delivery=lambda: delivery,
+            stopping=stopping,
+            execution_stopping=stopping,
+            allowed_job_states=frozenset({"open"}),
+            delivery_retry_initial_seconds=0.01,
+            delivery_retry_max_seconds=0.02,
+            observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            on_hello_accepted=None,
+            new_hello_retry_policy=no_hello_retries,
+            pre_start_delay_seconds=None,
+        )
+
+        watch_held_capacity = asyncio.Event()
+        capacity_blocked = asyncio.Event()
+        original_require_capacity = service.claims.require_capacity
+
+        def require_capacity(**arguments) -> None:
+            try:
+                original_require_capacity(**arguments)
+            except LiveCapacityFull:
+                if watch_held_capacity.is_set() and delivery.awaiting_answer:
+                    capacity_blocked.set()
+
+                raise
+
+        service.claims.require_capacity = require_capacity
+        task = asyncio.create_task(service.serve())
+
+        try:
+            await asyncio.wait_for(delivery.wait_for_offers(1), 2)
+            watch_held_capacity.set()
+            await asyncio.wait_for(capacity_blocked.wait(), 2)
+            first = delivery.offers[0]
+
+            self.assertIs(TerminalOperation.FAIL, first.operation)
+            self.assertEqual("job:first", fixture.attempts[first.execution_attempt_ref])
+            (code, message, diagnostic) = read_fail_body(first.body, execution_attempt_ref=first.execution_attempt_ref)
+
+            self.assertEqual(FailureCode.INPUT_REJECTED.value, code)
+            self.assertIn("no calibrated region", message)
+            self.assertIsNotNone(diagnostic)
+            self.assertEqual(["job:first"], fixture.started)
+            self.assertEqual([], delivery.delivery_outcomes)
+
+            delivery.answer("accepted")
+            await asyncio.wait_for(delivery.wait_for_offers(2), 2)
+            second = delivery.offers[1]
+
+            self.assertIs(TerminalOperation.COMPLETE, second.operation)
+            self.assertEqual("job:second", fixture.attempts[second.execution_attempt_ref])
+            (_, result) = read_complete_body(second.body, execution_attempt_ref=second.execution_attempt_ref)
+
+            self.assertEqual(b"result", result)
+            self.assertNotEqual(first.execution_attempt_ref, second.execution_attempt_ref)
+            self.assertLess(events.index(("accepted", "job:first")), events.index(("start", "job:second")))
+
+            delivery.answer("accepted")
+            await asyncio.wait_for(task, 3)
+            self.assertEqual(["job:first", "job:second"], fixture.started)
+            self.assertEqual([first, second], delivery.delivery_outcomes)
+            self.assertEqual(["prepare", "retire"], refused.events)
+            self.assertEqual(["prepare", "execute", "retire"], following.events)
+
+            self.assertNotEqual(
+                refused.instructions.identity.input_fingerprint,
+                following.instructions.identity.input_fingerprint
+            )
+
+            self.assertEqual((), service.claims.live_owners())
+            self.assertTrue(service.shutdown_ready)
+        finally:
+            delivery.release_for_teardown()
+            stopping.set()
+            await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 3)
+
     async def test_pre_start_delay_rechecks_stop_host_and_capacity(self):
         for changed in ("stop", "host", "capacity"):
             with self.subTest(changed=changed):
                 stopping = asyncio.Event()
-                waiting, release = asyncio.Event(), asyncio.Event()
+                (waiting, release) = (asyncio.Event(), asyncio.Event())
                 delay = [0.0]
-                service, _ = self.service(
-                    session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping,
+
+                (service, _) = self.service(
+                    session=LiveSession(),
+                    delivery=RecordingDelivery(),
+                    stopping=stopping,
                     pre_start_delay_seconds=lambda: delay[0],
                 )
+
                 offering = service.offerings[0]
                 original_jobs = service.api.jobs
 
                 async def jobs(**query):
                     result = await original_jobs(**query)
                     delay[0] = 5.0
+
                     return result
 
                 service.api.jobs = AsyncMock(side_effect=jobs)
@@ -61,11 +206,15 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                 async def pause(_seconds):
                     nonlocal pause_count
                     pause_count += 1
+
                     if pause_count == 1:
                         waiting.set()
                         await release.wait()
+
                         return stopping.is_set()
+
                     stopping.set()
+
                     return True
 
                 service.pause = pause
@@ -73,24 +222,30 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
 
                 def require_capacity(**_kwargs):
                     capacity_checks.append(True)
+
                     if changed == "capacity":
                         raise LiveCapacityFull("fixture capacity changed during readiness wait")
 
                 service.claims.require_capacity = require_capacity
+
                 if changed == "capacity":
                     service.claims.live_owners = lambda: (object(),)
 
                 task = asyncio.create_task(service._discover(None))
+
                 try:
                     await asyncio.wait_for(waiting.wait(), 2)
                     delay[0] = 0.0
+
                     if changed == "stop":
                         stopping.set()
                     elif changed == "host":
                         service.unavailable_hosts[offering.host] = RuntimeError("worker withdrew")
+
                     release.set()
                     await asyncio.wait_for(task, 2)
                     start_job.assert_not_awaited()
+
                     if changed in ("stop", "host"):
                         self.assertEqual([], capacity_checks)
                     else:
@@ -108,14 +263,19 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         def delay():
             nonlocal reads
             reads += 1
+
             if reads == 1:
                 return 0.0
+
             raise cause
 
-        service, _ = self.service(
-            session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping,
+        (service, _) = self.service(
+            session=LiveSession(),
+            delivery=RecordingDelivery(),
+            stopping=stopping,
             pre_start_delay_seconds=delay,
         )
+
         original_jobs = service.api.jobs
 
         async def jobs(**query):
@@ -124,15 +284,17 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         service.api.jobs = AsyncMock(side_effect=jobs)
         start_job = AsyncMock()
         service.start_job = start_job
+
         with self.assertRaises(BaseException) as caught:
             await service.serve()
 
         def leaves(error):
             if isinstance(error, BaseExceptionGroup):
                 return tuple(leaf for child in error.exceptions for leaf in leaves(child))
+
             return (error,)
 
-        self.assertTrue(any(leaf is cause for leaf in leaves(caught.exception)))
+        self.assertTrue(any((leaf is cause) for leaf in leaves(caught.exception)))
         start_job.assert_not_awaited()
         self.assertEqual((), service.claims.live_owners())
         self.assertIsNone(service.api.pending_owner)
@@ -143,19 +305,25 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_pre_start_delay_stops_before_discovery(self):
         stopping = asyncio.Event()
         entered = asyncio.Event()
-        service, _ = self.service(
-            session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping,
+
+        (service, _) = self.service(
+            session=LiveSession(),
+            delivery=RecordingDelivery(),
+            stopping=stopping,
             pre_start_delay_seconds=lambda: 600.0,
         )
+
         service.api.jobs = AsyncMock(side_effect=AssertionError("cooldown must precede feed discovery"))
 
         async def wait_for_stop(_seconds):
             entered.set()
             await stopping.wait()
+
             return True
 
         service.pause = wait_for_stop
         task = asyncio.create_task(service._discover(None))
+
         try:
             await asyncio.wait_for(entered.wait(), 2)
             stopping.set()
@@ -169,10 +337,12 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         loop = asyncio.get_running_loop()
         stopping = asyncio.Event()
         fixture = JobApi()
+
         fixture.jobs = {
             "job:first": ("nmr_predict", b"first"),
             "job:second": ("nmr_predict", b"second"),
         }
+
         first_delivered = asyncio.Event()
         second_started = asyncio.Event()
         cooldown_seen = asyncio.Event()
@@ -186,6 +356,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             def append(self, job_ref):
                 super().append(job_ref)
                 self.times.append(loop.time())
+
                 if job_ref == "job:second":
                     second_started.set()
 
@@ -194,27 +365,37 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         class Delivery(RecordingDelivery):
             async def submit(self, item):
                 accepted = await super().submit(item)
+
                 if item.job_ref == "job:first":
                     cooldown_until[0] = loop.time() + 0.15
+
                     first_delivered.set()
                 else:
                     stopping.set()
+
                 return accepted
 
         delivery = Delivery()
 
         def pre_start_delay_seconds():
             remaining = max(0.0, cooldown_until[0] - loop.time())
+
             if remaining > 0:
                 cooldown_seen.set()
+
             return remaining
 
         service = JobService(
             provider_ref="provider:example",
-            offerings=(JobOffering(
-                AnalysisOffering("nmr_predict", "Test science"), ResidentWorker(),
-                "test-provider", "one", LiveSession,
-            ),),
+            offerings=(
+                JobOffering(
+                    AnalysisOffering("nmr_predict", "Test science"),
+                    ResidentWorker(),
+                    "test-provider",
+                    "one",
+                    LiveSession,
+                ),
+            ),
             host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 131072, 131072),
             display_name="Test provider",
@@ -233,7 +414,9 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             new_hello_retry_policy=no_hello_retries,
             pre_start_delay_seconds=pre_start_delay_seconds,
         )
+
         task = asyncio.create_task(service.serve())
+
         try:
             await asyncio.wait_for(first_delivered.wait(), 2)
             await asyncio.wait_for(cooldown_seen.wait(), 1)
@@ -248,22 +431,38 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo(self):
         stopping = asyncio.Event()
-        service, _ = self.service(session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping,
-            diagnostic_secrets=("UNLABELLED-CONFIGURED-SECRET",))
+
+        (service, _) = self.service(
+            session=LiveSession(),
+            delivery=RecordingDelivery(),
+            stopping=stopping,
+            diagnostic_secrets=("UNLABELLED-CONFIGURED-SECRET",),
+        )
+
         retired = asyncio.Event()
         cause = ValueError("PRIVATE-SOURCE-DETAIL")
-        failure = ApiFailure("list Jobs", "API response document was rejected", cause=cause,
-            response=HttpResponse(503, ((b"x-request-id", b"UNLABELLED-CONFIGURED-SECRET"),), b"PRIVATE-BODY"))
-        with patch.object(service.api, "jobs", new=AsyncMock(side_effect=failure)), \
-             patch.object(service.api, "retire", new=AsyncMock(side_effect=lambda **_: retired.set())), \
-             patch.object(service.api, "can_retry_job_discovery", side_effect=lambda error: retired.is_set()), \
-             patch.object(service, "pause", new=AsyncMock(side_effect=lambda seconds: stopping.set())), \
-             self.assertLogs("provider_core.job_service", level="WARNING") as reported:
+
+        failure = ApiFailure(
+            "list Jobs",
+            "API response document was rejected",
+            cause=cause,
+            response=HttpResponse(503, ((b"x-request-id", b"UNLABELLED-CONFIGURED-SECRET"),), b"PRIVATE-BODY"),
+        )
+
+        with (
+            patch.object(service.api, "jobs", new=AsyncMock(side_effect=failure)),
+            patch.object(service.api, "retire", new=AsyncMock(side_effect=lambda **_: retired.set())),
+            patch.object(service.api, "can_retry_job_discovery", side_effect=lambda error: retired.is_set()),
+            patch.object(service, "pause", new=AsyncMock(side_effect=lambda seconds: stopping.set())),
+            self.assertLogs("provider_core.job_service", level="WARNING") as reported,
+        ):
             await service._discover(None)
+
         self.assertEqual(1, len(reported.output))
         self.assertIn("ApiFailure", reported.output[0])
         self.assertIn("503", reported.output[0])
         self.assertIn("ValueError", reported.output[0])
+
         for private in ("PRIVATE-SOURCE-DETAIL", "PRIVATE-BODY", "UNLABELLED-CONFIGURED-SECRET"):
             self.assertNotIn(private, reported.output[0])
 
@@ -271,8 +470,10 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         jobs_page = page()
         jobs_page['next_cursor'] = None
         discovery = Transport(api_reply(json.dumps(jobs_page).encode()))
+
         # A slower Attempt may allow another poll; the feed then has no new jobs.
         empty_page = {**jobs_page, "jobs": []}
+
         discovery.replies = chain(discovery.replies, repeat(api_reply(json.dumps(empty_page).encode())))
         hello = Transport(api_reply(receipt()), api_reply(receipt()))
         attempt = Transport(*lifecycle_replies())
@@ -305,37 +506,56 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             stopping=stopping,
             diagnostic_secrets=diagnostic_secrets,
             pre_start_delay_seconds=pre_start_delay_seconds,
-            **(dict(
-                execution_stopping=stopping,
-                allowed_job_states=frozenset({'open'}),
-                delivery_retry_initial_seconds=0.01,
-                delivery_retry_max_seconds=0.02,
-                observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-                condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-                on_hello_accepted=None,
-                new_hello_retry_policy=no_hello_retries,
-            ) | policies),
+            **(
+                dict(
+                    execution_stopping=stopping,
+                    allowed_job_states=frozenset({'open'}),
+                    delivery_retry_initial_seconds=0.01,
+                    delivery_retry_max_seconds=0.02,
+                    observation_recovery=ObservationRecovery(
+                        90,
+                        0.02,
+                        JobService.retry_notice,
+                        JobService.recovery_notice
+                    ),
+                    condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+                    on_hello_accepted=None,
+                    new_hello_retry_policy=no_hello_retries,
+                )
+                | policies
+            ),
         )
 
         return (service, hello)
 
     async def test_admission_stop_can_drain_an_already_admitted_scientific_call(self):
-        stopping, execution_stopping = asyncio.Event(), asyncio.Event()
-        entered, release = asyncio.Event(), asyncio.Event()
+        (stopping, execution_stopping) = (asyncio.Event(), asyncio.Event())
+        (entered, release) = (asyncio.Event(), asyncio.Event())
         session = LiveSession()
         prepare = session.prepare
+
         async def held(acknowledged, instructions, *, report_condition):
             entered.set()
             await release.wait()
+
             # This is the real Controller capability after the last await, not
             # the fixture merely ignoring the admission stop.
             report_condition.require_execution()
+
             return await prepare(acknowledged, instructions, report_condition=report_condition)
+
         session.prepare = held
         delivery = RecordingDelivery()
-        service, _ = self.service(session=session, delivery=delivery, stopping=stopping,
-                                  execution_stopping=execution_stopping)
+
+        (service, _) = self.service(
+            session=session,
+            delivery=delivery,
+            stopping=stopping,
+            execution_stopping=execution_stopping
+        )
+
         task = asyncio.create_task(service.serve())
+
         try:
             await asyncio.wait_for(entered.wait(), 2)
             stopping.set()
@@ -355,57 +575,89 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         for factory in (None, lambda _api: None):
             with self.subTest(factory=factory):
                 with self.assertRaisesRegex(TypeError, 'Hello retry policy'):
-                    self.service(session=LiveSession(), delivery=RecordingDelivery(),
-                                 stopping=asyncio.Event(), new_hello_retry_policy=factory)
+                    self.service(
+                        session=LiveSession(),
+                        delivery=RecordingDelivery(),
+                        stopping=asyncio.Event(),
+                        new_hello_retry_policy=factory,
+                    )
 
     async def test_supplied_policies_recover_a_closed_job_without_replacing_science(self):
         stopping = asyncio.Event()
-        recovered, notices = [], []
+        (recovered, notices) = ([], [])
         science = LiveSession()
         original_prepare = science.prepare
+
         async def prepare(acknowledged, instructions, *, report_condition):
             await report_condition('waiting_capacity')
             await report_condition(None)
+
             return await original_prepare(acknowledged, instructions, report_condition=report_condition)
+
         science.prepare = prepare
         delivery = CausalDelivery()
+
         observation_recovery = ObservationRecovery(
-            0.4, 0.021, lambda *facts: notices.append(('observation', facts)),
+            0.4,
+            0.021,
+            lambda *facts: notices.append(('observation', facts)),
             lambda *facts: recovered.append(('observation', facts)),
         )
+
         condition_recovery = ConditionRecovery(
-            0.6, 0.031, lambda *facts: notices.append(('condition', facts)),
+            0.6,
+            0.031,
+            lambda *facts: notices.append(('condition', facts)),
             lambda *facts: recovered.append(('condition', facts)),
         )
+
         hello_owners = []
+
         def new_hello_retry_policy(api):
             def retry(failure):
                 self.assertTrue(api.retirement_confirmed)
                 self.assertTrue(api.can_refresh_hello(failure))
                 hello_owners.append(api)
+
                 return 0.001
+
             return retry
-        service, hello = self.service(
-            session=science, delivery=delivery, stopping=stopping,
+
+        (service, hello) = self.service(
+            session=science,
+            delivery=delivery,
+            stopping=stopping,
             allowed_job_states=frozenset({'open', 'closed'}),
-            delivery_retry_initial_seconds=0.003, delivery_retry_max_seconds=0.005,
-            observation_recovery=observation_recovery, condition_recovery=condition_recovery,
+            delivery_retry_initial_seconds=0.003,
+            delivery_retry_max_seconds=0.005,
+            observation_recovery=observation_recovery,
+            condition_recovery=condition_recovery,
             new_hello_retry_policy=new_hello_retry_policy,
         )
+
         unavailable = api_reply(b'{}', status=503)
         hello.replies = iter((unavailable, api_reply(receipt()), api_reply(receipt())))
+
         attempt = Transport(
-            api_reply(start_response()), unavailable, api_reply(observation(job_state='closed')),
-            api_reply(response()), api_reply(progress_response()), unavailable,
+            api_reply(start_response()),
+            unavailable,
+            api_reply(observation(job_state='closed')),
+            api_reply(response()),
+            api_reply(progress_response()),
+            unavailable,
             api_reply(progress_response(condition_code='waiting_capacity')),
-            api_reply(progress_response()), api_reply(observation(job_state='closed')),
-            api_reply(progress_response(phase='running')), api_reply(observation(job_state='closed')),
+            api_reply(progress_response()),
+            api_reply(observation(job_state='closed')),
+            api_reply(progress_response(phase='running')),
+            api_reply(observation(job_state='closed')),
             api_reply(observation(job_state='closed')),
         )
+
         service.new_api = lambda: api(attempt, 'https://api.example')
         delivery_delays = []
         service.retry_notice = lambda _record, _failure, seconds: delivery_delays.append(seconds)
         task = asyncio.create_task(service.serve())
+
         try:
             await asyncio.wait_for(delivery.wait_for_offers(1), 2)
             delivery.answer('full')
@@ -416,12 +668,14 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             delivery.answer('accepted')
             await asyncio.wait_for(task, 3)
             self.assertEqual(['prepare', 'execute', 'retire'], science.events)
-            self.assertEqual(['observation', 'condition'], [kind for kind, _ in notices])
-            self.assertEqual(['observation', 'condition'], [kind for kind, _ in recovered])
+            self.assertEqual(['observation', 'condition'], [kind for (kind, _) in notices])
+            self.assertEqual(['observation', 'condition'], [kind for (kind, _) in recovered])
             self.assertEqual(2, len(delivery_delays))
-            for seconds, nominal in zip(delivery_delays, (0.003, 0.005), strict=True):
+
+            for (seconds, nominal) in zip(delivery_delays, (0.003, 0.005), strict=True):
                 self.assertGreaterEqual(seconds, nominal / 2)
                 self.assertLessEqual(seconds, nominal)
+
             self.assertEqual([service.publisher.api], hello_owners)
             self.assertEqual((), service.claims.live_owners())
         finally:
@@ -435,33 +689,48 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         class FailedSession(LiveSession):
             async def execute(self, prepared, *, report_condition):
                 self.events.append("execute")
+
                 with sensitivity(Sensitivity.INPUT, independent=True):
                     expected_points = 128
                     got_points = 127
                     calibration_label = "UNLABELLED-CONFIGURED-SECRET"
+
                     self.failure = AnalysisFailure(
-                        code=FailureCode.INPUT_REJECTED, message="Cannot decode spectrum.",
+                        code=FailureCode.INPUT_REJECTED,
+                        message="Cannot decode spectrum.",
                         error=DiagnosticError(t"{expected_points=} but {got_points=}; {calibration_label=}"),
                     )
+
                 return self.failure
 
         class StopAfterDelivery(RecordingDelivery):
             async def submit(self, delivery_item):
                 accepted = await super().submit(delivery_item)
+
                 stopping.set()
+
                 return accepted
 
         session = FailedSession()
         delivery = StopAfterDelivery()
-        service, _ = self.service(
-            session=session, delivery=delivery, stopping=stopping,
+
+        (service, _) = self.service(
+            session=session,
+            delivery=delivery,
+            stopping=stopping,
             diagnostic_secrets=("UNLABELLED-CONFIGURED-SECRET",),
         )
-        with patch("provider_core.diagnostic_reporting.AttemptDiagnostic.emit_operator", side_effect=OSError("broken diagnostic sink")):
+
+        with patch(
+            "provider_core.diagnostic_reporting.AttemptDiagnostic.emit_operator",
+            side_effect=OSError("broken diagnostic sink"),
+        ):
             await asyncio.wait_for(service.serve(), timeout=3)
+
         self.assertEqual(["prepare", "execute", "retire"], session.events)
         self.assertEqual(1, len(delivery.delivery_outcomes))
         body = json.loads(delivery.delivery_outcomes[0].body)
+
         self.assertEqual(session.failure.code.value, body["failure_code"])
         self.assertIn(session.failure.error.occurrence, body["failure_message"])
         self.assertIn("expected_points=128", body["failure_message"])
@@ -472,6 +741,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
     def test_shutdown_report_preserves_redacted_original_failure_graph(self):
         (service, _) = self.service(session=LiveSession(), delivery=RecordingDelivery(), stopping=asyncio.Event())
         service.diagnostic_secrets = ("unlabelled-private-key",)
+
         try:
             raise ChatFailed("http_status", "Endpoint refused unlabelled-private-key")
         except ChatFailed as cause:
@@ -482,6 +752,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             service.report_failure(failure)
 
         output = captured.output[0]
+
         self.assertIn("ChatFailed", output)
         self.assertIn("Endpoint refused", output)
         self.assertIn("relationships", output)
@@ -555,7 +826,11 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(1, session.events.count('execute'))
         self.assertEqual([], delivery.delivery_outcomes)
-        self.assertTrue(all(owner.shutdown_ready for owner in service.claims.live_owners()))
+        retained = service.claims.live_owners()
+
+        self.assertEqual(1, len(retained))
+        self.assertTrue(retained[0].shutdown_ready)
+        self.assertTrue(service.claims.owns_job(service.scopes['nmr_predict'], 'job:example'))
         self.assertFalse(service.publisher.withdrawal_required)
 
     async def test_preexisting_stop_does_not_announce_or_start_work(self):
@@ -605,11 +880,11 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], hello.calls)
         self.assertFalse(service.publisher.withdrawal_required)
 
-
     async def test_success_resets_the_callers_hello_retry_policy_for_the_next_outage(self):
         stopping = asyncio.Event()
         delay = 0.001
-        delays, accepted_receipts = [], []
+        (delays, accepted_receipts) = ([], [])
+
         def retry_policy(actual_api):
             def retry(failure):
                 nonlocal delay
@@ -617,20 +892,31 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(actual_api.can_refresh_hello(failure))
                 self.assertTrue(actual_api.retirement_confirmed)
                 delays.append(delay)
-                current, delay = delay, delay * 2
+                (current, delay) = (delay, delay * 2)
+
                 return current
+
             return retry
+
         def accepted(receipt):
             nonlocal delay
             accepted_receipts.append(receipt)
             delay = 0.001
-        service, hello = self.service(
-            session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping,
-            new_hello_retry_policy=retry_policy, on_hello_accepted=accepted,
+
+        (service, hello) = self.service(
+            session=LiveSession(),
+            delivery=RecordingDelivery(),
+            stopping=stopping,
+            new_hello_retry_policy=retry_policy,
+            on_hello_accepted=accepted,
         )
+
         unavailable = api_reply(b'{}', status=503)
-        hello.replies = iter((unavailable, unavailable, api_reply(receipt()),
-                              unavailable, api_reply(receipt()), api_reply(receipt())))
+
+        hello.replies = iter(
+            (unavailable, unavailable, api_reply(receipt()), unavailable, api_reply(receipt()), api_reply(receipt()))
+        )
+
         try:
             await service.publisher.refresh()
             await service.publisher.refresh()
@@ -644,9 +930,23 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
-    def service(self, *, limits, preparations, kinds=("nmr_predict",) * 3, offering_delays=None, input_delays=None, payloads=None):
+    def service(
+        self,
+        *,
+        limits,
+        preparations,
+        kinds=("nmr_predict",) * 3,
+        offering_delays=None,
+        input_delays=None,
+        payloads=None,
+    ):
         fixture = JobApi()
-        fixture.jobs = {f"job:{index}": (kind, b"same input" if payloads is None else payloads[index]) for index, kind in enumerate(kinds)}
+
+        fixture.jobs = {
+            f"job:{index}": (kind, b"same input" if payloads is None else payloads[index])
+            for (index, kind) in enumerate(kinds)
+        }
+
         stopping = asyncio.Event()
         sessions = []
         deliveries = []
@@ -720,35 +1020,66 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_mixed_input_readiness_scans_past_a_cooled_page_and_transfers_one_verified_read(self):
         restored = [False]
         payloads = tuple(f'prose:{index}'.encode() for index in range(50)) + (b'{"typed":true}',)
+
         def delay(payload):
-            return 30.0 if payload.startswith(b'prose:') and not (restored[0] and payload == b'prose:0') else 0.0
-        service, fixture, sessions, deliveries, entered, gates = self.service(
-            limits=LiveAttemptLimits(3, 393216, 393216, 10000), preparations=1,
-            kinds=('nmr_predict',) * 51, payloads=payloads, input_delays={'nmr_predict': delay},
+            return 30.0 if payload.startswith(b'prose:') and (not (restored[0] and (payload == b'prose:0'))) else 0.0
+
+        (service, fixture, sessions, deliveries, entered, gates) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 10000),
+            preparations=1,
+            kinds=('nmr_predict',) * 51,
+            payloads=payloads,
+            input_delays={'nmr_predict': delay},
         )
-        seed = await service.api.jobs(analysis_kind_ref='nmr_predict', has_provider_execution_attempt=False, limit=100, cursor=None, owner=service)
+
+        seed = await service.api.jobs(
+            analysis_kind_ref='nmr_predict',
+            has_provider_execution_attempt=False,
+            limit=100,
+            cursor=None,
+            owner=service
+        )
+
         cursors = []
+
         async def jobs(**query):
             self.assertEqual(50, query['limit'])
             cursors.append(query['cursor'])
             selected = seed.jobs[:50] if query['cursor'] is None else seed.jobs[50:]
-            return replace(seed, jobs=tuple(job for job in selected if job.input.job_ref not in fixture.started), next_cursor='YQ' if query['cursor'] is None else None)
+
+            return replace(
+                seed,
+                jobs=tuple(
+                    job
+                    for job in selected
+                    if job.input.job_ref not in fixture.started
+                ),
+                next_cursor='YQ' if query['cursor'] is None else None,
+            )
+
         service.api.jobs = jobs
         reads = []
         verified = {}
+
         def observe(client):
             original = client.job_input
+
             async def read(feed, **options):
                 reads.append((feed.job_ref, options.get('owner')))
                 result = await original(feed, **options)
                 verified[feed.job_ref] = result
+
                 return result
+
             client.job_input = read
+
             return client
+
         original_factory = service.new_api
         service.api = observe(service.api)
         service.new_api = lambda: observe(original_factory())
         task = asyncio.create_task(service.serve())
+
         try:
             self.assertEqual(('prepare', 0), await asyncio.wait_for(entered.get(), 3))
             self.assertEqual(['job:50'], fixture.started)
@@ -759,22 +1090,28 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(('execute', 0), await asyncio.wait_for(entered.get(), 2))
             self.assertIs(verified['job:50'], sessions[0].instructions)
             restored[0] = True
+
             self.assertEqual(('prepare', 1), await asyncio.wait_for(entered.get(), 3))
             self.assertEqual(['job:50', 'job:0'], fixture.started)
-            self.assertGreaterEqual(sum(job == 'job:0' for job, _owner in reads), 2)
+            self.assertGreaterEqual(sum((job == 'job:0') for (job, _owner) in reads), 2)
         finally:
             await self.cleanup(service, task, deliveries, gates)
 
     async def test_input_read_rechecks_mutable_admission_before_start(self):
         for change in ('stop', 'host', 'ownership', 'capacity'):
             with self.subTest(change=change):
-                service, fixture, sessions, deliveries, entered, gates = self.service(
-                    limits=LiveAttemptLimits(3, 393216, 393216, 30), preparations=1,
-                    kinds=('nmr_predict',), input_delays={'nmr_predict': lambda _payload: 0.0},
+                (service, fixture, sessions, deliveries, entered, gates) = self.service(
+                    limits=LiveAttemptLimits(3, 393216, 393216, 30),
+                    preparations=1,
+                    kinds=('nmr_predict',),
+                    input_delays={'nmr_predict': lambda _payload: 0.0},
                 )
+
                 original = service.api.job_input
+
                 async def read(feed, **options):
                     result = await original(feed, **options)
+
                     if change == 'stop':
                         service.stopping.set()
                     elif change == 'host':
@@ -782,16 +1119,24 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                     elif change == 'ownership':
                         service.claims.owns_job = lambda *_args: True
                     else:
+
                         def full(**_kwargs):
                             raise LiveCapacityFull('capacity changed during input read')
+
                         service.claims.require_capacity = full
                         service.claims.live_owners = lambda: (object(),)
+
                     return result
+
                 service.api.job_input = read
+
                 async def pause(_seconds):
                     service.stopping.set()
+
                     return True
+
                 service.pause = pause
+
                 try:
                     await asyncio.wait_for(service._discover(None), 2)
                     self.assertEqual([], fixture.started)
@@ -803,27 +1148,51 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_input_admission_skips_only_the_exact_public_not_found_refusal(self):
         for code in ('resource_not_found', 'provider_job_not_found'):
             with self.subTest(code=code):
-                service, fixture, sessions, deliveries, entered, gates = self.service(
-                    limits=LiveAttemptLimits(3, 393216, 393216, 100), preparations=1,
-                    kinds=('nmr_predict',), input_delays={'nmr_predict': lambda _payload: 0.0},
+                (service, fixture, sessions, deliveries, entered, gates) = self.service(
+                    limits=LiveAttemptLimits(3, 393216, 393216, 100),
+                    preparations=1,
+                    kinds=('nmr_predict',),
+                    input_delays={'nmr_predict': lambda _payload: 0.0},
                 )
+
                 feed = page()
                 feed['next_cursor'] = None
-                problem = json.dumps({'type':'urn:nmr-api:problem:not-found', 'title':'Not found', 'status':404,
-                    'instance':'urn:nmr-api:request:test', 'request_id':'request:test', 'code':code, 'detail':'private refusal'}).encode()
+
+                problem = (
+                    json
+                    .dumps(
+                        {
+                            'type': 'urn:nmr-api:problem:not-found',
+                            'title': 'Not found',
+                            'status': 404,
+                            'instance': 'urn:nmr-api:request:test',
+                            'request_id': 'request:test',
+                            'code': code,
+                            'detail': 'private refusal',
+                        }
+                    )
+                    .encode()
+                )
+
                 transport = Transport(api_reply(json.dumps(feed).encode()), api_reply(problem, status=404))
                 service.api = api(transport, 'https://api.example')
+
                 async def pause(_seconds):
                     service.stopping.set()
+
                     return True
+
                 service.pause = pause
+
                 try:
                     if code == 'resource_not_found':
                         await service._discover(None)
                     else:
                         with self.assertRaises(ApiFailure) as caught:
                             await service._discover(None)
+
                         self.assertIs(service.api.last_failure, caught.exception)
+
                     self.assertEqual([], fixture.started)
                     self.assertEqual([], sessions)
                     self.assertEqual(2, len(transport.calls))
@@ -833,29 +1202,39 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                     await service.publisher.retire()
 
     async def test_cancelled_input_read_keeps_service_until_original_transport_retires(self):
-        service, fixture, sessions, deliveries, entered, gates = self.service(
-            limits=LiveAttemptLimits(3, 393216, 393216, 100), preparations=1,
-            kinds=('nmr_predict',), input_delays={'nmr_predict': lambda _payload: 0.0},
+        (service, fixture, sessions, deliveries, entered, gates) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 100),
+            preparations=1,
+            kinds=('nmr_predict',),
+            input_delays={'nmr_predict': lambda _payload: 0.0},
         )
+
         original_transport = service.api._transport
-        reading, retiring, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        (reading, retiring, release) = (asyncio.Event(), asyncio.Event(), asyncio.Event())
+
         class HeldInput(Transport):
             async def exchange(self, request, *, maximum_bytes, owner=None):
                 if b'/input?' in request.url.raw_path:
                     self.pending_owner = owner
                     self.retirement_confirmed = False
+
                     reading.set()
                     await asyncio.Event().wait()
+
                 return await original_transport.exchange(request, maximum_bytes=maximum_bytes, owner=owner)
+
             async def retire(self, *, owner=None):
                 if not self.retirement_confirmed:
                     self_test.assertIs(service, owner)
                     retiring.set()
                     await release.wait()
+
                 await super().retire(owner=owner)
+
         self_test = self
         service.api = api(HeldInput(), 'https://api.example')
         task = asyncio.create_task(service.serve())
+
         try:
             await asyncio.wait_for(reading.wait(), 2)
             task.cancel()
@@ -865,27 +1244,37 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(service, service.api.pending_owner)
             self.assertEqual([], fixture.started)
             release.set()
+
             with self.assertRaises(asyncio.CancelledError):
                 await asyncio.wait_for(task, 2)
+
             self.assertTrue(service.api.retirement_confirmed)
             self.assertTrue(service.shutdown_ready)
         finally:
             release.set()
             service.stopping.set()
+
             if not task.done():
                 task.cancel()
+
             await asyncio.gather(task, return_exceptions=True)
 
     async def test_input_readiness_failure_preserves_cause_without_start(self):
         cause = RuntimeError('input-specific readiness failed')
+
         def readiness(_payload):
             raise cause
-        service, fixture, sessions, deliveries, entered, gates = self.service(
-            limits=LiveAttemptLimits(3, 393216, 393216, 100), preparations=1,
-            kinds=('nmr_predict',), input_delays={'nmr_predict': readiness},
+
+        (service, fixture, sessions, deliveries, entered, gates) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 100),
+            preparations=1,
+            kinds=('nmr_predict',),
+            input_delays={'nmr_predict': readiness},
         )
+
         with self.assertRaises(BaseExceptionGroup) as caught:
             await service.serve()
+
         self.assertIsNotNone(caught.exception.subgroup(lambda error: error is cause))
         self.assertEqual([], fixture.started)
         self.assertEqual([], sessions)
@@ -893,20 +1282,29 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cooled_offering_does_not_block_ready_offering_and_resumes(self):
         cooldown = [30.0]
-        service, fixture, sessions, deliveries, entered, gates = self.service(
-            limits=LiveAttemptLimits(3, 393216, 393216, 30), preparations=1,
-            kinds=("cooled", "ready"), offering_delays={"cooled": lambda: cooldown[0]},
+
+        (service, fixture, sessions, deliveries, entered, gates) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30),
+            preparations=1,
+            kinds=("cooled", "ready"),
+            offering_delays={"cooled": lambda: cooldown[0]},
         )
+
         task = asyncio.create_task(service.serve())
+
         try:
             self.assertEqual(("prepare", 0), await asyncio.wait_for(entered.get(), 2))
             self.assertEqual(["job:1"], fixture.started)
             self.assertEqual("ready", fixture.feed_requests.get_nowait())
+
             while not fixture.feed_requests.empty():
                 self.assertEqual("ready", fixture.feed_requests.get_nowait())
+
             cooldown[0] = 0.0
+
             gates[0][0].set()
             resumed = [await asyncio.wait_for(entered.get(), 2) for _ in range(2)]
+
             self.assertCountEqual([("execute", 0), ("prepare", 1)], resumed)
             self.assertEqual(["job:1", "job:0"], fixture.started)
         finally:
@@ -914,52 +1312,95 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_offering_cooldown_after_fetch_revisits_unstarted_page_tail(self):
         cooldown = [0.0]
-        service, fixture, sessions, deliveries, entered, gates = self.service(
-            limits=LiveAttemptLimits(3, 393216, 393216, 30), preparations=1,
+
+        (service, fixture, sessions, deliveries, entered, gates) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30),
+            preparations=1,
             offering_delays={"nmr_predict": lambda: cooldown[0]},
         )
+
         original_jobs = service.api.jobs
         fetched = asyncio.Event()
         cursors = []
+
         async def jobs(**query):
             result = await original_jobs(**query)
+
             cursors.append(query['cursor'])
+
             if query['cursor'] is None:
-                result = replace(result, jobs=tuple(job for job in result.jobs if job.input.job_ref == 'job:0'), next_cursor='YQ')
+                result = replace(
+                    result,
+                    jobs=tuple(
+                        job
+                        for job in result.jobs
+                        if job.input.job_ref == 'job:0'
+                    ),
+                    next_cursor='YQ'
+                )
             else:
                 self.assertEqual('YQ', query['cursor'])
-                result = replace(result, jobs=tuple(job for job in result.jobs if job.input.job_ref != 'job:0'), next_cursor=None)
+
+                result = replace(
+                    result,
+                    jobs=tuple(
+                        job
+                        for job in result.jobs
+                        if job.input.job_ref != 'job:0'
+                    ),
+                    next_cursor=None
+                )
+
             if not fetched.is_set():
                 cooldown[0] = 30.0
+
                 fetched.set()
+
             return result
+
         service.api.jobs = jobs
         paused = asyncio.Event()
         release = asyncio.Event()
         original_pause = service.pause
+
         async def pause(seconds):
             if fetched.is_set() and cooldown[0]:
                 paused.set()
                 await release.wait()
+
                 return service.stopping.is_set()
+
             return await original_pause(seconds)
+
         service.pause = pause
         task = asyncio.create_task(service.serve())
+
         try:
             await asyncio.wait_for(paused.wait(), 2)
             self.assertEqual([], fixture.started)
             self.assertEqual(0, len(sessions))
             cooldown[0] = 0.0
+
             release.set()
             resumed = []
+
             for _ in range(6):
-                phase, index = await asyncio.wait_for(entered.get(), 2)
+                (phase, index) = await asyncio.wait_for(entered.get(), 2)
+
                 resumed.append((phase, index))
+
                 if phase == 'prepare':
                     gates[index][0].set()
+
             self.assertCountEqual(
-                [(phase, index) for index in range(3) for phase in ('prepare', 'execute')], resumed,
+                [
+                    (phase, index)
+                    for index in range(3)
+                    for phase in ('prepare', 'execute')
+                ],
+                resumed,
             )
+
             self.assertEqual(["job:1", "job:2", "job:0"], fixture.started)
             self.assertEqual([None, 'YQ', None], cursors[:3])
         finally:
@@ -967,16 +1408,22 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             await self.cleanup(service, task, deliveries, gates)
 
     async def test_all_cooled_offerings_pause_even_with_unfinished_feed_cursors(self):
-        service, fixture, sessions, deliveries, entered, gates = self.service(
-            limits=LiveAttemptLimits(3, 393216, 393216, 30), preparations=1,
+        (service, fixture, sessions, deliveries, entered, gates) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30),
+            preparations=1,
             offering_delays={"nmr_predict": lambda: 30.0},
         )
+
         service.cursors['nmr_predict'] = 'YQ'
+
         async def pause(seconds):
             self.assertEqual(service.policy.feed_seconds, seconds)
             service.stopping.set()
+
             return True
+
         service.pause = AsyncMock(side_effect=pause)
+
         await asyncio.wait_for(service._discover(None), 2)
         service.pause.assert_awaited_once()
         self.assertTrue(fixture.feed_requests.empty())
@@ -985,14 +1432,19 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_offering_readiness_failure_preserves_cause_and_retires_service(self):
         cause = RuntimeError('offering readiness source failed')
+
         def readiness():
             raise cause
-        service, fixture, sessions, deliveries, entered, gates = self.service(
-            limits=LiveAttemptLimits(3, 393216, 393216, 30), preparations=1,
+
+        (service, fixture, sessions, deliveries, entered, gates) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30),
+            preparations=1,
             offering_delays={"nmr_predict": readiness},
         )
+
         with self.assertRaises(BaseExceptionGroup) as caught:
             await service.serve()
+
         self.assertIsNotNone(caught.exception.subgroup(lambda error: error is cause))
         self.assertEqual([], fixture.started)
         self.assertEqual((), service.claims.live_owners())
@@ -1051,7 +1503,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
         service.stopping.set()
         await asyncio.wait_for(task, 3)
         self.assertEqual((), service.claims.live_owners())
-        self.assertTrue(all(session.events == ["prepare", "execute", "retire"] for session in sessions))
+        self.assertTrue(all((session.events == ["prepare", "execute", "retire"]) for session in sessions))
 
     async def test_each_capacity_limit_keeps_page_tail_until_owner_releases(self):
         for limits in (

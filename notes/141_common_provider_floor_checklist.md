@@ -1049,11 +1049,39 @@ layout and remaining structural cleanup must not delay these failure-path repair
       protocol shutdown rather than suppressing the shared retirement checks.
       Magnet composes local TLS,
       real ProviderAPI and child SDK runner with persisted FAIL then COMPLETE;
-      science remains a controlled stand-in. Peak composes the actual Session and
-      interpreter with real local delivery, but its API is a fake adapter rather
-      than signed HTTPS. Net composes actual preparation/interpreter refusal,
+      science remains a controlled stand-in. Peak `c6a001b` replaces its API
+      transport fake with the existing local TLS peer and real SDK
+      `ProviderAPI`/`HttpTransport`, preserving the actual Session, interpreter
+      history and local delivery. Both Jobs are in the initial feed; local FAIL
+      acceptance precedes the next START, with no science markers at refusal.
+      Each Job has one input read. The API and publisher clients retire, and
+      reopening the queue yields the exact accepted FAIL bytes, typed cause and
+      permitted explanation. Signature headers and POST content digests are
+      observed; the peer does not cryptographically verify them. All 280 unit
+      tests pass in `nmrpeak-repro/tmp/20261205-015947-300084_test/logs/tests.log`.
+      Independent reviews are clear, and Ruffer ran before and after; unrelated
+      findings remain. The displaced API client/transport fake is deleted while
+      the installed scientific fixture keeps its pure wire-state responder.
+      ProArt fast-forwarded this test-only source through WLAN Git; no runtime
+      image or service changes. This is local queue acceptance, not a remote API
+      terminal acknowledgement, and science remains a controlled stand-in.
+      Net composes actual preparation/interpreter refusal,
       local storage/replay and a following Job, with a separate configured-key
       rejection; foreign-Job facts remain unproved at this complete boundary.
+      The shared SDK's existing default `test_job_service.py` module now includes
+      `test_preparation_fail_acceptance_precedes_next_start_and_complete`.
+      It withholds the first typed preparation FAIL's local ACK and requires a
+      subsequent actual capacity rejection before allowing that ACK; only then
+      may the second Job START and COMPLETE. The existing unresolved-science
+      control now requires one specific retained, shutdown-ready claim that still
+      owns the Job, as well as no FAIL and one scientific execution; an empty
+      owner list cannot satisfy it. The maintained focused SDK command with `TEST_WORKERS=4` passes
+      all 29 module tests. Independent audits accepted the owner-observed barrier
+      correction; Ruffer checker/formatter ran before and after. This SDK delivery
+      port is in-memory: it proves local-ACK sequencing, not SQLite durability or
+      remote publication. The ordinary SDK unit lane still emits stdout without
+      a lane-owned durable test log. This test-only change needs no runtime SDK
+      release or provider activation; full release qualification remains separate.
       Existing deadline, cancellation and uncertain-cleanup component proofs must
       not be relabelled as full service proofs. A known logical FAIL may be
       durably accepted while the original cleanup claim remains held; unknown
