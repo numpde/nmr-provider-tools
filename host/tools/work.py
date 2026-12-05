@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, NoReturn
 import fcntl
 import hashlib
 import json
@@ -504,8 +504,86 @@ def checkout_image_lease(root: Path, *, exclusive: bool):
         os.close(descriptor)
 
 
-if __name__ == '__main__':
+def exec_resource_lease(*, engine_endpoint: str, resource_name: str, command: list[str]) -> NoReturn:
+    """Run a resource recipe under the same-user, cross-checkout exclusive lease.
+
+    Copy Peak's checkpoint lease admission, then exec rather than supervising a
+    child: the Bash operation retains this descriptor through its own cleanup.
+    Domain code still owns the resource name, eligibility and recovery policy.
+    """
+    operator_uid = os.getuid()
+
+    if operator_uid == 0:
+        runtime_directory = Path('/run/nmr-provider-tools')
+
+        runtime_directory.mkdir(mode=0o700, exist_ok=True)
+    else:
+        runtime_directory = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{operator_uid}'))
+
+    runtime_metadata = runtime_directory.lstat()
+
+    if not (
+        (runtime_directory == runtime_directory.resolve(strict=True)) and
+        stat.S_ISDIR(runtime_metadata.st_mode) and
+        (runtime_metadata.st_uid == operator_uid) and
+        (stat.S_IMODE(runtime_metadata.st_mode) == 0o700)
+    ):
+        raise ValueError(f'Cannot lease {resource_name}: runtime directory {runtime_directory} must be canonical, owned by this user and mode 0700')
+
+    # Socket paths can alias one daemon. Preserve the donor's same-user resource
+    # namespace, accepting contention between equal names on separate engines.
+    resource_identity = hashlib.sha256(resource_name.encode()).hexdigest()
+
+    lock_path = runtime_directory / f'nmr-resource-{resource_identity}.lock'
+    lease_descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+
+    try:
+        lease_metadata = os.fstat(lease_descriptor)
+
+        if not (
+            stat.S_ISREG(lease_metadata.st_mode) and
+            (lease_metadata.st_uid == operator_uid) and
+            (stat.S_IMODE(lease_metadata.st_mode) == 0o600)
+        ):
+            raise ValueError(f'Cannot lease {resource_name}: {lock_path} must be a same-user regular file with mode 0600')
+
+        try:
+            fcntl.flock(lease_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as lease_busy:
+            raise RuntimeError(
+                f'Cannot operate on {resource_name}: another operation holds its lease on {engine_endpoint}'
+            ) from lease_busy
+
+        os.set_inheritable(lease_descriptor, True)
+        os.execvp(command[0], command)
+    finally:
+        os.close(lease_descriptor)
+
+
+def main() -> None:
+    """Dispatch an explicit retained-run action or a leased resource recipe."""
     import argparse
+
+    if sys.argv[1:2] == ['resource-lease']:
+        lease_arguments = argparse.ArgumentParser(description=exec_resource_lease.__doc__)
+
+        lease_arguments.add_argument('endpoint')
+        lease_arguments.add_argument('resource')
+        lease_arguments.add_argument('command', nargs=argparse.REMAINDER)
+        selected_lease = lease_arguments.parse_args(sys.argv[2:])
+        command = selected_lease.command
+
+        if command[:1] == ['--']:
+            command = command[1:]
+
+        if not command:
+            lease_arguments.error('Supply the resource recipe command after --')
+
+        exec_resource_lease(
+            engine_endpoint=selected_lease.endpoint,
+            resource_name=selected_lease.resource,
+            command=command
+        )
 
     parser = argparse.ArgumentParser(description=__doc__)
 
@@ -580,3 +658,7 @@ if __name__ == '__main__':
             raise ValueError('Cannot publish a failed run: exit status must be between 1 and 255')
 
         complete_run(root, args.directory, {'exit_status': args.exit_status}, 'failure')
+
+
+if __name__ == '__main__':
+    main()
