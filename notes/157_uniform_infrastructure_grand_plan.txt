@@ -1992,6 +1992,13 @@ both candidate metadata and the exact retired receipt must be retained. The
 ordinary importer takes that private pin explicitly for local qualification.
 No candidate archive has been built or imported in this source phase.
 
+[x] Let the same importer initialize an absent source directory. The caller
+    creates its canonical parent first; the existing no-replacement directory
+    publisher prevents overwriting a concurrent creation. Existing source must
+    still verify and is exchanged as before. The online updater carries its
+    initial destination decision through download, so disappearance of an old
+    installation cannot silently become a first installation.
+
 The affected API caller also requires a real port. acquire_dependencies.sh
 derives wheelhouse-tool-<SDK version>.pyz from the acquisition manifest; the new
 distribution deliberately contains no such Tool. A separate old Tool pin would

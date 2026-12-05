@@ -220,11 +220,11 @@ def acquire_images(*, network_interface: str, output_directory: pathlib.Path, im
 
 
 def update(*, source_directory: pathlib.Path, pin_file: pathlib.Path, interface: str) -> dict:
-    """Replace clean checked-in source through the maintenance package's importer."""
+    """Install or replace source through the maintenance package's importer."""
 
     source_directory = pathlib.Path(source_directory).absolute()
 
-    source_update.verify(source_directory)
+    replace_existing = source_update.admit_destination(source_directory)
     release_pin = source_update.read_pin(pin_file)
 
     asset_name = (
@@ -254,7 +254,12 @@ def update(*, source_directory: pathlib.Path, pin_file: pathlib.Path, interface:
                 )
 
             # The source is published only after the last route handler joins.
-            release_manifest = source_update.import_archive(source_directory, captured_pin, archive_path)
+            release_manifest = source_update._import_admitted_destination(
+                source=source_directory,
+                pin=source_update.read_pin(captured_pin),
+                archive=archive_path,
+                replace_existing=replace_existing,
+            )
 
             source_published = True
     except BaseException as download_failure:
