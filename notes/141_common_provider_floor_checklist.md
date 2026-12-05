@@ -1087,9 +1087,45 @@ layout and remaining structural cleanup must not delay these failure-path repair
       durably accepted while the original cleanup claim remains held; unknown
       outcomes must not acquire a fabricated FAIL. None of these fixtures proves
       production API database acknowledgement.
-      A separate Net deadline/fallback case intermittently returned a group
-      containing only `CancelledError` as an independent operation failure.
-      The quiet 57-test rerun passed, but does not diagnose that occurrence.
+      Net's competing-deadline cancellation defect is closed in `e96d960`.
+      A held-cleanup regression reproduces the exact original symptom: the real
+      TLS endpoint has failed with 503, its ManagedInterpreter wrapper is joining
+      retirement, and Net's selection deadline cancels that wrapper. The SDK
+      correctly retains both the prior model fault and this observer interruption;
+      splitting out the expected model fault had left the cancellation-only
+      remainder seen in the earlier flaky test. Net now passes a private,
+      per-preparation identity through `Task.cancel(msg=...)`. Only after its own
+      selection deadline expires and retirement succeeds does it exclude that
+      exact cause-free stop from the independent-fault view. The original chooser
+      failure graph is unchanged. Direct and grouped foreign cancellations remain
+      operational, and even a matching stop remains when it carries an independent
+      cleanup cause. No shared SDK cancellation policy changed. The other five
+      providers have no equivalent caller-owned cancel-and-reclassify boundary;
+      they forward their relevant deadlines to the existing SDK owners.
+      The deterministic test fails on the old source; all 61 interpreter/
+      preparation tests and four signed JobService/durable-delivery tests now
+      pass, including the original competing-deadline case and failed-retirement
+      controls. Their lane records are respectively
+      `nmrnet-repro/tmp/20261205-025148-145706_test` and
+      `nmrnet-repro/tmp/20261205-025255-894797_test`. These result files record
+      success but still lack the counts and worker stdout; the counts above come
+      from the maintained commands' output. Ruffer checker/formatter ran before
+      and after; unrelated findings remain. Two independent final audits are clear.
+      Normal provider-only builds and `up` pass on fw and ProArt, with ProArt
+      acquiring source over WLAN and building independently. Both running
+      controllers use SDK 0.15.6 and preparation source SHA-256
+      `80ff7920e3d41410350fd2eff5b82866e127f9faf2b0e980ab5411ba67510cbc`.
+      Fresh accepted Hellos are `2026-12-05T02:57:07.893628Z` (fw) and
+      `2026-12-05T02:57:54.342364Z` (ProArt), after their new starts; both providers
+      have zero restarts. The other 26 fw and 24 ProArt public container records,
+      including all native workers, are exactly unchanged. Lane-owned deployment
+      receipts are `nmrnet-repro/tmp/20261205-025553-559723_deployment` (fw) and
+      `nmrnet-repro/tmp/20261205-025638-855084_deployment` (ProArt).
+      The old fw `20261202-125845-014167_test.in-progress` still correctly blocks
+      image pruning; no images were removed or settlement fabricated. ProArt's
+      existing noninteractive `PS1` warning also remains an open command-boundary
+      issue. This correction does not prove every provider's endpoint/deadline
+      terminal-delivery and next-Job cases.
       Net `4da37da` adds a controlled complementary case: after the second TLS
       endpoint receives its request, only the selection deadline can expire;
       its HTTP/model limits are later. It confirms original-owner settlement,
@@ -1097,11 +1133,9 @@ layout and remaining structural cleanup must not delay these failure-path repair
       output reports 58 passing interpreter/preparation tests. The result at
       `nmrnet-repro/tmp/20261204-232646-375206_test` records success, but does not
       retain that count or worker stdout; that lane-logging gap remains open.
-      The original competing-deadline and independent-failure tests are unchanged;
-      no production classification or generic SDK cancellation rule was broadened.
-      Keep deterministic reproduction of the competing-deadline cancellation open at the
-      InputPreparation owner; the generic SDK helper receives no initiator
-      provenance and must not recursively discard arbitrary cancellations.
+      That selection-first test and the original independent-failure controls are
+      unchanged. The generic SDK helper receives no outer-owner stop identity
+      and must not recursively discard arbitrary cancellations.
 - [ ] Complete the cross-provider proof that advertised scientific tool constraints
       come from their actual validator definitions. Peak's specific defect is
       already fixed in `7c376e4`: its required string field describes the complete
