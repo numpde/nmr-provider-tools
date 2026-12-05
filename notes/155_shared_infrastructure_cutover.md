@@ -154,8 +154,9 @@ automatic image effects after reporting leaves retirement unconfirmed. Its 21
 operation-log tests and 17 operation/identity tests pass in normal records
 `tmp/20261205-091250-229266_test` and
 `tmp/20261205-091328-317301_test`, including the final audit counterexamples.
-The next implementation boundary is the fixed package/build transaction and its
-normal captured inputs, durable records and output admission. Existing non-test
+The next implementation boundaries are selected-route downloader integration and
+fixed package/build transactions with normal captured inputs, durable records
+and output admission. Existing non-test
 operations without a dated run also need that record ownership, including the
 diagnostic-retention edge described below. The SDK branch remains unpublished.
 Wheelhouse's `0c2c892` candidate is likewise unpublished. All consuming and
@@ -751,10 +752,65 @@ are Docker with containerd image storage. Thus a pull into Podman's separate
 store is not successful acquisition for the selected Docker engine. The route
 candidate reuses the existing interface-bound proxy and an established OCI
 tool, but still requires proof of exact digest/platform preservation through
-local import and offline use in the selected store. Host proxy admission and
-its dependency closure also need an explicit supported entrypoint; forging a
-container marker is excluded. No image pull, transfer, new service or rollout
-is claimed by those permission/store probes.
+local import and offline use in the selected store. The host proxy capability
+below reuses the existing entrypoint without forging a container marker. Normal
+downloader integration, Python 3.12 qualification and OCI transport/import are
+still open. No image pull, transfer, new service or rollout is claimed by those
+permission/store probes.
+
+### Canonical proxy available before the first image
+
+The same `provider_core.bound_http_proxy` direct-interface entrypoint can now
+run from the extracted acquisition source without an installed SDK, site
+packages or a container marker. The low-level proxy, formatter and protocol
+modules are importable libraries; importing them starts no listener or transfer.
+Process admission remains at the actual effect boundary: relay mode still
+requires its container-launcher marker, and `acquisition_tool.gateway.main()`
+checks that context before argument parsing or dispatch. Other operational SDK
+guards are unchanged. There is no second proxy, host-only flag, wrapper module
+or copied transport implementation.
+
+The existing archive closure already includes these canonical modules and their
+standard-library type helpers. The regression builds and extracts that actual
+closure separately from the SDK, then runs with `-I -S -B`, an empty environment
+and assertions that loaded SDK modules come from the extracted tree. It proves
+real device-bound loopback HTTP forwarding and a CONNECT byte tunnel, fixed
+502 refusal of a closed destination without its path canary in the reply/log,
+missing-interface refusal, private nonreplacing readiness, and rejection of
+uncontained gateway/relay modes. No external endpoint or model was contacted.
+The old guarded source fails the no-marker entrypoint case in normal record
+`tmp/20261205-093408-259490_test.failed`; the final 12 bundle cases pass in
+`tmp/20261205-094748-219772_test`.
+
+Delegated installed-source checks pass 27 proxy cases, 27 adversarial protocol
+cases and five Unix gateway/relay cases with `TEST_WORKERS=4`; installation
+contract checks pass nine cases, including the existing operational import
+guards. Their normal records are respectively
+`tmp/20261205-094721-301813_test`,
+`tmp/20261205-094746-768197_test`,
+`tmp/20261205-094810-650245_test` and
+`tmp/20261205-094835-879717_test`. The 49 existing acquisition-scope cases also
+pass in `tmp/20261205-094752-519953_test`. Two independent actual-diff reviews
+found no blocker. An additional six-provider/SDK-tool source-impact review found
+no effectful entrypoint relying solely on a removed transitive guard; those
+callers retain their own admission, so no consumer guard adapter is needed.
+Ruffer checker/formatter ran before and after all nine Python
+files; the initial formatting preserved their ASTs. New hot-code naming,
+annotations, imports and test structure were corrected without sweeping the
+existing inventory. The bundle fixture's 84 pre-existing naming findings remain;
+the new fixture adds none. No whole-quality green claim is made.
+
+These are 129 focused checks of the candidate capability, not proof that normal
+source updating or base-image acquisition is already WLAN-bound. The updater's
+ordinary urllib fetch is unchanged, the extracted runtime proof used Python
+3.14, and the full SDK still requires Python 3.14. The source subset must receive
+its own real Python 3.12 qualification; neither a syntax check nor ignoring wheel
+metadata qualifies it. The selected science Engine was separately rechecked
+through the explicit shared context/client owner: client/server 29.10.1 and
+`io.containerd.snapshotter.v1`. A reader's failed lookup of an ambient
+`unspecified` socket is not an Engine capability blocker. Neither a cached proxy
+container nor a copy into Podman's separate store can close the cold-start gate.
+All complete-candidate, publication and consumer-adoption gates remain open.
 
 ## Completion decision
 

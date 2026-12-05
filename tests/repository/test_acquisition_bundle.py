@@ -5,24 +5,282 @@ from tools.container_guard import require_container
 require_container()
 
 import hashlib
+import http.client
+import http.server
 import json
 import os
+import pathlib
 import re
 import shutil
+import socket
+import socketserver
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
-import pathlib
 import zipfile
 
-from build_acquisition_bundle import build, INSTALLER_SOURCES, PROXY_FILES, SOURCE_FILES
 from acquisition_tool.source_update import verify
+from build_acquisition_bundle import INSTALLER_SOURCES, PROXY_FILES, SOURCE_FILES, build
 from tests.repository.quality.sources import ROOT
 
 
+class _HTTPOrigin(http.server.BaseHTTPRequestHandler):
+    def setup(self) -> None:
+        super().setup()
+        self.connection.settimeout(3)
+
+    def do_GET(self) -> None:
+        response_body = self.path.encode("ascii")
+
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(response_body)))
+        self.end_headers()
+        self.wfile.write(response_body)
+
+    def log_message(self, _log_format: str, *_log_fields: object) -> None:
+        """Keep observations in the test rather than an HTTP access-log sink."""
+
+
+class _EchoOrigin(socketserver.BaseRequestHandler):
+    def handle(self) -> None:
+        self.request.settimeout(3)
+
+        with self.request.makefile("rb") as echo_request:
+            self.request.sendall(echo_request.read(4))
+
+
 class AcquisitionBundleTests(unittest.TestCase):
+    def _extracted_bundle(self) -> pathlib.Path:
+        fixture_root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (source_tree, core_wheel, _identity, bootstrap_pin) = self.fixture(fixture_root)
+        archive_path = fixture_root / "bundle.tar.gz"
+
+        self.build(fixture_root, archive_path, source_tree, core_wheel, bootstrap_pin)
+        extracted = fixture_root / "extracted"
+
+        extracted.mkdir()
+
+        with tarfile.open(archive_path) as source_archive:
+            source_archive.extractall(extracted, filter="data")
+
+        return extracted
+
+    def _proxy_command(
+        self,
+        extracted: pathlib.Path,
+        *proxy_arguments: str,
+        target_module: str = "provider_core.bound_http_proxy",
+    ) -> list[str]:
+        return [
+            sys.executable,
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            "import importlib,os,pathlib,sys; root=pathlib.Path(sys.argv.pop(1)); "
+            "assert 'PROVIDER_CORE_IN_CONTAINER' not in os.environ; "
+            "sys.path.insert(0,str(root)); entry=importlib.import_module(sys.argv.pop(1)); "
+            "assert all(pathlib.Path(module.__file__).is_relative_to(root) "
+            "for name,module in sys.modules.items() if name.startswith('provider_core')); entry.main()",
+            str(extracted),
+            target_module,
+            *proxy_arguments,
+        ]
+
+    def _serve_origin(self, origin_server: socketserver.BaseServer) -> None:
+        serving_thread = threading.Thread(target=origin_server.serve_forever, kwargs={"poll_interval": 0.01})
+
+        serving_thread.start()
+        self.addCleanup(self._stop_origin, origin_server, serving_thread)
+
+    def _stop_origin(self, origin_server: socketserver.BaseServer, serving_thread: threading.Thread) -> None:
+        origin_server.shutdown()
+        serving_thread.join(timeout=3)
+        origin_server.server_close()
+        self.assertFalse(serving_thread.is_alive())
+
+    def _get_via_proxy(self, *, proxy_port: int, destination_url: str) -> tuple[int, bytes]:
+        proxy_client = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=3)
+
+        try:
+            proxy_client.request("GET", destination_url)
+            proxy_response = proxy_client.getresponse()
+
+            return (proxy_response.status, proxy_response.read())
+        finally:
+            proxy_client.close()
+
+    def test_extracted_host_proxy_routes_http_and_connect_without_container_or_site_packages(self) -> None:
+        """The cold closure serves real loopback traffic and refuses a closed destination."""
+        extracted = self._extracted_bundle()
+        ready_file = extracted.parent / "proxy.ready"
+        resolvers = extracted.parent / "resolvers"
+
+        resolvers.write_text("nameserver 203.0.113.53\n")
+        origin_server = http.server.HTTPServer(("127.0.0.1", 0), _HTTPOrigin)
+        echo = socketserver.TCPServer(("127.0.0.1", 0), _EchoOrigin)
+
+        self._serve_origin(origin_server)
+        self._serve_origin(echo)
+
+        with subprocess.Popen(
+            self._proxy_command(
+                extracted,
+                "--interface",
+                "lo",
+                "--port",
+                "0",
+                "--ready-file",
+                str(ready_file),
+                "--resolver-file",
+                str(resolvers),
+            ),
+            cwd=extracted,
+            env={},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as proxy_process:
+            try:
+                readiness_deadline = time.monotonic() + 5
+
+                while not ready_file.exists():
+                    if proxy_process.poll() is not None:
+                        (_stdout, startup_error) = proxy_process.communicate(timeout=3)
+
+                        self.fail(startup_error.decode("utf-8", errors="replace"))
+
+                    self.assertLess(time.monotonic(), readiness_deadline)
+                    time.sleep(0.01)
+
+                self.assertEqual(0o600, ready_file.stat().st_mode & 0o777)
+                proxy_port = int(ready_file.read_text())
+
+                self.assertEqual(
+                    (200, b"/cold-download"),
+                    self._get_via_proxy(
+                        proxy_port=proxy_port,
+                        destination_url=f"http://127.0.0.1:{origin_server.server_port}/cold-download",
+                    ),
+                )
+
+                tunnel = http.client.HTTPConnection("127.0.0.1", proxy_port, timeout=3)
+
+                try:
+                    tunnel.set_tunnel("127.0.0.1", echo.server_address[1])
+                    tunnel.connect()
+                    tunnel.sock.sendall(b"ping")
+                    tunnel.sock.shutdown(socket.SHUT_WR)
+
+                    with tunnel.sock.makefile("rb") as incoming:
+                        self.assertEqual(b"ping", incoming.read())
+                finally:
+                    tunnel.close()
+
+                with socket.socket() as closed_destination:
+                    closed_destination.bind(("127.0.0.1", 0))
+
+                    (refusal_status, refusal_body) = self._get_via_proxy(
+                        proxy_port=proxy_port,
+                        destination_url=f"http://127.0.0.1:{closed_destination.getsockname()[1]}/private-token-canary",
+                    )
+
+                    self.assertEqual(502, refusal_status)
+                    self.assertNotIn(b"private-token-canary", refusal_body)
+            finally:
+                if proxy_process.poll() is None:
+                    proxy_process.terminate()
+
+                try:
+                    (proxy_stdout, proxy_stderr) = proxy_process.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proxy_process.kill()
+                    proxy_process.communicate(timeout=5)
+                    raise
+
+            self.assertEqual(b"", proxy_stdout)
+            self.assertNotIn(b"private-token-canary", proxy_stderr)
+
+    def test_extracted_host_proxy_refuses_missing_interface_and_occupied_readiness(self) -> None:
+        """Admission cannot choose another route or replace another operation's receipt."""
+        extracted = self._extracted_bundle()
+        ready_file = extracted.parent / "proxy.ready"
+        unavailable_interface = "absent-proxy"
+
+        self.assertNotIn(unavailable_interface, {interface_name for (_index, interface_name) in socket.if_nameindex()})
+
+        refused_proxy = subprocess.run(
+            self._proxy_command(
+                extracted,
+                "--interface",
+                unavailable_interface,
+                "--port",
+                "0",
+                "--ready-file",
+                str(ready_file)
+            ),
+            cwd=extracted,
+            env={},
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+
+        self.assertNotEqual(0, refused_proxy.returncode)
+        self.assertFalse(ready_file.exists())
+        self.assertIn(b"network interface does not exist", refused_proxy.stderr)
+        ready_file.write_text("another operation\n")
+
+        refused_proxy = subprocess.run(
+            self._proxy_command(extracted, "--interface", "lo", "--port", "0", "--ready-file", str(ready_file)),
+            cwd=extracted,
+            env={},
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+
+        self.assertNotEqual(0, refused_proxy.returncode)
+        self.assertIn(b"readiness publication failed", refused_proxy.stderr)
+        self.assertEqual("another operation\n", ready_file.read_text())
+        self.assertEqual([], list(extracted.parent.glob(".proxy-ready.*")))
+
+    def test_extracted_worker_gateway_and_relay_still_require_container_admission(self) -> None:
+        """Host routing does not admit the contained worker's gateway or relay mode."""
+        extracted = self._extracted_bundle()
+
+        for (target_module, proxy_arguments) in (
+            ("acquisition_tool.gateway", ("--help",)),
+            (
+                "provider_core.bound_http_proxy",
+                (
+                    "--relay-socket",
+                    str(extracted / "missing.sock"),
+                    "--port",
+                    "0",
+                    "--ready-file",
+                    str(extracted / "relay.ready"),
+                ),
+            ),
+        ):
+            with self.subTest(target_module=target_module):
+                refused_proxy = subprocess.run(
+                    self._proxy_command(extracted, *proxy_arguments, target_module=target_module),
+                    cwd=extracted,
+                    env={},
+                    capture_output=True,
+                    timeout=5,
+                    check=False,
+                )
+
+                self.assertNotEqual(0, refused_proxy.returncode)
+                self.assertIn(b"contained launcher", refused_proxy.stderr)
+
+        self.assertFalse((extracted / "relay.ready").exists())
+
     def test_bundled_host_workflow_uses_the_explicit_consumer_root_without_the_sdk(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
@@ -403,21 +661,27 @@ operation_run untimed --network none fixture-image
                 [
                     sys.executable,  # Use this contained interpreter
                     "-I",  # Ignore host Python configuration
+                    "-S",  # Exclude installed SDK and dependency packages
                     "-B",  # Leave extracted sources unchanged
                     "-c",  # Launch the extracted package with no checkout path
-                    "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
-                    "runpy.run_module('provider_core.bound_http_proxy', run_name='__main__')",
+                    "import os, pathlib, sys; root=pathlib.Path(sys.argv.pop(1)); "
+                    "assert 'PROVIDER_CORE_IN_CONTAINER' not in os.environ; "
+                    "sys.path.insert(0, str(root)); from provider_core import bound_http_proxy; "
+                    "assert all(pathlib.Path(module.__file__).is_relative_to(root) "
+                    "for name,module in sys.modules.items() if name.startswith('provider_core')); "
+                    "bound_http_proxy.main()",
                     str(extracted),  # Select the cold bundle's regular package
                     "--help",  # Import the CLI without opening sockets
                 ],
                 cwd=extracted,
-                env=os.environ | {"PROVIDER_CORE_IN_CONTAINER": "1"},
+                env={},
                 capture_output=True,
                 text=True,
-                check=True,
+                check=False,
                 timeout=10,
             )
 
+            self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
             self.assertIn("--relay-socket", completed_process.stdout)
 
             resolver_help = subprocess.run(

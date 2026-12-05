@@ -1,26 +1,23 @@
 """Route acquisition HTTP/CONNECT traffic through one explicit interface.
 
 DNS and TCP sockets bind the selected device without an unbound resolver
-fallback. A private Unix listener can serve a loopback relay in a networkless
-worker namespace. The acquisition launcher owns that isolation and lifetime.
+fallback. Direct routing is also the standard-library cold-host bootstrap
+entrypoint. A private Unix listener can serve a contained loopback relay in a
+networkless worker namespace. The acquisition launcher owns isolation/lifetime.
 """
 
 # Adapted from the SECS interface-bound proxy so acquisition uses the same
-# SO_BINDTODEVICE transport; this repository runs the proxy inside a container.
+# SO_BINDTODEVICE transport for both host bootstrap and contained acquisition.
 # https://github.com/numpde/secs-repro/blob/34f5915c1534278bbf61b4c6592afa44cf94ab08/tools/bound_http_proxy.py
 
 from __future__ import annotations
-
-from provider_core.container_guard import require_container
-
-require_container()
 
 import argparse
 import ipaddress
 import logging
 import os
+import pathlib
 import re
-import reprlib
 import secrets
 import select
 import socket
@@ -29,11 +26,11 @@ import sys
 import tempfile
 import threading
 import time
-import pathlib
 from http import HTTPStatus
 from typing import LiteralString
 
 from provider_core.adapters import dns as dns_adapter, http_proxy
+from provider_core.container_guard import require_container
 from provider_core.diagnostic_text import DEFAULT_LOG_LEVEL, OperatorNote, configure_logging
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream import dns
@@ -706,6 +703,8 @@ def main() -> None:
     configure_logging(args.log_level)
 
     if args.relay_socket is not None:
+        require_container()
+
         if args.unix_socket is not None:
             parser.error("--relay-socket requires a TCP --port listener")
 
