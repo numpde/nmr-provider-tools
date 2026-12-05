@@ -185,7 +185,7 @@ The replacement must own an ordered set of exact workers and their individual
 logs without closing a multi-worker lane after the first one. Sequential science
 stages and parallel independent suites remain distinguishable.
 
-Two additional host clients are in the change-impact set:
+Additional host clients are in the change-impact set:
 
 - **nmr-input:** `test`, `test/operator`, `test/package`, `package/build`, fixture
   acquisition/generation and release prepare/publish. Replace the generic
@@ -194,6 +194,12 @@ Two additional host clients are in the change-impact set:
   specimen generation, parser assertions, package/wheel construction and its
   release artifacts. It becomes a seventh host adopter. It must not depend on
   borrowing a provider checkout to maintain its package.
+- **Wheelhouse maintainer tools:** `image`, `package`, `test`, repository/unit/
+  integration checks and release publication use `make/run.sh`. Its resolver
+  remains the package authority, while its own host Engine/process/logging and
+  acquisition callers must adopt the same host owner. Current source packaging
+  and checks now use a prepared immutable tool image without implicit builds;
+  that separation does not yet replace its raw host controller.
 - **nmr-api-v1:** its separate host pin is 0.6.17. It does not consume the shared
   deployment API, but its acquisition/cleanup callers do consume native signal
   and acquisition owners. The old native owner rearms ignored cleanup signals;
@@ -311,6 +317,8 @@ branches. No provider-by-provider permanent partial architecture is an endpoint.
   other host-archive clients, including the API repository, for affected public
   interfaces; either prepare their necessary adoption in the same candidate set
   or demonstrate why their consumed contract is unchanged.
+- [ ] Include Wheelhouse's maintainer host callers in the same adoption set,
+  while preserving its independent runtime zipapp/package authority.
 - [ ] Prepare common SDK conformance support through the existing qualified
   test-support distribution. Each provider supplies its real Session/tool/input
   binding and a contained scientific port; generic TLS/API/queue/lifecycle
@@ -373,8 +381,16 @@ branches. No provider-by-provider permanent partial architecture is an endpoint.
   Recheck candidate/public identity and dependency compatibility before starting
   the activation window. Host archive and runtime wheel versions are separate
   artifacts; rebuild/advance only the roles whose actual inputs changed.
+- [ ] Respect the artifact dependency order: qualify/publish the required
+  Wheelhouse runtime capability first, then the SDK host archive that selects
+  that exact tool, then complete all source adoptions including Wheelhouse's
+  maintainer host calls. Keep tool-runtime changes separate from host-only
+  adoption so neither public artifact points at an unpublished prerequisite.
+  Prepare and qualify the complete candidate before activation; this ordering
+  does not authorize intermediate provider rollouts or new local controllers.
 - [ ] Commit/push all six complete provider consuming changes and nmr-input's
-  host adoption, including their deletion sets and ordinary exact-release
+  host adoption plus Wheelhouse's maintainer-host adoption, including their
+  deletion sets and ordinary exact-release
   acquisition. Complete the API's narrow source refresh and cancellation
   compatibility proof as well; neither library nor API needs service activation
   for this host obligation. Remove displaced CPU configuration paths, aliases,
@@ -440,8 +456,15 @@ The concrete package-contract audit also identified prerequisites at Wheelhouse,
 rather than scientific reasons to retain other lock controllers:
 
 - Peak needs explicit PEP 735 group selection. Current Wheelhouse reads static
-  project dependencies; its CPU Torch artifact already fits the existing exact
-  wheel/source declaration.
+  project dependencies in the published release; its CPU Torch artifact already
+  fits the existing exact wheel/source declaration. Candidate `c43aeba` on
+  Wheelhouse's `shared-provider-lock-contract` branch now adds selected groups
+  using the already-pinned Packaging 26.3 API, with no new dependency or custom
+  group parser. The delegated offline real-resolver suite passes 51 tests and
+  all 143 repository checks pass. CLI tests preserve native exception-group
+  child reasons, and source preparation remains independent of group selection.
+  Ruffer checker/formatter ran before and after; final local layout corrections
+  retain the tested AST. Publication and provider adoption are still open.
 - Magnet needs captured issued SDK constraints, previous-lock preferences and
   an explicit selected upgrade set. Net needs the same previous-selection and
   selective-upgrade semantics before removing its reviewed stage/apply owner.
