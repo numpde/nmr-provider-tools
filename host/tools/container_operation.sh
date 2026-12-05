@@ -3,17 +3,22 @@
 # Cleanup ordering follows dapp32 tools/compose_cleanup.sh at 911d45d:
 # retire owned resources, verify absence, then release mounted host inputs.
 
-source "$root/operations/docker/docker_client.sh"
-source "$root/operations/docker/adapters/docker_inspection.sh"
-source "$root/operations/docker/validation/upstream/container_ids.sh"
-source "$root/operations/docker/validation/upstream/container_state.sh"
-source "$root/host/tools/inference_native.sh"
+# This file's directory owns code; the explicit project root owns the lease,
+# revision and retained runs. State is process-local because its EXIT/signal
+# handlers must join the same operation; invoke it directly, never a subshell.
+operation_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$operation_tools/docker_client.sh"
+source "$operation_tools/adapters/docker_inspection.sh"
+source "$operation_tools/validation/upstream/container_ids.sh"
+source "$operation_tools/validation/upstream/container_state.sh"
+source "$operation_tools/inference_native.sh"
 
 operation_begin() {
-    local test_profile=${1-} revision variable
-    source "$root/operations/docker/image_lifecycle.sh"
-    image_lifecycle_lock shared || return "$?"
-    image_retire_after_success=false
+    [[ $# == 1 || $# == 2 ]] || { printf '%s\n' 'Begin an operation with its project root and optional test profile.' >&2; return 2; }
+    local test_profile=${2-} revision variable
+    operation_project_root=$(cd -- "$1" && pwd -P) || return "$?"
+    source "$operation_tools/image_lifecycle.sh"
+    image_lifecycle_lock shared "$operation_project_root" || return "$?"
     ordered_container_retirement=false
     operation_retire_order=()
     operation_acquisition_receipts=()
@@ -36,7 +41,7 @@ operation_begin() {
     operation_test_log_directory=
     operation_test_log_bytes_remaining=33554432
     operation_test_worker_results=()
-    trap operation_finish EXIT
+    trap 'operation_exit "$?"' EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -47,9 +52,9 @@ operation_begin() {
     if [[ -n $test_profile ]]; then
         revision=$(
             for variable in ${!GIT_@}; do unset "$variable"; done
-            git -C "$root" rev-parse --verify HEAD
+            git -C "$operation_project_root" rev-parse --verify HEAD
         ) || return "$?"
-        operation_test_run=$(python3 -I -S -B "$root/host/tools/work.py" --root "$root" begin \
+        operation_test_run=$(python3 -I -S -B "$operation_tools/work.py" --root "$operation_project_root" begin \
             --operation test --profile "$test_profile" --engine "$NMR_SELECTED_DOCKER_ENDPOINT" \
             --revision "$revision" --output result.json) || return "$?"
         printf 'Test record: %s\n' "$operation_test_run" >&2
@@ -64,6 +69,10 @@ operation_reserve_acquisition_receipt() {
 
 operation_can_dispatch() {
     local receipt
+    if [[ -z $docker_client_directory ]]; then
+        operation_diagnostic+=$'Cannot dispatch a Docker client: private client preparation did not complete.\n'
+        return 2
+    fi
     if ! "$inference_retirement_confirmed"; then
         retain_operation=true
         operation_diagnostic+=$'Cannot dispatch another Docker client: previous local process retirement is unconfirmed.\n'
@@ -206,17 +215,17 @@ operation_capture_test_worker() {
 }
 
 operation_publish_test_record() {
-    python3 -I -S -B - "$root" "$operation_test_run" "$1" "$operation_test_log_status" "${operation_test_worker_results[@]}" <<'PY'
+    python3 -I -S -B - "$operation_tools" "$operation_project_root" "$operation_test_run" "$1" "$operation_test_log_status" "${operation_test_worker_results[@]}" <<'PY'
 import pathlib
 import sys
 
-root, run = map(pathlib.Path, sys.argv[1:3])
-sys.path.insert(0, str(root / 'host/tools'))
+tools, root, run = map(pathlib.Path, sys.argv[1:4])
+sys.path.insert(0, str(tools))
 from work import complete_run
 
-status, capture_status = map(int, sys.argv[3:5])
+status, capture_status = map(int, sys.argv[4:6])
 workers = []
-for worker_result in sys.argv[5:]:
+for worker_result in sys.argv[6:]:
     identifier, client_status, container_status, log_status, collected = worker_result.split()
     workers.append({'container_id': identifier, 'client_exit_status': int(client_status),
                     'container_exit_status': None if container_status == 'unknown' else int(container_status),
@@ -234,12 +243,12 @@ PY
 # The published owner retires its probe and original native client before
 # admitting values. Its receipt remains distinct from our own native-client fact.
 operation_project_ids() {
-    local identity_output=$1 identity_count=$2 identity_image=$3 identity_status=0
-    shift 3
+    local acquisition_root=$1 identity_output=$2 identity_count=$3 identity_image=$4 identity_status=0
+    shift 4
     operation_can_dispatch || return "$?"
-    python3 -I -S -B "$root/bootstrap/acquisition/acquisition_tool/source_update.py" \
-        verify --source-dir "$root/bootstrap/acquisition" || return "$?"
-    source "$root/bootstrap/acquisition/acquisition_tool/owner.sh"
+    python3 -I -S -B "$acquisition_root/acquisition_tool/source_update.py" \
+        verify --source-dir "$acquisition_root" || return "$?"
+    source "$acquisition_root/acquisition_tool/owner.sh"
     operation_reserve_acquisition_receipt
     if acquisition_project_ids "$identity_output" "$identity_count" \
         "$NMR_SELECTED_DOCKER_ENDPOINT" "$identity_image" "$operation_acquisition_receipt" "$@"; then :; else
@@ -254,9 +263,9 @@ operation_project_ids() {
 
 # Inverse projections identify the container user that writes as the host caller.
 operation_host_identity() {
-    local image=$1 python=$2 host_uid=$3 host_gid=$4
+    local acquisition_root=$1 image=$2 python=$3 host_uid=$4 host_gid=$5
     local -a values=()
-    operation_project_ids values 2 "$image" \
+    operation_project_ids "$acquisition_root" values 2 "$image" \
         --interpreter "$python" --user-uid 0 --user-gid 0 \
         --memory-bytes 67108864 --pids-limit 16 --nano-cpus 1000000000 \
         --map uid inverse "$host_uid" --map gid inverse "$host_gid" || return "$?"
@@ -270,8 +279,16 @@ operation_teardown() {
     timeout --signal=TERM --kill-after=2s 30s "${engine[@]}" "$@"
 }
 
+operation_exit() {
+    local status=$1
+    if operation_finish "$status"; then status=0; else status=$?; fi
+    exit "$status"
+}
+
+# Terminal exit adapters call this once and exit with its effective status.
+# Signals stay ignored after return so final reporting cannot interrupt cleanup.
 operation_finish() {
-    local status=$? failed=false identifier receipt
+    local status=$1 failed=false identifier receipt
     local -a identifiers=()
     if [[ $status == 0 && ${operation_test_worker_status-0} != 0 ]]; then status=$operation_test_worker_status; fi
     trap - EXIT
@@ -342,11 +359,17 @@ operation_finish() {
         else
             failed=true
         fi
+    elif [[ -z $docker_client_directory && $container_sequence == 0 ]] \
+        && "$inference_retirement_confirmed" && ! "$retain_operation"; then
+        # Preparation failed before any owned dispatch could be admitted.
+        # Its separate private cause is retained by docker_client_prepare;
+        # our unused operation scratch has never been borrowed by an engine.
+        if [[ $status == 0 ]]; then status=2; fi
     else
         failed=true
     fi
     if "$create_pending" || "$retain_operation" || "$failed"; then
-        printf 'Checker cleanup could not release all inputs safely. Retained operation %q and client %q; inspect owned containers with label %q.\n' \
+        printf 'Container cleanup could not release all inputs safely. Retained operation %q and client %q; inspect owned containers with label %q.\n' \
             "$operation_directory" "$docker_client_directory" "$operation_label" >&2
         if [[ $status == 0 ]]; then status=2; fi
     else
@@ -356,11 +379,6 @@ operation_finish() {
     fi
     # No automatic retirement may contend with this operation's own borrow.
     image_lifecycle_unlock || { if [[ $status == 0 ]]; then status=2; fi; }
-    if [[ $status == 0 && $image_retire_after_success == true ]]; then
-        if bash "$root/operations/docker/image_retirement.sh" --automatic >&2; then :; else
-            printf '%s\n' 'Build completed; automatic image retirement failed. Retry make packages/images/retire with the same Docker context.' >&2
-        fi
-    fi
     if [[ -n ${operation_test_run-} ]]; then
         if ! "$create_pending" && ! "$retain_operation" && ! "$failed"; then
             local published
@@ -374,5 +392,5 @@ operation_finish() {
     fi
     if [[ -n $operation_diagnostic ]]; then printf '%s' "$operation_diagnostic" >&2; fi
     if [[ $status == 0 && -n $operation_success ]]; then printf '%s' "$operation_success"; fi
-    exit "$status"
+    return "$status"
 }

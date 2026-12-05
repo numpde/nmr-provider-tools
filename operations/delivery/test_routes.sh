@@ -13,14 +13,14 @@ elif [[ $# != 0 ]]; then
 fi
 uid=$(id -u) gid=$(id -g)
 [[ $uid != 0 && $gid != 0 && ! $root =~ [[:cntrl:],] ]] || exit 2
-source "$root/operations/docker/validation/upstream/image_ids.sh"
+source "$root/host/tools/validation/upstream/image_ids.sh"
 [[ -v SHARED_RUNTIME_IMAGE_INPUT_ORIGIN && $SHARED_RUNTIME_IMAGE_INPUT_ORIGIN == 'command line' \
     && -v SHARED_RUNTIME_IMAGE_INPUT ]] && docker_full_image_id "$SHARED_RUNTIME_IMAGE_INPUT" \
     || { printf '%s\n' 'Use tests/deployment/route with explicit SHARED_RUNTIME_IMAGE from delivery/image/build.' >&2; exit 2; }
 image=$SHARED_RUNTIME_IMAGE_INPUT
 python=/opt/provider-core/environment/bin/python
-source "$root/operations/docker/container_operation.sh"
-operation_begin
+source "$root/operations/docker/sdk_operation.sh"
+sdk_operation_begin
 project="route-proof-${operation_directory##*/}"
 project=${project,,}
 project=${project//./-}
@@ -70,7 +70,7 @@ route_finish() {
     # named volumes have lost all owned container attachments.
     set +e
     (exit "$status")
-    operation_finish
+    _sdk_operation_exit "$status"
 }
 trap route_finish EXIT
 

@@ -13,10 +13,10 @@ mountable_path() {
     [[ $1 == /* && $1 != / && $(realpath -m -- "$1") == "$1" && ! -L $1 && ! $1 =~ [[:cntrl:],] ]] \
         || { refuse 'input paths must be canonical absolute files without links or mount delimiters.'; return 2; }
 }
-source "$root/operations/docker/container_operation.sh"
+source "$root/operations/docker/sdk_operation.sh"
 source "$root/operations/delivery/adapters/docker_inspection.sh"
 source "$root/operations/delivery/validation/upstream/docker_inspection.sh"
-operation_begin
+sdk_operation_begin
 
 admit_image() {
     docker_full_image_id "$image" || { refuse 'select an immutable SHARED_RUNTIME_IMAGE from delivery/image/build.'; return 2; }

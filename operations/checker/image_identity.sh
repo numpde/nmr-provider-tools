@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runtime tests are mounted. Only actual image construction inputs bind its tag.
 source "$root/operations/docker/image_fingerprint.sh"
-source "$root/operations/docker/adapters/docker_inspection.sh"
-source "$root/operations/docker/validation/upstream/image_ids.sh"
+source "$root/host/tools/adapters/docker_inspection.sh"
+source "$root/host/tools/validation/upstream/image_ids.sh"
 checker_input_paths=(
     operations/docker/base_image.sh operations/checker/image/dependencies.py tools/container_guard.py tools/artifacts.py
     tools/adapters/__init__.py tools/adapters/debian.py tools/adapters/http_download.py tools/adapters/pip_install.py

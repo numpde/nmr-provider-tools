@@ -3,10 +3,10 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 source "$root/operations/docker/base_image.sh"
-source "$root/operations/docker/container_operation.sh"
+source "$root/operations/docker/sdk_operation.sh"
 source "$root/operations/checker/image_identity.sh"
 uid=$(id -u) gid=$(id -g)
-operation_begin
+sdk_operation_begin
 checker_admit_tools
 operation_run 120 --pull never --network none --read-only --user "$uid:$gid" --cap-drop ALL \
     --security-opt no-new-privileges:true --cpus 2 --memory 512m --memory-swap 512m --pids-limit 64 \

@@ -24,11 +24,17 @@ class PublicationTests(unittest.TestCase):
     def test_diagnostics_release_uses_its_namespaced_tag_and_exact_closed_assets(self):
         self.note.unlink()
         self.note = self.root / "notes/006_release_nmr-diagnostics-v0.1.0.md"
-        self.note.write_text("# Shared diagnostics\n\nFirst stable producer contract.\n")
+
+        self.note.write_text("# Shared diagnostics\n"
+            "\n"
+            "First stable producer contract.\n")
+
         shutil.copyfile(self.note, self.inputs / "release-notes.md")
         artifacts = self.inputs / "artifacts"
+
         for path in artifacts.iterdir():
             path.unlink()
+
         contents = {
             "nmr_diagnostics-0.1.0-py3-none-any.whl": b"common wheel",
             "nmr_diagnostics-0.1.0-py3-none-any.whl.metadata": b"common metadata",
@@ -37,27 +43,44 @@ class PublicationTests(unittest.TestCase):
             "nmr_diagnostics-0.1.0-release.json": json.dumps({"source_revision": "0" * 39 + "1"}).encode(),
             "nmr_diagnostics-0.1.0-sha256.json": b"{}",
         }
-        for name, content in contents.items():
+
+        for (name, content) in contents.items():
             (artifacts / name).write_bytes(content)
-        (self.inputs / "release-test.log").write_text("".join(
-            f"QUALIFIED_SHA256 {hashlib.sha256(content).hexdigest()} {name}\n" for name, content in contents.items()
-        ))
-        result = self.run_publisher("publish", "release", environment={
-            "PACKAGE_INPUT_ORIGIN": "command line", "PACKAGE_INPUT": "nmr-diagnostics", "TAG_INPUT": "nmr-diagnostics-v0.1.0",
-        })
+
+        (self.inputs / "release-test.log").write_text(
+            "".join(
+                f"QUALIFIED_SHA256 {hashlib.sha256(content).hexdigest()} {name}\n"
+                for (name, content) in contents.items()
+            )
+        )
+
+        result = self.run_publisher(
+            "publish",
+            "release",
+            environment={
+                "PACKAGE_INPUT_ORIGIN": "command line",
+                "PACKAGE_INPUT": "nmr-diagnostics",
+                "TAG_INPUT": "nmr-diagnostics-v0.1.0",
+            },
+        )
+
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(b"common index", (self.root / "simple/nmr-diagnostics.html").read_bytes())
         self.assertFalse((self.root / "simple/provider-core.html").exists())
         calls = self.trace.read_text()
+
         self.assertIn("nmr-diagnostics-v0.1.0", calls)
         self.assertIn("--draft", calls)
         self.assertNotIn("provider_core-", calls)
 
     def test_diagnostics_cannot_publish_with_an_sdk_tag_or_ambient_package_selection(self):
-        for selection in ({"PACKAGE_INPUT_ORIGIN": "command line", "PACKAGE_INPUT": "nmr-diagnostics"},
-                          {"PACKAGE_INPUT_ORIGIN": "environment", "PACKAGE_INPUT": "nmr-diagnostics"}):
+        for selection in (
+            {"PACKAGE_INPUT_ORIGIN": "command line", "PACKAGE_INPUT": "nmr-diagnostics"},
+            {"PACKAGE_INPUT_ORIGIN": "environment", "PACKAGE_INPUT": "nmr-diagnostics"},
+        ):
             with self.subTest(selection=selection):
                 result = self.run_publisher("publish", "release", environment=selection)
+
                 self.assertEqual(2, result.returncode)
                 self.assertFalse(self.trace.exists())
 
@@ -81,7 +104,7 @@ class PublicationTests(unittest.TestCase):
             shutil.copyfile(name, target)
 
         (self.root / "operations/docker").mkdir(parents=True)
-        (self.root / "operations/docker/docker_context.sh").write_text("select_docker_context() { :; }\n")
+        (self.root / "host/tools/docker_context.sh").write_text("select_docker_context() { :; }\n")
 
         (self.root / "packages/provider-core/sdk_build").mkdir(parents=True)
 
@@ -99,11 +122,9 @@ class PublicationTests(unittest.TestCase):
 
         self.note.parent.mkdir()
 
-        self.note.write_text(
-            "# Authored fixture release\n"
+        self.note.write_text("# Authored fixture release\n"
             "\n"
-            "The reader-facing change.\n"
-        )
+            "The reader-facing change.\n")
 
         self.inputs = self.root / "inputs"
 
@@ -127,7 +148,10 @@ class PublicationTests(unittest.TestCase):
         for (name, content) in contents.items():
             (artifacts / name).write_bytes(content)
 
-        self.receipts = "".join(f"QUALIFIED_SHA256 {hashlib.sha256(content).hexdigest()} {name}\n" for (name, content) in contents.items())
+        self.receipts = "".join(
+            f"QUALIFIED_SHA256 {hashlib.sha256(content).hexdigest()} {name}\n"
+            for (name, content) in contents.items()
+        )
 
         (self.inputs / "release-test.log").write_text(self.receipts)
         (self.inputs / "release-build.log").write_text("qualified build\n")
@@ -157,7 +181,7 @@ class PublicationTests(unittest.TestCase):
                 "WHEELHOUSE_INPUT": str(self.root / "pool"),
                 "PUBLISH_TEST_MODE": scenario,
                 "PUBLISH_TEST_TRACE": str(self.trace),
-                **selected_environment
+                **selected_environment,
             },
             capture_output=True,
             text=True,
@@ -178,7 +202,11 @@ class PublicationTests(unittest.TestCase):
     def test_prepare_rejects_wrapped_release_notes(self):
         (self.root / "prepared").mkdir(mode=0o700)
         (self.root / "pool").mkdir()
-        self.note.write_text("# Release\n\nWrapped paragraph\ncontinued here\n")
+
+        self.note.write_text("# Release\n"
+            "\n"
+            "Wrapped paragraph\n"
+            "continued here\n")
 
         publisher_process = self.run_publisher("publish", "prepare")
 
@@ -193,7 +221,7 @@ class PublicationTests(unittest.TestCase):
             environment={
                 "OUTPUT_INPUT_ORIGIN": "undefined",
                 "OUTPUT_INPUT": "",
-            }
+            },
         )
 
         self.assertEqual(2, publisher_process.returncode, msg=publisher_process.stderr)
@@ -226,7 +254,7 @@ class PublicationTests(unittest.TestCase):
             environment={
                 "ARTIFACTS_INPUT_ORIGIN": "undefined",
                 "ARTIFACTS_INPUT": "",
-            }
+            },
         )
 
         self.assertEqual(2, publisher_process.returncode, msg=publisher_process.stderr)
@@ -245,7 +273,7 @@ class PublicationTests(unittest.TestCase):
             "release",
             environment={
                 "ARTIFACTS_INPUT": str(selected),
-            }
+            },
         )
 
         self.assertEqual(2, publisher_process.returncode, msg=publisher_process.stderr)
@@ -311,7 +339,11 @@ class PublicationTests(unittest.TestCase):
                 self.assertNotIn("gh release create", calls)
 
     def test_duplicate_malformed_or_incomplete_receipts_never_reach_github(self):
-        for receipts in (self.receipts + self.receipts.splitlines()[0] + "\n", self.receipts.replace("QUALIFIED_SHA256 ", "QUALIFIED_SHA256 broken ", 1), ""):
+        for receipts in (
+            self.receipts + self.receipts.splitlines()[0] + "\n",
+            self.receipts.replace("QUALIFIED_SHA256 ", "QUALIFIED_SHA256 broken ", 1),
+            "",
+        ):
             with self.subTest(receipts=receipts):
                 (self.inputs / "release-test.log").write_text(receipts)
                 self.trace.unlink(missing_ok=True)

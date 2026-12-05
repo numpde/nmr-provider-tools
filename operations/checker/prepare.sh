@@ -16,7 +16,7 @@ fi
 uid=$(id -u)
 gid=$(id -g)
 if [[ $uid == 0 || $gid == 0 ]]; then printf '%s\n' 'Checker preparation requires a nonzero caller UID and GID.' >&2; exit 2; fi
-source "$root/operations/docker/docker_context.sh"
+source "$root/host/tools/docker_context.sh"
 select_docker_context
 source "$root/operations/docker/base_image.sh"
 source "$root/host/tools/wheelhouse_path.sh"
@@ -29,8 +29,8 @@ if [[ $action == download || $action == prepare ]]; then
 elif [[ $action != bootstrap-build ]]; then
     require_wheelhouse_pool
 fi
-source "$root/operations/docker/container_operation.sh"
-operation_begin
+source "$root/operations/docker/sdk_operation.sh"
+sdk_operation_begin
 source "$root/operations/checker/image_identity.sh"
 bootstrap_fingerprint=$(checker_fingerprint bootstrap)
 worker=(--pull never --read-only --cap-drop ALL --security-opt no-new-privileges:true
@@ -127,7 +127,7 @@ if [[ $action == download || $action == prepare ]]; then
     if [[ $action == download ]]; then exit; fi
 fi
 
-operation_host_identity "$bootstrap_image" /usr/local/bin/python3 "$uid" "$gid" || exit "$?"
+operation_host_identity "$root/bootstrap/acquisition" "$bootstrap_image" /usr/local/bin/python3 "$uid" "$gid" || exit "$?"
 worker_uid=$operation_host_uid worker_gid=$operation_host_gid
 operation_run 60 "${worker[@]}" --network none --user "$worker_uid:$worker_gid" \
     --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly" \

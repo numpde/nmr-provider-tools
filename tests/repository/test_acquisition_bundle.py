@@ -73,12 +73,85 @@ class AcquisitionBundleTests(unittest.TestCase):
             self.assertEqual({"image": "fixture"}, worker["services"]["worker-online"])
             self.assertEqual({"external": True, "name": "fixture-checkpoints"}, worker["volumes"]["checkpoints"])
 
-            for shell in ("weights.sh", "acquire.sh", "deployment.sh", "deployment_probe.sh"):
+            for shell in (
+                "weights.sh",
+                "acquire.sh",
+                "deployment.sh",
+                "deployment_probe.sh",
+                "container_operation.sh",
+                "docker_context.sh",
+                "image_lifecycle.sh",
+            ):
                 subprocess.run(["bash", "-n", str(extracted / "tools" / shell)], check=True, timeout=3)
 
             consumer = root / "consumer with spaces"
 
             consumer.mkdir()
+            engine_fixture = root / "engine.sh"
+
+            engine_fixture.write_text(
+                r'''set -eu
+identifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+case "$1" in
+    create)
+        shift
+        while [[ $1 != --cidfile ]]; do shift; done
+        printf '%s' "$identifier" > "$2"
+        touch "$PROBE_STATE"
+        printf '%s\n' "$identifier" ;;
+    start|logs) printf 'worker output\n'; printf 'worker detail\n' >&2 ;;
+    inspect) printf 'false 0\n' ;;
+    ps) if [[ -e $PROBE_STATE ]]; then printf '%s\n' "$identifier"; fi ;;
+    rm) rm -- "$PROBE_STATE" ;;
+    *) exit 99 ;;
+esac
+'''
+            )
+
+            operation_probe = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    r'''set -euo pipefail
+project=$1 bundle=$2 worker=$3
+root=/not-an-sdk-checkout
+git() {
+    [[ $# == 5 && $1 == -C && $2 == "$project" && $3 == rev-parse && $4 == --verify && $5 == HEAD ]]
+    [[ ! -v GIT_DIR ]]
+    printf 'a%.0s' {1..40}; printf '\n'
+}
+source "$bundle/tools/container_operation.sh"
+operation_begin "$project" extracted-bundle
+engine=(bash "$worker")
+operation_run untimed --network none fixture-image
+''',
+                    "bash",
+                    str(consumer),
+                    str(extracted),
+                    str(engine_fixture),
+                ],
+                env=os.environ
+                | {
+                    "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/bundle-fixture.sock",
+                    "PROBE_STATE": str(root / "worker-state"),
+                    "GIT_DIR": "/untrusted-git-directory",
+                },
+                cwd=consumer,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=20,
+            )
+
+            operation_runs = list((consumer / "tmp").glob("*_test"))
+
+            self.assertEqual(1, len(operation_runs), msg=operation_probe.stderr)
+            self.assertEqual("worker output\n", (operation_runs[0] / "logs/worker-1/stdout.log").read_text())
+            self.assertEqual("worker detail\n", (operation_runs[0] / "logs/worker-1/stderr.log").read_text())
+            self.assertEqual("success", json.loads((operation_runs[0] / "result.json").read_text())["outcome"])
+            self.assertFalse((extracted / "tmp").exists())
+            self.assertFalse((source / "tmp").exists())
+            self.assertFalse((root / "worker-state").exists())
             rendered = consumer / "rendered.json"
 
             rendered.write_text(json.dumps({"name": "selected-project"}))
@@ -177,12 +250,8 @@ class AcquisitionBundleTests(unittest.TestCase):
         for name in SOURCE_FILES:
             staged_source_path = source / "host" / name
 
-            if name == "acquisition_tool/validation/upstream/container_ids.sh":
-                staged_source_path = source / "operations/docker/validation/upstream/container_ids.sh"
-            elif name.startswith("acquisition_tool/"):
+            if name.startswith("acquisition_tool/"):
                 staged_source_path = source / "packages/acquisition" / name
-            elif name == "tools/docker_client.sh":
-                staged_source_path = source / "operations/docker/docker_client.sh"
 
             staged_source_path.parent.mkdir(parents=True, exist_ok=True)
             staged_source_path.write_bytes((ROOT / staged_source_path.relative_to(source)).read_bytes())
@@ -274,6 +343,14 @@ class AcquisitionBundleTests(unittest.TestCase):
 
             with tarfile.open(first, "r:gz") as archive:
                 self.assertEqual(expected, set(archive.getnames()))
+
+                self.assertEqual(
+                    (ROOT / "host/tools/container_operation.sh").read_bytes(),
+                    archive.extractfile("tools/container_operation.sh").read(),
+                )
+
+                self.assertNotIn("operations/docker/sdk_operation.sh", archive.getnames())
+                self.assertNotIn("acquisition_tool/validation/upstream/container_ids.sh", archive.getnames())
                 manifest = json.load(archive.extractfile("acquisition-manifest.json"))
 
                 self.assertEqual("0.6.0", manifest["release_version"])

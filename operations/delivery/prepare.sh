@@ -2,7 +2,7 @@
 # Reuse the common wheelhouse and build the explicitly pinned delivery release.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-source "$root/operations/docker/docker_context.sh"
+source "$root/host/tools/docker_context.sh"
 select_docker_context
 source "$root/operations/docker/base_image.sh"
 source "$root/host/tools/wheelhouse_path.sh"
@@ -13,9 +13,9 @@ uid=$(id -u) gid=$(id -g)
 [[ $uid != 0 && $gid != 0 && ! $root =~ [[:cntrl:],] ]] || {
     printf '%s\n' 'Cannot prepare shared delivery: use a nonzero caller and a mountable repository path.' >&2; exit 2
 }
-source "$root/operations/docker/container_operation.sh"
+source "$root/operations/docker/sdk_operation.sh"
 source "$root/operations/checker/image_identity.sh"
-operation_begin
+sdk_operation_begin
 checker_admit_tools
 operation_reserve_acquisition_receipt
 bash "$root/operations/docker/docker.sh" run --image "$checker_image" --retired-receipt "$operation_acquisition_receipt" -- --pull never --read-only --cap-drop ALL \

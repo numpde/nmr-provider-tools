@@ -12,7 +12,6 @@ import json
 import os
 import re
 import reprlib
-import pathlib
 from pathlib import PurePosixPath
 import tarfile
 import tempfile
@@ -41,12 +40,19 @@ SOURCE_FILES = (
     "acquisition_tool/identity_main.py",
     "acquisition_tool/dns.py",
     "acquisition_tool/context.py",
-    "acquisition_tool/validation/upstream/container_ids.sh",
     "acquisition_tool/validation/upstream/docker_container.sh",
     "acquisition_tool/validation/upstream/host_resolver.py",
     "acquisition_tool/validation/upstream/linux_idmap.py",
     "tools/inference_native.sh",
     "tools/docker_client.sh",
+    "tools/docker_context.sh",
+    "tools/container_operation.sh",
+    "tools/image_lifecycle.sh",
+    "tools/adapters/docker_context.sh",
+    "tools/adapters/docker_inspection.sh",
+    "tools/validation/upstream/container_ids.sh",
+    "tools/validation/upstream/container_state.sh",
+    "tools/validation/upstream/image_ids.sh",
     "tools/work.py",
     "tools/operator.sh",
     "tools/acquire.sh",
@@ -146,12 +152,8 @@ def contents(pool, source, core_wheel, pin, *, revision):
     for name in SOURCE_FILES:
         source_path = source / "host" / name
 
-        if name == "acquisition_tool/validation/upstream/container_ids.sh":
-            source_path = source / "operations/docker/validation/upstream/container_ids.sh"
-        elif name.startswith("acquisition_tool/"):
+        if name.startswith("acquisition_tool/"):
             source_path = source / "packages/acquisition" / name
-        elif name == "tools/docker_client.sh":
-            source_path = source / "operations/docker/docker_client.sh"
 
         _add(files, name, source_path.read_bytes())
 
@@ -185,10 +187,7 @@ def contents(pool, source, core_wheel, pin, *, revision):
                 (
                     (
                         isinstance(node, ast.ImportFrom) and
-                        (
-                            (node.level, node.module)
-                            in {(0, "provider_core.type_requirements"), (1, "type_requirements")}
-                        )
+                        ((node.level, node.module) in {(0, "provider_core.type_requirements"), (1, "type_requirements")})
                     )
                     for node in ast.walk(ast.parse(archive.read(proxy_member), filename=proxy_member))
                 ),

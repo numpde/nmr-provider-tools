@@ -32,7 +32,7 @@ class DeploymentTests(unittest.TestCase):
         for name in ('deployment.sh', 'deployment.py', 'work.py', 'inference_native.sh'):
             shutil.copyfile(ROOT / 'host/tools' / name, bundle / 'tools' / name)
 
-        shutil.copyfile(ROOT / 'operations/docker/docker_client.sh', bundle / 'tools/docker_client.sh')
+        shutil.copyfile(ROOT / 'host/tools/docker_client.sh', bundle / 'tools/docker_client.sh')
         verifier = bundle / 'acquisition_tool/source_update.py'
 
         verifier.parent.mkdir()

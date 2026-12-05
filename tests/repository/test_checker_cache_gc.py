@@ -1,5 +1,7 @@
 """Native GC JSON owns both deferred daemon policy and periodic prune limits."""
+
 from tools.container_guard import require_container
+
 require_container()
 
 import json
@@ -41,11 +43,7 @@ class EngineCacheGCTests(unittest.TestCase):
             limits(daemon_policy)
 
     def test_native_policy_merge_preserves_unrelated_fields_and_runtime_reads_it(self):
-        original = {
-            "data-root": "/owned/engine",
-            "log-driver": "local",
-            "builder": {"other": {"retained": True}}
-        }
+        original = {"data-root": "/owned/engine", "log-driver": "local", "builder": {"other": {"retained": True}}}
 
         updated = configured(original)
 
@@ -61,9 +59,26 @@ class EngineCacheGCTests(unittest.TestCase):
         self.assertIsNone(limits(updated))
 
     def test_timer_identity_is_per_endpoint_and_arguments_remain_literal(self):
-        one = unit_files(pathlib.Path('/checkout with space%/'), "science", "unix:///tmp/science.sock", pathlib.Path('/config/$literal/daemon.json'))
-        other_context = unit_files(pathlib.Path('/other/checkout'), "alias", "unix:///tmp/science.sock", pathlib.Path('/other/daemon.json'))
-        other_engine = unit_files(pathlib.Path('/checkout'), "other", "unix:///tmp/other.sock", pathlib.Path('/config/daemon.json'))
+        one = unit_files(
+            pathlib.Path('/checkout with space%/'),
+            "science",
+            "unix:///tmp/science.sock",
+            pathlib.Path('/config/$literal/daemon.json'),
+        )
+
+        other_context = unit_files(
+            pathlib.Path('/other/checkout'),
+            "alias",
+            "unix:///tmp/science.sock",
+            pathlib.Path('/other/daemon.json')
+        )
+
+        other_engine = unit_files(
+            pathlib.Path('/checkout'),
+            "other",
+            "unix:///tmp/other.sock",
+            pathlib.Path('/config/daemon.json')
+        )
 
         self.assertEqual(one[0], other_context[0])
         self.assertNotEqual(one[0], other_engine[0])
@@ -80,7 +95,11 @@ class EngineCacheGCTests(unittest.TestCase):
             config.write_text('{"data-root":"/keep"}\n')
             before = config.read_bytes()
 
-            rejected_validation = subprocess.CompletedProcess(["dockerd", "--validate"], returncode=1, stderr=b"unknown GC field")
+            rejected_validation = subprocess.CompletedProcess(
+                ["dockerd", "--validate"],
+                returncode=1,
+                stderr=b"unknown GC field"
+            )
 
             with patch("operations.docker.engine_cache_gc.subprocess.run", return_value=rejected_validation) as command:
                 with self.assertRaises(ValueError) as rejected:
@@ -101,7 +120,11 @@ class EngineCacheGCTests(unittest.TestCase):
 
             with patch(
                 "operations.docker.engine_cache_gc.subprocess.run",
-                side_effect=[SimpleNamespace(returncode=0), SimpleNamespace(stdout=str(root / "config") + "\n"), failure],
+                side_effect=[
+                    SimpleNamespace(returncode=0),
+                    SimpleNamespace(stdout=str(root / "config") + "\n"),
+                    failure,
+                ],
             ):
                 with self.assertRaisesRegex(RuntimeError, "settings were saved.*activation could not be confirmed"):
                     install(root, "science", "unix:///tmp/engine.sock", config)
@@ -115,11 +138,13 @@ class EngineCacheGCTests(unittest.TestCase):
             (root / "host/tools").mkdir(parents=True)
             (root / "operations/docker").mkdir(parents=True)
 
-            for name in ("engine_cache_gc.sh", "engine_cache_gc.py", "docker_context.sh", "docker_client.sh"):
+            for name in ("engine_cache_gc.sh", "engine_cache_gc.py"):
                 shutil.copyfile(ROOT / "operations/docker" / name, root / "operations/docker" / name)
 
             for source_relative_path in (
-                "operations/docker/adapters/docker_context.sh",
+                "host/tools/docker_context.sh",
+                "host/tools/docker_client.sh",
+                "host/tools/adapters/docker_context.sh",
                 "operations/docker/adapters/cache_gc.py",
                 "operations/docker/adapters/cache_gc.sh",
                 "operations/docker/validation/upstream/cache_gc.py",
@@ -146,18 +171,19 @@ class EngineCacheGCTests(unittest.TestCase):
                     "run",
                     "science",
                     "unix:///tmp/selected-engine.sock",
-                    str(config)
+                    str(config),
                 ],
                 capture_output=True,
                 text=True,
-                env=os.environ | {
-                    "PATH":str(ROOT / "tests/repository/fixtures/cache-gc") + os.pathsep + os.environ["PATH"],
-                    "GC_PROBE":str(probe),
-                    "DOCKER_HOST":"unix:///tmp/wrong.sock",
-                    "HTTP_PROXY":"http://unselected.invalid"
+                env=os.environ
+                | {
+                    "PATH": str(ROOT / "tests/repository/fixtures/cache-gc") + os.pathsep + os.environ["PATH"],
+                    "GC_PROBE": str(probe),
+                    "DOCKER_HOST": "unix:///tmp/wrong.sock",
+                    "HTTP_PROXY": "http://unselected.invalid",
                 },
                 timeout=15,
-                check=False
+                check=False,
             )
 
             self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)

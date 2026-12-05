@@ -1,4 +1,5 @@
 """Test dependency ordering of the real checker owner without an engine."""
+
 from tools.container_guard import require_container
 
 require_container()
@@ -20,7 +21,7 @@ class OrderedRetirementTests(unittest.TestCase):
 
             script = r'''set -eu
 root=$1
-source "$root/operations/docker/container_operation.sh"
+source "$root/host/tools/container_operation.sh"
 operation_directory=$2
 mkdir -p "$operation_directory"
 operation_label=owned
@@ -54,12 +55,9 @@ operation_teardown() {
 }
 docker_client_cleanup() { :; }
 image_lifecycle_unlock() { :; }
-image_retire_after_success=false
 touch "$operation_directory/$worker" "$operation_directory/$relay" "$operation_directory/$gateway"
 if [[ $UNEXPECTED == yes ]]; then touch "$operation_directory/$unknown"; fi
-set +e
-(exit "$PRIMARY")
-operation_finish
+operation_exit "$PRIMARY"
 '''
 
             fail_text = "no"
@@ -80,7 +78,7 @@ operation_finish
                 "FAIL": fail_text,
                 "UNEXPECTED": unexpected_text,
                 "PENDING": pending_text,
-                "PRIMARY": str(primary)
+                "PRIMARY": str(primary),
             }
 
             completed_process = subprocess.run(
@@ -88,7 +86,7 @@ operation_finish
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=10
+                timeout=10,
             )
 
             calls = []

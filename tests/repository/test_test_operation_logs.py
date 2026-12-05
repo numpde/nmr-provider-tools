@@ -24,18 +24,21 @@ class TestOperationLogsTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixture_directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.checkout_root = self.fixture_directory / "checkout"
+        self.bundle_root = self.fixture_directory / "installed-host"
+
+        self.checkout_root.mkdir()
 
         for source_relative in (
-            "operations/docker/container_operation.sh",
-            "operations/docker/docker_client.sh",
-            "operations/docker/image_lifecycle.sh",
-            "operations/docker/adapters/docker_inspection.sh",
-            "operations/docker/validation/upstream/container_ids.sh",
-            "operations/docker/validation/upstream/container_state.sh",
+            "host/tools/container_operation.sh",
+            "host/tools/docker_client.sh",
+            "host/tools/image_lifecycle.sh",
+            "host/tools/adapters/docker_inspection.sh",
+            "host/tools/validation/upstream/container_ids.sh",
+            "host/tools/validation/upstream/container_state.sh",
             "host/tools/inference_native.sh",
             "host/tools/work.py",
         ):
-            captured_source = self.checkout_root / source_relative
+            captured_source = self.bundle_root / Path(source_relative).relative_to("host")
 
             captured_source.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / source_relative, captured_source)
@@ -122,15 +125,17 @@ esac
             "bash",
             "-c",
             r'''set -euo pipefail
-root=$1
+project=$1
+bundle=$2
+root=/an-unrelated-checkout-that-must-not-own-this-operation
 # Git is an external port, not installed in this noexec-scratch checker.
 git() {
-    [[ $# == 5 && $1 == -C && $2 == "$root" && $3 == rev-parse && $4 == --verify && $5 == HEAD ]]
+    [[ $# == 5 && $1 == -C && $2 == "$project" && $3 == rev-parse && $4 == --verify && $5 == HEAD ]]
     [[ ! -v GIT_DIR ]]
     printf 'a%.0s' {1..40}; printf '\n'
 }
-source "$root/operations/docker/container_operation.sh"
-operation_begin sdk-fixture
+source "$bundle/tools/container_operation.sh"
+operation_begin "$project" sdk-fixture
 printf '%s\n' "$operation_directory" "$docker_client_directory" > "$PROBE_OPERATION"
 engine=(bash "$PROBE_ENGINE")
 if [[ $PROBE_SCENARIO == pre-dispatch ]]; then exit 19; fi
@@ -150,6 +155,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
 ''',
             "bash",
             str(self.checkout_root),
+            str(self.bundle_root),
         ]
 
     def outcome(self, lane_process_result: subprocess.CompletedProcess[str]) -> Path:
@@ -172,6 +178,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         lane_process_result = subprocess.run(
             self.command(),
             env=self.environment | {"PROBE_SCENARIO": engine_scenario},
+            cwd=self.fixture_directory,
             capture_output=True,
             text=True,
             timeout=15,
@@ -382,6 +389,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         with subprocess.Popen(
             self.command(),
             env=self.environment | {"PROBE_SCENARIO": "cancel"},
+            cwd=self.fixture_directory,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -418,6 +426,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         with subprocess.Popen(
             self.command(),
             env=self.environment | {"PROBE_SCENARIO": "held-cleanup"},
+            cwd=self.fixture_directory,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,

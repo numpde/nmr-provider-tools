@@ -709,7 +709,7 @@ acquisition_scope() {
     _acq_bundle=$(_acq_bundle_path) || return 2
     source "$_acq_bundle/acquisition_tool/compose.sh"
     source "$_acq_bundle/acquisition_tool/adapters/docker_container.sh" || return 2
-    source "$_acq_bundle/acquisition_tool/validation/upstream/container_ids.sh" || return 2
+    source "$_acq_bundle/tools/validation/upstream/container_ids.sh" || return 2
     source "$_acq_bundle/acquisition_tool/validation/upstream/docker_container.sh" || return 2
     _acq_compose_topology=$_acq_bundle/compose/acquisition.yml
     [[ -f $_acq_compose_topology ]] || _acq_compose_topology=$_acq_bundle/../compose/acquisition.yml

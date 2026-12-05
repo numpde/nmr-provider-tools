@@ -6,12 +6,12 @@ if [[ $root =~ [[:cntrl:],] ]]; then
     printf '%s\n' 'Cannot mount test inputs: checkout path contains a comma or control character.' >&2
     exit 2
 fi
-source "$root/operations/docker/docker_context.sh"
+source "$root/host/tools/docker_context.sh"
 select_docker_context
 source "$root/operations/docker/base_image.sh"
-source "$root/operations/docker/container_operation.sh"
-source "$root/operations/docker/validation/upstream/image_ids.sh"
-operation_begin
+source "$root/operations/docker/sdk_operation.sh"
+source "$root/host/tools/validation/upstream/image_ids.sh"
+sdk_operation_begin
 ordered_container_retirement=true
 owner_started=false
 owner_receipt=$operation_directory/acquisition-retired
@@ -20,7 +20,7 @@ owner_checker_finish() {
     if "$owner_started" && ! cmp -s "$owner_receipt" <(printf 'retired\n'); then
         retain_operation=true
     fi
-    if (exit "$status"); then operation_finish; else operation_finish; fi
+    _sdk_operation_exit "$status"
 }
 trap owner_checker_finish EXIT
 if [[ ! -v ARTIFACTS_INPUT_ORIGIN || $ARTIFACTS_INPUT_ORIGIN != 'command line' || ! -v ARTIFACTS_INPUT || -z $ARTIFACTS_INPUT || -L $ARTIFACTS_INPUT ]]; then
@@ -82,7 +82,7 @@ read -r resolved_image platform extra < "$operation_directory/base"
 docker_full_image_id "$resolved_image" && [[ $platform == linux/amd64 && -z $extra ]] || {
     printf '%s\n' 'The pinned Python base has invalid selected-engine metadata.' >&2; exit 2;
 }
-operation_host_identity "$base_image" /usr/local/bin/python3 "$(id -u)" "$(id -g)"
+operation_host_identity "$root/bootstrap/acquisition" "$base_image" /usr/local/bin/python3 "$(id -u)" "$(id -g)"
 uid=$operation_host_uid gid=$operation_host_gid
 mkdir -m 700 "$operation_directory/route"
 route=$operation_directory/route

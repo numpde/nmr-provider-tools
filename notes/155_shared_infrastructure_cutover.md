@@ -46,13 +46,14 @@ Concrete incomplete adoption or missing shared capability:
 - Other repositories implement their own package/build transactions and test
   controllers around common low-level primitives. Identical primitive versions
   do not establish common end-to-end ownership.
-- The SDK's new test/log owner is in
-  [`operations/docker/container_operation.sh`](../operations/docker/container_operation.sh);
-  the published acquisition bundle's
+- At the initial census the SDK's test/log owner was private under
+  `operations/docker`. The candidate now has one canonical
+  [`host/tools/container_operation.sh`](../host/tools/container_operation.sh),
+  included in the acquisition bundle's
   [`SOURCE_FILES`](../packages/acquisition/build/build_acquisition_bundle.py)
-  does not ship it. Providers cannot adopt it through the regular
-  source updater yet. Exporting and generalizing that existing owner is required;
-  writing six new log collectors is not the solution.
+  with its client, context, lease, inspection and validation closure. The SDK
+  uses that implementation too. Public release and all-consumer adoption remain
+  open; the existing public archive does not yet supply it.
 - Status/config/log commands, image-retirement policy, package/build capture,
   known pre-dispatch failure handling and test retention remain uneven.
 - Public provider configuration is at `deployments/<name>/config/provider.toml`
@@ -133,9 +134,10 @@ The concrete replacement set is:
 
 - Keep and extend `host/tools/deployment.{sh,py}` and the existing acquisition,
   native, operator and run owners.
-- Make `operations/docker/container_operation.sh`'s existing behavior one public,
-  project-root-aware host operation owner. Bundle that canonical implementation;
-  SDK-internal lanes must delegate to it too.
+- Keep the canonical `host/tools/container_operation.sh` public and project-root
+  aware; SDK-internal lanes delegate to it too. Its SDK adapter contains only
+  the SDK's separate best-effort image-retirement policy, after shared cleanup
+  and lease release. It is not a provider callback or a second cleanup owner.
 - Supply fixed shared package, image-build and test operations in the host
   distribution. Each consumes the domain's existing declarations and literal
   plan; it does not interpret a provider-authored workflow language.
@@ -449,8 +451,49 @@ outcomes. Independent actual-diff review confirmed the swallowed-failure defect;
 the correction and its regressions are included. Ruffer checker/formatter ran
 before and after; relevant hot findings were corrected, existing unreviewed
 findings remain. Two adjacent distribution files have formatter-only changes
-whose Python ASTs are unchanged. This is not yet a shipped, root-independent
-host operation owner or all-consumer adoption.
+whose Python ASTs are unchanged. Those records predate the public-closure
+candidate below and do not prove its adoption.
+
+The public-closure candidate now derives its helper paths from its own source
+directory and takes the consumer checkout explicitly for Git, the root-inode
+lease and dated records. Identity projection separately receives the verified
+acquisition bundle it uses. Generic client/context/inspection/lease validators
+have one canonical `host/tools` home; the old SDK implementation paths are
+deleted. The acquisition owner shares the same container-ID validator, without
+an additional archive copy. Existing SDK Make, release, checker, package,
+delivery and network callers use this closure. Only
+`operations/docker/sdk_operation.sh` retains SDK-specific image selection:
+it invokes the shared finalizer once and considers automatic retirement only
+after successful cleanup and lease release.
+
+An independent audit found and corrected a known pre-dispatch failure that had
+been presented as unknown Engine cleanup. Failed Docker-client preparation now
+refuses subsequent dispatch, removes unused operation scratch and releases its
+lease while preserving the separate private setup cause. Genuinely unknown
+create/native/acquisition outcomes remain protected.
+
+Nine maintained focused modules pass 141 tests: extracted bundle 9, operation
+logs 15, native-operation/identity 16, ordered retirement 4, acquisition scope 49,
+Engine-cache caller 6, publication 19, old-delivery retirement 6 and deployment
+17. Final bundle and operation proofs are
+`tmp/20261205-082044-796324_test` and `tmp/20261205-082049-072390_test`;
+the log/held-lease proof is `tmp/20261205-081403-854962_test`, acquisition is
+`tmp/20261205-081336-685602_test`, and ordered retirement is
+`tmp/20261205-080744-215700_test`. The extracted owner runs beside a distinct
+consumer checkout and unrelated ambient root; logs and records belong only to
+the explicit consumer. Its bytes match the canonical source. Independent
+source/failure review is clear after the preparation correction.
+
+Ruffer checker/formatter ran before and after on affected Python files; hot
+findings were corrected without an unrelated sweep. The latest broader quality
+attempt, `tmp/20261205-081603-178337_test.failed`, ran 508 tests and reported
+43 failures and three errors. Relevant new assertion/layout findings were
+corrected afterward; no whole-quality green claim is made. The remaining
+source-quality inventory and its scanning of old private workflow outputs
+require their own closure. Do not widen permissions or erase private evidence
+to make that scan pass. Fixed shared source-capture/test/package/build/retirement
+operations, bounded final reporting under caller-pipe backpressure, all consuming
+replacements and full public qualification remain open.
 
 The concrete package-contract audit also identified prerequisites at Wheelhouse,
 rather than scientific reasons to retain other lock controllers:

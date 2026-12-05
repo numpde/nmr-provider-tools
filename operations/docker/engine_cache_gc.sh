@@ -13,7 +13,7 @@ case "$action" in
             && -v ENGINE_CONFIG_INPUT && -n $ENGINE_CONFIG_INPUT ]] || {
             printf '%s\n' 'Use make engine/cache/gc/install DOCKER_CONTEXT=<context> ENGINE_CONFIG=/absolute/daemon.json.' >&2; exit 2;
         }
-        source "$root/operations/docker/docker_context.sh"
+        source "$root/host/tools/docker_context.sh"
         select_docker_context
         exec python3 -I -S -B "$root/operations/docker/engine_cache_gc.py" install "$root" \
             "$DOCKER_CONTEXT_INPUT" "$NMR_SELECTED_DOCKER_ENDPOINT" "$ENGINE_CONFIG_INPUT"
@@ -23,7 +23,7 @@ case "$action" in
         export DOCKER_CONTEXT_INPUT_ORIGIN='command line' DOCKER_CONTEXT_INPUT=$1
         expected_endpoint=$2 native_config=$3
         unset NMR_SELECTED_DOCKER_ENDPOINT
-        source "$root/operations/docker/docker_context.sh"
+        source "$root/host/tools/docker_context.sh"
         select_docker_context
         [[ $NMR_SELECTED_DOCKER_ENDPOINT == "$expected_endpoint" ]] || {
             printf '%s\n' 'Cache GC context now selects another engine; reinstall the timer for the intended engine.' >&2; exit 2;
@@ -33,7 +33,7 @@ case "$action" in
         mapfile -t limits <<< "$policy"
         [[ ${#limits[@]} == 3 ]] || exit 2
         source "$root/operations/docker/adapters/cache_gc.sh"
-        source "$root/operations/docker/docker_client.sh"
+        source "$root/host/tools/docker_client.sh"
         source "$root/host/tools/inference_native.sh"
         docker_client_directory= inference_diagnostic=
         inference_retirement_confirmed=true

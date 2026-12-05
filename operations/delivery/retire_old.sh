@@ -10,9 +10,9 @@ source "$root/operations/delivery/validation/upstream/docker_inspection.sh"
 }
 project=$1 image=$2 uid=$(id -u) gid=$(id -g)
 [[ $uid != 0 && $gid != 0 ]] || { printf '%s\n' 'Cannot retire old delivery sockets as root; use the installing account.' >&2; exit 2; }
-source "$root/operations/docker/container_operation.sh"
+source "$root/operations/docker/sdk_operation.sh"
 source "$root/operations/delivery/adapters/docker_inspection.sh"
-operation_begin
+sdk_operation_begin
 removal_requested=false
 report_failure() {
     printf 'Cannot retire old delivery sockets: %s\n' "$1" >&2

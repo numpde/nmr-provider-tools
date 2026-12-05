@@ -14,6 +14,7 @@ import unittest
 import pathlib
 
 from tests.repository.quality.sources import ROOT
+from host.tools.work import checkout_image_lease
 
 
 class CheckerOperationTests(unittest.TestCase):
@@ -73,8 +74,8 @@ esac
     def invocation(self, scenario):
         script = '''set -euo pipefail
 root=$1
-source "$root/operations/docker/container_operation.sh"
-operation_begin
+source "$root/host/tools/container_operation.sh"
+operation_begin "$root"
 printf '%s\\n' "$operation_directory" "$docker_client_directory" > "$PROBE_REPORT"
 engine=(bash "$PROBE_ENGINE")
 if [[ $PROBE_SCENARIO == unknown-retirement ]]; then
@@ -112,8 +113,8 @@ if operation_run "$budget" inert-image; then exit 0; else exit "$?"; fi
         shadow = self.directory / "identity-checkout"
 
         (shadow / "host/tools").mkdir(parents=True)
-        (shadow / "operations/docker/adapters").mkdir(parents=True)
-        (shadow / "operations/docker/validation/upstream").mkdir(parents=True)
+        (shadow / "host/tools/adapters").mkdir(parents=True)
+        (shadow / "host/tools/validation/upstream").mkdir(parents=True)
 
         shutil.copyfile(ROOT / "host/tools/inference_native.sh", shadow / "host/tools/inference_native.sh")
 
@@ -125,7 +126,7 @@ if operation_run "$budget" inert-image; then exit 0; else exit "$?"; fi
             "validation/upstream/container_ids.sh",
             "validation/upstream/container_state.sh",
         ):
-            shutil.copyfile(ROOT / "operations/docker" / name, shadow / "operations/docker" / name)
+            shutil.copyfile(ROOT / "host/tools" / name, shadow / "host/tools" / name)
 
         acquisition = shadow / "bootstrap/acquisition/acquisition_tool"
 
@@ -159,20 +160,20 @@ python3() {
     printf 'verify\\n' >> "$PROBE_IDENTITY_EVENTS"
     if [[ $PROBE_SCENARIO == verification-failure ]]; then return 31; fi
 }
-source "$root/operations/docker/container_operation.sh"
-operation_begin
+source "$root/host/tools/container_operation.sh"
+operation_begin "$root"
 printf '%s\\n' "$operation_directory" "$docker_client_directory" > "$PROBE_REPORT"
 engine=(bash "$PROBE_ENGINE")
 operation_host_uid=old-uid
 operation_host_gid=old-gid
-if operation_host_identity pinned-image /probe/python 1001 1002; then status=0; else status=$?; fi
+if operation_host_identity "$root/bootstrap/acquisition" pinned-image /probe/python 1001 1002; then status=0; else status=$?; fi
 printf '%s\\n' "$status" "$operation_host_uid" "$operation_host_gid" "$inference_retirement_confirmed" > "$PROBE_IDENTITY_RESULT"
 if [[ $PROBE_SCENARIO == identity-success ]]; then
     operation_call 'settled identity follow-up' 1 stdio bash -c 'printf "native\\n" >> "$PROBE_IDENTITY_EVENTS"'
 fi
 if [[ $PROBE_SCENARIO == missing-receipt || $PROBE_SCENARIO == malformed-receipt ]]; then
     if operation_call 'forbidden native dispatch' 1 stdio bash -c 'printf "native\\n" >> "$PROBE_IDENTITY_EVENTS"'; then next_native=0; else next_native=$?; fi
-    if operation_host_identity next-image /probe/python 1001 1002; then next_identity=0; else next_identity=$?; fi
+    if operation_host_identity "$root/bootstrap/acquisition" next-image /probe/python 1001 1002; then next_identity=0; else next_identity=$?; fi
     printf '%s\\n' "$next_native" "$next_identity" "$inference_retirement_confirmed" >> "$PROBE_IDENTITY_RESULT"
 fi
 exit "$status"
@@ -197,7 +198,11 @@ exit "$status"
         probe_process = self.run_identity_probe("identity-success")
 
         self.assertEqual(0, probe_process.returncode, msg=probe_process.stderr)
-        self.assertEqual(["verify", "source", "project", "native"], (self.directory / "identity-events").read_text().splitlines())
+
+        self.assertEqual(
+            ["verify", "source", "project", "native"],
+            (self.directory / "identity-events").read_text().splitlines()
+        )
 
         self.assertEqual(
             [
@@ -223,7 +228,7 @@ exit "$status"
                 "--map",
                 "gid",
                 "inverse",
-                "1002"
+                "1002",
             ],
             (self.directory / "identity-arguments").read_text().splitlines(),
         )
@@ -274,7 +279,12 @@ exit "$status"
 
         self.assertEqual(31, probe_process.returncode, msg=probe_process.stderr)
         self.assertEqual(["verify"], (self.directory / "identity-events").read_text().splitlines())
-        self.assertEqual(["31", "old-uid", "old-gid", "true"], (self.directory / "identity-result").read_text().splitlines())
+
+        self.assertEqual(
+            ["31", "old-uid", "old-gid", "true"],
+            (self.directory / "identity-result").read_text().splitlines()
+        )
+
         self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
 
     def test_success_removes_owned_containers_before_temporary_inputs(self):
@@ -288,8 +298,8 @@ exit "$status"
         shadow = self.directory / "checkout"
 
         (shadow / "host/tools").mkdir(parents=True)
-        (shadow / "operations/docker/adapters").mkdir(parents=True)
-        (shadow / "operations/docker/validation/upstream").mkdir(parents=True)
+        (shadow / "host/tools/adapters").mkdir(parents=True)
+        (shadow / "host/tools/validation/upstream").mkdir(parents=True)
 
         shutil.copyfile(ROOT / "host/tools/inference_native.sh", shadow / "host/tools/inference_native.sh")
 
@@ -301,7 +311,10 @@ exit "$status"
             "validation/upstream/container_ids.sh",
             "validation/upstream/container_state.sh",
         ):
-            shutil.copyfile(ROOT / "operations/docker" / name, shadow / "operations/docker" / name)
+            shutil.copyfile(ROOT / "host/tools" / name, shadow / "host/tools" / name)
+
+        (shadow / "operations/docker").mkdir(parents=True)
+        shutil.copyfile(ROOT / "operations/docker/sdk_operation.sh", shadow / "operations/docker/sdk_operation.sh")
 
         (shadow / "operations/docker/image_retirement.sh").write_text(
             '''set -eu
@@ -318,20 +331,78 @@ printf 'retired\\n' > "$PROBE_REPORT.retired"
 
         (command, environment) = self.invocation("success")
         command[-1] = str(shadow)
+        command[2] = command[2].replace('host/tools/container_operation.sh', 'operations/docker/sdk_operation.sh')
+        command[2] = command[2].replace('operation_begin "$root"', 'sdk_operation_begin')
 
         command[2] = command[2].replace(
             'budget=10',
-            (
-                'image_retire_after_success=true\n'
-                'budget=10'
-            ),
+            ('image_retire_after_success=true\n'
+                'budget=10'),
         )
 
-        completed_process = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=15, check=False)
+        completed_process = subprocess.run(
+            command,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False
+        )
 
         self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
         self.assertEqual("retired\n", pathlib.Path(self.environment["PROBE_REPORT"] + ".retired").read_text())
         self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
+
+    def test_failed_client_preparation_keeps_private_cause_without_false_engine_unknown(self) -> None:
+        consumer_root = self.directory / "consumer"
+
+        consumer_root.mkdir()
+        allocation_inventory = self.directory / "allocations"
+
+        preparation_script = r'''set -euo pipefail
+root=$1 project=$2
+mktemp() {
+    local allocated
+    allocated=$(command mktemp "$@") || return "$?"
+    printf '%s\n' "$allocated" >> "$PROBE_ALLOCATIONS"
+    printf '%s\n' "$allocated"
+}
+mkdir() { printf 'private client setup refused\n' >&2; return 23; }
+source "$root/host/tools/container_operation.sh"
+if operation_begin "$project"; then exit 99; fi
+engine=(bash "$PROBE_ENGINE")
+if operation_call 'forbidden dispatch after setup failure' 1 stdio true; then exit 98; fi
+exit 23
+'''
+
+        preparation_process = subprocess.run(
+            ["bash", "-c", preparation_script, "bash", str(ROOT), str(consumer_root)],
+            env=self.environment | {"PROBE_ALLOCATIONS": str(allocation_inventory)},
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+
+        allocated_paths = [pathlib.Path(path) for path in allocation_inventory.read_text().splitlines()]
+
+        self.assertEqual(2, len(allocated_paths), msg=preparation_process.stderr)
+
+        for allocated_path in allocated_paths:
+            self.assertEqual(pathlib.Path("/tmp"), allocated_path.parent)
+            self.addCleanup(shutil.rmtree, allocated_path, ignore_errors=True)
+
+        (operation_scratch, private_client_cause) = allocated_paths
+
+        self.assertEqual(23, preparation_process.returncode, msg=preparation_process.stderr)
+        self.assertFalse(operation_scratch.exists())
+        self.assertEqual("private client setup refused\n", (private_client_cause / "preparation.log").read_text())
+        self.assertFalse((self.directory / "calls").exists())
+        self.assertNotIn("Container cleanup could not", preparation_process.stderr)
+        self.assertIn(str(private_client_cause), preparation_process.stderr)
+
+        with checkout_image_lease(consumer_root, exclusive=True):
+            pass
 
     def test_false_success_removal_and_failed_enumeration_retain_inputs(self):
         for scenario in ("residue", "enumeration-failure", "malformed-list"):
@@ -366,7 +437,12 @@ printf 'retired\\n' > "$PROBE_REPORT.retired"
         probe_process = self.run_probe("settled-stream-failure")
 
         self.assertEqual(23, probe_process.returncode, msg=probe_process.stderr)
-        self.assertEqual("captured build input\n", pathlib.Path(self.environment["PROBE_REPORT"] + ".stream").read_text())
+
+        self.assertEqual(
+            "captured build input\n",
+            pathlib.Path(self.environment["PROBE_REPORT"] + ".stream").read_text()
+        )
+
         self.assertEqual(["ps", "ps"], (self.directory / "calls").read_text().splitlines())
         self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
 
@@ -380,7 +456,13 @@ printf 'retired\\n' > "$PROBE_REPORT.retired"
     def test_repeated_signals_do_not_interrupt_teardown(self):
         (command, environment) = self.invocation("repeated-signals")
 
-        with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child_process:
+        with subprocess.Popen(
+            command,
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True
+        ) as child_process:
             deadline = time.monotonic() + 10
 
             while (not (self.directory / "ready").exists()) and (time.monotonic() < deadline):

@@ -2,7 +2,7 @@
 # Capture direct intent, resolve through the acquisition route, then publish locks.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)
-source "$root/operations/docker/docker_context.sh"
+source "$root/host/tools/docker_context.sh"
 select_docker_context
 uid=$(id -u)
 gid=$(id -g)
@@ -10,11 +10,11 @@ if [[ $uid == 0 || $gid == 0 || $root =~ [[:cntrl:],] ]]; then
     printf '%s\n' 'Cannot refresh SDK locks: use a nonzero UID/GID and repository path without mount delimiters.' >&2
     exit 2
 fi
-source "$root/operations/docker/container_operation.sh"
-operation_begin
+source "$root/operations/docker/sdk_operation.sh"
+sdk_operation_begin
 source "$root/operations/checker/image_identity.sh"
 checker_admit_tools
-operation_host_identity "$checker_image" /usr/local/bin/python3 "$uid" "$gid" || exit "$?"
+operation_host_identity "$root/bootstrap/acquisition" "$checker_image" /usr/local/bin/python3 "$uid" "$gid" || exit "$?"
 inputs=(packages/provider-core/pyproject.toml packages/provider-core/tests/requirements.in)
 mkdir -- "$operation_directory/source" "$operation_directory/locks"
 for path in "${inputs[@]}"; do

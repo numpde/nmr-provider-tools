@@ -26,12 +26,13 @@ class AcquisitionScopeTests(unittest.TestCase):
         shutil.copytree(repository / 'packages/acquisition/acquisition_tool', bundle / 'acquisition_tool')
         shutil.copytree(repository / 'packages/acquisition/compose', bundle / 'compose')
         (bundle / 'tools').mkdir()
+        (bundle / 'tools/validation/upstream').mkdir(parents=True)
         shutil.copyfile(repository / 'host/tools/inference_native.sh', bundle / 'tools/inference_native.sh')
-        shutil.copyfile(repository / 'operations/docker/docker_client.sh', bundle / 'tools/docker_client.sh')
+        shutil.copyfile(repository / 'host/tools/docker_client.sh', bundle / 'tools/docker_client.sh')
 
         shutil.copyfile(
-            repository / 'operations/docker/validation/upstream/container_ids.sh',
-            bundle / 'acquisition_tool/validation/upstream/container_ids.sh',
+            repository / 'host/tools/validation/upstream/container_ids.sh',
+            bundle / 'tools/validation/upstream/container_ids.sh',
         )
 
         return bundle
@@ -570,17 +571,29 @@ acquisition_compose_worker offline result "$STATE/caller.yml" worker-offline
         self.assertFalse((root / 'compose-worker').exists())
 
     def test_repeated_cancellation_does_not_interrupt_engine_removal(self):
-        caller_process, root = self.launch(
+        (caller_process, root) = self.launch(
             'acquisition_worker --container-user 0:0 offline result fixture:worker grants application',
             env={'HOLD_REMOVE': 'worker-1'},
         )
+
         self.wait_marker(caller_process, root / 'started-worker')
         caller_process.send_signal(signal.SIGTERM)
         self.wait_marker(caller_process, root / 'removal-held')
+
         try:
             process_status = pathlib.Path('/proc', str(caller_process.pid), 'status').read_text()
-            ignored_signals = int(next(line.split()[1] for line in process_status.splitlines() if line.startswith('SigIgn:')), 16)
-            cleanup_signals = sum(1 << (number - 1) for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
+
+            ignored_signals = int(
+                next(
+                    line.split()[1]
+                    for line in process_status.splitlines()
+                    if line.startswith('SigIgn:')
+                ),
+                16
+            )
+
+            cleanup_signals = sum((1 << (number - 1)) for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
+
             self.assertEqual(cleanup_signals, ignored_signals & cleanup_signals)
             caller_process.send_signal(signal.SIGINT)
             caller_process.send_signal(signal.SIGHUP)
@@ -589,9 +602,9 @@ acquisition_compose_worker offline result "$STATE/caller.yml" worker-offline
             self.assertTrue(list(root.glob('live-*')))
         finally:
             (root / 'release-removal').touch()
+
         self.assert_exit(caller_process, root, 143)
         self.assertFalse(list(root.glob('live-*')))
-
 
     def wait_marker(self, process, marker):
         deadline = time.monotonic() + 15

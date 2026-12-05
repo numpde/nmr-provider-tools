@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 # Maintained main-checkout borrowers hold a shared directory lock until cleanup.
 image_lifecycle_lock() {
-    local mode=$1
-    if [[ $mode == exclusive && ! -d $root/.git ]]; then
-        printf '%s\n' 'Image retirement requires the main checkout.' >&2; return 2
-    fi
-    exec {image_lifecycle_fd}< "$root"
+    local mode=$1 project_root=$2
+    exec {image_lifecycle_fd}< "$project_root"
     if [[ $mode == shared ]]; then
         flock --shared --wait 60 "$image_lifecycle_fd" || return 75
     elif [[ $mode == exclusive ]]; then

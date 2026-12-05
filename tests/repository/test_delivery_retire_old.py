@@ -29,7 +29,7 @@ class DeliveryRetireOldTests(unittest.TestCase):
             for source_relative_path in (
                 'operations/delivery/adapters/docker_inspection.sh',
                 'operations/delivery/validation/upstream/docker_inspection.sh',
-                'operations/docker/validation/upstream/image_ids.sh',
+                'host/tools/validation/upstream/image_ids.sh',
             ):
                 target = root / source_relative_path
 
@@ -38,9 +38,9 @@ class DeliveryRetireOldTests(unittest.TestCase):
 
             (root / 'volumes').write_text(''.join((name + '\n') for name in names))
 
-            (docker / 'container_operation.sh').write_text(
+            (docker / 'sdk_operation.sh').write_text(
                 '''
-operation_begin() {
+sdk_operation_begin() {
     operation_directory=$PROBE_ROOT/operation
     mkdir "$operation_directory"
     docker_client_directory=$PROBE_ROOT/client

@@ -6,9 +6,9 @@ source "$root/operations/docker/base_image.sh"
 source "$root/host/tools/wheelhouse_path.sh"
 select_wheelhouse
 require_wheelhouse_pool
-source "$root/operations/docker/container_operation.sh"
-operation_begin
-operation_host_identity "$base_image" /usr/local/bin/python3 "$(id -u)" "$(id -g)"
+source "$root/operations/docker/sdk_operation.sh"
+sdk_operation_begin
+operation_host_identity "$root/bootstrap/acquisition" "$base_image" /usr/local/bin/python3 "$(id -u)" "$(id -g)"
 operation_run 120 --pull never --network none --read-only --user "$operation_host_uid:$operation_host_gid" \
     --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 64 --memory 512m \
     --tmpfs /tmp:rw,nosuid,nodev,noexec,size=128m --workdir /workspace \

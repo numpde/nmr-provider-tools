@@ -37,9 +37,9 @@ if [[ $operation == run ]]; then
     [[ $# -gt 0 && $1 == -- ]] || exit 2
     shift; application=("$@")
 fi
-source "$root/operations/docker/docker_context.sh"
+source "$root/host/tools/docker_context.sh"
 select_docker_context
-source "$root/operations/docker/docker_client.sh"
+source "$root/host/tools/docker_client.sh"
 source "$root/host/tools/inference_native.sh"
 docker_client_directory= scratch= pending_diagnostic=
 retain_preflight_receipts=false

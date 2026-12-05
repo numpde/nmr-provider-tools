@@ -88,11 +88,11 @@ if [[ $action == download ]]; then
     network=(bash "$root/operations/docker/docker.sh")
     if "$printing"; then network+=(--print); fi
     if ! "$printing"; then
-        source "$root/operations/docker/container_operation.sh"
-        operation_begin
+        source "$root/operations/docker/sdk_operation.sh"
+        sdk_operation_begin
         checker_admit_tools
         tool_image=$checker_image
-        operation_host_identity "$tool_image" /usr/local/bin/python3 "$uid" "$gid" || exit "$?"
+        operation_host_identity "$root/bootstrap/acquisition" "$tool_image" /usr/local/bin/python3 "$uid" "$gid" || exit "$?"
         mkdir -- "$operation_directory/locks"
         cp -- "$root/requirements/provider-core.lock" "$operation_directory/locks/core-runtime.lock"
         cp -- "$root/requirements/provider-core-build.lock" "$operation_directory/locks/core-build.lock"
@@ -223,7 +223,7 @@ case "$action" in
         fi
         ;;
 esac
-source "$root/operations/docker/container_operation.sh"
+source "$root/operations/docker/sdk_operation.sh"
 if "$printing"; then
     if ! docker_client_prepare print; then printf '%s' "$docker_client_diagnostic" >&2; exit 2; fi
     printf '%q ' "${engine[@]}" create --label org.nmr-provider-tools.operation=PRINT --cidfile /tmp/nmr-provider-tools.PRINT/container.cid "${arguments[@]}"
@@ -231,8 +231,8 @@ if "$printing"; then
     exit
 fi
 case "$action" in
-    unit|native|contract|integration|integration/delivery|fuzz) operation_begin "provider-core-$action" ;;
-    *) operation_begin ;;
+    unit|native|contract|integration|integration/delivery|fuzz) sdk_operation_begin "provider-core-$action" ;;
+    *) sdk_operation_begin ;;
 esac
 checker_admit_tools
 for index in "${!arguments[@]}"; do
@@ -240,7 +240,7 @@ for index in "${!arguments[@]}"; do
 done
 tool_image=$checker_image
 if [[ $action == build || $action == package ]]; then
-    operation_host_identity "$tool_image" /usr/local/bin/python3 "$uid" "$gid" || exit "$?"
+    operation_host_identity "$root/bootstrap/acquisition" "$tool_image" /usr/local/bin/python3 "$uid" "$gid" || exit "$?"
     # The release qualification exercises actual socket groups, which must be
     # nonzero even when a rootless engine maps the caller's host GID to zero.
     if [[ $action == package ]]; then

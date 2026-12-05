@@ -11,13 +11,13 @@ uid=$(id -u) gid=$(id -g)
 if [[ $uid == 0 || $gid == 0 || $root =~ [[:cntrl:],] ]]; then
     printf '%s\n' 'Cannot build shared delivery: use a nonzero caller and repository path without mount delimiters.' >&2; exit 2
 fi
-source "$root/operations/docker/container_operation.sh"
+source "$root/operations/docker/sdk_operation.sh"
 source "$root/operations/checker/image_identity.sh"
 source "$root/operations/delivery/image_identity.sh"
 recipe=$(delivery_recipe_identity)
-operation_begin
+sdk_operation_begin
 checker_admit_tools
-operation_host_identity "$checker_image" /usr/local/bin/python3 "$uid" "$gid" || exit "$?"
+operation_host_identity "$root/bootstrap/acquisition" "$checker_image" /usr/local/bin/python3 "$uid" "$gid" || exit "$?"
 inputs=("${delivery_recipe_inputs[@]}")
 expected=$(image_fingerprint checker "${inputs[@]}")
 [[ $recipe == "$expected" ]] || { printf '%s\n' 'Delivery recipe changed before capture; retry.' >&2; exit 2; }

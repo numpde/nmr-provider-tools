@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Admit the Docker image and process fields consumed by delivery
 
-source "$root/operations/docker/validation/upstream/image_ids.sh"
+source "$root/host/tools/validation/upstream/image_ids.sh"
 
 delivery_image_fields_match() {
     local observed=$1 expected_image=$2 expected_role=$3
