@@ -16,6 +16,7 @@ import time
 import unittest
 from pathlib import Path
 
+from host.tools.work import allocate_run, latest_output, publish_images
 from tests.repository.quality.sources import ROOT
 
 
@@ -139,7 +140,11 @@ git() {
     printf 'a%.0s' {1..40}; printf '\n'
 }
 source "$bundle/tools/container_operation.sh"
-operation_begin "$project" sdk-fixture
+if [[ -v PROBE_RECORD_OPERATION ]]; then
+    operation_begin "$project" "$PROBE_RECORD_OPERATION" sdk-fixture
+else
+    operation_begin "$project" sdk-fixture
+fi
 printf '%s\n' "$operation_directory" "$docker_client_directory" > "$PROBE_OPERATION"
 engine=(bash "$PROBE_ENGINE")
 observed_finish() {
@@ -168,7 +173,7 @@ if [[ -n ${PROBE_BLOCK_REPORT-} ]]; then
     exit "$primary_status"
 fi
 if [[ $PROBE_SCENARIO == pre-dispatch ]]; then exit 19; fi
-if [[ $PROBE_SCENARIO == refused-log-directory || $PROBE_SCENARIO == swallowed-refusal ]]; then printf 'occupied\n' > "$operation_test_run/logs/worker-1"; fi
+if [[ $PROBE_SCENARIO == refused-log-directory || $PROBE_SCENARIO == swallowed-refusal ]]; then printf 'occupied\n' > "$operation_record_run/logs/worker-1"; fi
 if [[ $PROBE_SCENARIO == swallowed-failure || $PROBE_SCENARIO == swallowed-refusal ]]; then
     if operation_run untimed --network none fixture-image; then exit 99; fi
     exit 0
@@ -187,8 +192,14 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
             str(self.bundle_root),
         ]
 
-    def outcome(self, lane_process_result: subprocess.CompletedProcess[str], *, require_report: bool = True) -> Path:
-        test_runs = list((self.checkout_root / "tmp").glob("*_test*"))
+    def outcome(
+        self,
+        lane_process_result: subprocess.CompletedProcess[str],
+        *,
+        require_report: bool = True,
+        record_operation: str = "test",
+    ) -> Path:
+        test_runs = list((self.checkout_root / "tmp").glob(f"*_{record_operation}*"))
 
         self.assertEqual(1, len(test_runs), lane_process_result.stderr)
         test_run = test_runs[0]
@@ -206,13 +217,16 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         self,
         engine_scenario: str,
         *,
-        require_report: bool = True
+        require_report: bool = True,
+        record_operation: str | None = None
     ) -> tuple[subprocess.CompletedProcess[str], Path]:
         (self.fixture_directory / "calls.sequence").unlink(missing_ok=True)
 
         lane_process_result = subprocess.run(
             self.command(),
-            env=self.environment | {"PROBE_SCENARIO": engine_scenario},
+            env=self.environment
+            | {"PROBE_SCENARIO": engine_scenario}
+            | ({"PROBE_RECORD_OPERATION": record_operation} if record_operation is not None else {}),
             cwd=self.fixture_directory,
             capture_output=True,
             text=True,
@@ -220,7 +234,14 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
             check=False,
         )
 
-        return (lane_process_result, self.outcome(lane_process_result, require_report=require_report))
+        return (
+            lane_process_result,
+            self.outcome(
+                lane_process_result,
+                require_report=require_report,
+                record_operation=record_operation or "test"
+            ),
+        )
 
     def blocked_report(
         self,
@@ -291,6 +312,40 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         )
 
         return (lane_process_result, self.outcome(lane_process_result, require_report=False))
+
+    def test_release_build_does_not_shadow_a_provider_image_build(self) -> None:
+        """The same engine and profile can select both a release receipt and an image."""
+
+        image_request = {
+            "engine": self.environment["NMR_SELECTED_DOCKER_ENDPOINT"],
+            "profile": "sdk-fixture",
+            "revision": "a" * 40,
+            "dependencies": [],
+        }
+
+        image_run = allocate_run(self.checkout_root, "build", image_request, "images.json")
+        iid_receipt = image_run / "inputs/builder.iid"
+
+        iid_receipt.write_text("sha256:" + "b" * 64)
+        publish_images(self.checkout_root, image_run, iid_receipt, [])
+
+        (lane_result, release_run) = self.run_probe("success", record_operation="release-build")
+
+        self.assertEqual(0, lane_result.returncode, lane_result.stderr)
+        self.assertEqual("worker stdout\n", (release_run / "logs/worker-1/stdout.log").read_text())
+
+        for (operation_name, expected_path) in (
+            ("build", image_run.with_suffix("") / "images.json"),
+            ("release-build", release_run / "result.json"),
+        ):
+            (selected_receipt, _) = latest_output(
+                self.checkout_root,
+                operation_name,
+                image_request["engine"],
+                "sdk-fixture"
+            )
+
+            self.assertEqual(expected_path, selected_receipt)
 
     def test_unread_cleanup_warning_does_not_pin_the_lease_or_settle_unknown_work(self) -> None:
         (lane_process_result, test_run) = self.blocked_report(
@@ -420,9 +475,9 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         self.assertFalse((self.fixture_directory / "state").exists())
 
     def test_worker_failure_keeps_status_even_when_log_collection_also_fails(self) -> None:
-        for engine_scenario in ("worker-failure", "both-failures"):
+        for (engine_scenario, record_operation) in (("worker-failure", "release-package"), ("both-failures", None)):
             with self.subTest(engine_scenario=engine_scenario):
-                (lane_process_result, test_run) = self.run_probe(engine_scenario)
+                (lane_process_result, test_run) = self.run_probe(engine_scenario, record_operation=record_operation)
 
                 self.assertEqual(23, lane_process_result.returncode, lane_process_result.stderr)
                 self.assertTrue(test_run.name.endswith(".failed"))
@@ -489,9 +544,9 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         self.assertLessEqual(retained_bytes, test_result["operation_log_limit_bytes"])
 
     def test_unknown_create_keeps_unfinished_record(self) -> None:
-        (lane_process_result, test_run) = self.run_probe("uncertain-create")
+        (lane_process_result, test_run) = self.run_probe("uncertain-create", record_operation="release-build")
 
-        self.assertNotEqual(lane_process_result.returncode, 0)
+        self.assertEqual(7, lane_process_result.returncode)
         self.assertTrue(test_run.name.endswith(".in-progress"))
         self.assertFalse((test_run / "result.json").exists())
         self.assertNotIn("logs ", (self.fixture_directory / "calls").read_text())

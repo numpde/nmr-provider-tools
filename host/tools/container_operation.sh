@@ -14,8 +14,18 @@ source "$operation_tools/validation/upstream/container_state.sh"
 source "$operation_tools/inference_native.sh"
 
 operation_begin() {
-    [[ $# == 1 || $# == 2 ]] || { printf '%s\n' 'Begin an operation with its project root and optional test profile.' >&2; return 2; }
-    local test_profile=${2-} revision variable
+    [[ $# == 1 || $# == 2 || $# == 3 ]] || { printf '%s\n' 'Begin an operation with its project root, optional test profile, or explicit operation and profile.' >&2; return 2; }
+    local record_operation= record_profile= revision variable
+    if [[ $# == 2 ]]; then
+        record_operation=test
+        record_profile=$2
+    elif [[ $# == 3 ]]; then
+        record_operation=$2
+        record_profile=$3
+        [[ -n $record_operation && -n $record_profile ]] || return 2
+    fi
+    operation_record_label='Operation record'
+    if [[ $record_operation == test ]]; then operation_record_label='Test record'; fi
     operation_project_root=$(cd -- "$1" && pwd -P) || return "$?"
     source "$operation_tools/image_lifecycle.sh"
     image_lifecycle_lock shared "$operation_project_root" || return "$?"
@@ -34,13 +44,13 @@ operation_begin() {
     operation_success=
     # These belong to the operation, rather than a worker invocation: EXIT must
     # retain logs and publish only after the same container cleanup has joined.
-    operation_test_run=
-    operation_test_container=
-    operation_test_log_status=0
-    operation_test_worker_status=0
-    operation_test_log_directory=
-    operation_test_log_bytes_remaining=33554432
-    operation_test_worker_results=()
+    operation_record_run=
+    operation_worker_container=
+    operation_log_status=0
+    operation_worker_status=0
+    operation_log_directory=
+    operation_log_bytes_remaining=33554432
+    operation_worker_results=()
     trap 'operation_exit "$?"' EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
@@ -49,15 +59,15 @@ operation_begin() {
         operation_diagnostic+=$docker_client_diagnostic
         return 2
     fi
-    if [[ -n $test_profile ]]; then
+    if [[ -n $record_profile ]]; then
         revision=$(
             for variable in ${!GIT_@}; do unset "$variable"; done
             git -C "$operation_project_root" rev-parse --verify HEAD
         ) || return "$?"
-        operation_test_run=$(python3 -I -S -B "$operation_tools/work.py" --root "$operation_project_root" begin \
-            --operation test --profile "$test_profile" --engine "$NMR_SELECTED_DOCKER_ENDPOINT" \
+        operation_record_run=$(python3 -I -S -B "$operation_tools/work.py" --root "$operation_project_root" begin \
+            --operation "$record_operation" --profile "$record_profile" --engine "$NMR_SELECTED_DOCKER_ENDPOINT" \
             --revision "$revision" --output result.json) || return "$?"
-        printf 'Test record: %s\n' "$operation_test_run" >&2
+        printf '%s: %s\n' "$operation_record_label" "$operation_record_run" >&2
     fi
 }
 
@@ -131,91 +141,91 @@ operation_create() {
 operation_run() {
     local budget=$1 status=0 capture_status=0
     shift
-    if [[ -n $operation_test_run ]]; then
-        [[ $operation_test_worker_status == 0 ]] || return "$operation_test_worker_status"
+    if [[ -n $operation_record_run ]]; then
+        [[ $operation_worker_status == 0 ]] || return "$operation_worker_status"
         # At most 64 worker results and 32 MiB of private logs bound the lane,
         # independently of the number of declared sequential suites.
-        [[ ${#operation_test_worker_results[@]} -lt 64 && $operation_test_log_bytes_remaining -ge 2048 ]] || {
-            operation_diagnostic+=$'Test worker or retained-log budget is exhausted; no further worker was dispatched.\n'
-            operation_test_worker_status=2
+        [[ ${#operation_worker_results[@]} -lt 64 && $operation_log_bytes_remaining -ge 2048 ]] || {
+            operation_diagnostic+=$'Operation worker or retained-log budget is exhausted; no further worker was dispatched.\n'
+            operation_worker_status=2
             return 2
         }
-        operation_test_log_directory=$operation_test_run/logs/worker-$(( ${#operation_test_worker_results[@]} + 1 ))
-        if mkdir -m 700 -- "$operation_test_log_directory"; then :; else
-            operation_test_worker_status=$?
-            return "$operation_test_worker_status"
+        operation_log_directory=$operation_record_run/logs/worker-$(( ${#operation_worker_results[@]} + 1 ))
+        if mkdir -m 700 -- "$operation_log_directory"; then :; else
+            operation_worker_status=$?
+            return "$operation_worker_status"
         fi
         if operation_create --log-driver json-file --log-opt max-size=8388608 --log-opt max-file=1 "$@"; then :; else
-            operation_test_worker_status=$?
-            return "$operation_test_worker_status"
+            operation_worker_status=$?
+            return "$operation_worker_status"
         fi
-        operation_test_container=$operation_container
+        operation_worker_container=$operation_container
     else
         operation_create "$@" || return "$?"
     fi
     if operation_call 'container attachment' "$budget" stdio "${engine[@]}" start --attach "$operation_container"; then :; else status=$?; fi
-    if [[ -n $operation_test_run ]] && "$inference_retirement_confirmed" && ! "$retain_operation"; then
-        if operation_capture_test_worker "$status"; then :; else capture_status=$?; fi
+    if [[ -n $operation_record_run ]] && "$inference_retirement_confirmed" && ! "$retain_operation"; then
+        if operation_capture_worker "$status"; then :; else capture_status=$?; fi
         if [[ $status == 0 ]]; then status=$capture_status; fi
-        operation_test_worker_status=$status
+        operation_worker_status=$status
     fi
     return "$status"
 }
 
-operation_collect_test_logs() {
+operation_collect_logs() {
     local state=$operation_directory/log-state running exit_code extra kill_status=0 limit_blocks
-    docker_inspect_container_state "$state" "$operation_test_container" || return "$?"
+    docker_inspect_container_state "$state" "$operation_worker_container" || return "$?"
     read -r running exit_code extra < "$state" || return 2
     if [[ $running == true ]]; then
         # Preserve rm --force's SIGKILL policy, while retaining engine output
         # before removal. This does not promise to flush worker-side buffers.
-        operation_call 'test worker termination' 30 discard "${engine[@]}" kill "$operation_test_container" || kill_status=$?
+        operation_call 'operation worker termination' 30 discard "${engine[@]}" kill "$operation_worker_container" || kill_status=$?
         "$inference_retirement_confirmed" || return 2
-        operation_metadata "$operation_directory/log-wait" wait "$operation_test_container" || return "$?"
-        docker_inspect_container_state "$state" "$operation_test_container" || return "$?"
+        operation_metadata "$operation_directory/log-wait" wait "$operation_worker_container" || return "$?"
+        docker_inspect_container_state "$state" "$operation_worker_container" || return "$?"
         read -r running exit_code extra < "$state" || return 2
     fi
     [[ $running == false && $exit_code =~ ^[0-9]+$ && -z $extra ]] || return 2
     cmp -s "$state" <(printf 'false %s\n' "$exit_code") || return 2
-    operation_test_container_status=$exit_code
-    limit_blocks=$((operation_test_log_bytes_remaining / 2048))
+    operation_worker_container_status=$exit_code
+    limit_blocks=$((operation_log_bytes_remaining / 2048))
     if [[ $limit_blocks -gt 16384 ]]; then limit_blocks=16384; fi
-    operation_call 'test worker logs' 30 stdio bash -eu -c '
+    operation_call 'operation worker logs' 30 stdio bash -eu -c '
         directory=$1; limit=$2; shift 2; umask 077; set -o noclobber; ulimit -f "$limit"
         exec "$@" > "$directory/stdout.log" 2> "$directory/stderr.log"
-    ' bash "$operation_test_log_directory" "$limit_blocks" "${engine[@]}" logs "$operation_test_container" || return "$?"
-    operation_test_worker_logs_collected=true
+    ' bash "$operation_log_directory" "$limit_blocks" "${engine[@]}" logs "$operation_worker_container" || return "$?"
+    operation_worker_logs_collected=true
     return "$kill_status"
 }
 
-operation_capture_test_worker() {
+operation_capture_worker() {
     local client_status=$1 capture_status=0 size channel worker_result
-    operation_test_container_status=unknown
-    operation_test_worker_logs_collected=false
-    if operation_collect_test_logs; then :; else capture_status=$?; fi
+    operation_worker_container_status=unknown
+    operation_worker_logs_collected=false
+    if operation_collect_logs; then :; else capture_status=$?; fi
     for channel in stdout stderr; do
-        if [[ -f $operation_test_log_directory/$channel.log && ! -L $operation_test_log_directory/$channel.log ]] \
-            && size=$(stat -c '%s' -- "$operation_test_log_directory/$channel.log") \
-            && [[ $size =~ ^[0-9]+$ && $size -le $operation_test_log_bytes_remaining ]]; then
-            operation_test_log_bytes_remaining=$((operation_test_log_bytes_remaining - size))
+        if [[ -f $operation_log_directory/$channel.log && ! -L $operation_log_directory/$channel.log ]] \
+            && size=$(stat -c '%s' -- "$operation_log_directory/$channel.log") \
+            && [[ $size =~ ^[0-9]+$ && $size -le $operation_log_bytes_remaining ]]; then
+            operation_log_bytes_remaining=$((operation_log_bytes_remaining - size))
         else
-            operation_test_log_bytes_remaining=0
+            operation_log_bytes_remaining=0
             if [[ $capture_status == 0 ]]; then capture_status=2; fi
         fi
     done
-    printf -v worker_result '%s %s %s %s %s' "$operation_test_container" "$client_status" \
-        "$operation_test_container_status" "$capture_status" "$operation_test_worker_logs_collected"
-    operation_test_worker_results+=("$worker_result")
-    operation_test_container=
+    printf -v worker_result '%s %s %s %s %s' "$operation_worker_container" "$client_status" \
+        "$operation_worker_container_status" "$capture_status" "$operation_worker_logs_collected"
+    operation_worker_results+=("$worker_result")
+    operation_worker_container=
     if [[ $capture_status != 0 ]]; then
-        if [[ $operation_test_log_status == 0 ]]; then operation_test_log_status=$capture_status; fi
-        operation_diagnostic+=$'Test log collection did not complete; retained output may be partial.\n'
+        if [[ $operation_log_status == 0 ]]; then operation_log_status=$capture_status; fi
+        operation_diagnostic+=$'Operation log collection did not complete; retained output may be partial.\n'
     fi
     return "$capture_status"
 }
 
-operation_publish_test_record() {
-    python3 -I -S -B - "$operation_tools" "$operation_project_root" "$operation_test_run" "$1" "$operation_test_log_status" "${operation_test_worker_results[@]}" <<'PY'
+operation_publish_record() {
+    python3 -I -S -B - "$operation_tools" "$operation_project_root" "$operation_record_run" "$1" "$operation_log_status" "${operation_worker_results[@]}" <<'PY'
 import pathlib
 import sys
 
@@ -282,7 +292,7 @@ operation_teardown() {
 operation_report() {
     if ! "$inference_retirement_confirmed"; then
         local diagnostic_directory=$operation_directory
-        if [[ -n $operation_test_run ]]; then diagnostic_directory=$operation_test_run/logs; fi
+        if [[ -n $operation_record_run ]]; then diagnostic_directory=$operation_record_run/logs; fi
         # Do not start another native client after unknown retirement. Keep
         # up to 64 KiB of queued diagnostics with the existing private evidence.
         # A failed evidence write cannot establish settlement or authorize retry.
@@ -307,15 +317,15 @@ operation_exit() {
 operation_finish() {
     local status=$1 failed=false identifier receipt public_error public_success= cleanup_status
     local -a identifiers=()
-    if [[ $status == 0 && ${operation_test_worker_status-0} != 0 ]]; then status=$operation_test_worker_status; fi
+    if [[ $status == 0 && ${operation_worker_status-0} != 0 ]]; then status=$operation_worker_status; fi
     trap - EXIT
     trap '' HUP INT TERM
     for receipt in "${operation_acquisition_receipts[@]}"; do
         if ! cmp -s "$receipt" <(printf 'retired\n'); then retain_operation=true; fi
     done
-    if [[ -n ${operation_test_container-} ]] && "$inference_retirement_confirmed" && ! "$retain_operation"; then
-        if operation_capture_test_worker "$status"; then :; else
-            if [[ $status == 0 ]]; then status=$operation_test_log_status; fi
+    if [[ -n ${operation_worker_container-} ]] && "$inference_retirement_confirmed" && ! "$retain_operation"; then
+        if operation_capture_worker "$status"; then :; else
+            if [[ $status == 0 ]]; then status=$operation_log_status; fi
         fi
     fi
     if "$inference_retirement_confirmed" && [[ -n $docker_client_directory ]]; then
@@ -411,17 +421,17 @@ operation_finish() {
     fi
     # No automatic retirement may contend with this operation's own borrow.
     image_lifecycle_unlock || { if [[ $status == 0 ]]; then status=2; fi; }
-    if [[ -n ${operation_test_run-} ]]; then
+    if [[ -n ${operation_record_run-} ]]; then
         if ! "$create_pending" && ! "$retain_operation" && ! "$failed"; then
             local published
-            if published=$(operation_publish_test_record "$status" 2>&1); then
-                operation_test_run=$published
+            if published=$(operation_publish_record "$status" 2>&1); then
+                operation_record_run=$published
             else
-                printf -v operation_diagnostic '%sCannot publish the test record: %s\n' "$operation_diagnostic" "$published"
+                printf -v operation_diagnostic '%sCannot publish the operation record: %s\n' "$operation_diagnostic" "$published"
                 if [[ $status == 0 ]]; then status=2; fi
             fi
         fi
-        printf -v public_error 'Test record: %s (logs/worker-N; 32 MiB lane limit; engine logs rotate at 8 MiB and older output may be omitted).\n' "$operation_test_run"
+        printf -v public_error '%s: %s (logs/worker-N; 32 MiB lane limit; engine logs rotate at 8 MiB and older output may be omitted).\n' "$operation_record_label" "$operation_record_run"
     else
         public_error=
     fi

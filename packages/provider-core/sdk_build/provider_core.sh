@@ -231,6 +231,7 @@ if "$printing"; then
     exit
 fi
 case "$action" in
+    build|package) sdk_operation_begin "release-$action" "$release_package" ;;
     unit|native|contract|integration|integration/delivery|fuzz) sdk_operation_begin "provider-core-$action" ;;
     *) sdk_operation_begin ;;
 esac
