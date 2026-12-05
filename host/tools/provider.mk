@@ -23,7 +23,8 @@ override export NETWORK_INTERFACE_INPUT_ORIGIN := $(origin NETWORK_INTERFACE)
 unexport PROFILE WHEELHOUSE DEPLOYMENT STAGE UPGRADE_PACKAGE TEST_SUITE TEST_PATTERN TEST_WORKERS DOCKER_CONTEXT NETWORK_INTERFACE NMR_SELECTED_DOCKER_ENDPOINT
 
 override provider_inputs := source "$(provider_tools)/operator.sh" "$(REPOSITORY_ROOT)"; source "$(provider_tools)/docker_context.sh"; select_docker_context
-override provider_profiles := env -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES docker --host "$$NMR_SELECTED_DOCKER_ENDPOINT" compose --project-directory "$(REPOSITORY_ROOT)" --env-file /dev/null -f "$(REPOSITORY_ROOT)/compose/images.yaml" config --no-path-resolution --format json | python3 -I -S -B "$(provider_tools)/image_build.py" profiles
+override provider_declaration := env -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES docker --host "$$NMR_SELECTED_DOCKER_ENDPOINT" compose --project-directory "$(REPOSITORY_ROOT)" --env-file /dev/null -f "$(REPOSITORY_ROOT)/compose/images.yaml" config --no-path-resolution --format json
+override provider_profiles := $(provider_declaration) | python3 -I -S -B "$(provider_tools)/image_build.py" profiles
 
 # Ordinary operator commands:
 #   Read literal selections from Make's command-line inputs.
@@ -42,8 +43,9 @@ build: ## Build the declared target offline from committed source and its comple
 packages/tool packages/prepare packages/lock packages/stage packages/apply packages/acquire packages/check build:
 	@$(provider_inputs); \
 	profiles=$$($(provider_profiles)); \
-	profile=$$(choose PROFILE "$$profiles"); wheel_pool=$$(choose WHEELHOUSE); \
+	profile=$$(choose PROFILE "$$profiles"); wheel_pool=-; \
 	package_action='$(@F)'; route=none; package_options=(); \
+	if [[ $$package_action != build ]] || $$($(provider_declaration) | python3 -I -S -B "$(provider_tools)/image_build.py" package-required "$$profile"); then wheel_pool=$$(choose WHEELHOUSE); fi; \
 	if [[ " $$REPRO_EXPLICIT_INPUTS " == *' STAGE '* && $$package_action != apply ]]; then printf '%s\n' 'STAGE belongs only to packages/apply.' >&2; exit 2; fi; \
 	if [[ " $$REPRO_EXPLICIT_INPUTS " == *' UPGRADE_PACKAGE '* && $$package_action != lock && $$package_action != stage ]]; then printf '%s\n' 'UPGRADE_PACKAGE belongs only to packages/lock or packages/stage.' >&2; exit 2; fi; \
 	case $$package_action in tool|prepare|lock|stage|acquire) route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN");; esac; \
@@ -54,14 +56,23 @@ packages/tool packages/prepare packages/lock packages/stage packages/apply packa
 	fi; \
 	exec bash "$(provider_tools)/package.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$package_action" "$$wheel_pool" "$$route" --profile "$$profile" "$${package_options[@]}"
 
-.PHONY: test images/retire up down config status logs tmp/clean tmp/timer/install
+.PHONY: test images/acquire images/retire tmp/clean tmp/timer/install
+images/acquire: ## Acquire all declared immutable base/context images through the selected interface into this Docker store.
+	@$(provider_inputs); route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN"); \
+	image_sources=$$(env -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES docker --host "$$NMR_SELECTED_DOCKER_ENDPOINT" compose --project-directory "$(REPOSITORY_ROOT)" --env-file /dev/null -f "$(REPOSITORY_ROOT)/compose/images.yaml" config --no-path-resolution --format json | python3 -I -S -B "$(provider_tools)/image_build.py" image-sources); \
+	mapfile -t images <<< "$$image_sources"; \
+	exec bash "$(provider_tools)/acquire.sh" --images "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$route" "$${images[@]}"
+
 test: ## Run TEST_SUITE from compose/test.yml against PROFILE's built image; TEST_WORKERS defaults to 4.
 	@$(provider_inputs); profiles=$$($(provider_profiles)); profile=$$(choose PROFILE "$$profiles"); suite=$$(choose TEST_SUITE); \
+	if $$($(provider_declaration) | python3 -I -S -B "$(provider_tools)/image_build.py" test-pool-required "$$profile"); then export REPRO_WHEELHOUSE=$$(choose WHEELHOUSE); fi; \
 	exec bash "$(provider_tools)/test.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$profile" "$$suite" "$$REPRO_TEST_PATTERN" "$$REPRO_TEST_WORKERS"
 
 images/retire: ## Remove obsolete owned image IDs after checking active runs, aliases and container borrowers.
 	@$(provider_inputs); exec bash "$(provider_tools)/image_retirement.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT"
 
+ifneq ($(wildcard $(REPOSITORY_ROOT)/make/deploy.sh),)
+.PHONY: up down config status logs
 up: ## Admit the selected deployment before cooperative retirement and startup.
 down: ## Cooperatively retire the selected deployment and preserve its volumes.
 config: ## Render and retain the selected deployment configuration.
@@ -70,6 +81,7 @@ logs: ## Show and retain the selected deployment's recent logs.
 up down config status logs:
 	@$(provider_inputs); deployment=$$(choose DEPLOYMENT); \
 	exec bash "$(REPOSITORY_ROOT)/make/deploy.sh" '$@' "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$deployment"
+endif
 
 tmp/clean: ## Remove expired completed runs, preserving unfinished runs and borrowed inputs.
 	@python3 -I -S -B "$(provider_tools)/work.py" --root "$(REPOSITORY_ROOT)" clean

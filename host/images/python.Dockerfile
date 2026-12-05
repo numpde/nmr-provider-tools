@@ -1,10 +1,16 @@
 # Declared bases and named contexts are supplied by the common package/build owner.
 ARG PYTHON_BASE
 FROM ${PYTHON_BASE} AS installed
+RUN --network=none --mount=from=os_packages,target=/os_packages \
+    set -eu; set -- /os_packages/*.deb; \
+    if [ -f "$1" ]; then dpkg --install "$@"; fi
 RUN --network=none --mount=from=wheels,target=/wheels \
     --mount=from=installation,target=/installation \
     python -m pip install --no-index --no-deps --require-hashes -r /installation/install.txt \
     && python -m pip check
+# Scientific libraries use getpwuid even with numeric container users.
+RUN getent group 65532 >/dev/null || groupadd --gid 65532 scientific
+RUN getent passwd 65532 >/dev/null || useradd --uid 65532 --gid 65532 --no-create-home --home-dir /tmp scientific
 ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 FROM ${PYTHON_BASE} AS resolver
