@@ -817,6 +817,12 @@ checks. This changes the current test frontdoor, not the already-qualified
 
 ## Current stocktake
 
+The matrix below retains the last cross-provider composition baseline, including
+its 0.15.6 runtime acceptances. The dated diagnostic rollout at the top of this
+note supersedes those runtime versions where explicitly accepted; the six
+checked-in host pins remain 0.15.9. Neither snapshot closes the complete cutover
+or the responsibility cells still marked for review.
+
 Status: **P** proved in the preceding cutover; **G** concrete gap;
 **R** review required; **D** deferred due to an evidenced SDK limitation;
 **N/A** no corresponding scientific duty identified.
