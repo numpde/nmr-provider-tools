@@ -14,6 +14,10 @@ Small private commits can make this work reviewable. They do not define separate
 completion claims. The deliverable is the shared owner, all applicable consumers,
 deletion of the displaced paths, and operational acceptance together.
 
+The leaf-by-leaf target tree, source evidence and explicit merge/deletion
+decisions are in [note 156](156_shared_file_tree.txt). Its necessity ledger
+governs new shared files and surviving provider adapters.
+
 ## Grand plan: execution order and completion gates
 
 This is the execution plan for the whole remaining goal, not just the host

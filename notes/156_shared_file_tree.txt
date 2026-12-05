@@ -1,0 +1,361 @@
+Intended shared file tree and necessity ledger
+
+This is the target for the host infrastructure cutover in
+note 155 (155_shared_infrastructure_cutover.md). It covers authored host tools,
+their distribution and provider integration. Scientific implementations, SDK
+runtime modules, nmr-input parsers and their domain tests retain their existing
+owners. Protected GPU interfaces remain explicitly outside the CPU conversion.
+
+A responsibility needs an actual caller. A separate file additionally needs a
+boundary that would be obscured or coupled by merging it. The ledger below gives
+the current source evidence, the intended consumers and the deletion or merge
+decision. Entries described as conditional have no permission to become extra
+shipped files until their named condition is met.
+
+Shared authored tree
+
+nmr-provider-tools/
+  host/tools/
+    __init__.py
+    operator.sh
+    docker_context.sh
+    docker_client.sh
+    image_lifecycle.sh
+    inference_native.sh
+    container_operation.sh
+    work.py
+    package.sh
+    image_build.sh
+    image_build.py
+    test.sh
+    deployment.sh
+    deployment.py
+    image_retirement.sh
+    image_retirement.py
+    acquire.sh
+    weights.sh
+    weights.py
+  packages/acquisition/
+    build/build_acquisition_bundle.py
+    compose/acquisition.yml
+    acquisition_tool/
+      __init__.py
+      owner.sh
+      compose.sh
+      context.py
+      dns.py
+      identity_main.py
+      gateway.py
+      maintain_source.sh
+      source_update.py
+      source_download.py
+      adapters/public_release.py
+  packages/provider-core/src/provider_core/
+    bound_http_proxy.py
+    ... existing imported runtime dependencies
+
+image_build.sh and image_build.py are the final names of the unpublished
+offline_build.sh and bake_result.py candidate. Rename them once with their
+callers. Package, test and retirement entrypoints are fixed operations using the
+same container operation owner. They cannot introduce separate signal, wait,
+private-client, container-census or cleanup loops.
+
+The tree deliberately uses the existing acquisition context.py for generic
+source/context materialization. A second source_capture.py, git_inputs.py or
+per-provider source copier requires proof that this owner cannot serve its real
+caller before it can be retained.
+
+Necessity of each shared leaf
+
+Evidence paths in this table are relative to this repository unless a provider
+is named. These are source responsibilities and integration obligations. A row
+does not claim that its proposed consuming cutover has already passed.
+
+tools/__init__.py
+    Providers import the verified make.bootstrap.acquisition.tools package.
+    Establishes the distribution's regular Python package boundary. Keep one marker for the package, without executable initialization.
+
+operator.sh
+    Chef/Mol Makefiles already call choose, select_docker and interface selection.
+    Owns command-line origin and terminal interaction. Absorb duplicated free-text wheelhouse selection. Product scripts supply choices and literal inputs.
+
+docker_context.sh
+    docker_client_prepare can select an engine before any product projection; SDK test and release lanes call it.
+    Engine selection must also work without provider-specific operator initialization. Absorb its two tiny adapters/docker_context.sh functions here.
+
+docker_client.sh
+    container_operation.sh and deployment require a private, selected-endpoint CLI configuration.
+    Owns the Docker command boundary and its narrow record projections. Absorb the identifier/state helpers here; remove their scattered shell validator files. Docker inspection functions move into their sole sourcing owner, container_operation.sh. It owns no transaction or retry loop.
+
+image_lifecycle.sh
+    container_operation.sh and operations/docker/image_retirement.sh independently acquire the checkout-inode lease.
+    A retire command must acquire the lease before selecting images, without starting a worker operation. Keep the small shared lock implementation; no private provider flock copies.
+
+inference_native.sh
+    Container, acquisition and deployment owners all supervise native client/controller processes.
+    The same cancellation and join implementation must be usable for host-only commands as well as Engine clients. Merging it into a container operation would force host-only callers to acquire container resources.
+
+container_operation.sh
+    SDK repository/release lanes already use exact CID receipts, attachment, retirement and bounded output here.
+    One generic effect lifetime, including the six inspection projections currently sourced only by this file. Package/build/test/deployment/acquisition delegate their native and container work here. Delete their duplicated generic client and container cleanup state.
+
+work.py
+    All six checkouts use dated runs, selected outputs, dependency protection and cleanup timers.
+    Filesystem publication/retention is also used without Docker. Keep one metadata/lease API and CLI, without a second Engine controller.
+
+package.sh
+    Chef/Mol Build.prepare/lock/acquire, SECS tools/wheelhouse.sh, Magnet/Peak lock launchers and Net package lanes are current callers to replace.
+    Wheelhouse operations have fixed capture/resolve/acquire/check/publication phases distinct from image construction. Keep one entrypoint for the group. Wheelhouse continues to own resolution, groups, constraints, seeds and hashes. No package.py is justified yet.
+
+image_build.sh
+    Chef/Mol currently execute two complete-lock checks and Bake in Build.build; other providers have corresponding image build lanes.
+    Owns that fixed build order under one exclusive operation lifetime. It invokes the common owner and the existing builder. Delete local build-effect methods and forwarding shell wrappers.
+
+image_build.py
+    Original Chef/Mol Build.build copies selected wheels, creates the destination map and admits invocation metadata.
+    Pure data/file transformations need Python; cancellation and effects remain in the shell owner. Both consumers use the same capture/export/admission functions. Delete per-provider wheel-export/result-admission implementations.
+
+test.sh
+    Peak scripts/container-test.sh, Net tools/container.sh, Chef/Mol runtime methods and SDK repository lanes dispatch contained suites.
+    Fixed test selection/snapshot/result sequencing has real callers. It uses the same operation owner. Suite paths, worker images, resource needs and science fixtures remain declared inputs. No separate test lifecycle implementation or speculative test.py.
+
+deployment.sh
+    All six make/deploy.sh adapters already call the released deployment sequence.
+    Owns provider drain, exact stopped-state admission and Compose up/down sequencing. It cannot copy generic signal/client/worker cleanup. Delete forwarding-only provider shell files once Make can call it directly.
+
+deployment.py
+    Actual adapters call service_probe, capacity_probe, image inventory and state admission.
+    Projects rendered Compose data into explicit grants and fixed admission facts. Keeping pure projection apart from effects allows config/status planning and preflight to use the same facts. Domain capacity/science policy stays local.
+
+image_retirement.sh
+    SDK operations/docker/image_retirement.sh already provides a normal operator front door.
+    Owns fixed retirement effects through the common operation/lease owner. Promote it and remove three copied provider retirers; give Chef/Mol the same front door.
+
+image_retirement.py
+    Existing select_images, retained-image protection and current input selection compute a graph/set decision.
+    Selection must be inspectable before deletion. Keep pure policy apart from mutation; remove its raw subprocess effect path. Deployment, live-container and retained-run facts supply the protected set.
+
+acquire.sh
+    Chef/Mol build/artifact callers already use the archived acquisition front door.
+    One public CLI translates captured route inputs into the acquisition scope. Direct Make calls remove per-provider argument-forwarding wrappers. It cannot own another container lifecycle.
+
+weights.sh
+    Chef and Mol already use the same shipped weights transaction.
+    A real shared fixed asset operation with durable volume output, distinct from package locks and image publication. Keep the common routine and delete local copies. Other asset recipes use it only if their actual contract fits.
+
+weights.py
+    weights.sh currently calls prepare to project captured Compose/Bake data and record the chosen checkpoint volume.
+    Owns the existing writable checkpoint-volume projection used by both consumers. The configuration probe projection is read-only and intentionally drops runtime state, so merging these policies would couple different grant contracts. Keep this pure asset projection alongside its effect owner, without generic lifecycle code.
+
+compose/acquisition.yml
+    The bundle builder ships this topology and owner.sh selects it for acquisition.
+    It declares the gateway, relay and worker grants, namespace links and readiness wiring. Preserve this authored topology until its exact grants are represented by the common operation owner.
+
+build_acquisition_bundle.py
+    The normal SDK package/release lane produces the source archive and its manifest here.
+    A release producer has independent construction/reproducibility duties. Providers consume its output; none carries a second authored archive builder.
+
+acquisition_tool/__init__.py
+    Cold isolated host commands import this package from the verified archive.
+    Keep a single regular package marker, with no import-time effects.
+
+owner.sh
+    Existing acquisition_scope, acquisition_worker and identity callers are used throughout package/network workflows.
+    Owns route/mapping setup and teardown. Generic worker create/attach/removal delegates to container_operation.sh; retaining the current duplicate generic worker controller would fail this plan.
+
+compose.sh
+    owner.sh sources it for the gateway/relay/worker Compose path using compose/acquisition.yml.
+    Retain the topology projection boundary while moving generic project/container cleanup into container_operation.sh. A single-container substitution cannot erase the gateway and relay grants.
+
+context.py
+    Existing stream_context already materializes admitted files into build contexts. Net/Peak additionally have committed-blob capture to consolidate.
+    Owns exact filesystem input selection/materialization/streaming. Reuse Net's scoped Git copy and Peak's scientific closure checks, with science manifests supplied by their domain. Delete generic copied source capturers.
+
+dns.py
+    owner.sh invokes resolver capture for the explicitly selected interface before online work.
+    Host resolver acquisition differs from DNS wire transport. Absorb its tiny host-resolver projection/parser modules; keep canonical wire parsing at the existing proxy owner.
+
+identity_main.py
+    acquisition_project_ids invokes the pinned linux-idmap probe, including cancellation and retirement evidence.
+    Real external-tool mapping boundary. Add its isolated-entry bootstrap here and delete the 13-line identity.py forwarding launcher. Linux-idmap retains the mapping algorithm.
+
+gateway.py
+    Existing acquisition supports explicit HTTP/SOCKS upstream policy through python-socks and the canonical proxy handler.
+    This policy currently has actual callers and different dependencies from direct interface binding. Retain while supported upstream routes require it. Generic HTTP forwarding remains in bound_http_proxy.py.
+
+maintain_source.sh
+    Current normal source-update commands capture interface selection and invoke isolated Python.
+    The cold operator front door works before an image exists. It supplies captured selection to the download/import owners, without a second downloader.
+
+source_update.py
+    Providers use offline verify and authenticated archive import.
+    Owns archive/path admission and atomic source replacement. Offline verification/import must be callable without starting a route or importing its network dependencies.
+
+source_download.py
+    maintain_source.sh update must download the pinned archive over the chosen interface and then import it.
+    Owns the transfer-to-import ordering. It uses canonical proxy and importer implementations. Delete old unbound downloader copies after source adoption.
+
+adapters/public_release.py
+    source_download and the real Wheelhouse/ANTLR artifact callers use exact release URLs and hashes.
+    Owns HTTPS redirect and verified artifact-transfer behavior. It does not resolve dependencies or introduce an artifact catalog.
+
+provider_core/bound_http_proxy.py
+    Runtime shared proxy and cold host acquisition both use this implementation.
+    One HTTP/CONNECT/DNS/device-binding owner. The host archive includes this source from the selected SDK artifact; no host-only fork or new HTTP parser.
+
+
+Files that fail the necessity test
+
+tools/adapters/docker_context.sh
+    Merge its two private CLI projections into docker_context.sh.
+
+tools/adapters/docker_inspection.sh and tools/validation/upstream/{container_ids,container_state,image_ids}.sh
+    Move inspection functions into their sole sourcing owner, container_operation.sh, and exact identifier/state admission into docker_client.sh. Preserve all real callers and exact format checks. Separate per-function files have no demonstrated independent lifetime or distribution contract.
+
+tools/wheelhouse_path.sh
+    Fold its admitted-path behavior into operator.sh and remove the second prompt/selection owner.
+
+tools/deployment_probe.sh
+    Delete after deployment dispatch uses the common operation owner directly. Sixteen lines of phase forwarding do not justify a second worker lifetime.
+
+acquisition_tool/compose.sh cleanup loop
+    Remove its duplicate generic teardown state after the common owner accounts for gateway, relay and worker identities. Keep its topology projection and compose/acquisition.yml until those exact declarations have an adopted replacement. Never down an incumbent project.
+
+acquisition_tool/identity.py
+    Fold isolated module startup into identity_main.py.
+
+acquisition_tool/adapters/host_resolver.py and validation/upstream/host_resolver.py
+    Merge acquisition-specific command/token projection into dns.py.
+
+acquisition_tool/adapters/docker_container.sh and validation/upstream/docker_container.sh
+    Replace overlapping Engine projections with the shared Docker boundary. Preserve distinct protocol checks where callers actually require them.
+
+acquisition_tool/validation/upstream/linux_idmap.py
+    Fold the narrow imported-result admission into identity_main.py; do not copy linux-idmap's own validation algorithm.
+
+source_capture.py, git_inputs.py, bake_source.py
+    No additional public leaf. Add their necessary generic logic to existing context.py and image plan handling to image_build.py.
+
+Provider make/image_build.sh
+    Delete. Make already has the root, endpoint, profile and pool needed to call the canonical command.
+
+acquisition_tool/adapters/__init__.py
+    Explicit removal candidate. Python namespace-subpackage imports must work from the extracted archive on supported interpreters without this empty marker. Until that existing archive-import check passes, keep the current member; SOURCE_FILES must agree with the decision.
+
+Shared package.py, test.py, workflow registry or profile catalog
+    Absent. A future proposal must show a real transformation that the existing owners cannot perform.
+
+Host test launchers, release_notes.py, python_cache_clean.sh
+    Keep SDK-specific tests/release/maintenance code in its owning SDK directories, outside the shipped provider-host tree. No runtime distribution merely because a file currently lives under host/.
+
+
+Provider tree
+
+<provider>/
+  Makefile
+  make/bootstrap/
+    release.json
+    acquisition/                 # generated, verified distribution
+  compose/
+    ... authored image roles, build inputs and Dockerfiles
+    ... runtime service/fixture declarations actually selected by lanes
+  ... authored package/family declarations
+  ... their canonical generated selection locks
+  deployments/<authorized-CPU-deployment>/
+    compose.yaml
+    config/provider.toml
+    ... additional product public policy actually read by that deployment
+  ... scientific/provider source and domain recipes
+  ... existing maintained domain tests
+
+Makefile
+    Existing human/operator entrypoint. It passes literal inputs to shared commands and exposes scientific commands. Delete orchestration bodies and aliases alongside their callers.
+
+make/bootstrap/release.json
+    Declares the one immutable archive identity used by the normal updater. Generated archive contents cannot independently choose their release.
+
+Verified acquisition/ files
+    Mechanically generated distribution of the shared source and pinned dependencies. Every shipped member must appear in the manifest and belong to a maintained entrypoint's import/source/runtime closure. Unreachable members are removed; physical copies are never independently edited.
+
+Actual image/role declarations
+    Chef/Mol use compose/images.yaml; SECS package targets, MAGNeT product/model targets, Peak family declarations and Net role build inputs remain their authored authorities until their consuming conversion removes them. Never add compose/images.yaml as a second handwritten inventory. Remove separate PROFILES lists; a project file without a real image target is rejected.
+
+Each Dockerfile and its ignore file
+    The selected build declaration actually references them. They own image assembly and BuildKit context semantics. Remove unused duplicates after the caller inventory; do not copy ignore rules into Python lists.
+
+Actual package/family declarations
+    Chef/Mol/SECS use role projects, Peak uses its family and selected group, MAGNeT uses provider/runner intent with issued constraints, and Net retains its explicit reviewed package inputs. Each is necessary only where a real selected role consumes it. Keep both independent SECS selections. No mirrored project is added just to match a drawing.
+
+Each canonical selection lock
+    Owns the resolved, hashed selection. Derived pip requirements are generated output, never a separately maintained lock. The exact final filename follows the actual tool format and admission contract.
+
+deployments/<deployment>/compose.yaml
+    Owns actual selected services, resources and grants. A separate provider.yaml is retained where actual provider versus scientific/manual service composition or reused mock overlays require it; otherwise merge a trivial extra overlay into this file.
+
+deployments/<deployment>/config/provider.toml
+    Actual selected public policy and per-Attempt reporting source. The directory grant makes atomic leaf replacement visible. Keep credentials under separate existing grants.
+
+Additional public TOMLs
+    MAGNeT's implementation files are read by actual E01/E02/G01 offerings. They remain under config/implementations/; a file for an unselected/deleted offering is removed with that offering.
+
+project.mk and make/model.mk
+    Chef/Mol project.mk defines product variables AND includes make/model.mk. The latter owns live Chef ANTLR/model targets and Mol model targets. Inline these real variables, includes and target recipes into each Makefile before deleting either fragment. Retain a domain fragment when keeping those actual recipes separate is justified by its callers; never drop the targets.
+
+Local build/deployment adapter
+    Current make/deploy.sh callbacks execute in the same owning shell and perform real domain admission; they cannot be replaced by a forwarding-only exec. Retain the callback bridge while that public SDK contract requires it. Pure Python projections are conditional on a named semantic decision the shared owner cannot derive. Generic capture, hash/export, role enumeration, grants and subprocess execution do not qualify. Remove a file after its last such decision moves or disappears.
+
+
+CPU deployment scope
+
+The normalized config/provider.toml home applies to Chef localhost, both Mol
+CPU deployments, SECS localhost/hello/mock selections, and both MAGNeT, Peak
+and Net CPU deployments. Chef deployments/nmr-dapp32-com selects worker-cuda;
+SECS deployments/nmr-dapp32-com selects packages-gpu. Their root-level
+provider.toml files, SECS worker.toml and protected Compose grants stay outside
+this conversion. No aliases or second lookup path are introduced.
+
+The domain remainder for each provider
+
+Chef
+    ANTLR source/recipe and selected prepared-output dependency are actual scientific prerequisites in make/prepare_antlr.py. Keep those facts; remove its dependency on the generic Build class. Its native source and checkpoint semantics remain product-owned.
+
+Mol
+    Actual InputReader binding, calibration/window preparation, ordered model batches and model/checkpoint checks are in model/ and provider/worker source. Its generic package/build/runtime classes have no remaining local ownership claim.
+
+SECS
+    Source staging capacity, candidate-index modes and independent package/native selections differ by real role. Keep those projections and worker checks. Delete generic Wheelhouse/client/build transactions.
+
+MAGNeT
+    Offering-to-runner/native-contract checks and committed scientific input identities are actual product admission. Keep those decisions. Delete lock execution, pool scanning, build/test lifetime and image-retirement copies.
+
+Peak
+    HF/CHF role inputs, scientific closure and checkpoint volume admission/recovery are product facts. Keep benchmark science under its separate environment. Delete generic lock/build/test/context-copy controllers.
+
+Net
+    Explicit reviewed stage/apply, custom locked-wheel verifier, Uni-Core/geometry preparation, archive-member validation and scientific parity references have actual consumers. Keep those algorithms and selections. Delete common execution, client, cleanup and publication machinery.
+
+
+Scientific directories retain their established names. Moving them for visual
+symmetry has no necessity proof. The intentionally paired Chef/Mol domain tests
+remain paired; duplicated generic executor proofs move to the SDK once.
+
+Required evidence before accepting the final tree
+
+The tree is a design target. Current files and passing source checks do not prove
+that its merges and consuming deletions have happened.
+
+1. Record every actual caller of each retained leaf and every displaced file.
+   A conditional leaf without a surviving caller is deleted or merged.
+2. Derive the distributed member closure from the actual selected entrypoints,
+   imported packages, shell sources and explicitly loaded data. Pin external
+   linux-idmap, python-socks and installer/type dependencies through their own
+   owners. Do not flatten their maintained source or create SDK copies of their
+   algorithms. Namespace markers follow that same imported package closure.
+3. Demonstrate one ordinary role addition and one shared policy correction through
+   normal commands. Neither requires a second role inventory or mirrored effect
+   edit. Use existing fixtures; do not create a test suite per file.
+4. Inspect the final branches for absence of displaced owners, wrappers, old CPU
+   config paths, guessed fallbacks and per-provider copies of generic transfers.
+5. Measure production, tests and documentation together. Net LOC must fall across
+   the complete cutover. Keep protected exclusions and unfinished runtime or
+   release proofs explicitly open.
