@@ -1592,7 +1592,7 @@ No profile exception, retained legacy executor, private deploy pin or deferred
 consumer can satisfy these checks. A missing capability is work to finish at
 the shared owner, not a justification to keep a provider-local substitute.
 
-13. Shared package/build implementation acceptance (2026-12-05)
+14. Shared package/build implementation acceptance (2026-12-05)
 --------------------------------------------------------------
 
 This is the package/build unblocking slice of step 2, not completion of the
