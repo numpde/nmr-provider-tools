@@ -1,0 +1,1593 @@
+Uniform infrastructure across six providers: end-state and file ledger
+====================================================================
+
+2026-12-05. Design and implementation plan; not a completion report.
+
+Purpose and ideal end-state
+--------------------------
+
+The goal is to make shared maintenance happen once. A correction to acquisition,
+execution, packaging or cleanup should improve every applicable provider through
+normal adoption. Provider-specific work should concern the science and the facts
+needed to run it. The result must be correct, reproducible, smaller and easier to
+operate, including when an operation fails.
+
+The ideal system has four clear kinds of responsibility:
+
+  Declared facts: dependency intent, source and artifact identity, target
+    platform, resource grants and deployment policy. Each fact has one authored
+    source; consumers refer to it and derived views are generated.
+  Shared mechanisms: resolution, acquisition, capture, construction, execution,
+    reporting and cleanup. Each mechanism has one implementation for all its
+    callers, including the SDK's own maintainer workflows.
+  Domain behavior: scientific preparation, calculation, validation and product
+    decisions. This code owns the meaning of an operation and its results;
+    shared mechanisms supply its execution and resource lifetime.
+  Derived products: locks, captured inputs, images, reports and installed state.
+    Ordinary commands produce these from the selected facts and implementations;
+    hand-edited generated records are never an extra authority.
+
+Uniformity means equal responsibilities have equal owners, equivalent file
+homes and the same operator contract. Real differences appear as scientific
+code or explicit configuration. CPU, GPU, benchmark, reference and utility
+workflows all obey that rule. Repo history and an old dependency selection do
+not justify a different infrastructure implementation.
+
+The desired maintenance experience is concrete:
+
+  - Add or remove an ordinary target in its declaration and actual domain
+    inputs. Discovery, acquisition, build, test and retirement follow that
+    change without another roster or controller edit.
+  - Correct a shared mechanism once, test its behavior at its owner, and acquire
+    the released correction normally in every applicable consumer.
+  - Set up either host from public source and declared artifacts. No other
+    checkout, transferred private bundle or undocumented host state is needed.
+  - Run an ordinary command and receive the result, useful failure context and
+    owned cleanup. Interrupted or uncertain work has an ordinary recovery path;
+    operators do not invent scripts, erase evidence or fabricate completion.
+  - Change a dependency or scientific implementation with a clear, bounded
+    impact. A packaging change does not force unrelated scientific rewrites;
+    genuinely incompatible environments are repaired and qualified together.
+
+Minimality is part of correctness here. Reuse existing tools for their formats
+and protocols, validate external inputs at the owning boundary, and avoid
+rechecking the same admitted fact in every caller. Test common mechanisms once;
+consumer tests prove their real wiring and scientific behavior. The complete
+change must reduce code, repeated decisions and manual steps. A smaller diff
+that merely relocates duplicate authority does not meet the goal.
+
+The file ledger below implements these goals. Each retained helper must own a
+necessary fact, transformation, effect or domain decision. Its existence in a
+donor repository is evidence to inspect, not a reason to preserve it. A proposed
+file boundary that fails an ordinary add/change/remove/recover scenario must be
+corrected before implementation; the goals take precedence over the inventory.
+
+This note replaces the infrastructure design in notes 155 and 156 wherever
+they conflict. In particular, keeping SECS's two CPU installation selections,
+Net's custom generic wheel verifier, or a Chef/Mol-only build contract is NOT
+the end-state. Note 141 continues to own the wider runtime reporting, schema,
+recording and robustness obligations; moving host infrastructure does not close
+those items.
+The old GPU holds and profile exemptions in note 141 are superseded by the
+user's scope correction here; they are not active instructions for this plan.
+
+The requested deliverable is one shared implementation consumed by ALL SIX
+providers, with displaced authority deleted. It is not six adapters wrapping
+six old implementations, or a successful two-provider donor migration.
+
+Scope correction from the user while this note was being prepared: there are
+NO protected profiles and NO legacy exceptions. Every maintained CPU, GPU,
+benchmark, reference and utility workflow uses the shared owners. Hardware and
+scientific differences remain declared facts, not permission to retain old
+controllers or component-lock paths. Default disposition is migration of every
+currently exposed supported profile. Removing an actually supported capability
+is a product decision, not a shortcut for claiming completion.
+
+1. Completion contract
+----------------------
+
+1. Package resolution, acquisition, check, source capture, image construction,
+   test lifetime, deployment lifetime and retirement each have ONE algorithm
+   owner. Providers contain dependency intent, assembly recipes, domain policy
+   and actual scientific tests. Generated bootstrap copies are distribution of
+   shared code, never independent authored implementations.
+2. One complete resolved lock describes EACH installation environment. Separate
+   environments may have separate locks. Installing two independently resolved
+   graphs into the same final Python environment is not an acceptable target.
+   Build-only and test-only environments remain separate where they really are
+   different; there is no one-lock-per-repository rule.
+3. All image roles use the same declared-target/build transaction. Source
+   files, Dockerfiles, architecture, dependency intent and scientific input
+   constraints differ as data. TAR-vs-Bake and pip-vs-Wheelhouse histories do not
+   justify different transaction implementations.
+4. A normal role addition changes its authored declaration and real dependency/
+   scientific inputs only. No second PROFILES tuple, shell case roster, Python
+   registry or provider-specific execution plugin is edited to make it work.
+5. Cold setup uses the selected WLAN for source/tool/base acquisition, including
+   the first bootstrap update. Acquired OCI content must enter the SELECTED
+   Docker store with the declared digest/platform. Copying into another engine
+   or depending on a donor checkout's images is not setup completion.
+6. One shared owner holds the checkout lease, joins actual workers/clients,
+   retains evidence and publishes outcomes. Known local refusal becomes failed;
+   confirmed success becomes complete; unconfirmed effects stay unresolved.
+   A dead Python parent, client exit code or empty container-name census does
+   not prove daemon-side retirement. Logs and bounded private causes belong to
+   the ordinary lane, without caller redirection or hand-edited receipt JSON.
+7. No compatibility loader, dual lock authority, old-path fallback, copied
+   lifecycle suite or permanent migration wrapper survives the cutover.
+8. Predictions, tolerances, model bytes, credentials and scientific contracts
+   are preserved. An existing incoherent GPU ABI is repaired with an explicitly
+   resolved interpreter/package/SDK combination and real scientific qualification;
+   retaining broken old pins is not preservation. Required dependency changes
+   are recorded and qualified, never smuggled in as formatting or pin churn.
+9. Whole-cutover LOC is negative, counting production, tests, documentation and
+   generated tracked distribution deltas separately and in total. Do not claim
+   success by excluding a newly copied controller or a new test framework.
+
+2. The durable model, including the changes to the current candidate
+-------------------------------------------------------------------
+
+The common installation selection is called wheelhouse.lock. Hashed pip install
+requirements, wheel destination maps and selected wheel directories are derived
+outputs under an owned run or build context, not second checked-in selections.
+
+Use compose/images.yaml as the single authored image-target declaration in
+each provider. Existing Chef/Mol files are donors. For the other four, MOVE the
+current image-target facts into that file and DELETE the displaced build-target
+authority; do not retain a Make/Python roster beside it. Runtime Compose service
+files remain separate because runtime grants and build contexts are different
+facts. Genuine scientific Dockerfiles remain assembly recipes; identical paired
+assembly moves to the single shipped recipe listed below.
+
+The shipped recipe owns the common Python environment installation stage too.
+The shared builder derives that intermediate stage from each target's declared
+base and complete lock in the generated Bake plan. Domain Dockerfiles consume
+its prepared environment context and add only actual system/source/scientific
+assembly. They do not each retain another pip selection/install/check pipeline.
+This is a derived BuildKit dependency, not another authored role inventory.
+
+Each target references its existing dependency project and, where applicable,
+selected groups and issued constraints in an x-package extension of that same
+target declaration. That is a reference to the existing dependency authority,
+not a second list of packages. The shared reader admits the extension, resolves
+paths relative to the declaration and reads the canonical lock. BuildKit/Bake
+owns Dockerfile and ignore semantics. No handwritten Dockerfile dependency
+parser or Python copy of ignore rules is introduced.
+
+Keep existing dependency-project homes where they describe a real environment:
+Chef/Mol builds/<role>/pyproject.toml, SECS builds/packages-cpu/pyproject.toml,
+Magnet provider/runner projects and Peak's family project/group. Net's raw pip
+input intent becomes explicit project intent at its existing requirements home.
+Physical science directories do not move merely to make the repositories look
+alike. Same infrastructure responsibility has the same owner and front door.
+
+An environment and an image target are different facts. Several images can
+reference the same complete environment. An artifact recipe or package test can
+use an environment in an existing immutable worker image without declaring a
+new image build. The common package operation accepts the project/group/lock
+reference supplied by that actual target or recipe. It does not require a
+fabricated image role or a second environment registry for standalone operations.
+
+The common package transaction has explicit prepare/lock/acquire/check and
+reviewed stage/apply actions. Wheelhouse owns resolution, source declarations,
+groups, issued hash constraints, prior-selection preferences, selective upgrade,
+acquisition and complete-environment checking. The host owner captures inputs,
+selects route/engine, runs those operations, joins them and publishes the result.
+Net's review choice is a shared operator action, not a private package engine.
+
+Source-built dependencies are first prepared by their actual artifact recipe,
+then supplied as pinned wheel artifacts to the runtime lock. This preserves
+Chef's ANTLR work and Net's Uni-Core work without making Wheelhouse a source-
+build framework. The common owner executes those declared artifact operations;
+the provider retains only recipe and scientific admission.
+
+The current image_build.sh/image_build.py candidate must lose its hardcoded
+Chef/Mol shape: compose/images.yaml is now a deliberate common declaration,
+but project/group, base, context, target and installation facts come FROM that
+declaration. A mandatory provider make.image_inputs plugin is removed. Ordinary
+capture/export/hash/metadata operations are shared, not domain callbacks.
+
+Domain callbacks remain only for a named fact the shared declarations cannot
+express: scientific closure, checkpoint identity, native ABI/product coverage,
+calibration/parity or source-artifact recipe. A generic Python subprocess,
+wheel scan, Git copy, lock parser, resource selector or publication helper is
+not domain policy.
+
+The ownership chain is equally explicit. Fixed package/build/test/deployment
+recipes choose the phases, grants and result facts. container_operation.sh
+coordinates the lease through image_lifecycle.sh and owns resource cleanup.
+It finalizes the supplied phase result only when that phase's effect-settlement
+evidence and resource retirement permit it; work.py performs the filesystem
+publication. inference_native.sh joins a particular local process/controller
+and reports that result to the operation. Its receipt does not establish
+completion of daemon-side effects. Acquisition supplies route and topology
+policy to this chain. No recipe installs a competing generic EXIT finalizer,
+cleanup loop or terminal publisher for the same operation.
+
+This requires removing the current image_build.sh finish_build and deployment.sh
+_deployment_finish duplication, not merely putting those controllers in the
+same archive. Their build/deployment completion evidence remains necessary and
+is supplied to the shared operation; phase-specific result semantics stay with
+the phase. The mechanism does not become a programmable workflow framework.
+
+3. Shared target tree and exact shared-source ledger
+---------------------------------------------------
+
+Actions used below:
+  KEEP     existing authored file remains for the stated responsibility.
+  CHANGE   file remains, but the stated duplicated responsibility is removed.
+  DELETE   callers move to the named owner; then remove the file, no shim.
+  ADD      new leaf with a current caller and a stated non-overlapping duty.
+  MOVE     one existing owner changes distribution home; old path disappears.
+  RENAME   identity/format conversion, with old authority removed.
+  GENERATED exact manifest-defined distribution; no local hand edits.
+
+Paths in a repository section are relative to that repository. Lists enumerate
+authored infrastructure files, relevant tests and declarations, not every file
+of scientific implementations or third-party wheels. Unlisted scientific/domain
+files keep their responsibility; their imports/callers move with shared owners,
+without gratuitous renaming or relocation. Credential/data integrity is retained.
+Bootstrap payload members are
+classified as ONE verified distribution by its manifest; repeating hundreds of
+linux-idmap/python-socks source leaves six times would not add another decision.
+
+nmr-provider-tools target authored host tree:
+
+  host/images/python.Dockerfile            MOVE paired existing assembly stages
+  host/tools/__init__.py
+  host/tools/provider.mk                   MOVE common Make input/front doors
+  host/tools/operator.sh
+  host/tools/docker_context.sh
+  host/tools/docker_client.sh
+  host/tools/image_lifecycle.sh
+  host/tools/inference_native.sh
+  host/tools/container_operation.sh
+  host/tools/work.py
+  host/tools/package.sh                    ADD: fixed package transaction
+  host/tools/image_build.sh
+  host/tools/image_build.py
+  host/tools/test.sh                       ADD: fixed test transaction
+  host/tools/test_suite.py                 MOVE generic existing suite engine
+  host/tools/deployment.sh
+  host/tools/deployment.py
+  host/tools/image_retirement.sh           MOVE existing retirement owner
+  host/tools/image_retirement.py           MOVE existing pure selection
+  host/tools/acquire.sh
+  host/tools/weights.sh
+  host/tools/weights.py
+  packages/acquisition/compose/acquisition.yml
+  packages/acquisition/acquisition_tool/__init__.py
+  packages/acquisition/acquisition_tool/owner.sh
+  packages/acquisition/acquisition_tool/compose.sh
+  packages/acquisition/acquisition_tool/context.py
+  packages/acquisition/acquisition_tool/dns.py
+  packages/acquisition/acquisition_tool/identity_main.py
+  packages/acquisition/acquisition_tool/gateway.py
+  packages/acquisition/acquisition_tool/maintain_source.sh
+  packages/acquisition/acquisition_tool/source_update.py
+  packages/acquisition/acquisition_tool/source_download.py
+  packages/acquisition/acquisition_tool/adapters/__init__.py
+  packages/acquisition/acquisition_tool/adapters/public_release.py
+
+No package.py, test.py, workflow interpreter, profile registry, generic provider
+class or second source-capture module is planned. Existing package markers stay;
+deleting a harmless marker for namespace-package novelty is not this cutover.
+
+ADD host/images/python.Dockerfile: COPY AND EDIT the actual Chef/Mol Dockerfiles
+  into one multi-stage assembly recipe (environment/provider/runner/sanitize/tool).
+  There are already paired real consumers. Declared named source contexts,
+  base, target and entrypoint supply the differences; do not invent a Dockerfile
+  generator or a copy-step schema. Other scientific Dockerfiles keep only their
+  genuinely different assembly. The selected canonical recipe is captured with
+  the released owner, so no provider maintains a second copy.
+
+KEEP host/__init__.py and host/tools/__init__.py: real package boundaries.
+ADD host/tools/provider.mk: move existing repeated literal-input/origin transport
+  and ordinary package/build/test/up/down/status/cleanup front doors here from
+  the donor Makefiles. All six include the same shipped fragment. Local Makefiles
+  provide repository root and real domain targets; no per-repo copy of generic
+  Make selection/shell recipes and no runtime profile roster remain.
+CHANGE host/tools/operator.sh: one literal CLI/TTY/WLAN/cache selection owner;
+  absorb wheelhouse_path.sh. No automatic default interface/cache.
+CHANGE host/tools/docker_context.sh: absorb its two tiny context CLI adapters.
+CHANGE host/tools/docker_client.sh: private selected-endpoint client and exact
+  identifier/state admission; no new command lifetime.
+KEEP host/tools/image_lifecycle.sh: checkout-inode lease shared with retirement.
+KEEP host/tools/inference_native.sh: process/controller join, cancellation,
+  deadlines and bounded native results; it also serves host-only commands.
+CHANGE host/tools/container_operation.sh: sole generic worker/CLI lifetime,
+  narrow inspection projections and private cleanup. All fixed transactions,
+  including acquisition, delegate actual common effects to it.
+KEEP host/tools/work.py: dated publication, selected outputs, dependencies and
+  cleanup. Filesystem publication is independent of Docker.
+ADD host/tools/package.sh: capture/select/run/publish for the fixed Wheelhouse
+  operations, including reviewed stage/apply. No solver or pip-lock parser here.
+CHANGE host/tools/image_build.sh: fixed captured offline build order for every
+  declared target; complete lock checks, common context and image publication.
+CHANGE host/tools/image_build.py: pure declaration/selection/export/metadata
+  transforms; absorb duplicated generic provider capture and admission.
+ADD host/tools/test.sh: test image/suite selection and owned execution/evidence;
+  reuse existing unittest/SDK runner behavior, not a new discovery framework.
+MOVE generic discovery/parallel-result/asyncio-error behavior from
+  packages/provider-core/tests/run_suite.py -> host/tools/test_suite.py:
+  one shipped IN-WORKER suite engine used by SDK, providers and maintainer tests.
+  Copy/edit the actual donor; no new runner framework. SDK installed-package
+  origin admission remains its own domain check. Remove Peak/Magnet copies.
+  Runner-owned observer state belongs to the runner instance, not mutable globals.
+CHANGE host/tools/deployment.sh: retain domain preflight callback contract;
+  all generic worker/client lifetime calls the same container operation owner.
+KEEP host/tools/deployment.py: pure rendered-service grants, census/admission
+  and actual image facts; science remains in product projections.
+MOVE operations/docker/image_retirement.sh -> host/tools/image_retirement.sh:
+  fixed selection/deletion transaction through common operation/lease owner.
+MOVE operations/docker/image_retirement.py -> host/tools/image_retirement.py:
+  pure eligibility/protection calculation; strip raw subprocess effects.
+CHANGE host/tools/acquire.sh: single normal acquisition CLI, including exact
+  tool/release artifacts and declared immutable base/frontend images. Reuse
+  the existing host Podman OCI transport under the canonical WLAN-bound proxy:
+  pull exact digest/platform into an operation-private store, export a Docker
+  archive, import into the SELECTED Docker endpoint, then admit exact image/
+  platform identity and offline use. Private transport storage is intermediate,
+  never the destination engine. One native owner joins transport/export/import;
+  no custom registry/layer parser, global Podman-store cleanup or new service.
+CHANGE host/tools/weights.sh: ALL actions use the same operation owner, including
+  volume-init, verify, sanitize and download. Remove raw Compose run --rm,
+  subshell/trap/publication ownership and unleased downloads. Preserve the fixed
+  checkpoint sequence and durable output; this file being shared already does
+  not excuse its second lifetime implementation.
+KEEP host/tools/weights.py: its pure writable-volume projection differs from
+  read-only deployment probes; do not merge unlike authority grants.
+
+DELETE host/tools/adapters/docker_context.sh -> docker_context.sh.
+DELETE host/tools/adapters/docker_inspection.sh -> container_operation.sh.
+DELETE host/tools/validation/upstream/container_ids.sh -> docker_client.sh.
+DELETE host/tools/validation/upstream/container_state.sh -> docker_client.sh.
+DELETE host/tools/validation/upstream/image_ids.sh -> docker_client.sh.
+DELETE host/tools/wheelhouse_path.sh -> operator.sh, including all SDK callers.
+DELETE host/tools/deployment_probe.sh -> direct shared operation dispatch;
+  preserve its exact offline worker grants and receipt, not its forwarding leaf.
+
+CHANGE packages/acquisition/acquisition_tool/owner.sh: route/mapping/topology
+  policy only; delete duplicate generic create/attach/remove/wait/client state.
+CHANGE packages/acquisition/acquisition_tool/compose.sh: keep gateway/relay/
+  worker topology projection; common operation owns the whole actual created
+  project and its retirement. Do not down an incumbent project.
+KEEP packages/acquisition/compose/acquisition.yml: actual route topology/grants;
+  a single worker does not replace the gateway and relay.
+KEEP packages/acquisition/acquisition_tool/context.py: one admitted file/Git
+  materialization/streaming owner; BuildKit consumes captured ignore files.
+CHANGE packages/acquisition/acquisition_tool/dns.py: absorb acquisition-specific
+  host resolver command/projection. DNS wire logic remains in canonical proxy.
+CHANGE packages/acquisition/acquisition_tool/identity_main.py: own isolated
+  startup/import and narrow linux-idmap result admission, not its algorithm.
+KEEP packages/acquisition/acquisition_tool/gateway.py: real supported upstream
+  route policy, using canonical proxy rather than a second HTTP parser.
+CHANGE packages/acquisition/acquisition_tool/maintain_source.sh: ordinary cold
+  source front door on supported host Python, before first worker image exists.
+KEEP packages/acquisition/acquisition_tool/source_update.py: atomic admitted
+  verified import; offline verify/import do not require network setup.
+CHANGE packages/acquisition/acquisition_tool/source_download.py: selected WLAN
+  transfer through canonical bound proxy, then unchanged import authority.
+CHANGE packages/acquisition/acquisition_tool/adapters/public_release.py: one
+  HTTPS/hash/atomic artifact byte owner shared by updater and artifact recipes;
+  absorb existing large/resumable transfer algorithms from Net/paired checkpoint
+  downloaders with explicit declared sizes. Preserve small-artifact limits and
+  large-transfer resume/range/hash semantics, not an 8-MiB cap for checkpoints.
+KEEP packages/acquisition/acquisition_tool/__init__.py.
+KEEP packages/acquisition/acquisition_tool/adapters/__init__.py.
+DELETE packages/acquisition/acquisition_tool/identity.py -> identity_main.py.
+DELETE packages/acquisition/acquisition_tool/adapters/host_resolver.py -> dns.py.
+DELETE packages/acquisition/acquisition_tool/validation/upstream/host_resolver.py
+  -> dns.py, preserving narrow external-result admission.
+DELETE packages/acquisition/acquisition_tool/adapters/docker_container.sh
+  -> common Docker client/operation projections.
+DELETE packages/acquisition/acquisition_tool/validation/upstream/docker_container.sh
+  -> common Docker client/operation projections.
+DELETE packages/acquisition/acquisition_tool/validation/upstream/linux_idmap.py
+  -> identity_main.py's external-result boundary.
+
+CHANGE packages/acquisition/build/build_acquisition_bundle.py: one distribution
+  closure from the final owners, not a hand-maintained provider-only fork.
+CHANGE packages/acquisition/build/acquisition_import_check.py: prove the actual
+  extracted source supports isolated imports/cold commands and required hosts.
+KEEP packages/provider-core/src/provider_core/bound_http_proxy.py: single runtime
+  and cold-host HTTP/CONNECT/device/DNS owner, shipped from canonical source.
+KEEP its imported runtime dependency closure and pinned linux-idmap/python-socks/
+  installer sources as GENERATED members, retaining their upstream ownership.
+
+SDK self-adoption is mandatory, not an exception for a different product:
+ADD compose/images.yaml with exact current image builds:
+  checker-bootstrap -> operations/checker/image/Dockerfile, target bootstrap;
+  checker -> operations/checker/image/Dockerfile, target checker;
+  delivery -> operations/delivery/image/Dockerfile.
+  SDK package/test workers reference the declared immutable external Python
+  base and actual build/runtime environment projects. They are owned worker
+  operations, not an invented additional published image.
+CHANGE Makefile: direct fixed shared front doors, retaining SDK-specific target
+  intent and literal inputs; no new hand-assembled log paths.
+DELETE operations/docker/docker.sh after acquire.sh handles its actual actions;
+  it currently owns another private client/preflight/lifecycle implementation.
+DELETE operations/docker/sdk_operation.sh after the fixed shared transactions
+  own post-success retirement policy and preserve primary result/uncertainty.
+DELETE operations/docker/base_image.sh: pinned base/frontend facts move once to
+  ADD compose/images.yaml in the SDK; the common acquire/build reader owns their
+  use. Delete Dockerfile-parsing discovery of an independently declared resolver.
+  The checker Dockerfile consumes that same declared resolver input.
+CHANGE operations/docker/image_fingerprint.sh: only genuine SDK input identity;
+  generic Git/input materialization delegates to context.py.
+DELETE operations/docker/host_identity.sh -> common operation_host_identity
+  caller. The current file is a forwarding CLI plus a second SDK operation scope,
+  not an independent SDK identity policy.
+CHANGE operations/docker/engine_cache_gc.sh and operations/docker/engine_cache_gc.py:
+  retained cache-GC policy; generic commands/cleanup use shared operation owner.
+KEEP operations/docker/errors.py: actual GC diagnostic contract, no new framework.
+KEEP operations/docker/adapters/cache_gc.py.
+KEEP operations/docker/adapters/cache_gc.sh.
+KEEP operations/docker/adapters/docker_inspection.py.
+KEEP operations/docker/validation/upstream/cache_gc.py.
+KEEP operations/docker/validation/upstream/docker_inspection.py.
+  These are the actual cache-GC external port/result admission. They do not
+  justify a second private client or container cleanup loop.
+CHANGE operations/checker/prepare.sh: keep checker bootstrap/dependency intent;
+  common package/build actions own capture, worker lifetime and publication.
+CHANGE operations/checker/image/Dockerfile: actual bootstrap/checker stages;
+  consume declared resolver/base and captured offline system/installer inputs.
+KEEP operations/checker/image/dependencies.py: actual Debian/installer selection
+  is a distinct package byte contract, not a second Python resolver to invent.
+CHANGE operations/checker/image_identity.sh and operations/checker/source_selection.sh:
+  actual SDK checker input/selection policy; shared capture/query lifetime.
+KEEP operations/checker/findings.py, operations/checker/report.py,
+  operations/checker/report.html, operations/checker/README.md: actual checker
+  findings and reporting product, not process/Engine controllers.
+CHANGE operations/delivery/prepare.sh and operations/delivery/build_image.sh:
+  common capture/build lifetime, retained delivery image intent only.
+CHANGE operations/delivery/deploy.sh: shared worker/client/evidence lifetime;
+  preserve delivery product-specific topology, queue/drain and route admission.
+CHANGE operations/delivery/retire_old.sh: direct common retirement with delivery
+  eligibility facts, no second deletion controller.
+CHANGE operations/delivery/test_deployment.sh and operations/delivery/test_routes.sh:
+  retained delivery scenarios/grants, common test execution and evidence.
+CHANGE operations/delivery/build_context.py, operations/delivery/build_inputs.py,
+  operations/delivery/image_identity.sh: only pure delivery-specific facts;
+  common materialization/identity projections move to shared owners.
+CHANGE operations/delivery/image/Dockerfile: consume the common prepared
+  environment context; remove copied installer/lock/install_runtime.py and
+  generic installation RUNs. Retain delivery deployment payload, check_runtime
+  and actual delivery/proxy entrypoint import admission.
+KEEP operations/delivery/image/check_runtime.py.
+KEEP operations/delivery/image/delivery_deployment.py.
+DELETE operations/delivery/image/install_runtime.py -> common environment stage
+  and existing pinned tools/installer.py. Its venv/pip install/check is generic;
+  actual delivery runtime import/entrypoint admission stays in check_runtime.py.
+CHANGE operations/delivery/check_cache.sh and operations/delivery/check_publisher.sh:
+  real product checks; shared owner executes external effects.
+DELETE operations/delivery/adapters/docker_inspection.sh and
+  operations/delivery/validation/upstream/docker_inspection.sh after their narrow
+  product-needed projections are handled by the shared Docker boundary.
+CHANGE operations/release/qualify.py and operations/release/publish.sh: SDK artifact
+  qualification/publication contract, with canonical selection/shared lifetime.
+CHANGE packages/provider-core/sdk_build/provider_core.sh: fixed SDK domain phase
+  selection only; remove direct Docker build/create/inspect, TAR source capture,
+  client setup, native joins and retirement. Its Makefile download/check/build/
+  package/unit/native/fuzz/contract/integration callers use common package/build/
+  test owners with actual SDK payloads. Deleting docker.sh/sdk_operation.sh
+  without porting this caller is not self-adoption.
+CHANGE packages/provider-core/sdk_build/core_environment.py: actual SDK environment/
+  metadata/issued constraint projection, consuming canonical Tool results below.
+KEEP packages/provider-core/sdk_build/build_sdist.py,
+  packages/provider-core/sdk_build/provider_core_tests.py,
+  packages/provider-core/sdk_build/diagnostics_release.py: actual SDK wheel/sdist/
+  installed-environment/protocol/diagnostic release recipes inside owned workers.
+CHANGE packages/provider-core/sdk_build/provider_core_acquire.py: retain exact
+  SDK-issued artifact declaration/admission; generic transfer uses shared byte owner.
+CHANGE packages/provider-core/sdk_build/refresh_locks.sh and
+  packages/provider-core/sdk_build/refresh_locks.py: SDK-issued lock generation
+  policy with common package/worker lifetime, no second resolver controller.
+CHANGE operations/release/publish.sh explicitly: normal worker/context/pool/
+  evidence uses shared operations after provider_core.sh conversion. Keep the
+  exact immutable SDK artifact/tag/index publication contract here.
+CHANGE tests/repository/test_provider_core_port.py,
+  tests/repository/test_provider_core_acquire.py,
+  tests/repository/test_provider_core_refresh.py,
+  tests/repository/test_provider_core_test_selection.py,
+  tests/repository/test_host_workflows.py,
+  tests/repository/test_test_operation_logs.py:
+  actual SDK payload/selection/release policy, with generic lifetime assertions
+  consolidated in the shared operation suites.
+
+DELETE tools/wheelhouse.py: this is a SECOND generic selector, ported from Net.
+  Its pip-lock parser, pip dry-run wheel selection, pool locks, acquisition and
+  report projection do not become SDK policy merely because SDK callers import
+  them. The standalone Wheelhouse Tool owns those algorithms.
+CHANGE packages/provider-core/sdk_build/core_environment.py,
+  packages/provider-core/sdk_build/provider_core_acquire.py,
+  packages/provider-core/sdk_build/refresh_locks.py,
+  packages/provider-core/sdk_build/provider_core_tests.py,
+  operations/release/qualify.py and operations/delivery/build_inputs.py:
+  consume canonical Wheelhouse selection/artifact results. Keep exact SDK
+  metadata, issued API/native constraint and release artifact policies; remove
+  generic requirements()/select_wheels()/pip-report/pool algorithm imports.
+DELETE tests/repository/test_wheelhouse.py after necessary generic regressions
+  are consolidated in the standalone Tool's existing tests.
+DELETE tools/adapters/pylock.py -> canonical Tool outputs, no parallel lock writer.
+DELETE tools/adapters/pypi_project_json.py and
+  tools/validation/upstream/pypi_project_json.py -> Tool metadata/source admission.
+DELETE tools/validation/upstream/pip_requirements.py and
+  tools/validation/upstream/pip_installation_report.py -> canonical Tool selection/
+  constraints output; do not relocate these generic parsers into SDK release code.
+DELETE tools/adapters/http_download.py -> shared artifact byte owner; port SDK
+  acquisition and checker downloads to that one HTTPS/route implementation.
+CHANGE tools/adapters/pip_install.py: retain pinned installer/bootstrap external
+  commands and issued-line encoding only; delete generic dependency-resolution/
+  dry-run wheel-selection commands with their callers.
+KEEP tools/__init__.py, tools/adapters/__init__.py, tools/validation/__init__.py,
+  tools/validation/upstream/__init__.py: real remaining installer/tool packages.
+KEEP tools/container_guard.py: actual SDK effect-context admission.
+KEEP tools/artifacts.py: existing regular-file/durable-directory primitives and
+  actual route-grant admission, not a second artifact downloader.
+KEEP tools/installer.py: exact pinned pip/bootstrap installation, before any
+  project environment exists. It does not resolve a dependency graph.
+KEEP tools/artifact_metadata.py: SDK issued wheel metadata comparison.
+KEEP tools/adapters/debian.py and tools/validation/upstream/debian.py: actual
+  system-package archive/metadata contract; Wheelhouse does not parse .deb files.
+KEEP tools/adapters/github_release.py: actual GitHub release-asset identity
+  projection; generic HTTPS transport belongs to the shared byte owner.
+
+RENAME requirements/provider-core.in -> requirements/provider-core.pyproject.toml:
+  explicit SDK runtime/qualification dependency intent, same issued metadata policy.
+RENAME requirements/provider-core.lock -> requirements/provider-core.wheelhouse.lock:
+  complete selected environment, not another handwritten pip authority.
+ADD requirements/provider-core-build.pyproject.toml: actual separate backend
+  environment intent from the existing pinned build dependency.
+RENAME requirements/provider-core-build.lock
+  -> requirements/provider-core-build.wheelhouse.lock.
+ADD requirements/delivery.pyproject.toml: exact selected released delivery SDK
+  plus actual delivery environment intent, using its issued constraints.
+RENAME requirements/delivery-runtime.lock -> requirements/delivery.wheelhouse.lock.
+CHANGE requirements/delivery-release.json: immutable release artifact identity;
+  derive wheel/install projections from the one selected lock, not a competing
+  runtime_wheels package inventory independently maintained beside it.
+ADD requirements/acquisition-bootstrap.pyproject.toml: the actual standalone
+  host-import dependency set, including linux-idmap/python-socks.
+RENAME requirements/acquisition-bootstrap.pylock.toml
+  -> requirements/acquisition-bootstrap.wheelhouse.lock.
+  The bundle builder consumes its verified artifacts without its old private
+  PEP-751 field-projection/parser stack. Qualify actual supported host Python.
+KEEP requirements/checker-dependencies.json: the SDK file currently declares
+  system .deb artifacts only, so it remains at its actual system-package owner.
+KEEP requirements/installer-release.json: exact pip bootstrap artifact record.
+GENERATED requirements/provider-tools-source.json and bootstrap/acquisition/:
+  SDK consumes the last qualified distribution for bootstrap, then qualifies
+  its own candidate. No developer-checkout import shortcut.
+KEEP host/adapters/github_publication.sh and host/validation/upstream/github_release.sh:
+  release external port and result admission, not a second release transaction.
+KEEP host/tools/release_notes.py, host/tools/python_cache_clean.sh,
+  host/tools/acquisition_identity_test.sh, host/tools/acquisition_network_test.sh,
+  host/tools/acquisition_owner_network_test.sh, host/tools/context_test.sh:
+  SDK-only maintenance/test payloads, NOT shipped as provider runtime machinery.
+
+Shared tests stay at their actual owners, with cases consolidated in place:
+CHANGE tests/repository/test_checker_operation.py: shared process/container
+  boundaries, including pre-effect refusal, held/repeated cancellation, full
+  output pipes, unknown daemon effects and exact publication once.
+CHANGE tests/repository/test_checker_ordered_retirement.py and
+  tests/repository/test_checker_image_retirement.py: shared later-effect ordering,
+  active borrowers/live pins and eligible obsolete-image reclamation.
+CHANGE tests/repository/test_acquisition_scope.py: preserve actual routed scope
+  topology, identity mapping and retirement while deleting duplicate controllers.
+CHANGE tests/repository/test_acquisition_context.py: materialization and ordinary
+  role/source evolution, not copied provider source-file list snapshots.
+CHANGE tests/repository/test_acquisition_bundle.py,
+  tests/repository/test_acquisition_bootstrap.py,
+  tests/repository/test_acquisition_source_update.py,
+  tests/repository/test_acquisition_interface.py,
+  tests/repository/test_acquisition_dns.py: actual released closure/cold route.
+KEEP tests/repository/test_deployment.py,
+  tests/repository/test_deployment_files.py,
+  tests/repository/test_deployment_projection.py: shared sequence/grants/admission.
+CHANGE packages/provider-core/tests/run_suite.py: SDK installed-origin/selection
+  checks only; delegate generic suite execution to the shipped test_suite.py.
+  No copied runner or module-alias observer stack remains here.
+KEEP tests/repository/fixtures/acquisition_engine.sh,
+  tests/repository/fixtures/deployment_engine.py,
+  tests/repository/fixtures/native_command.py: existing narrow external ports.
+  Adapt these. Do not add a parallel fake-Docker implementation in each provider.
+
+4. Wheelhouse: algorithm owner and prerequisite release
+------------------------------------------------------
+
+CHANGE wheelhouse.py: finish/qualify current group, issued constraints, seed and
+  selective-upgrade contracts; preserve acquisition/check as canonical wheel
+  byte and complete-environment authorities. No provider reimplements these.
+CHANGE tools/build_bundle.py: actual standalone Tool artifact construction;
+  read project intent plus verified canonical selection/installed metadata,
+  removing hardcoded requirements.txt as a second package authority.
+CHANGE tools/publish.sh: Tool-specific immutable publication, common host lifetime.
+CHANGE Makefile: replace every make/run.sh and make/operator.sh recipe invocation
+  with the shared Make fragment/front doors, retaining Tool publication intent.
+DELETE make/run.sh once its raw docker run/build/volume traps are shared calls.
+DELETE make/operator.sh after literal input selection moves to shared operator.
+ADD compose/images.yaml: declare the actual Tool image target referencing
+  Dockerfile, selected interpreter/platform, project/lock and pinned uv source.
+CHANGE Dockerfile: keep actual Tool source/entrypoint assembly, install only
+  the shared checked complete environment projection offline.
+ADD pyproject.toml: actual Tool environment intent (currently packaging and
+  tomli-w), not a new Python application framework or build backend.
+ADD wheelhouse.lock: complete Tool build/proof environment selection.
+DELETE requirements.txt: old hashed selection is converted once; generated
+  installer requirements become captured outputs, never a second checked-in lock.
+ADD builds/wheelhouse-release.json: exact already-released bootstrap Tool pin.
+  Use that public Tool to create/check the maintainer environment and build the
+  new Tool. No self-dependency on an unpublished artifact or new compiler path.
+CHANGE tests/unit/test_dependency_groups.py.
+CHANGE tests/unit/test_offline_resolver.py.
+CHANGE tests/unit/test_lock_selection.py.
+KEEP tests/unit/test_artifacts.py, tests/unit/test_exact_sources.py,
+  tests/unit/test_offline.py, tests/unit/test_projection.py,
+  tests/unit/test_sources.py: actual package/source/lock behavior.
+CHANGE tests/integration/test_wheelhouse.py: real resolver/acquire/offline cycle,
+  target graphs and failure admission. No mirrored provider lock tests.
+KEEP tests/integration/fixtures/pyproject.toml.
+CHANGE tests/repo-checks/test_bundle.py: actual published bundle/import closure.
+KEEP README.md and release notes as Tool contract/release records; update them
+  with the actual released interface rather than development-only promises.
+ADD make/bootstrap/release.json and its GENERATED acquisition distribution:
+  Wheelhouse's maintainer lanes consume the released common owner as well.
+
+The currently pinned older Tool releases do not supply all candidate contracts.
+Publish/qualify the Tool first. A provider cannot adopt unreleased flags and
+leave a private fallback compiler alongside the new front door.
+
+5. Common provider files and distribution rules
+-----------------------------------------------
+
+Every provider CHANGE Makefile: include shipped tools/provider.mk for ordinary
+front doors and literal engine/route/target/deployment/pool/test input transport.
+Inline trivial product variables/includes, remove mirrored profile rosters,
+retain genuine domain targets. Generic Make recipes are not copied six times.
+
+KEEP chefnmr2-repro/make/bootstrap/README.md,
+  moldetr-repro/make/bootstrap/README.md and secs-repro/make/bootstrap/README.md:
+  explain the normal updater/immutable distribution. The other three have no
+  such file; do not add a README merely for visual symmetry.
+Every provider GENERATED make/bootstrap/release.json: exact public source-archive
+release identity. Candidate identities are private qualification inputs only.
+Every provider GENERATED make/bootstrap/acquisition/acquisition-manifest.json
+and EVERY member it enumerates: replace atomically through the normal importer.
+No independent edits to tools/, acquisition_tool/, provider_core/, installer,
+linux-idmap or python-socks copies in a provider. Do not leave unmanifested tools.
+
+Each provider CHANGE make/deploy.sh: retain only its actual same-process domain
+preflight callbacks and declared Compose invocation. The shared deployment
+owner owns selection, drain, stop, up/down, joins, evidence and cleanup.
+Each provider CHANGE make/deployment.py: pure domain image/ABI/science admission
+only. Generic service grants, image/Compose projection and snapshots are shared.
+DELETE each provider's make/runtime.py after its generic status/log/config/test
+dispatch moves directly to the shared front doors and any domain facts move to
+make/deployment.py. No forwarding Runtime class survives.
+
+CPU, GPU and benchmark targets all follow these rules. A valid old declaration
+may supply the initial scientific selection, but old lock format/controller is
+not a supported fallback. Fix incoherent selections and test actual target
+environments; do not preserve them behind an exception.
+
+6. ChefNMR2 and MolDeTr: exact paired ledger
+-------------------------------------------
+
+The following paths occur in BOTH chefnmr2-repro and moldetr-repro unless a
+repository is named explicitly. Each listed action applies separately to both.
+
+DELETE make/build.py -> package.sh/image_build.sh plus shared pure transforms.
+  The current candidate only removed Build.build; prepare/lock/acquire and the
+  generic Build service class must disappear too.
+DELETE make/image_inputs.py -> common declaration reader. The untracked paired
+  candidate modules repeat conventions and have no lasting domain ownership.
+DELETE project.mk -> actual namespace variables and direct make/model.mk include
+  in Makefile. Preserve targets, not the two-variable forwarding fragment.
+DELETE make/runtime.py -> shared deployment/test/status front doors.
+CHANGE make/deploy.sh and make/deployment.py as section 5 specifies.
+KEEP make/model.mk: actual model qualification and Chef ANTLR target recipes;
+  remove generic process/Engine control and invoke the shared owners directly.
+DELETE make/model_test.py after its literal phase sequence is expressed by the
+  existing model targets and numerical assertions remain in tests/model/.
+  Do not add a new generic model-test controller or rename the old Runtime.
+  Chef's make/model.mk retains the full cold/warm inference -> worker startup
+  -> ordered batch client -> reply validation sequence under ONE shared test
+  scope. Calling tests/model/check.py alone does not replace this sequence.
+DELETE moldetr-repro/make/capacity.py after the shared deployment projection
+  invokes the real application.source_capacity and binding.source_staging_bytes
+  hooks. Those hooks stay at their installed product owners. Chef has no source
+  capacity duty and must not regain a no-op probe.
+
+CHANGE compose/images.yaml: single target/base/context/x-package authority,
+  referencing the shipped common recipe for identical assembly stages.
+KEEP builds/provider/pyproject.toml: API environment intent.
+KEEP builds/worker-cpu/pyproject.toml: scientific CPU worker environment intent.
+CHANGE builds/worker-cuda/pyproject.toml: coherent CUDA interpreter/SDK/science
+  intent, same tooling; remove stale local candidate references.
+KEEP builds/weights-sanitize/pyproject.toml: actual tensor conversion environment.
+RENAME builds/provider/pylock.toml -> builds/provider/wheelhouse.lock.
+RENAME builds/worker-cpu/pylock.toml -> builds/worker-cpu/wheelhouse.lock.
+RENAME builds/worker-cuda/pylock.toml -> builds/worker-cuda/wheelhouse.lock.
+RENAME builds/weights-sanitize/pylock.toml -> builds/weights-sanitize/wheelhouse.lock.
+CHANGE builds/wheelhouse-release.json: exact normal Tool release pin, referenced
+  by common owner. It is a distribution identity, not a second solver. Keep ONE
+  such pin per checkout; do not bury another Tool identity in each role.
+
+DELETE containers/provider/Dockerfile -> shipped python.Dockerfile provider stage.
+DELETE containers/worker/Dockerfile -> shipped python.Dockerfile runner stage.
+DELETE containers/weights-sanitize/Dockerfile -> shipped sanitize stage.
+DELETE containers/lock/Dockerfile -> shipped common Tool stage.
+KEEP containers/provider/.dockerignore: actual provider source selection.
+KEEP model/.dockerignore: actual scientific source selection.
+  BuildKit consumes the selected ignore files; there is no copied Python list.
+DELETE containers/checkpoint-download/download.sh -> shared checkpoint transfer
+  byte owner. Preserve its resume/.part, size bounds, hash and atomic replacement
+  behavior. The small-artifact downloader is not automatically equivalent.
+KEEP containers/weights-sanitize/sanitize.py: tensor conversion and scientific
+  receipt semantics; shared assembly/lifetime executes it. Identical scientific
+  code can be consolidated later at a real scientific owner, not mixed into
+  generic networking or Python installation machinery.
+
+Chef only:
+CHANGE make/prepare_antlr.py: retain input/receipt/reuse/corruption/dependency
+  semantics as pure domain projections; remove Build import, client construction,
+  subprocesses, source copying and generic publication. Existing domain targets
+  execute the captured source preparation through common acquisition/package.
+KEEP builds/antlr/source.json: actual source identity.
+KEEP builds/antlr/pyproject.toml: separate backend/preparation environment.
+RENAME builds/antlr/pylock.toml -> builds/antlr/wheelhouse.lock.
+KEEP containers/antlr/prepare.py: actual backend package recipe.
+  Do not move ANTLR under a new directory just to match a diagram.
+
+CHANGE both Makefiles and CUDA image selections: no old-Python escape route.
+  Both CUDA declarations currently use Python 3.12.16/SDK 0.7.10, while the
+  current SDK requires Python >=3.14. Mol also has nmr-input 0.1.0 and a local
+  /pool candidate reference, while current nmr-input requires Python 3.14.
+  Resolve a real compatible target wheel set and prove installed protocol/input/
+  GPU science. A lock rename alone cannot repair this.
+DELETE the build-time gpu/check prerequisite and ASSUME_GPU bypass. Selecting
+  prebuilt CUDA wheels or building a declared image does not require a live GPU.
+  Device admission belongs before actual GPU execution/test/deployment; refuse
+  an invalid device request there. Do not retain a pointless build gate merely
+  because an old fixture asserts it.
+
+KEEP both model/binding.py, model/wire.py, model/checkpoints.sha256,
+  model/weights.yaml and model/upstream: runtime/scientific owners and assets.
+KEEP moldetr-repro/model/input.py: calibration/window/input preparation.
+KEEP both containers/provider/application.py, job_input.py, main.py, provider.py,
+  about/hello.md, about/provider.md, prompts/interpreter.md, prompts/tools.toml:
+  API/science behavior and product policy, not host controllers.
+KEEP chefnmr2-repro/containers/provider/manual.py: real manual scientific client.
+KEEP both compose/inference.yaml, compose/provider.yaml, compose/weights.yaml,
+  compose/test-model.yaml, compose/test-unit.yaml: actual runtime/test grants.
+KEEP moldetr-repro/compose/input.yaml: actual InputReader role topology.
+
+CHANGE both deployments/localhost/compose.yaml and
+  deployments/localhost/provider.yaml: direct common deployment selections.
+CHANGE both deployments/nmr-dapp32-com/compose.yaml and
+  deployments/nmr-dapp32-com/provider.yaml: same common owner, including Chef's
+  actual selected CUDA worker. Do not classify this deployment as untouchable.
+KEEP both deployments/localhost/config/provider.toml.
+KEEP moldetr-repro/deployments/nmr-dapp32-com/config/provider.toml.
+MOVE chefnmr2-repro/deployments/nmr-dapp32-com/provider.toml
+  -> deployments/nmr-dapp32-com/config/provider.toml, updating its actual RO
+  directory grant. No old lookup path remains.
+
+Tests in BOTH repositories:
+DELETE tests/operator/normative/test_artifact_owner.py after its generic transfer
+  assertions join the shared artifact tests; actual caller binding stays in Make tests.
+DELETE tests/operator/normative/test_progress.py -> existing SDK log/operation tests.
+DELETE tests/operator/normative/test_download.py after the existing downloader
+  protocol assertions move to shared acquisition tests, including resume/bounds.
+DELETE tests/operator/normative/test_weights_retention.py -> shared result/cleanup
+  tests; actual declared weight route/namespace remains a consumer assertion.
+CHANGE tests/operator/normative/test_role_lock.py: only authored-role/constraint
+  binding remains; generic capture/hash/uncertainty proofs move to shared tests.
+KEEP/CHANGE tests/operator/normative/test_makefile.py.
+KEEP/CHANGE tests/operator/adversarial/test_makefile.py.
+  Preserve exact literal CLI inputs, no ambient defaults and declared target
+  admission. Assert CUDA image construction does not probe/require GPU hardware;
+  actual GPU execution refuses missing/invalid devices before starting work.
+  Qualify valid GPU execution, not the old build-time hardware gate.
+KEEP tests/operator/normative/test_configuration.py: live policy mount semantics.
+CHANGE tests/operator/normative/test_deployment.py: actual product preflight and
+  domain grants only; no second generic deployment behavior suite.
+CHANGE tests/operator/normative/test_runtime.py and
+  tests/operator/adversarial/test_runtime.py: retain real product scenario/order
+  assertions, removing Runtime mocks and duplicated cleanup/controller tests.
+CHANGE tests/operator/operator_fixtures.py: narrow literal front-door ports;
+  remove RuntimeFixture/Build simulations after their controllers disappear.
+CHANGE chefnmr2-repro/tests/operator/normative/test_preparation.py: keep actual
+  ANTLR reuse/input/corruption/dependency assertions, remove fake Build.
+CHANGE moldetr-repro/tests/operator/adversarial/test_capacity.py: keep real
+  application/native allowance binding; shared transport/argv parsing is tested once.
+KEEP both tests/model/check.py.
+KEEP chefnmr2-repro/tests/model/cases/single.json and
+  tests/model/cases/batch.json: published numerical cases.
+KEEP moldetr-repro/tests/model/input_check.py, tests/model/input_fixture.py and
+  its scientific fixture bytes: actual installed input/scientific checks.
+
+CHANGE both Makefiles' test/unit normative/adversarial and weights/watch callers:
+  raw Compose test execution and ad hoc ps/watch/exec go through shared test/
+  read-only operation owners. Deleting Runtime alone does not port these callers.
+DELETE moldetr-repro's broken manual target and its manual service in
+  compose/inference.yaml: the advertised entrypoint names nonexistent manual.py.
+  The working Chef manual client remains. Do not introduce a compatibility stub
+  or claim that the nonexistent Mol client is a supported scientific capability.
+
+7. SECS: exact ledger, including GPU
+-----------------------------------
+
+CHANGE Makefile: shared front doors, real candidate/index/fixture targets.
+DELETE make/packages.mk, make/provider.mk, make/wheelhouse.mk and make/tests.mk
+  after moving their actual target declarations into compose/images.yaml and
+  direct Make bindings. No raw TAR build, trap or compiler transaction remains.
+DELETE tools/acquisition.sh -> shared acquire.sh.
+DELETE tools/docker.sh -> shared container operation/acquisition.
+DELETE tools/docker_context.py -> shared Docker context selector.
+DELETE tools/engine_identity.py -> shared endpoint/identity owner.
+DELETE tools/network_interface.sh -> shared operator/WLAN owner.
+DELETE tools/image_operation_lock.sh -> shared image_lifecycle.sh.
+DELETE tools/retain_uncertain_stage.sh -> shared operation/work publication.
+DELETE tools/wheelhouse_selection.sh -> shared operator/package selection.
+DELETE tools/wheelhouse.sh -> shared package.sh.
+DELETE tools/wheelhouse_inputs.py -> shared capture/export/project reader.
+DELETE tools/installer_inputs.py -> shared captured installer/distribution closure.
+DELETE tools/provider_stream_inputs.py -> context.py with authored source selection.
+DELETE tools/packages_stream_inputs.py -> context.py with authored source selection.
+DELETE tools/acquire_release_asset.py -> shared public_release.py.
+DELETE tools/retire_images.py -> shared retirement with SECS eligibility facts.
+DELETE tools/qualification_cleanup.sh -> exact common operation resource ownership.
+DELETE make/runtime.py and make/runtime.mk -> shared status/config/test front doors.
+CHANGE make/deploy.sh and make/deployment.py: real worker/mock/asset/ABI admission.
+DELETE make/capacity.py after its domain hook/module/marker references are in
+  make/deployment.py and the common preflight owns request transport/projection.
+
+ADD compose/images.yaml: sole provider/CPU/GPU/checkpoint/reference build-target
+  authority, moved from current Make/TAR callers rather than mirrored beside them.
+CHANGE compose/inference.yaml: actual CPU/GPU role grants, no packaging controller.
+KEEP compose/provider.yaml: actual provider service grants/topology.
+CHANGE builds/packages-cpu/pyproject.toml and builds/packages-cpu/wheelhouse.lock:
+  one COMPLETE CPU worker environment, including current native dependencies.
+CHANGE builds/packages-gpu/pyproject.toml and builds/packages-gpu/wheelhouse.lock:
+  one COMPLETE GPU worker environment, coherent interpreter/input/science/SDK.
+KEEP builds/provider/pyproject.toml and builds/provider/wheelhouse.lock:
+  independent complete API/provider installation environment.
+CHANGE builds/wheelhouse-release.json: exact shared Tool release identity.
+DELETE builds/native/pyproject.toml and builds/native/wheelhouse.lock after all
+  CPU/GPU/reference callers use their actual complete environment selection.
+DELETE native package selector and provider/native-wheelhouse alias, including
+  sequential native-fragment acquisition and post-install stages.
+
+CHANGE containers/provider/Dockerfile and containers/provider/Dockerfile.dockerignore:
+  genuine SECS source assembly, complete provider lock, common installer inputs.
+CHANGE containers/packages/Dockerfile and containers/packages/Dockerfile.dockerignore:
+  genuine SECS scientific assembly, ONE selected CPU/GPU environment lock;
+  remove separate packages_wheels/native_wheels and second pip install graph.
+DELETE containers/packages/Dockerfile.lock and
+  containers/packages/Dockerfile.lock.dockerignore -> common Tool recipe.
+KEEP containers/checkpoint/Dockerfile and containers/checkpoint/Dockerfile.dockerignore:
+  actual scientific asset recipe, common build/lifetime.
+KEEP containers/frontend-reference/Dockerfile and
+  containers/frontend-reference/Dockerfile.dockerignore: real reference recipe;
+  reference tests select the complete actual environment, not the native fragment.
+
+KEEP make/candidates.mk, make/candidate-qualification.mk, make/molformer.mk and
+  make/fixtures.mk: domain sequences; replace raw Engine/test effects with common calls.
+KEEP tools/build_candidate_index.py, tools/check_secs_source_lock.py,
+  tools/check_support_catalog_boundary.py, tools/convert_checkpoint.py,
+  tools/extract_checkpoint.py, tools/frontend_reference_lock.py,
+  tools/generate_frontend_reference.ts, tools/generate_secs_input_references.mjs,
+  tools/materialize_molformer_cache.py, tools/project_support_catalog.py,
+  tools/qualify_candidate_index.py, tools/support_coverage.py,
+  tools/support_evidence.py, tools/worker-entrypoint.sh,
+  tools/write_checkpoint_manifest.py: science, source/reference admission,
+  index/coverage policy and actual worker scientific startup.
+
+CHANGE deployments/localhost/compose.yaml and deployments/localhost/provider.yaml.
+KEEP deployments/localhost/config/provider.toml,
+  deployments/localhost/worker.toml, deployments/localhost/worker.mock-index.toml.
+CHANGE deployments/localhost-hello/compose.yaml and
+  deployments/localhost-hello/provider.yaml.
+KEEP deployments/localhost-hello/config/provider.toml.
+CHANGE deployments/localhost-mock-index/compose.yaml and
+  deployments/localhost-mock-index/provider.yaml.
+CHANGE deployments/localhost-mock-runner/compose.yaml and
+  deployments/localhost-mock-runner/provider.yaml.
+KEEP deployments/localhost-mock-runner/worker.toml.
+CHANGE deployments/nmr-dapp32-com/compose.yaml,
+  deployments/nmr-dapp32-com/provider.yaml and deployments/nmr-dapp32-com/worker.toml:
+  same owner; retain actual GPU scientific/device and asset requirements.
+MOVE deployments/nmr-dapp32-com/provider.toml
+  -> deployments/nmr-dapp32-com/config/provider.toml with an actual directory grant.
+
+SECS GPU is currently INCOHERENT, not exempt: Python 3.12/input 0.1.0 selection
+conflicts with a Python 3.14 base and source importing nmr_input.inspection.
+Resolve/qualify a real installed combination and device execution. Do not call
+unchanged broken pins a supported baseline. Candidate/index modes remain
+explicit product selections, including localhost-mock-index versus full index.
+
+DELETE tests/deployment/test_acquisition_bootstrap.py,
+  tests/deployment/test_create_retirement.py,
+  tests/deployment/test_docker_context.py,
+  tests/deployment/test_network_interface.py,
+  tests/deployment/test_release_asset.py,
+  tests/deployment/test_stage_retention.py,
+  tests/deployment/test_qualification_cleanup.py:
+  move their necessary generic boundary cases into existing SDK suites once.
+CHANGE tests/deployment/test_artifact_build_ownership.py: actual source/recipe binding.
+CHANGE tests/deployment/test_shared_wheelhouse.py: complete CPU/GPU/provider selection.
+CHANGE tests/deployment/test_wheelhouse_operation.py: literal common front-door binding.
+CHANGE tests/deployment/test_image_retirement.py: only actual SECS eligibility facts.
+CHANGE tests/deployment/test_e2e_run_records.py: real scientific result/receipt linkage.
+KEEP tests/deployment/test_capacity.py: real application/native allowance semantics.
+CHANGE tests/deployment/test_gpu_selection.py: coherent declared GPU selection and
+  actual grants, not a blanket no-GPU exception.
+DELETE config/deployment.env.example, config/host.toml.example and
+  config/network.toml.example: obsolete selectors have no current caller.
+  Actual public provider/worker policy and examples remain actual inputs.
+
+8. MAGNeT: exact ledger, all model targets
+----------------------------------------
+
+DELETE make/build.py -> shared package/build/capture/selection owner.
+DELETE make/runtime.py -> shared read-only/deployment/test front doors.
+DELETE scripts/dependency-lock.sh and scripts/runner-lock.sh -> package.sh.
+DELETE scripts/download-wheels.py and scripts/download-wheels.sh -> shared acquisition.
+DELETE scripts/acquire-wheelhouse-tool.py -> shared exact Tool acquisition.
+DELETE scripts/stage-wheels.py -> shared complete-lock wheel export/check.
+DELETE scripts/provider-wheel-report.py and scripts/runner-wheel-report.py:
+  pip reports no longer reconstruct/compete with the selected complete lock.
+DELETE scripts/install-native-sdk.py: SDK belongs in the complete runtime lock,
+  not an independent post-install component graph.
+DELETE scripts/test-base-build.sh and scripts/test-base-image.sh -> common build/selection.
+DELETE repository_checks/run_unittest.py -> common test transaction/runner behavior.
+DELETE scripts/retire-images.py and scripts/image-operation-lock.sh -> shared retirement/lease.
+DELETE scripts/select-docker-endpoint.py and scripts/operator-input.sh -> shared operator.
+DELETE scripts/operator-git.sh -> common hardened Git capture/query.
+DELETE scripts/local-image-reference.sh and scripts/resolve-image-identity.sh
+  -> common exact image-output selection/admission.
+DELETE scripts/check-dockerfile-bases.py -> immutable declared base inputs;
+  no provider-local parser mirroring Dockerfile semantics.
+DELETE scripts/list-runner-targets.sh -> common declaration-based target listing;
+  it currently makes old compiler Dockerfiles a second target authority.
+DELETE scripts/check-product-runner-inputs.sh after its actual product-to-native
+  contract coverage is consolidated in make/deployment.py. Product manifests
+  remain authority; generic file/mode/Compose execution is shared.
+DELETE scripts/toml-to-bash.py after generic projection callers disappear.
+CHANGE make/deploy.sh and make/deployment.py: product/native-contract coverage only.
+DELETE make/image_profiles.py after moving role facts into compose/images.yaml;
+  pure domain coverage predicates stay in make/deployment.py, not another roster.
+
+ADD compose/images.yaml: sole provider/E01/E02/G01/test CPU/GPU image-target
+  authority; no Python/Make target list beside it.
+KEEP compose/inference.yaml, compose/provider.yaml, compose/worker.yaml,
+  compose/test.yml: actual deployed/test topology and grants.
+DELETE compose/lock.yml and compose/runner-lock.yml -> shared package transaction.
+DELETE containers/lock/Dockerfile,
+  containers/lock/Dockerfile.dockerignore, containers/lock/seed-and-compile.sh,
+  containers/runner-lock/seed-and-compile.sh -> common Tool recipe and Wheelhouse.
+CHANGE containers/runner-lock/torch-sources.json: retain real publisher intent
+  in referenced dependency projects, then DELETE the redundant JSON projection.
+CHANGE pyproject.toml: provider complete dependency intent, issued SDK constraints.
+RENAME requirements.lock -> wheelhouse.lock with the complete qualified provider
+  selection; the old package versions are not a migration constraint.
+GENERATED dependencies/provider-core-api.lock,
+  dependencies/provider-core-native.lock, dependencies/provider-core-release.json:
+  issued SDK release inputs used as constraints, never separately installed graphs.
+
+CHANGE containers/provider/Dockerfile: consume the common prepared environment,
+  retaining actual product assembly and installed entrypoint admission.
+KEEP containers/provider/image-inputs.txt: actual product input closure.
+CHANGE containers/test/Dockerfile and containers/test/Dockerfile.base: actual
+  distinct test environment requirements through the same prepared stage;
+  remove copied generic installation and local build lifetime.
+CHANGE scripts/image-build-inputs.sh and scripts/render-magnet-closure.sh:
+  scientific input/closure declarations only; generic Git extraction goes away.
+CHANGE scripts/provider-product-admission.sh and
+  scripts/provider-implementation-manifest.py: actual product coverage/provenance;
+  generic image/pool/transport selection goes away.
+CHANGE scripts/render-checkpoint-release.sh: scientific release admission only;
+  shared operation/acquisition owns external effects.
+CHANGE scripts/g01-public-api.sh and scripts/test-generation-oom.sh:
+  literal product scenarios/grants with common test/lifetime.
+
+For EACH listed model, apply the exact target-file conversion below:
+  models/e_01_jvae_nmrexp
+  models/e_02_ch_nmrexp
+  models/g_01_nmr_forward
+
+  KEEP <model>/pyproject.toml: actual model package metadata.
+  CHANGE <model>/runner/pyproject.toml: complete environment intent per selected
+    CPU/CUDA target, using the shared Tool's declared sources/groups/constraints.
+  CHANGE <model>/runner/Dockerfile.runner: genuine model assembly only; install
+    ONE complete runtime lock, removing backend/sdist and separate SDK stages.
+  KEEP <model>/runner/image-inputs.txt and <model>/provider/image-inputs.txt:
+    domain source compatibility requirements, not traversal implementations.
+  KEEP <model>/runner/release-resource.paths, <model>/runner/release/artifacts.sha256,
+    <model>/runner/release/checkpoint.pt and <model>/runner/release/config.yaml:
+    scientific identity/assets. No cleanup of model data is implied.
+  CHANGE <model>/render_release.sh: domain release operation, shared lifetime.
+  DELETE <model>/runner/build-requirements.lock: it exists to build ANTLR sdist
+    in the final runtime. Use the published hash-pinned ANTLR wheel from Chef's
+    existing source recipe instead. Backend environment stays at that artifact
+    producer; runtime includes the verified wheel and SDK in one complete lock.
+  DELETE <model>/runner/targets/cpu-x86_64/Dockerfile.lock.
+  DELETE <model>/runner/targets/cpu-x86_64/Dockerfile.lock.dockerignore.
+  RENAME <model>/runner/targets/cpu-x86_64/requirements.lock
+    -> <model>/runner/targets/cpu-x86_64/wheelhouse.lock.
+  DELETE <model>/runner/targets/cuda13-x86_64/Dockerfile.lock.
+  DELETE <model>/runner/targets/cuda13-x86_64/Dockerfile.lock.dockerignore.
+  RENAME <model>/runner/targets/cuda13-x86_64/requirements.lock
+    -> <model>/runner/targets/cuda13-x86_64/wheelhouse.lock.
+
+This is an exact Cartesian expansion of the three named model paths and the
+listed suffixes, not an unspecified glob. CUDA currently declares Python 3.14.10
+and Torch 2.12.0+cu130. It uses the same transaction, with real GPU qualification.
+
+Exact ANTLR consumer artifact: the already-issued release declared today in
+SECS builds/packages-cpu/pyproject.toml and the Chef worker declarations:
+  https://github.com/numpde/chefnmr2-repro/releases/download/dependencies-antlr4-4.9.3-1/antlr4_python3_runtime-4.9.3-py3-none-any.whl
+  sha256:8513a7a1d31fe8a4b4a8d6285af8f7f9ecc863f47a8e4fe0fd28ca5c6d770835
+Magnet references that immutable artifact in its project source intent and
+acquires it through normal Wheelhouse/shared acquisition. It never consumes
+Chef's private dated preparation output or another checkout's cache. Chef's
+existing recipe owns future artifact preparation/publication; a changed issued
+wheel gets its own immutable release identity, not overwritten old bytes.
+
+For those same three exact model prefixes:
+  DELETE <model>/provider/provider.compose.yml: obsolete, unselected topology;
+    current deployment composition does not reference it.
+  CHANGE <model>/render_magnet_closure.sh: retain actual scientific closure
+    intent, delegate materialization/lifetime to the common owner.
+  CHANGE <model>/runner/check-inputs.sh: actual model source/artifact/native
+    contract checks only; remove old lock-Dockerfile roster, raw Compose process,
+    mode normalization and old standalone-topology assertions. Common capture
+    owns file/mode identity; current deployment declarations own runtime grants.
+  DELETE <model>/runner/serve.compose.yml.
+  DELETE <model>/runner/targets/cpu-x86_64/serve.compose.yml.
+  DELETE <model>/runner/targets/cuda13-x86_64/serve.compose.yml.
+    These old standalone topologies have no deployment execution caller; the
+    remaining input-check assertions move to the actual deployed composition.
+
+KEEP products/default/provider-deployment.toml,
+  products/proart/provider-deployment.toml,
+  products/g01_local/provider-deployment.toml: actual product implementation sets.
+KEEP products/default/provider/pyproject.toml,
+  products/proart/provider/pyproject.toml,
+  products/g01_local/provider/pyproject.toml: actual installed product packages.
+KEEP products/default/provider/image-inputs.txt,
+  products/proart/provider/image-inputs.txt,
+  products/g01_local/provider/image-inputs.txt: domain source/input compatibility.
+  Their package source/commands remain product code. Product membership does
+  not become a second global build-profile roster.
+
+KEEP deployments/localhost/config/provider.toml,
+  deployments/localhost/config/implementations/e01.toml,
+  deployments/localhost/config/implementations/e02.toml,
+  deployments/nmr-dapp32-com/config/provider.toml,
+  deployments/nmr-dapp32-com/config/implementations/e01.toml,
+  deployments/nmr-dapp32-com/config/implementations/e02.toml,
+  deployments/nmr-dapp32-com/config/implementations/g01.toml:
+  actual offering policy, already in canonical configuration homes.
+CHANGE deployments/localhost/compose.yaml, deployments/localhost/provider.yaml,
+  deployments/nmr-dapp32-com/compose.yaml, deployments/nmr-dapp32-com/provider.yaml:
+  retain actual configuration-directory/credential/worker/device grants; common
+  owner executes both deployments without an old config path.
+
+DELETE repository_checks/test_build_lease.py,
+  repository_checks/test_acquisition_adapter.py,
+  repository_checks/test_acquisition_bootstrap.py,
+  repository_checks/test_image_retirement.py,
+  repository_checks/test_unittest_runner.py,
+  repository_checks/test_wheel_download.py,
+  repository_checks/test_wheel_staging.py,
+  repository_checks/test_wheelhouse_tool_asset.py,
+  repository_checks/test_provider_wheel_report.py,
+  repository_checks/check_docker_context.py:
+  consolidate required generic cases in existing SDK/Tool suites once.
+DELETE repository_checks/check-operator-git.sh,
+  repository_checks/check-test-base-scratch.sh,
+  repository_checks/check-wheelhouse-selection.sh: generic tests of removed
+  local helpers, consolidated into the actual shared boundary tests.
+CHANGE repository_checks/test_dependency_lock.py and
+  repository_checks/test_runner_lock.py: actual declared constraints/CPU/GPU binding.
+CHANGE repository_checks/test_deployment_adapter.py,
+  repository_checks/test_container_posture.py,
+  repository_checks/test_operator_git_posture.py,
+  repository_checks/test_script_execution.py,
+  repository_checks/verify_test_image_build_context.py:
+  actual product grants/source/entrypoint integration, no local executor mocks.
+KEEP repository_checks/test_checkpoint_release.py,
+  repository_checks/test_magnet_closure.py,
+  repository_checks/test_render_upstream_projection.py,
+  repository_checks/test_report_upstream_projection_delta.py,
+  repository_checks/verify_upstream_http_signing.py,
+  repository_checks/check-g01-release-inputs.sh: domain/scientific contracts.
+
+The current 11-path partial lock change is work to integrate, not an exception:
+Makefile, compose/lock.yml, dependencies/provider-core-api.lock,
+dependencies/provider-core-native.lock, dependencies/provider-core-release.json,
+pyproject.toml, repository_checks/fixtures/dependency-lock/acquire.sh,
+repository_checks/fixtures/fake-docker.sh, repository_checks/test_dependency_lock.py,
+scripts/check-dockerfile-bases.py and scripts/dependency-lock.sh.
+Delete displaced local fake-engine/compiler fixtures after surviving domain
+cases use the shared boundary. Do not preserve the experiment by renaming it.
+
+9. NMRPeak: exact ledger, including benchmark
+--------------------------------------------
+
+DELETE scripts/provider-image.sh and scripts/runner-image.sh -> shared image build.
+DELETE scripts/test-image-base.sh and scripts/test-image-key.sh -> common build/identity.
+DELETE scripts/runner-lock.sh and scripts/runner-lock-compiler-check.sh -> package.sh.
+DELETE scripts/runner-wheelhouse.sh and scripts/wheelhouse-tool.sh -> common package/tool.
+DELETE make/lock.py -> common retained package transaction.
+DELETE repository_checks/nmrpeak_lock.py -> Wheelhouse group/lock admission.
+DELETE repository_checks/image_wheel_report.py -> canonical selected wheel export.
+DELETE repository_checks/wheelhouse_tool_asset.py and
+  repository_checks/wheelhouse_tool_fetch.py -> shared artifact/tool owner.
+DELETE scripts/container-test.sh and scripts/container-live-test.sh -> shared test.sh.
+DELETE make/test.py and repository_checks/run_unittest.py -> existing common runner.
+DELETE scripts/retire-images.py and scripts/image-operation-lock.sh -> shared retire/lease.
+DELETE scripts/docker-context.sh and scripts/network-interface.sh -> shared operator.
+DELETE make/runtime.py and make/runtime.mk -> common front doors.
+DELETE repository_checks/test_snapshot.py -> common context materialization;
+  required domain source selection stays in the scientific declarations.
+CHANGE make/deploy.sh and make/deployment.py: actual HF/CHF/checkpoint/input policy.
+
+ADD compose/images.yaml: sole provider/HF/CHF/test/benchmark image-target facts.
+KEEP compose/provider.yaml, compose/test.yml and compose/scientific-service-test.yml:
+  actual runtime/test topology and grants, including checkpoint volumes/devices.
+CHANGE families/nmrpeak/pyproject.toml: complete CPU family environment including
+  native SDK roots, and actual benchmark-cu128 environment intent as selected groups.
+RENAME requirements.lock -> wheelhouse.lock: complete provider environment.
+DELETE requirements-native.lock: native SDK intent joins complete CPU runner lock.
+RENAME families/nmrpeak/targets/cpu-x86_64/requirements.lock
+  -> families/nmrpeak/targets/cpu-x86_64/wheelhouse.lock.
+RENAME containers/benchmark/requirements.lock
+  -> containers/benchmark/wheelhouse.lock, resolved for benchmark-cu128 group.
+DELETE families/nmrpeak/targets/cpu-x86_64/Dockerfile.lock and
+  families/nmrpeak/targets/cpu-x86_64/Dockerfile.lock.dockerignore -> common Tool recipe.
+DELETE containers/runner-lock/seed-and-compile.sh -> Wheelhouse seed semantics.
+GENERATED dependencies/provider-core-api.lock, dependencies/provider-core-native.lock
+  and dependencies/provider-core-source.txt: exact issued source/constraint inputs;
+  no post-install independent graph, no renamed local dependency engine.
+
+CHANGE containers/provider/Dockerfile,
+  containers/provider/Dockerfile.dockerignore and containers/provider/image-inputs.txt:
+  actual Peak product source assembly and complete provider lock.
+CHANGE containers/test/Dockerfile.base, containers/test/base.env and
+  containers/test/os-packages.lock: real test environment requirements, shared build.
+CHANGE models/nmrpeak_hf_v1/runner/Dockerfile.runner,
+  models/nmrpeak_hf_v1/runner/Dockerfile.runner.dockerignore and
+  models/nmrpeak_hf_v1/runner/image-inputs.txt: actual HF science assembly; single
+  complete CPU lock, no second native installation or sed URL rewriting.
+CHANGE models/nmrpeak_chf_v1/runner/Dockerfile.runner,
+  models/nmrpeak_chf_v1/runner/Dockerfile.runner.dockerignore and
+  models/nmrpeak_chf_v1/runner/image-inputs.txt: same rule for actual CHF assembly.
+CHANGE containers/benchmark/Dockerfile,
+  containers/benchmark/Dockerfile.dockerignore and containers/benchmark/image-inputs.txt:
+  same common acquisition/build/test/retire, complete benchmark environment.
+  Its Python 3.12.16/Torch 2.10.0+cu128 scientific requirements are actual inputs
+  to qualify, not a legacy lock/compiler exception. Acquire pinned OS libraries
+  before offline build instead of Dockerfile apt network access.
+  The SAME offline OS-asset rule applies to the HF, CHF and test Dockerfiles;
+  all four currently perform networked APT installation. One shared acquisition
+  supplies each declared OS closure, including hash/version checks, before build.
+
+CHANGE repository_checks/nmrpeak_image_inputs.py: scientific role compatibility
+  requirements only; generic Git copy/hash execution goes to context.py.
+KEEP repository_checks/nmrpeak_source.py: actual upstream/BART scientific closure.
+CHANGE scripts/scientific-service-test.py: keep exact cases/oracle comparison;
+  common test owner supplies worker lifetime/grants/evidence.
+CHANGE scripts/checkpoint-volume.sh and scripts/checkpoint-release.sh:
+  literal checkpoint domain operations, shared acquisition/lifetime.
+KEEP repository_checks/checkpoint.py, repository_checks/checkpoint_release.py,
+  repository_checks/hf_checkpoint.py, repository_checks/chf_checkpoint.py,
+  repository_checks/hf_release.py, repository_checks/chf_release.py,
+  repository_checks/nmrpeak_weights.py: actual scientific identity/admission;
+  remove embedded generic transfers or process supervision.
+KEEP families/nmrpeak/bart-base/config.json and families/nmrpeak/bart-base/source.json.
+KEEP families/nmrpeak/checkpoint_file.py and families/nmrpeak/runner_runtime.py.
+KEEP families/nmrpeak/source-closure.paths and families/nmrpeak/source-closure.sha256.
+KEEP families/nmrpeak/unicore-closure.paths and families/nmrpeak/unicore-closure.sha256.
+KEEP families/nmrpeak/weights.declaration.json.
+KEEP models/nmrpeak_hf_v1/releases/nmrpeak-zenodo-19122815-hf.json and
+  models/nmrpeak_chf_v1/releases/nmrpeak-zenodo-19122815-chf.json.
+  These are real scientific/reference facts, never inferred from a generic role name.
+
+DELETE tests/repository/test_acquisition_bootstrap.py,
+  tests/repository/test_bound_http_proxy.py,
+  tests/repository/test_image_operation_lock.py,
+  tests/repository/test_image_worker_cleanup.py,
+  tests/repository/test_network_interface.py,
+  tests/repository/test_offline_test_owner.py,
+  tests/repository/test_retire_images.py,
+  tests/repository/test_staged_runner_lock.py,
+  tests/repository/test_test_snapshot.py,
+  tests/repository/test_wheelhouse_acquisition.py,
+  tests/repository/test_wheelhouse_tool_asset.py,
+  tests/repository/test_wheelhouse_tool_fetch.py,
+  tests/repository/wheelhouse_acquisition_fixture.py,
+  tests/repository/test_image_wheel_report.py:
+  migrate only necessary generic regressions to existing SDK/Tool suites, once.
+CHANGE tests/repository/test_make_boundaries.py,
+  tests/repository/test_container_posture.py,
+  tests/repository/test_host_configuration.py,
+  tests/repository/test_operator_container_uid.py,
+  tests/repository/test_runtime_image_authority.py,
+  tests/repository/test_package_install.py,
+  tests/repository/test_nmrpeak_provider_image.py: actual target/grants/source/
+  installed-product binding; no copied local controller behavior.
+KEEP tests/repository/test_nmrpeak_product_contract.py,
+  tests/repository/test_nmrpeak_runtime_sources.py,
+  tests/repository/test_nmrpeak_source.py,
+  tests/repository/test_benchmark_image.py and existing scientific/unit/contract/
+  integration tests: product and actual scientific behavior.
+
+KEEP deployments/localhost/compose.yaml,
+  deployments/localhost/provider.yaml, deployments/localhost/config/provider.toml,
+  deployments/nmr-dapp32-com/compose.yaml,
+  deployments/nmr-dapp32-com/provider.yaml,
+  deployments/nmr-dapp32-com/config/provider.toml: actual topology/policy selections;
+  bind them through the shared owner and include benchmark test/device grants.
+
+10. NMRNet: exact ledger
+------------------------
+
+DELETE tools/acquisition_interface.sh -> common route selection.
+DELETE tools/acquisition_run.sh and tools/acquisition_wheelhouse.sh -> shared acquisition.
+DELETE tools/docker.sh and tools/docker_client.sh -> common Docker/operation boundary.
+DELETE tools/git_inputs.sh and tools/git_metadata.sh -> context.py/hardened Git.
+DELETE tools/image_lifecycle.sh -> shared lease.
+DELETE tools/operator_guidance.sh and tools/wheelhouse_path.sh -> shared operator.
+DELETE tools/user_namespace_map.sh -> existing shared linux-idmap boundary.
+DELETE tools/core_image.sh, tools/geometry_image.sh, tools/inference_image.sh,
+  tools/provider_image.sh and tools/streamed_build.sh -> shared declared-target build.
+DELETE tools/image_retirement.sh and tools/worker_retirement.sh -> common retirement;
+  genuine role/session eligibility facts remain in make/deployment.py.
+DELETE tools/packages.sh, tools/package_inputs.sh and tools/package_lock.py:
+  common package stage/resolve/review/apply, retaining Net dependency/source policy.
+DELETE tools/wheelhouse.sh, tools/wheelhouse_acquire.py and tools/wheelhouse.py:
+  Wheelhouse owns lock selection/hash/acquisition/check; no independent pool parser.
+DELETE tools/provider_environment.py, tools/rdkit_environment.py and
+  tools/provider_test_environment.py -> complete environment installation,
+  preserving separate actual scientific/test interpreters as declared roles.
+DELETE tools/container_guard.py -> canonical installed/shared guard, direct imports.
+DELETE tools/container.sh -> shared test/build/package front doors and scientific targets.
+DELETE tools/check_git_inputs.sh and host/git_stream_sources.py -> shared context
+  capture; scientific Gitlink/closure facts remain actual declared inputs.
+DELETE tools/inference_inputs.sh after those facts are in authored image/source inputs.
+DELETE make/runtime.py -> shared read-only deployment/test front doors.
+DELETE make/checker_cache.py: common selection/copy/dependency behavior goes to work.py/
+  context.py; actual dependency receipt shape stays in tools/checker_acquisition.py.
+DELETE make/baseline_outputs.py: common capture/publication goes to work.py/context.py;
+  real scientific preparation/completion receipt admission goes to tools/baseline_output.py.
+CHANGE make/images.py: only real scientific-role/input compatibility, not another roster.
+CHANGE make/deploy.sh and make/deployment.py: actual role/native/scientific admission.
+KEEP compose/base.yaml, compose/inference.yaml and compose/provider.yaml:
+  actual runtime grants/service composition; remove generic execution from callers.
+
+ADD compose/images.yaml: the current public build profiles map exactly as follows:
+  provider -> containers/provider/Dockerfile;
+  geometry -> containers/geometry/Dockerfile;
+  worker-cpu -> containers/inference/Dockerfile;
+  checker -> containers/checker/Dockerfile.
+  These facts move out of Make's case dispatch into the authored declaration.
+  Uni-Core preparation remains a source-artifact operation, not a fabricated
+  additional runtime image profile. Common Tool construction replaces the old
+  containers/packages/Dockerfile.lock. Future role discovery reads this file,
+  not this design-time inventory or another hardcoded roster.
+CHANGE tools/checker.sh, tools/baseline.sh, tools/unicore_prepare.sh and
+  tools/provider_prepare.sh: retain only literal ordered scientific/diagnostic
+  phases, calling fixed shared operations. Remove allocation, signals, client,
+  native waits, container cleanup and generic publication. No forwarding-only
+  leaf survives; phase intent belongs to its existing domain target/recipe.
+CHANGE tools/provider.sh, tools/provider_logging.sh and tools/compose_fixture_shared.sh:
+  preserve actual component/log/fixture intent; common lifetime owns resources.
+
+ADD requirements/provider.pyproject.toml and requirements/provider.wheelhouse.lock:
+  complete provider installation environment including issued API roots.
+ADD requirements/inference.pyproject.toml and requirements/inference.wheelhouse.lock:
+  complete inference environment including native SDK and pinned Uni-Core artifact.
+ADD requirements/preparation.pyproject.toml and requirements/preparation.wheelhouse.lock:
+  complete geometry/RDKit/input/native SDK environment.
+RENAME requirements/unicore-build.toml -> requirements/build.pyproject.toml:
+  the current file ALREADY owns the actual Wheelhouse backend project intent;
+  update host/build callers, do not create a second project beside it.
+ADD requirements/build.wheelhouse.lock: actual Uni-Core/backend build environment.
+ADD requirements/checker.pyproject.toml and requirements/checker.wheelhouse.lock:
+  complete checker Python environment, moving Ruff/Python selection out of the
+  mixed Debian/Python JSON and bespoke checker pip-install code.
+DELETE requirements/inference.in and requirements/inference.lock after moving
+  required dependency intent into the named complete, resolved environment.
+DELETE requirements/preparation.in and requirements/preparation.lock likewise;
+  qualify the intended combinations rather than requiring old-version equality.
+DELETE requirements/build.in -> explicit build environment project intent.
+GENERATED requirements/provider-core-install.lock,
+  requirements/provider-core-native-install.lock, requirements/nmr-input-install.lock:
+  retain exact issued release constraints as INPUTS only, never separate pip installs.
+KEEP requirements/provider-core-release.json: exact issued artifact identity.
+CHANGE requirements/provider-core-assets.in and requirements/nmr-input-assets.in:
+  move artifact source references into dependency/issued release declarations,
+  then DELETE these parallel asset lists.
+CHANGE requirements/wheelhouse-acquirer-assets.in and
+  requirements/wheelhouse-tool-assets.in: replace by ONE exact Tool release pin
+  at builds/wheelhouse-release.json; DELETE both parallel declarations.
+ADD builds/wheelhouse-release.json: same per-checkout Tool pin convention.
+KEEP requirements/unicore-source.json: actual immutable scientific source identity.
+KEEP requirements/advisories.json, requirements/preparation-advisories.json,
+  requirements/checker-advisories.json: selected risk/review evidence produced by
+  common stage/review operations, not justification for a custom compiler.
+CHANGE requirements/checker-dependencies.json: actual Debian/system assets only;
+  Python selection is in the complete checker project/lock above.
+
+CHANGE containers/provider/Dockerfile and containers/provider/Dockerfile.dockerignore.
+CHANGE containers/inference/Dockerfile, containers/inference/Dockerfile.dockerignore
+  and containers/inference/image-inputs.txt.
+CHANGE containers/geometry/Dockerfile and containers/geometry/Dockerfile.dockerignore.
+CHANGE containers/checker/Dockerfile and containers/checker/Dockerfile.dockerignore.
+  Retain genuine scientific/system assembly, replace fragmented installation with
+  selected complete environment inputs and common installer/BuildKit capture.
+DELETE containers/packages/Dockerfile.lock and
+  containers/packages/Dockerfile.lock.dockerignore -> common Tool recipe.
+
+CHANGE tools/artifacts.py: retain declared archives, selected-member/scientific
+  admission and durable installation; move generic open_url/download/resume/
+  atomic-transfer mechanics to the shared byte owner. A domain file is not
+  permission to keep a duplicate downloader.
+KEEP tools/baseline_model.py, tools/baseline_output.py, tools/baseline_prepare.py,
+  tools/baseline_result.py, tools/baseline_run.py: actual scientific preparation,
+  observations/comparison/receipts, not a second generic operation manager.
+KEEP tools/build_unicore.py: actual source/backend wheel recipe.
+CHANGE tools/prepare_unicore.py: source/wheel scientific admission only; remove
+  dependency-project reconstruction and lock/acquire/check orchestration.
+DELETE host/prepare_unicore.py: current Docker create/start/wait, signal, stage,
+  capture and publication move to the shared owner; actual recipe is invoked
+  through the existing domain target with no forwarding-only replacement.
+CHANGE tools/checker.py: domain/system dependency diagnosis; remove custom Python
+  environment installation now owned by common package/complete checker lock.
+KEEP tools/checker_acquisition.py: actual diagnosis/receipt semantics, common lifetime.
+KEEP tools/container_resources.py, tools/probe.py, tools/provider_consumer_tests.py,
+  tools/rdkit_runtime_tests.py, tools/compose_runner_events.sh,
+  host/compose_image_ids.py: real product/resource/protocol observation, common
+  operation supplies contained execution and exact metadata where generic.
+KEEP artifacts/checkpoints.selection.json, artifacts/data.selection.json,
+  artifacts/weight.selection.json, artifacts/prediction-models.json,
+  artifacts/reference-cpu-float32.json: actual scientific inputs/oracles.
+
+DELETE repository_checks/test_git_metadata.py,
+  repository_checks/test_git_inputs.py,
+  repository_checks/test_acquisition_client_config.py,
+  repository_checks/test_packages_client_config.py,
+  repository_checks/test_wheelhouse_client_config.py,
+  tests/test_docker_client.py, tests/test_docker_context_selection.py,
+  tests/unit/adversarial/test_wheelhouse_path.py,
+  tests/unit/normative/test_wheelhouse_path.py,
+  tests/unit/normative/test_operator_guidance.py:
+  required generic cases join existing shared tests; no second suite per provider.
+CHANGE repository_checks/test_package_inputs.py,
+  repository_checks/test_build_package_pinning_port.py,
+  repository_checks/test_build_inputs_port.py,
+  repository_checks/test_inference_client_config.py,
+  repository_checks/test_inference_inputs.py,
+  repository_checks/test_geometry_image.py,
+  repository_checks/test_operator_inputs_port.py,
+  repository_checks/test_acquisition_inputs.py:
+  actual role/scientific-source/literal shared-front-door assertions only.
+CHANGE tests/test_package_lock.py, tests/test_guarded_tooling.py,
+  tests/test_wheelhouse.py, tests/test_wheelhouse_acquire.py,
+  tests/test_wheelhouse_launcher.py, tests/test_checker_launcher.py,
+  tests/test_launcher.py, tests/test_image_retirement.py,
+  tests/fixtures/package_outputs.py: consolidate generic mechanisms into SDK/Tool
+  tests, retain only Net's actual reviewed advisory/source/profile semantics.
+KEEP tests/operator/normative/test_build_selection.py,
+  tests/operator/normative/test_runtime_outputs.py,
+  tests/test_artifacts.py, tests/test_checker.py, tests/test_checker_engine.py,
+  tests/test_unicore_preparation.py, tests/test_baseline_admission.py,
+  tests/test_baseline_client.py, tests/test_baseline_launcher.py,
+  tests/test_baseline_model.py, tests/test_baseline_output.py,
+  tests/test_baseline_outputs.py, tests/test_baseline_prepare.py,
+  tests/test_baseline_result.py, tests/test_baseline_run.py,
+  tests/test_guarded_baseline.py,
+  tests/unit/adversarial/test_provider_image.py,
+  tests/unit/normative/test_provider_image.py:
+  actual scientific/input/output assertions remain; port their invocation to the
+  common owner, deleting displaced controller fixtures rather than recreating them.
+
+KEEP deployments/nmr-localhost/compose.yaml,
+  deployments/nmr-localhost/provider.yaml,
+  deployments/nmr-localhost/config/provider.toml,
+  deployments/nmr-dapp32-com/compose.yaml,
+  deployments/nmr-dapp32-com/provider.yaml,
+  deployments/nmr-dapp32-com/config/provider.toml:
+  actual public policy/topology; normal shared deployment, no alternate lookup.
+DELETE config/deployment.toml.example: obsolete route-generator contract.
+CHANGE repository_checks/quality/test_source_inventory.py: remove its assertion
+  that preserves that unused example; derive actual current source authority.
+
+11. Maintainer clients: adopt, do not create new infrastructure islands
+-----------------------------------------------------------------------
+
+nmr-input:
+DELETE infrastructure/container.py -> common build/acquire/test lifetime.
+DELETE infrastructure/operator.py -> shared literal operator/endpoint/cache owner.
+DELETE infrastructure/testing.py: it currently just forwards run_package().
+CHANGE infrastructure/release.py: retain version/tag/artifact/index/qualification
+  policy, remove raw client/process/operator implementation and ad hoc tmp/release.
+CHANGE containers/package/run.py: actual build wheel/sdist, installed decoding,
+  lightweight contracts and artifact-equivalence recipe INSIDE owned worker.
+  Common package/installer supplies checked environments; remove its repeated
+  generic selection/installation setup, not the artifact-equivalence assertions.
+CHANGE infrastructure/fixtures/run.py: specimen layout/admission only; remove
+  raw Docker client, pull/build/inspect/remove, Git TAR capture, temporary scope
+  cleanup and raw container execution. Existing make/fixtures.mk declares the
+  generator phases through shared acquire/build/test and owns no second lifetime.
+KEEP infrastructure/fixtures/generate.mjs,
+  infrastructure/fixtures/generate_input_fixtures.mjs,
+  infrastructure/fixtures/generate_nmrium_fixtures.mjs: real fixture provenance.
+CHANGE containers/fixtures/Dockerfile: actual fixture generation environment.
+  Acquire its exact npm-lock-selected dependencies through common acquisition,
+  then construct offline. npm owns JS integrity/lock semantics, not a custom
+  host parser or a forced Python lock. Same process/route/build lifetime owner.
+KEEP builds/fixtures/frontend.json: real pinned frontend revision/artifact input.
+KEEP builds/package/pyproject.toml and builds/package/wheelhouse.lock:
+  actual package/qualification environment intent and complete selection.
+ADD compose/images.yaml: declare fixtures -> containers/fixtures/Dockerfile;
+  reference the immutable external package-worker base and actual project/lock
+  for owned package/test operations without inventing a package image build.
+DELETE builds/package/runtime.toml: move its sole image fact to that declaration
+  and its Tool identity to ADD builds/wheelhouse-release.json. No parallel pin.
+CHANGE Makefile: direct shared front doors plus real release/fixture targets.
+DELETE make/config.mk, make/build.mk and make/test.mk after moving their literal
+  bindings into Makefile; remove copied orchestration, not actual goals.
+KEEP/CHANGE make/release.mk and make/fixtures.mk: real domain recipes, common lifetime.
+ADD make/bootstrap/release.json and GENERATED acquisition distribution:
+  normal immutable SDK source import, no developer SDK checkout requirement.
+DELETE tests/operator/test_container_lifecycle.py and tests/operator/test_operator.py:
+  consolidate necessary generic cases in existing shared tests.
+CHANGE tests/operator/test_release.py: actual nmr-input artifact/tag/index policy,
+  shared invocation/evidence, no mock of a removed local container controller.
+KEEP pyproject.toml, src/nmr_input/, actual decoding tests and scientific fixture
+  data: these are the library, not host infrastructure debt.
+
+Wheelhouse: section 4 is its exact maintainer adoption ledger. It does not retain
+make/run.sh as an exception merely because it builds the shared Tool itself.
+
+nmr-api-v1 affected host boundary:
+CHANGE requirements.provider-tools-source.json: exact new public source identity.
+GENERATED checked-in acquisition source selected by that record: normal importer,
+  full manifest verify, no edited copied transport/guard.
+CHANGE repository_checks/test_acquisition_bootstrap.py: actual cold compatibility.
+  Existing API database, upload, signing, web and lifecycle product requirements
+  stay at their owners; six-provider packaging is not an API product rewrite.
+  Any API caller of a removed SHARED host interface moves to its replacement in
+  this cutover. An API application operation unrelated to that interface is not
+  made a provider role just to expand this ledger.
+
+12. Execution checklist: one cutover, in dependency order
+--------------------------------------------------------
+
+The existing file ledger is the work assignment. Start implementation from it;
+do not create another inventory, pilot plan or compatibility design. Check a box
+only when its result exists and its relevant check passes. A plan or a commit
+alone is not completion evidence.
+
+[ ] 1. Establish the common contract and starting measurement.
+    Confirm the declaration -> complete environment -> captured operation ->
+    result interfaces already specified above. Record starting revisions and
+    LOC for the whole cutover so deletions and additions remain measurable.
+    Assign one shared integration owner and the three provider pairs below.
+
+[ ] 2. Finish the shared implementation from the existing donors.
+    Complete Wheelhouse's groups/constraints/selection contract; consolidate
+    acquisition, capture, package/build/test/deploy/retire execution, logging
+    and cleanup in the named SDK owners. Move the shared assembly and test
+    runner; remove competing finalizers. SDK maintainer lanes use these same
+    owners. Preserve genuine phase semantics; add no generic workflow engine.
+
+[ ] 3. Convert all consumers in parallel against that one contract.
+    Begin as soon as the interfaces are fixed; do not wait for a public release
+    or for the first provider pair to finish. Each conversion includes target
+    declarations, coherent complete locks, common front doors, real domain
+    recipes and deletion of displaced code/tests in the SAME change.
+    [ ] ChefNMR2, including CUDA and ANTLR preparation (section 6).
+    [ ] MolDeTr, including CUDA and InputReader duties (section 6).
+    [ ] SECS, including GPU, index modes and reference workflows (section 7).
+    [ ] MAGNeT, all three model CPU/CUDA targets and products (section 8).
+    [ ] NMRPeak, including benchmark and checkpoint workflows (section 9).
+    [ ] NMRNet, including geometry, Uni-Core and baseline workflows (section 10).
+    [ ] Wheelhouse and nmr-input maintainer lanes, plus affected API callers
+        (sections 4 and 11); SDK self-adoption completes with step 2.
+
+    Resolve environments for the intended interpreter/platform/SDK/science
+    combination. Existing locks supply useful evidence, not an obligation to
+    preserve old versions, formats or broken combinations. Source-built runtime
+    dependencies enter as verified pinned wheels from their actual recipes.
+    Scientific behavior is qualified against its real contracts and oracles.
+
+[ ] 4. Prove the complete candidate and remove remaining duplicate authority.
+    Run the existing shared boundary tests once at their owner; run consumer
+    wiring and actual installed scientific checks where their semantics differ.
+    Exercise a normal target addition, a shared correction, cancellation and
+    recovery. Independently inspect remaining host code as well as deleted-file
+    absence. Fix findings at their owner, updating every affected consumer.
+    Measure the full LOC delta; reduce remaining machinery until it is negative.
+
+[ ] 5. Publish the dependency-ordered immutable artifacts.
+    Publish the qualified Tool, SDK and changed scientific artifacts in their
+    actual dependency order. Candidate artifacts may qualify consumers before
+    publication. Bootstrap from already-issued tools/owners as specified above;
+    no release depends on acquiring itself or an unpublished prerequisite.
+    Use a new version for new bytes; never overwrite a published release.
+
+[ ] 6. Adopt the public artifacts through the normal acquisition lanes.
+    All providers and maintainer clients update their issued pins and generated
+    distributions normally. Verify manifest identity and the affected consumer
+    checks, remove private candidate references, and commit the final cutovers.
+    No copied donor tree, fallback compiler or old execution path remains.
+
+[ ] 7. Build and activate the final deployments locally and on ProArt.
+    Each host acquires and builds for itself through WLAN and the selected
+    Engine. Use the actual configured CPU/GPU roles and scientific/index modes.
+    Execute benchmark/reference/utility workflows through the same owners.
+    Normal up/down performs the cutover, including controlled restarts. Verify
+    installed images/SDK/input pairings, accepted Hello, useful failure reporting
+    and following work; run the GPU scientific checks on the applicable hardware.
+    Ordinary lanes retain their own results and logs. No transferred private
+    bundle, manual log redirection or hand-written completion receipt is needed.
+
+[ ] 8. Close the whole cutover.
+    Confirm all section 13 checks, normal recovery and obsolete-image cleanup.
+    Verify no old imports, aliases, selectors, locks or candidate pins remain.
+    Record final revisions, operational evidence and the negative aggregate LOC
+    delta; reconcile note 141 with the actual completed work. Historical notes
+    and terminal evidence carry no executable fallback or compatibility duty.
+
+Working rules:
+  - Use the main checkouts. Shared integration and the Chef/Mol, SECS/Net and
+    Magnet/Peak pair work proceed concurrently with independent audits/tests.
+    SDK/Tool and maintainer-client files have explicit disjoint edit ownership.
+  - Commit meaningful coherent changes throughout. Move a responsibility and
+    delete its displaced implementation together; step 8 is a residual check,
+    not a deferred deletion phase. No protected profile or retained legacy path.
+  - Run Ruffer checker AND formatter before and after Python edits; fix the hot
+    code. Reuse/adapt existing tests. After a correction, rerun the affected
+    boundary; full release qualification runs on the coherent candidate.
+  - Schedule heavy scientific jobs to avoid timing interference. Do not turn
+    that resource constraint into serial source work or per-file approval gates.
+
+13. Small set of decisive acceptance checks
+-------------------------------------------
+
+[ ] All six + maintainer clients use named common owners. Every DELETE/MOVE/
+    RENAME above is completed with its callers. No old helper imports or alias
+    path can resurrect a local controller.
+[ ] Every remaining provider infrastructure function owns an actual domain
+    decision or supplies declared facts to a shared operation. Inspect the
+    remaining code, including files marked KEEP, for copied mechanisms; removing
+    only the files named in this design is insufficient evidence of completion.
+[ ] Every maintained environment, including GPU and benchmark, has one complete
+    checked installation selection and actual target ABI/import/protocol proof.
+    Source recipes use verified artifacts. Derived install files are not inputs.
+[ ] One ordinary target addition and one shared policy correction reach all
+    applicable consumers without a second inventory or mirrored algorithm edit.
+[ ] Cold host source/tool/base acquisition is WLAN-bound, works before the
+    first image and yields exact offline-usable content in the selected Engine.
+[ ] Existing shared regressions prove pre-effect refusal, known failure,
+    repeated cancellation/held cleanup, full pipes, unknown daemon completion,
+    borrower protection and exact once-only publication. Normal recovery and
+    retirement need no hand-crafted script or fabricated terminal state.
+[ ] Actual installed domain checks preserve scientific outputs/tolerances,
+    checkpoint/input identity, source capacity, target grants and useful
+    permitted failure information. A following Job continues normally.
+[ ] Immutable public releases are acquired normally by every consumer. Fresh
+    host deployment evidence identifies the actual selected environment and
+    installed images, including real GPU execution for GPU acceptance.
+[ ] Aggregate production + tests + docs + tracked distribution delta is negative.
+    Report these components and the total; no excluded new infrastructure island.
+
+No profile exception, retained legacy executor, private deploy pin or deferred
+consumer can satisfy these checks. A missing capability is work to finish at
+the shared owner, not a justification to keep a provider-local substitute.
