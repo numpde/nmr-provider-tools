@@ -1329,6 +1329,22 @@ layout and remaining structural cleanup must not delay these failure-path repair
       returned-versus-raised shared-batch retention contract explicitly; it is
       not an established disclosure. Preserve settled resource facts when
       reporting historical cleanup errors.
+      The capture-bound subset is now corrected and published in
+      `nmr-diagnostics 0.1.2`, qualified source `a4969c5b`, package index
+      `17ddc168`. Oversized literals reserve their explicit truncation marker
+      inside the existing 8,192-character codec bound. Excess exception notes
+      set the existing omission flag while retaining the first eight EXTERNAL
+      values. Actual exception/observation producers, ASCII/Unicode boundaries,
+      redaction, codec identity and independent public-view reductions are
+      covered. Both the issued wheel and the wheel rebuilt from its source
+      distribution pass all 42 installed tests; exact release logs and six
+      artifact identities are in `release-artifacts/nmr-diagnostics-v0.1.2`.
+      Two independent source audits are clear. Ruffer checker and formatter
+      ran before and after; unrelated findings remain. This does not make
+      `omitted=False` a completeness predicate or change disclosure defaults.
+      SDK 0.15.10 dependency adoption and applicable provider source/build/runtime
+      acceptance remain pending; publication alone does not raise their runtime
+      floor. Other adjacent findings in this item remain open.
 - [x] Keep interpreter handoff concise by default and make the admitted model
       explanation available through the existing history tool. The SDK already
       sends catalogue metadata, not record bodies, in the successor's initial
