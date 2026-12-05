@@ -14,12 +14,160 @@ Small private commits can make this work reviewable. They do not define separate
 completion claims. The deliverable is the shared owner, all applicable consumers,
 deletion of the displaced paths, and operational acceptance together.
 
+## Grand plan: execution order and completion gates
+
+This is the execution plan for the whole remaining goal, not just the host
+extraction. Note 141 retains the detailed functional requirements and historical
+receipts; this note owns the cutover sequence. The source census below is the
+coverage map, not a new runtime profile registry.
+
+The finished system must satisfy all of these statements:
+
+1. A generic correction is implemented once at its shared owner and reaches
+   every applicable consumer through a qualified release. Verified bootstrap
+   snapshots are distribution of that owner; independently edited controllers
+   are not.
+2. Product repositories retain scientific decisions, dependency intent, role
+   inputs, fixtures and literal commands. Adding an ordinary CPU role uses those
+   existing declarations, without another profile inventory or copied lifecycle.
+3. A fresh checkout can acquire its sources, tools, images and wheels through
+   the selected WLAN route, then build and test offline in the selected Engine.
+   Neither another checkout's cache nor its built images are prerequisites.
+4. Normal lanes own bounded private evidence and cleanup. Known local refusal,
+   settled failure, cancellation and unresolved effects remain distinguishable;
+   terminal output cannot hang cleanup, cause replay or change settled work.
+5. Real provider chains retain useful permitted type, step, input values and
+   causes through correction, workers, batches, terminal delivery and logs.
+   Refusal does not restart the provider or strand an Attempt. A following Job
+   proceeds under the existing local durable-handoff contract; remote API
+   acknowledgement is separately proved, not a new admission barrier.
+6. Recording is one SDK/provider feature, initially enabled for all Jobs,
+   protected for operators and entirely background-only. Its failure never
+   blocks processing, holds an Attempt, changes an outcome or permits replay.
+7. Equivalent authorized CPU configuration and operator paths converge; atomic
+   configuration replacement reaches the next operation while active operations
+   keep their snapshots. Protected GPU interfaces remain explicitly excluded.
+8. Completion includes all consuming deletions, ordinary public acquisition,
+   six local CPU acceptances and four authorized ProArt CPU acceptances. Source,
+   contained qualification, built images and deployment are separate evidence.
+
+### Work packages
+
+These packages define ownership and dependencies. They are not permission to
+ship a partial provider migration or to add a generic workflow interpreter.
+
+| Package | Concrete deliverable and deletion boundary | Required proof before closure |
+| --- | --- | --- |
+| A — Settle the current candidate | Finish the exported operation owner's bounded reporting and SDK self-adoption. Preserve the primary result when final reporting fails, retain unknown retirement, and prevent subsequent automatic image effects on an unknown fact. | Real full unread stdout/stderr pipes; held cleanup and repeated signals; pre-dispatch failure; original status/result; no replay; no later retirement effect. Existing focused passes do not close the remaining audit counterexample. |
+| B — Cold acquisition and package selection | Extend the existing route/acquisition owners for interface-bound sources, tool archives and immutable base/frontend images. Qualify Wheelhouse's group, issued-constraint, seed and selected-upgrade contracts on every actual in-scope dependency shape. | DNS/TCP use the selected interface; exact digest/platform survives import into the selected Docker store; normal offline use. Real profile resolution/acquisition/check, unchanged scientific selections on initial migration, and invalid constraints/source evidence refuse at their owner. |
+| C — Shared host transactions | Supply fixed package prepare/lock/acquire/check, image build, test, source capture, read-only operations and image retirement through existing SDK process/run owners. SDK lanes use the shipped implementations. | Actual Make entrypoints and child joins; ordered workers and bounded logs; offline builds; atomic output admission; known pre-effect failure versus unknown effects; protected borrowers and obsolete-image reclamation. Delete displaced SDK-private implementations too. |
+| D — Runtime functionality and conformance | Close remaining composed diagnostic and reporting gaps at existing owners. Put the shared conformance support in the existing test-support distribution and bind all six real Sessions/interpreters/tools. | Real declared refusal, malformed correction, exhaustion, deadline, cancellation, uncertain native settlement and following Job; local durable ACK and remote terminal ACK separately; current-Job facts useful, foreign data/secrets excluded; actual advertised schema agrees with its validator. Preserve already-qualified scientific results. |
+| E — Background recording | Implement the single SDK writer at the existing processing/conversation boundaries, with configuration, operator retrieval, bounded retention and explicit gaps. No API transcript store or assumed future consent API. | Off/on, queue pressure, slow/full/unavailable sink, cancellation and restart leave normal outcomes and progress unchanged; credentials excluded; operator access and missing/truncated records are honest. Separate recording from model-handoff history. |
+| F — Complete consumer replacement | Prepare all six provider patches together, plus nmr-input and Wheelhouse maintainer-host adoption and the API's affected host compatibility refresh. Use normal candidate import, pure domain projections, canonical locks and authorized CPU config homes. | Every exposed lane/profile is accounted for; old controller/alias/loader deleted with its callers; no SDK-checkout dependency; exact real grants preserved. Keep scientific source recipes and independent package authorities; remove their generic transaction ownership. |
+| G — Whole-candidate acceptance | Qualify the complete owner/tool/consumer set before SDK publication or provider activation. Audit authority absence and ordinary evolution, not just the latest slice. | All applicable real consumer suites, source/manifest closure, cold-route and cleanup proofs, no relevant regression or half-migration. One new ordinary CPU role and one shared policy correction require no mirrored controller edits. Baseline unrelated quality failures remain named, never counted as green. |
+| H — Release, acquire and activate | Publish the dependency-ordered qualified artifacts, acquire exact public bytes normally everywhere, then activate FW six and ProArt four CPU graphs through maintained lanes. | Public/candidate identity, installed dependency and caller/worker pairing, actual image/grants/readiness, zero early restarts and post-start accepted Hello; preserved scientific assets, credentials, queues and non-target services. ProArt builds for itself through WLAN; no transferred bundles. |
+| I — Final simplicity and completion audit | Remove rejected experiments, obsolete helpers/config paths and displaced tests; close normal recovery/retention and remaining unnecessary barriers at their owners. Reconcile note 141 against actual evidence. | Ordinary change, cold setup, interrupted recovery and cleanup need no ad hoc scripts, manual JSON, chmod or caller log redirection. Every applicable cell is proved; genuine protected/external blockers stay open rather than becoming a completion exception. |
+
+Package D also closes the applicable uploaded-input ownership trace: SDK grants,
+transfer and lifetime, nmr-input discovery/decoding, and local scientific
+selection/conversion. Its shared-batch proof must state which captured policy
+governs execution evidence and how each participant applies its own output
+policy; combining participant permissions is not the default. Changed wire
+representations require compatible API/delivery readers before producer
+activation. Preserve the qualified fixes and scientific oracles already recorded
+in note 141; a missing composition proof is not evidence that all those fixes
+need rewriting. Use existing typed evidence and causal links, not another reason
+taxonomy or permission registry.
+
+Package B starts at the checked-in source updater, not at the first container.
+The current `source_download.update()` calls `public_release.download_asset()`
+through an ordinary urllib opener without route selection. Fix that existing
+owner and prove the source-archive request, DNS, redirects and payload transfer
+all use the selected interface. A routed later wheel/container fetch cannot
+qualify this earlier cold-bootstrap gap.
+
+The dependency order is **A → C** and **B → package/build parts of C**;
+**D** and **E** can proceed at their existing runtime owners, with recording
+capture hooks consuming the stabilized diagnostic/conversation contract from D.
+Read-only consumer projections and regression design for **F** proceed in
+parallel, then consume the frozen interfaces from **B/C/D/E**. **G** receives the
+complete replacement set. **H** starts only after that acceptance; **I** audits
+the resulting whole system. Recording must not delay an urgent functional
+repair, but the full goal cannot be completed without its own evidence.
+
+Keep source work and operational switching distinct. Do not publish an API just
+to discover whether the other five consumers can use it. Candidate archives and
+the ordinary explicit candidate importer support contained compatibility proof;
+production uses only the subsequently published release and regular updater.
+The prerequisite Wheelhouse algorithm release is independently qualified before
+the SDK freeze, as ordered below. It is not an intermediate provider rollout.
+
+### Release and rollout order
+
+1. Qualify the required Wheelhouse runtime artifact against all relevant
+   dependency shapes, then publish that independent tool artifact.
+2. Select those exact public tool bytes in the SDK host candidate. Qualify the
+   exact candidate SDK bytes against every complete consuming patch set through
+   the normal contained candidate importer. Consumer logic/deletion commits can
+   already exist on the cutover branches; public pin commits do not exist yet.
+   Only after this complete compatibility proof, publish the SDK artifacts
+   through the maintained release owner and verify public readback.
+3. Replace candidate imports with ordinary public acquisition, verify the
+   manifest and commit the final public pins and consuming changes, including
+   Wheelhouse's own maintainer-host change. This breaks the apparent release
+   cycle: the tool algorithm release does not depend on its later host-only
+   controller adoption. Host archives, runtime wheels, nmr-input and test support
+   advance only where their actual contracts changed.
+4. Verify all public-byte substitutions against the qualified candidate before
+   the activation window. Re-run affected checks for material differences;
+   identical runtime/scientific inputs do not justify another dependency or
+   model cycle solely because a host-only artifact advanced.
+5. Use one local mutation window at a time for the six CPU providers, then the
+   four authorized ProArt CPU providers. Each uses the same maintained front
+   doors and records its own acceptance. No protected GPU activation, external
+   model replay or new live test Job is part of this plan.
+
+### Parallel working contract
+
+- The coordinator owns interfaces, tracked integration, adjudication, the
+  dependency graph and the completion decision. Workers receive bounded,
+  disjoint investigation, test or critique tasks in the same workspace.
+- Route/package capability, host transactions, runtime conformance and recording
+  are independent owner workstreams. Consumer pairs can prepare their domain
+  projections concurrently after the shared contracts are explicit. Do not
+  copy an incomplete controller into six repositories to create parallelism.
+- Independent auditors review actual integrated bytes against the invariants;
+  they do not inherit a requested conclusion. Separate test workers exercise
+  normal lanes. Serialize only shared index/publication ownership, genuinely
+  timing-sensitive/heavy tests and host mutations.
+- Freeze each lane's relevant source/input set until it is terminal, then
+  consume its actual result before changing those bytes. A changing-source run
+  is diagnostic, not final acceptance. Re-run only affected boundaries after a
+  correction; do not restart unrelated green suites or repeat unchanged model
+  qualification to manufacture activity.
+- Commit coherent audited source boundaries promptly. Keep temporary migration
+  code private to the cutover branches and remove it before qualification;
+  frequent commits are not separate releases or completion claims.
+
+The immediate next implementation action is package A's already-identified
+reporter-status/automatic-retirement correction, with its focused regression.
+The uncommitted bounded-reporting candidate's 20 operation-log tests and 16
+operation/identity tests pass in normal records
+`tmp/20261205-084447-463873_test` and
+`tmp/20261205-084451-581529_test`; those passes do not exercise that final audit
+counterexample. The SDK branch remains unpublished. Wheelhouse's `0c2c892`
+candidate is likewise unpublished. All consuming and rollout packages remain
+open; this plan does not claim current live-state verification.
+
 ## Review and current state
 
 Implementation was paused for two independent review passes and a separate
 coordinator source review. Pass one independently mapped host/package ownership
-and runtime/operations ownership. Fresh workers made pass two over evolution
-scenarios and failure/coverage boundaries without receiving pass one's results.
+and runtime/functionality ownership. Two fresh workers made pass two over
+evolution/simplicity and execution/failure boundaries without receiving pass
+one's results. The refresh clarified the first source-download route, prerequisite
+tool versus complete-SDK publication, candidate versus public consumer commits,
+receiver compatibility and the distinct historical/current test records.
 The coordinator checked the actual sources, duplicate hashes, package contracts,
 deployment adapters, public configuration paths and archive construction.
 These are source/design findings, not executed cutover qualification. Candidate
@@ -441,8 +589,8 @@ logs per lane. Engine rotation remains a separate per-container limit.
 An unsuccessful worker or known local refusal cannot become success merely
 because a caller catches its status. Unknown creation/removal stays protected.
 
-The maintained focused lanes pass 15 operation/log tests, 15 existing native
-operation tests and four ordered-retirement tests. Their normal records are
+The first operation/log candidate passed 15 operation/log tests, 15 existing
+native-operation tests and four ordered-retirement tests. Its normal records are
 `tmp/20261205-063841-541430_test`, `tmp/20261205-063933-520340_test` and
 `tmp/20261205-063933-511411_test`. Coverage includes distinct sequential logs,
 aggregate bounds, swallowed failures/refusals, live output, repeated signals
@@ -472,7 +620,8 @@ refuses subsequent dispatch, removes unused operation scratch and releases its
 lease while preserving the separate private setup cause. Genuinely unknown
 create/native/acquisition outcomes remain protected.
 
-Nine maintained focused modules pass 141 tests: extracted bundle 9, operation
+The committed public-closure candidate `54faf82f` passed nine maintained focused
+modules, 141 tests: extracted bundle 9, operation
 logs 15, native-operation/identity 16, ordered retirement 4, acquisition scope 49,
 Engine-cache caller 6, publication 19, old-delivery retirement 6 and deployment
 17. Final bundle and operation proofs are
@@ -482,7 +631,9 @@ the log/held-lease proof is `tmp/20261205-081403-854962_test`, acquisition is
 `tmp/20261205-080744-215700_test`. The extracted owner runs beside a distinct
 consumer checkout and unrelated ambient root; logs and records belong only to
 the explicit consumer. Its bytes match the canonical source. Independent
-source/failure review is clear after the preparation correction.
+source/failure review was clear after the preparation correction. These are the
+committed closure's results; the later uncommitted bounded-reporting candidate
+and its remaining counterexample are described in the grand plan above.
 
 Ruffer checker/formatter ran before and after on affected Python files; hot
 findings were corrected without an unrelated sweep. The latest broader quality
