@@ -58,7 +58,7 @@ ship a partial provider migration or to add a generic workflow interpreter.
 
 | Package | Concrete deliverable and deletion boundary | Required proof before closure |
 | --- | --- | --- |
-| A — Settle the current candidate | Finish the exported operation owner's bounded reporting and SDK self-adoption. Preserve the primary result when final reporting fails, retain unknown retirement, and prevent subsequent automatic image effects on an unknown fact. | Real full unread stdout/stderr pipes; held cleanup and repeated signals; pre-dispatch failure; original status/result; no replay; no later retirement effect. Existing focused passes do not close the remaining audit counterexample. |
+| A — Settle the current candidate | Finish the exported operation owner's bounded reporting and SDK self-adoption. Preserve the primary result when final reporting fails, retain unknown retirement, and prevent subsequent automatic image effects on an unknown fact. | Real full unread stdout/stderr pipes; held cleanup and repeated signals; pre-dispatch failure; original status/result; no replay; no later retirement effect. Recorded and unrecorded callers need surviving diagnostic evidence; the remaining unrecorded edge closes with C. |
 | B — Cold acquisition and package selection | Extend the existing route/acquisition owners for interface-bound sources, tool archives and immutable base/frontend images. Qualify Wheelhouse's group, issued-constraint, seed and selected-upgrade contracts on every actual in-scope dependency shape. | DNS/TCP use the selected interface; exact digest/platform survives import into the selected Docker store; normal offline use. Real profile resolution/acquisition/check, unchanged scientific selections on initial migration, and invalid constraints/source evidence refuse at their owner. |
 | C — Shared host transactions | Supply fixed package prepare/lock/acquire/check, image build, test, source capture, read-only operations and image retirement through existing SDK process/run owners. SDK lanes use the shipped implementations. | Actual Make entrypoints and child joins; ordered workers and bounded logs; offline builds; atomic output admission; known pre-effect failure versus unknown effects; protected borrowers and obsolete-image reclamation. Delete displaced SDK-private implementations too. |
 | D — Runtime functionality and conformance | Close remaining composed diagnostic and reporting gaps at existing owners. Put the shared conformance support in the existing test-support distribution and bind all six real Sessions/interpreters/tools. | Real declared refusal, malformed correction, exhaustion, deadline, cancellation, uncertain native settlement and following Job; local durable ACK and remote terminal ACK separately; current-Job facts useful, foreign data/secrets excluded; actual advertised schema agrees with its validator. Preserve already-qualified scientific results. |
@@ -149,15 +149,18 @@ the SDK freeze, as ordered below. It is not an intermediate provider rollout.
   code private to the cutover branches and remove it before qualification;
   frequent commits are not separate releases or completion claims.
 
-The immediate next implementation action is package A's already-identified
-reporter-status/automatic-retirement correction, with its focused regression.
-The uncommitted bounded-reporting candidate's 20 operation-log tests and 16
-operation/identity tests pass in normal records
-`tmp/20261205-084447-463873_test` and
-`tmp/20261205-084451-581529_test`; those passes do not exercise that final audit
-counterexample. The SDK branch remains unpublished. Wheelhouse's `0c2c892`
-candidate is likewise unpublished. All consuming and rollout packages remain
-open; this plan does not claim current live-state verification.
+The bounded-reporting candidate now preserves settled work and refuses later
+automatic image effects after reporting leaves retirement unconfirmed. Its 21
+operation-log tests and 17 operation/identity tests pass in normal records
+`tmp/20261205-091250-229266_test` and
+`tmp/20261205-091328-317301_test`, including the final audit counterexamples.
+The next implementation boundary is the fixed package/build transaction and its
+normal captured inputs, durable records and output admission. Existing non-test
+operations without a dated run also need that record ownership, including the
+diagnostic-retention edge described below. The SDK branch remains unpublished.
+Wheelhouse's `0c2c892` candidate is likewise unpublished. All consuming and
+rollout packages remain open; this plan does not claim current live-state
+verification.
 
 ## Review and current state
 
@@ -632,8 +635,8 @@ the log/held-lease proof is `tmp/20261205-081403-854962_test`, acquisition is
 consumer checkout and unrelated ambient root; logs and records belong only to
 the explicit consumer. Its bytes match the canonical source. Independent
 source/failure review was clear after the preparation correction. These are the
-committed closure's results; the later uncommitted bounded-reporting candidate
-and its remaining counterexample are described in the grand plan above.
+committed closure's results; the later bounded-reporting candidate
+is described in the grand plan above.
 
 Ruffer checker/formatter ran before and after on affected Python files; hot
 findings were corrected without an unrelated sweep. The latest broader quality
@@ -643,8 +646,47 @@ corrected afterward; no whole-quality green claim is made. The remaining
 source-quality inventory and its scanning of old private workflow outputs
 require their own closure. Do not widen permissions or erase private evidence
 to make that scan pass. Fixed shared source-capture/test/package/build/retirement
-operations, bounded final reporting under caller-pipe backpressure, all consuming
-replacements and full public qualification remain open.
+operations, all consuming replacements and full public qualification remain
+open.
+
+The later bounded-reporting change queues final warnings until cleanup, lease
+release and outcome publication have finished, then makes one bounded print-only
+attempt through the existing native supervisor. Private cleanup has bounded
+native evidence rather than writing failures directly into the caller's pipe.
+Actual full unread stdout/stderr tests preserve success, original worker failure
+and genuinely unfinished cleanup; they do not use nonblocking pipe writes or an
+output drainer. The committed pre-change reporter hangs until the fixture's
+15-second watchdog in `tmp/20261205-083959-890425_test.failed`.
+
+The final composition regression first exposes success being rewritten to
+exit 2 in `tmp/20261205-090440-480674_test.failed`, then exposes automatic image
+retirement starting after an unknown reporter fact in
+`tmp/20261205-090509-209187_test.failed`. The corrected final suites pass 21 and
+17 cases in the records above. Reporter failure cannot change the settled
+primary record/status or replay effects; the SDK adapter does not start image
+retirement on an unconfirmed native fact. A prior unknown fact prevents another
+native reporter from starting at all. Its queued diagnostic is attempted as a
+private, capped 64-KiB `logs/finalization.log` under the retained run; the
+regression checks no native dispatch, unchanged uncertainty and mode 0600.
+The extracted bundle and ordered-retirement suites also passed nine and four
+cases before the final no-reporter-on-unknown correction, in
+`tmp/20261205-090642-624578_test` and
+`tmp/20261205-090642-585397_test`; the final 21/17 runs exercise that correction.
+
+Independent final review is clear for the recorded operation boundary after
+the no-further-native correction. It identified a remaining non-test evidence
+edge: if private cleanup becomes unconfirmed after deleting operation scratch,
+an operation without a dated run may have no surviving directory for the queued
+final diagnostic. Its unknown retirement/status is preserved, but diagnostic
+retention is not proved. Close this through the normal dated-record ownership
+for fixed shared transactions; do not add a separate fallback logger or count
+all unrecorded SDK callers as complete. The separate existing SDK image-retirer
+also remains part of the shared-retirement cutover, not this reporting proof.
+Ruffer checker and formatter ran before and after the two Python fixtures;
+new hot-code naming/layout findings were corrected and return annotations added.
+The log fixture retains 42 unreviewed findings, while the operation fixture's
+existing inventory falls from 105 to 102; neither is presented as whole-file
+quality green. No runtime wheel, provider service or public release changed.
 
 The concrete package-contract audit also identified prerequisites at Wheelhouse,
 rather than scientific reasons to retain other lock controllers:

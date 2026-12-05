@@ -279,6 +279,23 @@ operation_teardown() {
     timeout --signal=TERM --kill-after=2s 30s "${engine[@]}" "$@"
 }
 
+operation_report() {
+    if ! "$inference_retirement_confirmed"; then
+        local diagnostic_directory=$operation_directory
+        if [[ -n $operation_test_run ]]; then diagnostic_directory=$operation_test_run/logs; fi
+        # Do not start another native client after unknown retirement. Keep
+        # up to 64 KiB of queued diagnostics with the existing private evidence.
+        # A failed evidence write cannot establish settlement or authorize retry.
+        { umask 077; LC_ALL=C printf '%.65536s' "$1" > "$diagnostic_directory/finalization.log"; } 2>/dev/null || :
+        return 2
+    fi
+    # This print-only child borrows no operation inputs.
+    inference_native 'operation reporting' 2 stdio bash -c '
+        printf "%s" "$1" >&2
+        printf "%s" "$2"
+    ' bash "$1" "$2"
+}
+
 operation_exit() {
     local status=$1
     if operation_finish "$status"; then status=0; else status=$?; fi
@@ -288,7 +305,7 @@ operation_exit() {
 # Terminal exit adapters call this once and exit with its effective status.
 # Signals stay ignored after return so final reporting cannot interrupt cleanup.
 operation_finish() {
-    local status=$1 failed=false identifier receipt
+    local status=$1 failed=false identifier receipt public_error public_success= cleanup_status
     local -a identifiers=()
     if [[ $status == 0 && ${operation_test_worker_status-0} != 0 ]]; then status=$operation_test_worker_status; fi
     trap - EXIT
@@ -369,28 +386,51 @@ operation_finish() {
         failed=true
     fi
     if "$create_pending" || "$retain_operation" || "$failed"; then
-        printf 'Container cleanup could not release all inputs safely. Retained operation %q and client %q; inspect owned containers with label %q.\n' \
-            "$operation_directory" "$docker_client_directory" "$operation_label" >&2
+        printf -v operation_diagnostic '%sContainer cleanup could not release all inputs safely. Retained operation %q and client %q; inspect owned containers with label %q.\n' \
+            "$operation_diagnostic" "$operation_directory" "$docker_client_directory" "$operation_label"
         if [[ $status == 0 ]]; then status=2; fi
     else
-        if rm -rf -- "$operation_directory" && docker_client_cleanup; then :; else
+        # File cleanup has no public stream dependency either; its capped
+        # native evidence retains filesystem causes without pinning the lease
+        # behind an unread caller pipe.
+        cleanup_status=0
+        if inference_native 'operation private input cleanup' 30 discard bash -eu -c '
+            source "$1"
+            docker_client_directory=$2
+            rm -rf -- "$3"
+            docker_client_cleanup
+        ' bash "$operation_tools/docker_client.sh" "$docker_client_directory" "$operation_directory"; then :; else cleanup_status=$?; fi
+        operation_diagnostic+=$inference_diagnostic
+        if ! "$inference_retirement_confirmed"; then
+            retain_operation=true
             if [[ $status == 0 ]]; then status=2; fi
+        elif [[ $cleanup_status == 0 ]]; then
+            docker_client_directory=
         fi
+        if [[ $status == 0 && $cleanup_status != 0 ]]; then status=$cleanup_status; fi
     fi
     # No automatic retirement may contend with this operation's own borrow.
     image_lifecycle_unlock || { if [[ $status == 0 ]]; then status=2; fi; }
     if [[ -n ${operation_test_run-} ]]; then
         if ! "$create_pending" && ! "$retain_operation" && ! "$failed"; then
             local published
-            if published=$(operation_publish_test_record "$status"); then
+            if published=$(operation_publish_test_record "$status" 2>&1); then
                 operation_test_run=$published
-            elif [[ $status == 0 ]]; then
-                status=2
+            else
+                printf -v operation_diagnostic '%sCannot publish the test record: %s\n' "$operation_diagnostic" "$published"
+                if [[ $status == 0 ]]; then status=2; fi
             fi
         fi
-        printf 'Test record: %s (logs/worker-N; 32 MiB lane limit; engine logs rotate at 8 MiB and older output may be omitted).\n' "$operation_test_run" >&2
+        printf -v public_error 'Test record: %s (logs/worker-N; 32 MiB lane limit; engine logs rotate at 8 MiB and older output may be omitted).\n' "$operation_test_run"
+    else
+        public_error=
     fi
-    if [[ -n $operation_diagnostic ]]; then printf '%s' "$operation_diagnostic" >&2; fi
-    if [[ $status == 0 && -n $operation_success ]]; then printf '%s' "$operation_success"; fi
+    public_error+=$operation_diagnostic
+    if [[ $status == 0 ]]; then public_success=$operation_success; fi
+    # Best-effort delivery cannot rewrite a settled result or retry effects.
+    # Preserve its retirement fact so adapters cannot start a later effect.
+    if [[ -n $public_error || -n $public_success ]]; then
+        if operation_report "$public_error" "$public_success"; then :; fi
+    fi
     return "$status"
 }

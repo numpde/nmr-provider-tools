@@ -7,6 +7,7 @@ require_container()
 import fcntl
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -118,6 +119,9 @@ esac
             "PROBE_OPERATION": str(self.fixture_directory / "operation"),
             "PROBE_CLEANUP_STARTED": str(self.fixture_directory / "cleanup-started"),
             "PROBE_CLEANUP_RELEASE": str(self.fixture_directory / "cleanup-release"),
+            "PROBE_REPORT_READY": str(self.fixture_directory / "report-ready"),
+            "PROBE_REPORT_RELEASE": str(self.fixture_directory / "report-release"),
+            "PROBE_REPORT_FACT": str(self.fixture_directory / "report-fact"),
         }
 
     def command(self) -> list[str]:
@@ -138,6 +142,31 @@ source "$bundle/tools/container_operation.sh"
 operation_begin "$project" sdk-fixture
 printf '%s\n' "$operation_directory" "$docker_client_directory" > "$PROBE_OPERATION"
 engine=(bash "$PROBE_ENGINE")
+observed_finish() {
+    local status=$1
+    if operation_finish "$status"; then status=0; else status=$?; fi
+    printf '%s\n' "$inference_retirement_confirmed" > "$PROBE_REPORT_FACT"
+    exit "$status"
+}
+if [[ $PROBE_SCENARIO == reporter-unknown ]]; then
+    # Only the reporting port is faulted; work and cleanup use their real owners.
+    operation_report() { inference_retirement_confirmed=false; return 17; }
+    operation_success=$'operation completed\n'
+    trap 'observed_finish "$?"' EXIT
+fi
+if [[ -n ${PROBE_BLOCK_REPORT-} ]]; then
+    primary_status=0
+    if operation_run untimed --network none fixture-image; then :; else primary_status=$?; fi
+    operation_success=$'operation completed\n'
+    if [[ $PROBE_SCENARIO == unknown-native-report ]]; then
+        inference_retirement_confirmed=false
+        inference_native() { printf 'forbidden\n' > "$PROBE_REPORT_FACT.native"; return 99; }
+    fi
+    trap 'observed_finish "$?"' EXIT
+    touch "$PROBE_REPORT_READY"
+    while [[ ! -e $PROBE_REPORT_RELEASE ]]; do sleep 0.01; done
+    exit "$primary_status"
+fi
 if [[ $PROBE_SCENARIO == pre-dispatch ]]; then exit 19; fi
 if [[ $PROBE_SCENARIO == refused-log-directory || $PROBE_SCENARIO == swallowed-refusal ]]; then printf 'occupied\n' > "$operation_test_run/logs/worker-1"; fi
 if [[ $PROBE_SCENARIO == swallowed-failure || $PROBE_SCENARIO == swallowed-refusal ]]; then
@@ -158,13 +187,14 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
             str(self.bundle_root),
         ]
 
-    def outcome(self, lane_process_result: subprocess.CompletedProcess[str]) -> Path:
+    def outcome(self, lane_process_result: subprocess.CompletedProcess[str], *, require_report: bool = True) -> Path:
         test_runs = list((self.checkout_root / "tmp").glob("*_test*"))
 
         self.assertEqual(1, len(test_runs), lane_process_result.stderr)
         test_run = test_runs[0]
 
-        self.assertIn(str(test_run), lane_process_result.stderr)
+        if require_report:
+            self.assertIn(str(test_run), lane_process_result.stderr)
 
         # Only failed/unknown operation scratch survives production cleanup.
         for private_path in (self.fixture_directory / "operation").read_text().splitlines():
@@ -172,7 +202,12 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
 
         return test_run
 
-    def run_probe(self, engine_scenario: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+    def run_probe(
+        self,
+        engine_scenario: str,
+        *,
+        require_report: bool = True
+    ) -> tuple[subprocess.CompletedProcess[str], Path]:
         (self.fixture_directory / "calls.sequence").unlink(missing_ok=True)
 
         lane_process_result = subprocess.run(
@@ -185,7 +220,162 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
             check=False,
         )
 
-        return (lane_process_result, self.outcome(lane_process_result))
+        return (lane_process_result, self.outcome(lane_process_result, require_report=require_report))
+
+    def blocked_report(
+        self,
+        *,
+        engine_scenario: str,
+        blocked_channel: str
+    ) -> tuple[subprocess.CompletedProcess[str], Path]:
+        (read_descriptor, write_descriptor) = os.pipe()
+
+        with (
+            os.fdopen(read_descriptor, "rb", buffering=0) as blocked_reader,
+            os.fdopen(write_descriptor, "wb", buffering=0) as blocked_writer,
+        ):
+            pipe_capacity = fcntl.fcntl(blocked_writer.fileno(), fcntl.F_SETPIPE_SZ, 4096)
+            stdout_target = blocked_writer if blocked_channel == "stdout" else subprocess.PIPE
+            stderr_target = blocked_writer if blocked_channel == "stderr" else subprocess.PIPE
+
+            with subprocess.Popen(
+                self.command(),
+                env=self.environment | {"PROBE_SCENARIO": engine_scenario, "PROBE_BLOCK_REPORT": blocked_channel},
+                cwd=self.fixture_directory,
+                stdout=stdout_target,
+                stderr=stderr_target,
+                text=True,
+            ) as lane_process:
+                try:
+                    ready_deadline = time.monotonic() + 10
+
+                    while not (self.fixture_directory / "report-ready").exists():
+                        self.assertLess(time.monotonic(), ready_deadline)
+                        self.assertIsNone(lane_process.poll())
+                        time.sleep(0.01)
+
+                    self.assertTrue((self.fixture_directory / "report-ready").exists())
+                    error_stream = blocked_reader if blocked_channel == "stderr" else lane_process.stderr
+                    output_stream = blocked_reader if blocked_channel == "stdout" else lane_process.stdout
+
+                    self.assertTrue(select.select([error_stream], [], [], 3)[0])
+                    initial_stderr = os.read(error_stream.fileno(), pipe_capacity).decode()
+
+                    self.assertIn("Test record:", initial_stderr)
+                    self.assertTrue(select.select([output_stream], [], [], 3)[0])
+                    initial_stdout = os.read(output_stream.fileno(), pipe_capacity).decode()
+
+                    self.assertIn("worker stdout", initial_stdout)
+                    self.assertEqual(pipe_capacity, os.write(blocked_writer.fileno(), b"x" * pipe_capacity))
+                    (self.fixture_directory / "report-release").touch()
+
+                    # Deliberately keep this pipe unread until the owner exits.
+                    lane_process.wait(timeout=15)
+
+                    self.assertEqual(b"x" * pipe_capacity, os.read(blocked_reader.fileno(), pipe_capacity))
+                finally:
+                    (self.fixture_directory / "report-release").touch()
+
+                    if lane_process.poll() is None:
+                        lane_process.kill()
+                        lane_process.wait(timeout=5)
+
+                    for private_path in (self.fixture_directory / "operation").read_text().splitlines():
+                        self.addCleanup(shutil.rmtree, private_path, ignore_errors=True)
+
+        lane_process_result = subprocess.CompletedProcess(
+            self.command(),
+            lane_process.returncode,
+            initial_stdout,
+            initial_stderr
+        )
+
+        return (lane_process_result, self.outcome(lane_process_result, require_report=False))
+
+    def test_unread_cleanup_warning_does_not_pin_the_lease_or_settle_unknown_work(self) -> None:
+        (lane_process_result, test_run) = self.blocked_report(
+            engine_scenario="cleanup-failure",
+            blocked_channel="stderr"
+        )
+
+        self.assertEqual(2, lane_process_result.returncode)
+        self.assertTrue(test_run.name.endswith(".in-progress"))
+        self.assertFalse((test_run / "result.json").exists())
+        self.assertTrue((self.fixture_directory / "state").exists())
+
+        for private_path in (self.fixture_directory / "operation").read_text().splitlines():
+            self.assertTrue(Path(private_path).exists())
+
+        checkout_descriptor = os.open(self.checkout_root, os.O_RDONLY | os.O_DIRECTORY)
+
+        try:
+            fcntl.flock(checkout_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(checkout_descriptor)
+
+    def test_unread_success_record_preserves_the_completed_operation(self) -> None:
+        (lane_process_result, test_run) = self.blocked_report(engine_scenario="success", blocked_channel="stderr")
+
+        self.assertEqual(0, lane_process_result.returncode)
+        self.assertFalse(test_run.name.endswith((".failed", ".in-progress")))
+        self.assertEqual("success", json.loads((test_run / "result.json").read_text())["outcome"])
+        self.assertFalse((self.fixture_directory / "state").exists())
+        self.assertEqual("true\n", (self.fixture_directory / "report-fact").read_text())
+
+    def test_unread_stdout_preserves_the_successful_operation(self) -> None:
+        (lane_process_result, test_run) = self.blocked_report(engine_scenario="success", blocked_channel="stdout")
+
+        self.assertEqual(0, lane_process_result.returncode)
+        self.assertEqual("success", json.loads((test_run / "result.json").read_text())["outcome"])
+        self.assertFalse((self.fixture_directory / "state").exists())
+
+    def test_unread_failure_report_keeps_the_original_worker_failure(self) -> None:
+        (lane_process_result, test_run) = self.blocked_report(
+            engine_scenario="worker-failure",
+            blocked_channel="stderr"
+        )
+
+        self.assertEqual(23, lane_process_result.returncode)
+        self.assertTrue(test_run.name.endswith(".failed"))
+        self.assertEqual(23, json.loads((test_run / "result.json").read_text())["exit_status"])
+
+    def test_reporter_cannot_replace_an_existing_unknown_retirement_fact(self) -> None:
+        (lane_process_result, test_run) = self.blocked_report(
+            engine_scenario="unknown-native-report",
+            blocked_channel="stderr"
+        )
+
+        self.assertEqual(2, lane_process_result.returncode)
+        self.assertTrue(test_run.name.endswith(".in-progress"))
+        self.assertFalse((test_run / "result.json").exists())
+        self.assertEqual("false\n", (self.fixture_directory / "report-fact").read_text())
+        self.assertFalse((self.fixture_directory / "report-fact.native").exists())
+        finalization_log = test_run / "logs/finalization.log"
+
+        self.assertIn("Container cleanup could not release", finalization_log.read_text())
+        self.assertEqual(0o600, finalization_log.stat().st_mode & 0o777)
+        self.assertTrue((self.fixture_directory / "state").exists())
+
+    def test_unconfirmed_reporter_preserves_the_already_completed_work(self) -> None:
+        """A fault at the reporting port cannot rewrite or repeat settled work."""
+        (lane_process_result, test_run) = self.run_probe("reporter-unknown", require_report=False)
+
+        self.assertEqual(0, lane_process_result.returncode, lane_process_result.stderr)
+        self.assertEqual("success", json.loads((test_run / "result.json").read_text())["outcome"])
+        self.assertFalse(test_run.name.endswith((".failed", ".in-progress")))
+        self.assertEqual("false\n", (self.fixture_directory / "report-fact").read_text())
+        self.assertFalse((self.fixture_directory / "state").exists())
+
+        engine_calls = [
+            engine_call.split()[0]
+            for engine_call in (self.fixture_directory / "calls").read_text().splitlines()
+        ]
+
+        self.assertEqual(1, engine_calls.count("create"))
+        self.assertEqual(1, engine_calls.count("start"))
+
+        for private_path in (self.fixture_directory / "operation").read_text().splitlines():
+            self.assertFalse(Path(private_path).exists())
 
     def test_success_retains_separate_private_logs_and_keeps_live_output(self) -> None:
         (lane_process_result, test_run) = self.run_probe("success")

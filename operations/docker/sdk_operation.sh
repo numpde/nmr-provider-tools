@@ -13,7 +13,8 @@ _sdk_operation_exit() {
     if operation_finish "$status"; then status=0; else status=$?; fi
     # Shared cleanup has joined and released its borrow before the SDK's own
     # image-selection policy can request its independent exclusive operation.
-    if [[ $status == 0 && $image_retire_after_success == true ]]; then
+    # A print-only reporter can remain unconfirmed after work is settled.
+    if [[ $status == 0 && $image_retire_after_success == true && $inference_retirement_confirmed == true ]]; then
         if bash "$root/operations/docker/image_retirement.sh" --automatic >&2; then :; else
             printf '%s\n' 'Build completed; automatic image retirement failed. Retry make packages/images/retire with the same Docker context.' >&2
         fi

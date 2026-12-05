@@ -5,16 +5,16 @@ from tools.container_guard import require_container
 require_container()
 
 import os
+import pathlib
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
 import unittest
-import pathlib
 
-from tests.repository.quality.sources import ROOT
 from host.tools.work import checkout_image_lease
+from tests.repository.quality.sources import ROOT
 
 
 class CheckerOperationTests(unittest.TestCase):
@@ -294,16 +294,17 @@ exit "$status"
         self.assertEqual(["create", "start", "ps", "rm", "ps"], (self.directory / "calls").read_text().splitlines())
         self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
 
-    def test_successful_build_retires_images_only_after_cleanup_and_lock_release(self):
-        shadow = self.directory / "checkout"
+    def run_build(self, scenario: str) -> subprocess.CompletedProcess[str]:
+        """Run the actual SDK adapter with an observable image-retirement port."""
+        sdk_checkout = self.directory / "checkout"
 
-        (shadow / "host/tools").mkdir(parents=True)
-        (shadow / "host/tools/adapters").mkdir(parents=True)
-        (shadow / "host/tools/validation/upstream").mkdir(parents=True)
+        (sdk_checkout / "host/tools").mkdir(parents=True)
+        (sdk_checkout / "host/tools/adapters").mkdir(parents=True)
+        (sdk_checkout / "host/tools/validation/upstream").mkdir(parents=True)
 
-        shutil.copyfile(ROOT / "host/tools/inference_native.sh", shadow / "host/tools/inference_native.sh")
+        shutil.copyfile(ROOT / "host/tools/inference_native.sh", sdk_checkout / "host/tools/inference_native.sh")
 
-        for name in (
+        for relative_source in (
             "container_operation.sh",
             "docker_client.sh",
             "image_lifecycle.sh",
@@ -311,12 +312,16 @@ exit "$status"
             "validation/upstream/container_ids.sh",
             "validation/upstream/container_state.sh",
         ):
-            shutil.copyfile(ROOT / "host/tools" / name, shadow / "host/tools" / name)
+            shutil.copyfile(ROOT / "host/tools" / relative_source, sdk_checkout / "host/tools" / relative_source)
 
-        (shadow / "operations/docker").mkdir(parents=True)
-        shutil.copyfile(ROOT / "operations/docker/sdk_operation.sh", shadow / "operations/docker/sdk_operation.sh")
+        (sdk_checkout / "operations/docker").mkdir(parents=True)
 
-        (shadow / "operations/docker/image_retirement.sh").write_text(
+        shutil.copyfile(
+            ROOT / "operations/docker/sdk_operation.sh",
+            sdk_checkout / "operations/docker/sdk_operation.sh"
+        )
+
+        (sdk_checkout / "operations/docker/image_retirement.sh").write_text(
             '''set -eu
 [[ $1 == --automatic ]]
 [[ ! -e $PROBE_STATE ]]
@@ -329,29 +334,60 @@ printf 'retired\\n' > "$PROBE_REPORT.retired"
 '''
         )
 
-        (command, environment) = self.invocation("success")
-        command[-1] = str(shadow)
-        command[2] = command[2].replace('host/tools/container_operation.sh', 'operations/docker/sdk_operation.sh')
-        command[2] = command[2].replace('operation_begin "$root"', 'sdk_operation_begin')
+        (build_command, build_environment) = self.invocation(scenario)
+        build_command[-1] = str(sdk_checkout)
 
-        command[2] = command[2].replace(
-            'budget=10',
-            ('image_retire_after_success=true\n'
-                'budget=10'),
+        build_command[2] = build_command[2].replace(
+            'host/tools/container_operation.sh',
+            'operations/docker/sdk_operation.sh'
         )
 
-        completed_process = subprocess.run(
-            command,
-            env=environment,
+        build_command[2] = build_command[2].replace('operation_begin "$root"', 'sdk_operation_begin')
+
+        build_command[2] = build_command[2].replace(
+            'budget=10',
+            (
+                'image_retire_after_success=true\n'
+                'operation_success=$\'build completed\\n\'\n'
+                'if [[ $PROBE_SCENARIO == reporter-unknown ]]; then\n'
+                '    operation_report() {\n'
+                '        inference_retirement_confirmed=false\n'
+                '        printf "false\\n" > "$PROBE_REPORT.reported"\n'
+                '        return 17\n'
+                '    }\n'
+                'fi\n'
+                'budget=10'
+            ),
+        )
+
+        return subprocess.run(
+            build_command,
+            env=build_environment,
             capture_output=True,
             text=True,
             timeout=15,
             check=False
         )
 
+    def test_successful_build_retires_images_only_after_cleanup_and_lock_release(self) -> None:
+        completed_process = self.run_build("success")
+
         self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
         self.assertEqual("retired\n", pathlib.Path(self.environment["PROBE_REPORT"] + ".retired").read_text())
         self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
+
+    def test_unconfirmed_reporter_cannot_start_automatic_image_retirement(self) -> None:
+        """Settled build success survives reporting uncertainty without a new effect."""
+        completed_process = self.run_build("reporter-unknown")
+
+        self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
+        self.assertEqual("false\n", pathlib.Path(self.environment["PROBE_REPORT"] + ".reported").read_text())
+        self.assertFalse(pathlib.Path(self.environment["PROBE_REPORT"] + ".retired").exists())
+        self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
+        self.assertEqual(["create", "start", "ps", "rm", "ps"], (self.directory / "calls").read_text().splitlines())
+
+        with checkout_image_lease(self.directory / "checkout", exclusive=True):
+            pass
 
     def test_failed_client_preparation_keeps_private_cause_without_false_engine_unknown(self) -> None:
         consumer_root = self.directory / "consumer"
@@ -386,13 +422,12 @@ exit 23
 
         allocated_paths = [pathlib.Path(path) for path in allocation_inventory.read_text().splitlines()]
 
-        self.assertEqual(2, len(allocated_paths), msg=preparation_process.stderr)
-
         for allocated_path in allocated_paths:
             self.assertEqual(pathlib.Path("/tmp"), allocated_path.parent)
             self.addCleanup(shutil.rmtree, allocated_path, ignore_errors=True)
 
-        (operation_scratch, private_client_cause) = allocated_paths
+        (operation_scratch,) = [path for path in allocated_paths if path.name.startswith("nmr-provider-tools.")]
+        (private_client_cause,) = [path for path in allocated_paths if path.name.startswith("nmrnet-docker-client.")]
 
         self.assertEqual(23, preparation_process.returncode, msg=preparation_process.stderr)
         self.assertFalse(operation_scratch.exists())
@@ -400,6 +435,7 @@ exit 23
         self.assertFalse((self.directory / "calls").exists())
         self.assertNotIn("Container cleanup could not", preparation_process.stderr)
         self.assertIn(str(private_client_cause), preparation_process.stderr)
+        self.assertTrue(all(not path.exists() for path in allocated_paths if path != private_client_cause))
 
         with checkout_image_lease(consumer_root, exclusive=True):
             pass
