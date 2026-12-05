@@ -11,7 +11,6 @@ require_container()
 
 import argparse
 import hashlib
-import io
 import json
 import re
 import reprlib
@@ -39,6 +38,7 @@ from type_requirements import require_type
 # Preserve ordinary artifact names and digests while bounding malformed metadata
 # repo-check: allow-module-constant
 _RELEASE_EVIDENCE = reprlib.Repr()
+
 _RELEASE_EVIDENCE.maxstring = 256
 _RELEASE_EVIDENCE.maxother = _RELEASE_EVIDENCE.maxstring
 
@@ -47,7 +47,19 @@ def artifact_names(version):
     prefix = f"provider_core-{version}"  # machine-string: Release artifact lookup requires the versioned distribution filename prefix
     acquisition_name = f"acquisition-owner-{version}.tar.gz"  # machine-string: The release inventory matches this exact bootstrap archive filename
 
-    return {(prefix + suffix) for suffix in ("-py3-none-any.whl", "-py3-none-any.whl.metadata", "-simple.html", ".tar.gz", "-install.lock", "-native-install.lock", "-release.json", "-sha256.json")} | {acquisition_name}
+    return {
+        (prefix + suffix)
+        for suffix in (
+            "-py3-none-any.whl",
+            "-py3-none-any.whl.metadata",
+            "-simple.html",
+            ".tar.gz",
+            "-install.lock",
+            "-native-install.lock",
+            "-release.json",
+            "-sha256.json",
+        )
+    } | {acquisition_name}
 
 
 def qualify_acquisition_bundle(bundle, scratch, expected_source_files):
@@ -152,19 +164,29 @@ def qualify_acquisition_bundle(bundle, scratch, expected_source_files):
             "verify",  # Compare the extracted files with their manifest
             "--source-dir",  # Select the tree to check
             str(destination),  # Verify the actual extraction
-    ],
+        ],
         check=True,  # Reject any manifest or source mismatch
     )
 
     proxy_tests = pathlib.Path(__file__).resolve().parents[2] / "tests/acquisition_network"
+
     subprocess.run(
-        ["python3", "-I", "-S", "-B", "-c",
-         "import sys, unittest; sys.path[:0] = sys.argv[1:]; unittest.main(module='test_upstream_proxy', argv=['unittest'])",
-         str(destination), str(proxy_tests)],
+        [
+            "python3",
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            "import sys, unittest; sys.path[:0] = sys.argv[1:]; unittest.main(module='test_upstream_proxy', argv=['unittest'])",
+            str(destination),
+            str(proxy_tests),
+        ],
         check=True,
     )
 
-    cold_import_check = pathlib.Path(__file__).resolve().parents[2] / "packages/acquisition/build/acquisition_import_check.py"
+    cold_import_check = (
+        pathlib.Path(__file__).resolve().parents[2] / "packages/acquisition/build/acquisition_import_check.py"
+    )
 
     subprocess.run(
         [
@@ -263,10 +285,12 @@ def source_payload(source, source_inventory):
             source_member_path.is_absolute() or
             (".." in source_member_path.parts) or
             (source_member_path.as_posix() != source_member_name) or
-            (not (
-                (source_member_name in expected_metadata_names) or
-                source_member_name.startswith(expected_source_prefixes)
-            ))
+            (
+                not (
+                    (source_member_name in expected_metadata_names) or
+                    source_member_name.startswith(expected_source_prefixes)
+                )
+            )
         ):
             raise ValueError(
                 f"{_RELEASE_EVIDENCE.repr(source_member_name)=} should be a canonical relative path "
@@ -352,9 +376,7 @@ def wheel_payload(wheel, expected_source_payload, version):
             (
                 member_name
                 for member_name in archive_members
-                if
-                (not member_name.startswith(metadata_prefix)) and
-                (member_name not in expected_source_payload)
+                if (not member_name.startswith(metadata_prefix)) and (member_name not in expected_source_payload)
             ),
             None,
         )
@@ -362,11 +384,7 @@ def wheel_payload(wheel, expected_source_payload, version):
         if not (unexpected_wheel_member is None):
             raise ValueError(f"{wheel=}: {_RELEASE_EVIDENCE.repr(unexpected_wheel_member)=} should be absent")
 
-        wheel_files = {
-            name: archive.read(name)
-            for name in archive_members
-            if not name.startswith(metadata_prefix)
-        }
+        wheel_files = {name: archive.read(name) for name in archive_members if not name.startswith(metadata_prefix)}
 
         missing_wheel_members = expected_source_payload.keys() - wheel_files.keys()
 
@@ -409,7 +427,9 @@ def timed_phase(name):
     """Report wall time even when a release phase fails or is interrupted."""
     started = time.monotonic()
     status = "failed"
+
     print(f"PHASE_START {name}", flush=True)
+
     try:
         yield
         status = "passed"
@@ -491,7 +511,10 @@ def check(artifacts, revision):
         if len(captured_wheels) != expected_wheel_count:
             raise ValueError(f"{artifacts=}: {len(captured_wheels)=} ≠ {expected_wheel_count=}")
 
-        expected_wheel_name_pattern = r"provider_core-((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))-py3-none-any.whl"
+        expected_wheel_name_pattern = (
+            r"provider_core-((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))-py3-none-any.whl"
+        )
+
         wheel_filename = re.fullmatch(
             expected_wheel_name_pattern,
             captured_wheels[0].name,
@@ -527,7 +550,8 @@ def check(artifacts, revision):
 
         if recorded_hashes != observed_hashes:
             raise ValueError(
-                f"{checksum_manifest_path=}: " + metadata_mismatch(
+                f"{checksum_manifest_path=}: "
+                + metadata_mismatch(
                     recorded_metadata=recorded_hashes,
                     captured_metadata=observed_hashes,
                 )
@@ -543,6 +567,7 @@ def check(artifacts, revision):
             )
 
         recorded_artifact_files = release_record["files"]
+
         captured_artifact_files = {
             name: checksum
             for (name, checksum) in observed_hashes.items()
@@ -551,22 +576,26 @@ def check(artifacts, revision):
 
         if recorded_artifact_files != captured_artifact_files:
             raise ValueError(
-                f"{release_record_path=}: " + metadata_mismatch(
+                f"{release_record_path=}: "
+                + metadata_mismatch(
                     recorded_metadata=recorded_artifact_files,
                     captured_metadata=captured_artifact_files,
                 )
             )
 
-        acquisition_bundle = artifacts / f"acquisition-owner-{release_version}.tar.gz"  # machine-string: Release qualification opens this exact published bootstrap archive
+        acquisition_bundle = (
+            artifacts / f"acquisition-owner-{release_version}.tar.gz"
+        )  # machine-string: Release qualification opens this exact published bootstrap archive
+
         rebuilt_acquisition_bundle = scratch / acquisition_bundle.name
 
         acquisition_record = build_acquisition_bundle(
-            pathlib.Path("/wheelhouse"),
-            rebuilt_acquisition_bundle,
-            pathlib.Path("/workspace"),
-            captured_wheels[0],
-            pathlib.Path("/acquisition-bootstrap.pylock.toml"),
-            revision=revision,
+            wheel_pool=pathlib.Path("/wheelhouse"),
+            archive_path=rebuilt_acquisition_bundle,
+            repository_root=pathlib.Path("/workspace"),
+            core_wheel=captured_wheels[0],
+            bootstrap_lock=pathlib.Path("/acquisition-bootstrap.pylock.toml"),
+            source_revision=revision,
         )
 
         issued_acquisition_bytes = acquisition_bundle.read_bytes()
@@ -582,7 +611,8 @@ def check(artifacts, revision):
 
         if release_record["acquisition_source_files"] != acquisition_record["source_files"]:
             raise ValueError(
-                f"{release_record_path=}: " + metadata_mismatch(
+                f"{release_record_path=}: "
+                + metadata_mismatch(
                     recorded_metadata=release_record["acquisition_source_files"],
                     captured_metadata=acquisition_record["source_files"],
                 )
@@ -590,7 +620,8 @@ def check(artifacts, revision):
 
         if release_record["acquisition_dependency_inputs"] != acquisition_record["dependency_inputs"]:
             raise ValueError(
-                f"{release_record_path=}: " + metadata_mismatch(
+                f"{release_record_path=}: "
+                + metadata_mismatch(
                     recorded_metadata=release_record["acquisition_dependency_inputs"],
                     captured_metadata=acquisition_record["dependency_inputs"],
                 )
@@ -635,13 +666,15 @@ def check(artifacts, revision):
         runtime_install_lock = artifacts / (artifact_prefix + "-install.lock")
 
         issued_runtime_requirements = requirements(runtime_install_lock)
+
         expected_runtime_requirements = requirements(pathlib.Path("/core-runtime.lock")) | {
             ("provider-core", release_version): {digest(captured_wheels[0])}
         }
 
         if issued_runtime_requirements != expected_runtime_requirements:
             raise ValueError(
-                f"{runtime_install_lock=}: " + metadata_mismatch(
+                f"{runtime_install_lock=}: "
+                + metadata_mismatch(
                     recorded_metadata=issued_runtime_requirements,
                     captured_metadata=expected_runtime_requirements,
                 )
@@ -659,7 +692,8 @@ def check(artifacts, revision):
 
         if issued_native_requirements != expected_native_requirements:
             raise ValueError(
-                f"{native_install_lock=}: " + metadata_mismatch(
+                f"{native_install_lock=}: "
+                + metadata_mismatch(
                     recorded_metadata=issued_native_requirements,
                     captured_metadata=expected_native_requirements,
                 )
@@ -680,7 +714,8 @@ def check(artifacts, revision):
 
         if rebuilt_dependency_inputs != release_record["dependency_inputs"]:
             raise ValueError(
-                f"{release_record_path=}: " + metadata_mismatch(
+                f"{release_record_path=}: "
+                + metadata_mismatch(
                     recorded_metadata=release_record["dependency_inputs"],
                     captured_metadata=rebuilt_dependency_inputs,
                 )
@@ -690,7 +725,8 @@ def check(artifacts, revision):
 
         if rebuilt_wheel_metadata != original_wheel_metadata:
             raise ValueError(
-                f"{rebuilt_wheel=}: " + metadata_mismatch(
+                f"{rebuilt_wheel=}: "
+                + metadata_mismatch(
                     recorded_metadata=rebuilt_wheel_metadata,
                     captured_metadata=original_wheel_metadata,
                 )
@@ -740,7 +776,8 @@ def check(artifacts, revision):
 
         if final_artifact_hashes != observed_hashes:
             raise ValueError(
-                f"{artifacts=}: " + metadata_mismatch(
+                f"{artifacts=}: "
+                + metadata_mismatch(
                     recorded_metadata=final_artifact_hashes,
                     captured_metadata=observed_hashes,
                 )

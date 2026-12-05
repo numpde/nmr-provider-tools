@@ -40,7 +40,17 @@ from tools.adapters.pip_install import (
 from tools.artifacts import fsync_directory, regular_file
 from tools.artifact_metadata import metadata_mismatch
 from tools.installer import create_environment
-from tools.wheelhouse import digest, pool_read_lock, read_json, required_wheel_constraints, requirements, select_wheels, wheel_inputs_from_report
+
+from tools.wheelhouse import (
+    digest,
+    pool_read_lock,
+    read_json,
+    required_wheel_constraints,
+    requirements,
+    select_wheels,
+    wheel_inputs_from_report,
+)
+
 from type_requirements import require_type
 
 
@@ -269,8 +279,13 @@ def _build_candidate(source, runtime_lock, build_lock, pool, output, lock_fd):
             check=True,  # Stop if the source distribution build fails
         )
 
-        wheel = output / f"provider_core-{release_version}-py3-none-any.whl"  # machine-string: wheel filename consumed by installers
-        sdist = output / f"provider_core-{release_version}.tar.gz"  # machine-string: source archive filename consumed by publishers
+        wheel = (
+            output / f"provider_core-{release_version}-py3-none-any.whl"
+        )  # machine-string: wheel filename consumed by installers
+
+        sdist = (
+            output / f"provider_core-{release_version}.tar.gz"
+        )  # machine-string: source archive filename consumed by publishers
 
         built_artifacts = set(output.iterdir())
         expected_artifacts = {wheel, sdist}
@@ -287,26 +302,28 @@ def _build_candidate(source, runtime_lock, build_lock, pool, output, lock_fd):
 
         normalize_sdist(sdist)
 
-        install_lock = output / f"provider_core-{release_version}-install.lock"  # machine-string: lock filename consumed by the install environment
+        install_lock = (
+            output / f"provider_core-{release_version}-install.lock"
+        )  # machine-string: lock filename consumed by the install environment
+
         runtime_lock_text = locks["runtime"].read_text()
 
         requirements(locks["runtime"])
 
         install_lock.write_text(
-            runtime_lock_text.rstrip()
-            + ("\n" + hashed_requirement("provider-core", release_version, digest(wheel)))
+            runtime_lock_text.rstrip() + ("\n" + hashed_requirement("provider-core", release_version, digest(wheel)))
         )
 
-        expected_requirements = requirements(locks["runtime"]) | {
-            ("provider-core", release_version): {digest(wheel)}
-        }
+        expected_requirements = requirements(locks["runtime"]) | {("provider-core", release_version): {digest(wheel)}}
 
         observed_requirements = requirements(install_lock)
 
         if observed_requirements != expected_requirements:
             raise ValueError(f"{install_lock=}: " + metadata_mismatch(observed_requirements, expected_requirements))
 
-        native_lock = output / f"provider_core-{release_version}-native-install.lock"  # machine-string: lock filename consumed by native verification
+        native_lock = (
+            output / f"provider_core-{release_version}-native-install.lock"
+        )  # machine-string: lock filename consumed by native verification
 
         expected_native_requirements = native_requirements(wheel, locks["runtime"], pool)
 
@@ -384,9 +401,7 @@ def behavioral_install_lock(runtime_lock, test_lock, destination):
 
         raise ValueError(f"{overlapping_requirement_list=} should be empty")
 
-    destination.write_text(
-        runtime_lock.read_text().rstrip() + "\n" + test_lock.read_text().strip() + "\n"
-    )
+    destination.write_text(runtime_lock.read_text().rstrip() + "\n" + test_lock.read_text().strip() + "\n")
 
     merged_requirements = requirements(destination)
     expected_merged_requirements = runtime_requirements | test_requirements
@@ -500,12 +515,12 @@ def release(source, runtime_lock, build_lock, pool, output, revision):
     acquisition_bundle = output / ("acquisition-owner-" + artifact_prefix.removeprefix("provider_core-") + ".tar.gz")
 
     acquisition_record = build_acquisition_bundle(
-        pool=pool,
-        output=acquisition_bundle,
-        source=pathlib.Path("/workspace"),
+        wheel_pool=pool,
+        archive_path=acquisition_bundle,
+        repository_root=pathlib.Path("/workspace"),
         core_wheel=wheel,
-        pin=pathlib.Path("/requirements/acquisition-bootstrap.pylock.toml"),
-        revision=revision,
+        bootstrap_lock=pathlib.Path("/requirements/acquisition-bootstrap.pylock.toml"),
+        source_revision=revision,
     )
 
     (metadata_bytes, listing_bytes) = package_listing(wheel, artifact_prefix.removeprefix("provider_core-"))
@@ -526,21 +541,29 @@ def release(source, runtime_lock, build_lock, pool, output, revision):
                 "source_files": source_files,
                 "acquisition_source_files": acquisition_record["source_files"],
                 "acquisition_dependency_inputs": acquisition_record["dependency_inputs"],
-                "files": {artifact.name: digest(artifact) for artifact in release_files},
+                "files": {
+                    artifact.name: digest(artifact)
+                    for artifact in release_files
+                },
             },
             sort_keys=True,
             indent=2,
-        ) + "\n"
+        )
+        + "\n"
     )
 
     checksum_manifest = output / (artifact_prefix + "-sha256.json")
 
     checksum_manifest.write_text(
         json.dumps(
-            {artifact.name: digest(artifact) for artifact in (*release_files, release_record)},
+            {
+                artifact.name: digest(artifact)
+                for artifact in (*release_files, release_record)
+            },
             sort_keys=True,
             indent=2,
-        ) + "\n"
+        )
+        + "\n"
     )
 
     for artifact in (*release_files, release_record, checksum_manifest):
@@ -578,7 +601,10 @@ def main():
 
         install_environment(args.root, args.lock, args.pool, expected_inputs)
     else:
-        if any((argument is None) for argument in (args.source, args.runtime_lock, args.build_lock, args.output, args.revision)):
+        if any(
+            (argument is None)
+            for argument in (args.source, args.runtime_lock, args.build_lock, args.output, args.revision)
+        ):
             parser.error("release requires --source, --runtime-lock, --build-lock, --output and --revision")
 
         release(args.source, args.runtime_lock, args.build_lock, args.pool, args.output, args.revision)

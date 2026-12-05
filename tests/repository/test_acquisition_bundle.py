@@ -571,7 +571,14 @@ operation_run untimed --network none fixture-image
         return (source, wheel, identity, pin)
 
     def build(self, root, output, source, wheel, pin):
-        return build(root, output, source, wheel, pin, revision="a" * 40)
+        return build(
+            wheel_pool=root,
+            archive_path=output,
+            repository_root=source,
+            core_wheel=wheel,
+            bootstrap_lock=pin,
+            source_revision="a" * 40,
+        )
 
     def test_rebuild_has_identical_bytes_and_normalized_source_provenance(self):
         with tempfile.TemporaryDirectory() as temporary:

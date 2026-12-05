@@ -12,13 +12,14 @@ import json
 import os
 import re
 import reprlib
-from pathlib import PurePosixPath
 import tarfile
 import tempfile
 import zipfile
+from pathlib import Path, PurePosixPath
+from typing import Any
 
-from tools.artifacts import fsync_directory, regular_file
 from sdk_build.provider_core_acquire import bootstrap_wheels
+from tools.artifacts import fsync_directory, regular_file
 from tools.installer import release as installer_release, wheel_bytes
 
 
@@ -94,7 +95,7 @@ INSTALLER_SOURCES = (
 )
 
 
-def _add(files, member_name, member_bytes):
+def _add(archive_members: dict[str, bytes], member_name: str, member_bytes: bytes) -> None:
     member_path = PurePosixPath(member_name)
 
     if not (
@@ -102,128 +103,150 @@ def _add(files, member_name, member_bytes):
     ):
         raise ValueError(f"{member_name=} should be a canonical relative path within the acquisition archive")
 
-    if not (member_name not in files):
+    if not (member_name not in archive_members):
         raise ValueError(f"{member_name=} should appear only once in the acquisition archive")
 
-    files[member_name] = member_bytes
+    archive_members[member_name] = member_bytes
 
 
-def dependency_files(pool, pin):
-    (files, dependencies) = ({}, {})
+def dependency_files(*, wheel_pool: Path, bootstrap_lock: Path) -> tuple[dict[str, bytes], dict[str, str]]:
+    """Capture the locked bootstrap wheels and retain their exact byte identities."""
+    (archive_members, dependency_hashes) = ({}, {})
 
-    for wheel in bootstrap_wheels(pin):
-        wheel_name = wheel["name"]
+    for locked_wheel in bootstrap_wheels(bootstrap_lock):
+        wheel_name = locked_wheel["name"]
 
         # Hash the captured bytes so pool replacement cannot rebind the payload.
-        with regular_file(pool / wheel_name) as stream:
-            wheel_bytes = stream.read()
+        with regular_file(wheel_pool / wheel_name) as wheel_stream:
+            captured_wheel_bytes = wheel_stream.read()
 
-        wheel_sha256 = hashlib.sha256(wheel_bytes).hexdigest()
+        wheel_sha256 = hashlib.sha256(captured_wheel_bytes).hexdigest()
 
-        if not (wheel_sha256 == wheel["sha256"]):
+        if not (wheel_sha256 == locked_wheel["sha256"]):
             raise ValueError(
                 f"Cannot bundle {wheel_name=!s}: captured SHA-256 {wheel_sha256=!s} "
-                f"differs from locked acquisition SHA-256 {wheel['sha256']=!s}"
+                f"differs from locked acquisition SHA-256 {locked_wheel['sha256']=!s}"
             )
 
-        with zipfile.ZipFile(io.BytesIO(wheel_bytes)) as archive:
-            for member in archive.infolist():
-                if not member.is_dir():
-                    _add(files, member.filename, archive.read(member))
+        with zipfile.ZipFile(io.BytesIO(captured_wheel_bytes)) as wheel_archive:
+            for wheel_member in wheel_archive.infolist():
+                if not wheel_member.is_dir():
+                    _add(archive_members, wheel_member.filename, wheel_archive.read(wheel_member))
 
-        dependencies[wheel_name] = wheel_sha256
+        dependency_hashes[wheel_name] = wheel_sha256
 
-    return (files, dependencies)
+    return (archive_members, dependency_hashes)
 
 
-def contents(pool, source, core_wheel, pin, *, revision):
+def contents(
+    *,
+    wheel_pool: Path,
+    repository_root: Path,
+    core_wheel: Path,
+    bootstrap_lock: Path,
+    source_revision: str
+) -> tuple[dict[str, bytes], dict[str, Any]]:
+    """Assemble the source payload and its published inventory without writing it."""
     expected_revision_pattern = r"[0-9a-f]{40}"
 
-    if not re.fullmatch(expected_revision_pattern, revision):
-        raise ValueError(f"{reprlib.repr(revision)=} should match {expected_revision_pattern=}")
+    if not re.fullmatch(expected_revision_pattern, source_revision):
+        raise ValueError(f"{reprlib.repr(source_revision)=} should match {expected_revision_pattern=}")
 
-    version = core_wheel.name.removeprefix("provider_core-").removesuffix("-py3-none-any.whl")
+    release_version = core_wheel.name.removeprefix("provider_core-").removesuffix("-py3-none-any.whl")
 
     expected_version_pattern = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 
-    if not re.fullmatch(expected_version_pattern, version):
-        raise ValueError(f"{reprlib.repr(version)=} should match {expected_version_pattern=} for {reprlib.repr(core_wheel.name)=}")
+    if not re.fullmatch(expected_version_pattern, release_version):
+        raise ValueError(f"{reprlib.repr(release_version)=} should match {expected_version_pattern=} for {reprlib.repr(core_wheel.name)=}")
 
-    (files, dependencies) = dependency_files(pool, pin)
+    (archive_members, dependency_hashes) = dependency_files(wheel_pool=wheel_pool, bootstrap_lock=bootstrap_lock)
 
-    for name in SOURCE_FILES:
-        source_path = source / "host" / name
+    for member_name in SOURCE_FILES:
+        authored_file = repository_root / "host" / member_name
 
-        if name.startswith("acquisition_tool/"):
-            source_path = source / "packages/acquisition" / name
+        if member_name.startswith("acquisition_tool/"):
+            authored_file = repository_root / "packages/acquisition" / member_name
 
-        _add(files, name, source_path.read_bytes())
-
-    _add(files, "compose/acquisition.yml", (source / "packages/acquisition/compose/acquisition.yml").read_bytes())
-
-    for (source_name, issued_name) in INSTALLER_SOURCES:
-        _add(files, issued_name, (source / source_name).read_bytes())
-
-    installer = installer_release(source / "requirements/installer-release.json")
+        _add(archive_members, member_name, authored_file.read_bytes())
 
     _add(
-        files,
-        "acquisition_tool/installer/wheels/" + installer["name"],
-        wheel_bytes(pool / installer["name"], installer),
+        archive_members,
+        "compose/acquisition.yml",
+        (repository_root / "packages/acquisition/compose/acquisition.yml").read_bytes(),
     )
 
-    dependencies[installer["name"]] = installer["sha256"]
+    for (installer_source, issued_name) in INSTALLER_SOURCES:
+        _add(archive_members, issued_name, (repository_root / installer_source).read_bytes())
 
-    with zipfile.ZipFile(core_wheel) as archive:
-        member_names = archive.namelist()
-        proxy_files = list(PROXY_FILES)
+    installer_pin = installer_release(repository_root / "requirements/installer-release.json")
+
+    _add(
+        archive_members,
+        "acquisition_tool/installer/wheels/" + installer_pin["name"],
+        wheel_bytes(wheel_pool / installer_pin["name"], installer_pin),
+    )
+
+    dependency_hashes[installer_pin["name"]] = installer_pin["sha256"]
+
+    with zipfile.ZipFile(core_wheel) as core_archive:
+        core_members = core_archive.namelist()
+        proxy_sources = list(PROXY_FILES)
 
         # Older pinned SDKs lack the helpers; newer ones must supply the complete pair
-        helper_files = ("type_requirements.py", "_type_requirements.py")
+        type_helpers = ("type_requirements.py", "_type_requirements.py")
 
         proxy_member = "provider_core/bound_http_proxy.py"
         proxy_needs_helpers = False
 
-        if proxy_member in member_names:
+        if proxy_member in core_members:
             proxy_needs_helpers = any(
                 (
                     (
-                        isinstance(node, ast.ImportFrom) and
-                        ((node.level, node.module) in {(0, "provider_core.type_requirements"), (1, "type_requirements")})
+                        isinstance(import_node, ast.ImportFrom) and
+                        (
+                            (import_node.level, import_node.module)
+                            in {(0, "provider_core.type_requirements"), (1, "type_requirements")}
+                        )
                     )
-                    for node in ast.walk(ast.parse(archive.read(proxy_member), filename=proxy_member))
+                    for import_node in ast.walk(ast.parse(core_archive.read(proxy_member), filename=proxy_member))
                 ),
             )
 
-        if proxy_needs_helpers or any((("provider_core/" + leaf) in member_names) for leaf in helper_files):
-            proxy_files.extend(helper_files)
+        if (
+            (proxy_needs_helpers) or
+            any(
+                (("provider_core/" + module_path) in core_members)
+                for module_path in type_helpers
+            )
+        ):
+            proxy_sources.extend(type_helpers)
 
-        for leaf in proxy_files:
-            member_name = "provider_core/" + leaf
+        for module_path in proxy_sources:
+            member_name = "provider_core/" + module_path
 
-            member_count = member_names.count(member_name)
+            member_count = core_members.count(member_name)
 
             if not (member_count == 1):
                 raise ValueError(f"{member_count=} should be one for {member_name=} in {reprlib.repr(core_wheel)=}")
 
-            _add(files, member_name, archive.read(member_name))
+            _add(archive_members, member_name, core_archive.read(member_name))
 
     payload_inventory = {
-        name: {
+        member_name: {
             "sha256": hashlib.sha256(member_bytes).hexdigest(),
             "size": len(member_bytes),
             "mode": 0o644,
         }
-        for (name, member_bytes) in sorted(files.items())
+        for (member_name, member_bytes) in sorted(archive_members.items())
     }
 
-    manifest = (
+    manifest_bytes = (
         json.dumps(
             {
-                "release_version": version,
-                "source_revision": revision,
+                "release_version": release_version,
+                "source_revision": source_revision,
                 "payload_files": payload_inventory,
-                "dependency_inputs": dependencies,
+                "dependency_inputs": dependency_hashes,
             },
             sort_keys=True,
             indent=2,
@@ -231,51 +254,63 @@ def contents(pool, source, core_wheel, pin, *, revision):
         + "\n"
     ).encode()
 
-    _add(files, "acquisition-manifest.json", manifest)
+    _add(archive_members, "acquisition-manifest.json", manifest_bytes)
 
     # Legacy importers still need every member in the external SDK issuer.
     # Only the embedded inventory excludes itself; the archive digest covers it.
     source_inventory = dict(payload_inventory)
 
     source_inventory["acquisition-manifest.json"] = {
-        "sha256": hashlib.sha256(manifest).hexdigest(),
-        "size": len(manifest),
+        "sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "size": len(manifest_bytes),
         "mode": 0o644,
     }
 
-    return (files, {"source_files": source_inventory, "dependency_inputs": dependencies})
+    return (archive_members, {"source_files": source_inventory, "dependency_inputs": dependency_hashes})
 
 
-def build(pool, output, source, core_wheel, pin, *, revision):
-    (files, source_record) = contents(
-        pool,
-        source,
-        core_wheel,
-        pin,
-        revision=revision,
+def build(
+    *,
+    wheel_pool: Path,
+    archive_path: Path,
+    repository_root: Path,
+    core_wheel: Path,
+    bootstrap_lock: Path,
+    source_revision: str,
+) -> dict[str, Any]:
+    """Publish the deterministic archive only after tar/gzip closure and file fsync."""
+
+    (archive_members, source_record) = contents(
+        wheel_pool=wheel_pool,
+        repository_root=repository_root,
+        core_wheel=core_wheel,
+        bootstrap_lock=bootstrap_lock,
+        source_revision=source_revision,
     )
 
     with tempfile.NamedTemporaryFile(
-        prefix="." + output.name + ".",
+        prefix="." + archive_path.name + ".",
         suffix=".part",
-        dir=output.parent,
-    ) as temporary:
-        with gzip.GzipFile(fileobj=temporary, mode="wb", filename="", mtime=315532800) as compressed:
-            with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as archive:
-                for (name, member_bytes) in sorted(files.items()):
-                    member = tarfile.TarInfo(name)
-                    member.size = len(member_bytes)
-                    member.mode = 0o644
-                    member.mtime = 315532800
-                    member.uid = member.gid = 0
-                    member.uname = member.gname = ""
+        dir=archive_path.parent,
+    ) as temporary_archive:
+        with (
+            gzip.GzipFile(fileobj=temporary_archive, mode="wb", filename="", mtime=315532800) as gzip_stream,
+            tarfile.open(fileobj=gzip_stream, mode="w", format=tarfile.USTAR_FORMAT) as tar_archive,
+        ):
+            for (member_name, member_bytes) in sorted(archive_members.items()):
+                tar_member = tarfile.TarInfo(member_name)
+                tar_member.size = len(member_bytes)
+                tar_member.mode = 0o644
+                tar_member.mtime = 315532800
+                tar_member.uid = tar_member.gid = 0
+                tar_member.uname = tar_member.gname = ""
 
-                    archive.addfile(member, io.BytesIO(member_bytes))
+                tar_archive.addfile(tar_member, io.BytesIO(member_bytes))
 
-        temporary.flush()
-        os.fchmod(temporary.fileno(), 0o644)
-        os.fsync(temporary.fileno())
-        os.link(temporary.name, output)
-        fsync_directory(output.parent)
+        temporary_archive.flush()
+        os.fchmod(temporary_archive.fileno(), 0o644)
+        os.fsync(temporary_archive.fileno())
+        os.link(temporary_archive.name, archive_path)
+        fsync_directory(archive_path.parent)
 
     return source_record
