@@ -1,6 +1,6 @@
 # Common provider floor: criteria and stocktake
 
-Initial assessment: 2026-12-02; current stocktake updated 2026-12-04. Scope: ChefNMR2, MolDeTr, SECS, Magnet,
+Initial assessment: 2026-12-02; current stocktake updated 2026-12-05. Scope: ChefNMR2, MolDeTr, SECS, Magnet,
 NMRPeak and NMRNet. This checklist tracks the initial assessment and the subsequently authorized
 common-floor implementation. On 2026-12-04 the user authorized updating and
 booting the ProArt CPU deployments; that priority supersedes earlier ProArt
@@ -721,7 +721,7 @@ Current concrete applicability, from bounded active-CPU source inspection:
 
 | Improvement | Owning boundary | Cross-provider result and remaining gate |
 |---|---|---|
-| Declared interpreter refusal becomes terminal feedback | SDK owns Attempt/retirement/delivery; each binding owns its reviewed outcome classification | All six have refusal classification and contained following-Job tests, with different proof boundaries. The source audit below distinguishes actual model reports from source-reader refusals, local durable acceptance from remote API acknowledgement, and component retirement proofs from service composition. Magnet now has actual child-runner and local TLS service composition; Mol's current composed case is still a reader rejection. The all-six endpoint-exhaustion, deadline, uncertainty and foreign-Job gates remain open. |
+| Declared interpreter refusal becomes terminal feedback | SDK owns Attempt/retirement/delivery; each binding owns its reviewed outcome classification | All six route reviewed refusals through the shared owners. The [ordered conformance checks](#ordered-completion-checklist) contain the current per-provider evidence and remaining gates. Local durable acceptance is distinct from remote API acknowledgement; component retirement proofs are distinct from service composition. |
 | Unknown output-property warning excludes arbitrary input/credential text | Net's local warning; SDK retains ordinary logging/redaction mechanics | Net `b30db43` fixes the reached sink, with 50 maintained tests and a real-formatter RED/GREEN regression. No analogous sink was found in the inspected Chef, Mol, SECS, Magnet or Peak provider-input paths; this is a bounded finding, not a claim about all dependencies. Do not copy the warning patch into five unrelated paths or add a shared warning framework. |
 | Scientific constraints and real nullability are visible to models | SDK codecs own structural schema generation; nmr-input owns shared source-selection schemas; providers own model vocabularies | Chef genuinely permits arbitrary multiplicity strings. Mol's codecs express finite choices and nullable archive members; SECS uses nmr-input's selection schema. Magnet's schemas remain role-specific. Peak `7c376e4` advertises its validator-owned vocabulary inline for both offerings. Net `65fbd0a` now advertises its existing printable/nonblank, 2,048-UTF-8-byte report limit from the same fixed bound used by admission and correction; controlled endpoint tests accept 2,048 multibyte bytes and correct 2,049. JSON Schema `maxLength` is deliberately absent because it counts characters. Broader schema/validator coverage remains open; test actual emitted tools rather than imposing Peak's vocabulary elsewhere. |
 | Public failure-reader contract survives SDK upgrades | SDK owns the wire-reader API; consumers own their callsites | The long-standing `read_fail_body` contract returns code, message and optional diagnostic. Peak's new composition test uses all three; `a84033e` source-ports the one stale installed scientific-service peer caller to the same contract. No callers were found in the other five maintained trees. The full installed scientific fault branch remains intentionally unrun for this source-only port; no compatibility layer is needed. |
@@ -965,6 +965,16 @@ layout and remaining structural cleanup must not delay these failure-path repair
       execution/cleanup semantics rather than blanket-catching every failure.
       Missing multiplicities remain missing; successful analysis by a different
       provider does not authorize invented scientific input for Peak.
+      A current Peak producer gap remains: the closed interpreter-unavailability
+      reason is mixed into an unreviewed exception string with endpoint IDs and
+      repeated inside OPERATOR facts. Default Job views therefore hide the safe
+      condition as well as the infrastructure identifiers. Preserve its existing
+      concrete exception and original cause, but use the shared typed diagnostic
+      owner to mark the code enum PUBLIC and endpoint IDs OPERATOR, removing the
+      duplicate reason fact. Current producers are prompt-unavailable, input-
+      rejected and endpoints-exhausted; the deadline enum has no current raise
+      site. The stage and declared model-report path already have default-view
+      proof and must not be refixed or broadened by changing disclosure defaults.
 - [ ] Require the same failure-conformance contract in all six existing provider
       test lanes and in shared SDK release qualification. Exercise the actual
       provider Session and its classification boundary, rather than injecting a
@@ -990,11 +1000,34 @@ layout and remaining structural cleanup must not delay these failure-path repair
       Its normal lane is currently stdout-only; durable lane-owned test logs
       remain an open requirement. No signing material appears in this fixture's
       persisted body; this is not a credential-bearing model-reply or foreign-Job test.
-      Mol's composed case reopens the queue and retains the real input-reader
-      mismatch and permitted 4.0/3.0 ppm facts, but does not invoke the declared
-      model-report tool. SECS composes actual interpreter refusal, native mock-index
-      search, lost-acknowledgement replay and reopened local storage; its composed
-      FAIL still needs original-explanation assertions. Magnet composes local TLS,
+      Mol follow-up `eedd948` extends the same composed fixture to reader refusal,
+      actual `report_interpretation_problem` and a successful third Job. Both
+      local FAIL acceptances precede the next START; three Attempts and input
+      fingerprints stay distinct. The original reader payload is still reread
+      after queue reopen, with its 4.0/3.0 ppm facts. The model-report payload is
+      checked at durable acceptance and matched to reopened inventory by exact
+      Attempt, body hash and length; it is not separately reread from SQLite.
+      Its typed cause and permitted text survive, while the structured view and
+      following model context exclude that private report. The report diagnostic
+      also excludes the preceding Job's reader error. Endpoint retirement is now
+      actually observed, all input owners retire, and only the final Job reaches
+      the prediction stand-in. The maintained adversarial lane passes 46 tests;
+      that lane is stdout-only, so its durable-log gap remains open.
+      SECS `02312a9` adds the explicit-policy explanation and typed-report checks
+      to actual interpreter refusal, native eight-molecule mock-index search,
+      lost-acknowledgement replay and reopened local storage. The same captured
+      FAIL bytes are reread after reopen. Its one maintained provider/e2e test
+      passes, with stdout/stderr and test-container removal logs retained under
+      `secs-repro/tmp/20261205-000803-685461_test`. Both test-only changes were
+      pushed and fast-forwarded on ProArt through WLAN Git; the user's SECS
+      submodule HEAD, index/worktree diff hashes and Git status were verified
+      unchanged. No provider
+      runtime, scientific dependency, model asset or deployment policy changed.
+      EXTERNAL was enabled only for each test's Job text; structured diagnostics
+      remain PUBLIC/INPUT. The SECS fixture still emits repeated missing-TLS-
+      close-notify warnings despite confirmed local socket closure; fix its
+      protocol shutdown rather than suppressing the shared retirement checks.
+      Magnet composes local TLS,
       real ProviderAPI and child SDK runner with persisted FAIL then COMPLETE;
       science remains a controlled stand-in. Peak composes the actual Session and
       interpreter with real local delivery, but its API is a fake adapter rather
