@@ -2,7 +2,6 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
-import json
 import os
 import pathlib
 import shutil
@@ -19,42 +18,40 @@ from linux_idmap.probe import ProbeFailure, ProbeResources, ProbeResult, Problem
 
 
 class IdentityTests(unittest.TestCase):
-    def test_isolated_wrapper_uses_its_bundle_and_preserves_arguments_streams_and_status(self):
+    def test_isolated_entrypoint_uses_its_bundle_and_ignores_host_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             package = root / "bundle/acquisition_tool"
 
             package.mkdir(parents=True)
 
-            for name in ("__init__.py", "identity.py"):
+            for name in ("__init__.py", "identity_main.py"):
                 shutil.copyfile(pathlib.Path(identity.__file__).with_name(name), package / name)
 
-            (package / "identity_main.py").write_text(
-                'import json, sys\n'
-                'if __name__ == "__main__":\n'
-                '    sys.stdout.write(json.dumps(sys.argv))\n'
-                '    sys.stderr.write("probe diagnostic\\n")\n'
-                '    raise SystemExit(17)\n'
-            )
+            # Use the authentic dependency already selected by this contained
+            # lane, so -S cannot pass by finding it in installed site packages.
+            dependency = pathlib.Path(sys.modules["linux_idmap"].__file__).parent
 
-            poison = root / "poison/acquisition_tool"
+            shutil.copytree(dependency, root / "bundle/linux_idmap", ignore=shutil.ignore_patterns("__pycache__"))
+            poison = root / "poison/linux_idmap"
 
             poison.mkdir(parents=True)
             (poison / "__init__.py").write_text('raise RuntimeError("Host package loaded")\n')
-            entrypoint = package / "identity.py"
-            arguments = ["--image", "fixture image", "$(touch sentinel)"]
+            entrypoint = package / "identity_main.py"
 
             completed_process = subprocess.run(
-                [sys.executable, "-I", "-S", "-B", str(entrypoint), *arguments],
+                [sys.executable, "-I", "-S", "-B", str(entrypoint), "--help"],
                 env=os.environ | {"PYTHONPATH": str(poison.parent)},
+                cwd=poison.parent,
                 capture_output=True,
                 text=True,
                 check=False,
             )
 
-            self.assertEqual(17, completed_process.returncode, msg=completed_process.stderr)
-            self.assertEqual([str(entrypoint), *arguments], json.loads(completed_process.stdout))
-            self.assertEqual("probe diagnostic\n", completed_process.stderr)
+            self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
+            self.assertIn("--map", completed_process.stdout)
+            self.assertIn("--retired-receipt", completed_process.stdout)
+            self.assertEqual("", completed_process.stderr)
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -72,14 +69,10 @@ class IdentityTests(unittest.TestCase):
             "--host-gid",
             "2000",
             "--retired-receipt",
-            str(self.receipt)
+            str(self.receipt),
         ]
 
-        self.observation = ProbeResult(
-            IdMap([IdRange(0, 1000, 1)]),
-            IdMap([IdRange(0, 2000, 1)]),
-            "a" * 64
-        )
+        self.observation = ProbeResult(IdMap([IdRange(0, 1000, 1)]), IdMap([IdRange(0, 2000, 1)]), "a" * 64)
 
     def run_entrypoint(self):
         (output, diagnostic) = (io.StringIO(), io.StringIO())
@@ -108,7 +101,7 @@ class IdentityTests(unittest.TestCase):
             "--nano-cpus",
             "250000000",
             "--retired-receipt",
-            str(self.receipt)
+            str(self.receipt),
         ]
 
         for projection in projections:
@@ -136,7 +129,7 @@ class IdentityTests(unittest.TestCase):
 
         self.assertEqual(
             ("unix:///fixture/engine.sock", "fixture:local", "/usr/local/bin/python3.12"),
-            (probe_request.endpoint, probe_request.image, probe_request.interpreter)
+            (probe_request.endpoint, probe_request.image, probe_request.interpreter),
         )
 
         self.assertEqual((65532, 65532), (probe_request.user_uid, probe_request.user_gid))
@@ -168,14 +161,14 @@ class IdentityTests(unittest.TestCase):
         missing_ceiling = complete.copy()
         position = missing_ceiling.index("--pids-limit")
 
-        del missing_ceiling[position:position + 2]
+        del missing_ceiling[position : position + 2]
 
         cases = (
             missing_ceiling,
             complete + ["--host-uid", "1000", "--host-gid", "2000"],
             self.mapping_arguments(("uid", "repair", "0")),
             self.mapping_arguments(("pid", "forward", "0")),
-            self.mapping_arguments(("uid", "forward", "-1"))
+            self.mapping_arguments(("uid", "forward", "-1")),
         )
 
         for arguments in cases:

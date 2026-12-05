@@ -1,6 +1,37 @@
 #!/usr/bin/env bash
 # Qualify ordered shared-owner workers from exact release source, without downloads.
 set -euo pipefail
+# The callback uses the bundled owner and its qualified identity probe for every
+# ordered worker. The checker owns only the known origin and borrowed inputs.
+shared_owner_sequence() {
+    local status
+    local -a grants=(--read-only --cap-drop ALL --security-opt no-new-privileges:true
+        --cpus 1 --memory 128m --memory-swap 128m --pids-limit 32
+        --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m
+        --env PYTHONDONTWRITEBYTECODE=1
+        --mount "type=bind,src=$fixture,dst=/fixture/probe.py,readonly" --entrypoint python3)
+    local -a cold=(-I -B /fixture/probe.py session-offline 3)
+    acquisition_worker --timeout 30 offline status "$base_image" grants cold || return "$?"
+    [[ $status == 3 ]] || return 2
+    acquisition_set_route system || return "$?"
+    local -a online=(-I -B /fixture/probe.py session-worker "$origin_port")
+    acquisition_worker --timeout 30 online status "$base_image" grants online || return "$?"
+    [[ $status == 0 ]] || return 2
+    local -a final=(-I -B /fixture/probe.py session-offline 0)
+    acquisition_worker --timeout 30 offline status "$base_image" grants final || return "$?"
+    [[ $status == 0 ]]
+}
+# The parent holds the checkout lease. Run the acquisition transaction in its
+# own controller process so both operations keep their original cleanup state.
+if [[ ${1-} == --acquisition-workers ]]; then
+    [[ $# == 7 ]] || exit 2
+    bundle=$2 endpoint=$3 base_image=$4 fixture=$5 origin_port=$6 owner_receipt=$7
+    source "$bundle/acquisition_tool/owner.sh"
+    acquisition_scope --endpoint "$endpoint" --bootstrap-image "$base_image" \
+        --retired-receipt "$owner_receipt" -- shared_owner_sequence
+    exit 0
+fi
+
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 if [[ $root =~ [[:cntrl:],] ]]; then
     printf '%s\n' 'Cannot mount test inputs: checkout path contains a comma or control character.' >&2
@@ -69,7 +100,6 @@ for name, data in contents.items():
         output.write(data)
     os.chmod(target, inventory[name]["mode"])
 VERIFY
-source "$bundle/acquisition_tool/owner.sh"
 record_container() {
     operation_retire_order=("$operation_container" "${operation_retire_order[@]}")
 }
@@ -110,32 +140,14 @@ wait_ready "$route/origin.ready"
 origin_port=$(<"$route/origin.ready")
 [[ $origin_port =~ ^[0-9]+$ ]] && ((origin_port > 0 && origin_port <= 65535))
 
-# The callback uses the bundled owner and its qualified identity probe for every
-# ordered worker. The checker owns only the known origin and borrowed inputs.
-shared_owner_sequence() {
-    local status
-    local -a grants=(--read-only --cap-drop ALL --security-opt no-new-privileges:true
-        --cpus 1 --memory 128m --memory-swap 128m --pids-limit 32
-        --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m
-        --env PYTHONDONTWRITEBYTECODE=1
-        --mount "type=bind,src=$fixture,dst=/fixture/probe.py,readonly" --entrypoint python3)
-    local -a cold=(-I -B /fixture/probe.py session-offline 3)
-    acquisition_worker --timeout 30 offline status "$base_image" grants cold || return "$?"
-    [[ $status == 3 ]] || return 2
-    acquisition_set_route system || return "$?"
-    local -a online=(-I -B /fixture/probe.py session-worker "$origin_port")
-    acquisition_worker --timeout 30 online status "$base_image" grants online || return "$?"
-    [[ $status == 0 ]] || return 2
-    local -a final=(-I -B /fixture/probe.py session-offline 0)
-    acquisition_worker --timeout 30 offline status "$base_image" grants final || return "$?"
-    [[ $status == 0 ]]
-}
 records=("$artifacts"/provider_core-*-release.json)
 for iteration in 1 2; do
     owner_receipt=$operation_directory/acquisition-retired-$iteration
-    operation_reserve_acquisition_receipt "$owner_receipt"
-    acquisition_scope --endpoint "$NMR_SELECTED_DOCKER_ENDPOINT" --bootstrap-image "$base_image" \
-        --retired-receipt "$owner_receipt" -- shared_owner_sequence > "$operation_directory/worker-result"
+    operation_call --controller --acquisition-receipt "$owner_receipt" \
+        'ordered acquisition workers' untimed stdio \
+        bash "$root/host/tools/acquisition_owner_network_test.sh" --acquisition-workers \
+        "$bundle" "$NMR_SELECTED_DOCKER_ENDPOINT" "$base_image" "$fixture" "$origin_port" "$owner_receipt" \
+        > "$operation_directory/worker-result"
     cmp -s "$owner_receipt" <(printf 'retired\n')
     python3 -I -B - "$operation_directory/worker-result" "${records[0]}" "$bundle" <<'RESULT'
 import hashlib, json, pathlib, stat, sys

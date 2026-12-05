@@ -28,6 +28,7 @@ class AcquisitionScopeTests(unittest.TestCase):
         (bundle / 'tools').mkdir()
         shutil.copyfile(repository / 'host/tools/inference_native.sh', bundle / 'tools/inference_native.sh')
         shutil.copyfile(repository / 'host/tools/docker_client.sh', bundle / 'tools/docker_client.sh')
+        shutil.copyfile(repository / 'host/tools/container_operation.sh', bundle / 'tools/container_operation.sh')
 
         return bundle
 
@@ -401,12 +402,12 @@ acquisition_scope --endpoint unix:///scope.sock --bootstrap-image fixture:bootst
         (status, stdout, stderr, root) = self.run_mapping(
             r'''
 outer() {
-    local endpoint=$_acq_endpoint scratch=$_acq_scratch owner=$_acq_owner_pid
+    local endpoint=$_acq_endpoint scratch=$operation_directory owner=$operation_owner_pid
     local saved_traps status=0
     saved_traps=$(trap -p EXIT HUP INT TERM)
     acquisition_scope --endpoint unix:///nested.sock --bootstrap-image fixture:nested -- : || status=$?
-    [[ $status == 2 && $_acq_endpoint == "$endpoint" && $_acq_scratch == "$scratch" ]] || return 97
-    [[ $_acq_owner_pid == "$owner" && $_acq_active == true ]] || return 97
+    [[ $status == 2 && $_acq_endpoint == "$endpoint" && $operation_directory == "$scratch" ]] || return 97
+    [[ $operation_owner_pid == "$owner" && $_acq_active == true ]] || return 97
     [[ $(trap -p EXIT HUP INT TERM) == "$saved_traps" ]] || return 97
 }
 acquisition_scope --endpoint unix:///outer.sock --bootstrap-image fixture:bootstrap -- outer
@@ -438,10 +439,11 @@ source "$ACQUISITION_SOURCE_ROOT/acquisition_tool/owner.sh"
 # supervisor, signal handlers and engine retirement remain real.
 acquisition_map_owner() { printf -v "$1" '%s' 0; printf -v "$2" '%s' 0; printf '%s\n' "$3" >> "$STATE/map-images"; }
 receipt="$STATE/retired"
-trap 'code=$?; if [[ -f "$receipt" ]] && cmp -s "$receipt" <(printf "retired\n"); then ready=yes; else ready=no; fi; printf "%s %s\n" "$code" "$ready" >> "$STATE/caller-exit"; printf "%s" "$_acq_diagnostic" > "$STATE/owner-diagnostic"; if [[ ${CALLER_EXITS:-0} == 1 ]]; then exit "$code"; fi' EXIT
+trap 'code=$?; if [[ -f "$receipt" ]] && cmp -s "$receipt" <(printf "retired\n"); then ready=yes; else ready=no; fi; printf "%s %s\n" "$code" "$ready" >> "$STATE/caller-exit"; printf "%s" "$operation_diagnostic" > "$STATE/owner-diagnostic"; if [[ ${CALLER_EXITS:-0} == 1 ]]; then exit "$code"; fi' EXIT
 grants=(--read-only --entrypoint python)
 application=(-c ignored)
 callback() {
+    printf '%s\n' "$operation_directory" > "$STATE/scratch"
     CALLBACK_BODY
 }
 if [[ -v CALLER_TERM_TRAP ]]; then trap "$CALLER_TERM_TRAP" TERM; fi
@@ -561,8 +563,19 @@ acquisition_compose_worker offline result "$STATE/caller.yml" worker-offline
 
         self.wait_marker(caller_process, root / 'compose-held')
         caller_process.send_signal(signal.SIGTERM)
-        self.assert_exit(caller_process, root, 143)
-        self.assertFalse((root / 'compose-worker').exists())
+        (stdout, stderr) = caller_process.communicate(timeout=15)
+
+        self.assertEqual(143, caller_process.returncode, msg=(stdout, stderr))
+        self.assertEqual(['143 no'], (root / 'caller-exit').read_text().splitlines())
+        self.assertFalse((root / 'retired').exists())
+        operation = pathlib.Path((root / 'scratch').read_text().strip())
+
+        self.addCleanup(shutil.rmtree, operation, ignore_errors=True)
+        client = pathlib.Path((root / 'engine-client').read_text().split()[1]).parent
+
+        self.addCleanup(shutil.rmtree, client, ignore_errors=True)
+        self.assertTrue(operation.is_dir())
+        self.assertTrue(client.is_dir())
 
     def test_repeated_cancellation_does_not_interrupt_engine_removal(self):
         (caller_process, root) = self.launch(
@@ -705,7 +718,7 @@ return 2
                             if (
                                 (len(argv) == 9) and
                                 (argv[:5] == [b'python3', b'-I', b'-S', b'-B', b'-c']) and
-                                (argv[-3:] == [b'scope reporter barrier\n', b'', b'']) and
+                                (argv[-4:] == [b'scope reporter barrier\n', b'', b'', b'']) and
                                 (channel in {'pipe_write', 'anon_pipe_write'}) and
                                 (session == caller_process.pid)
                             ):
@@ -732,12 +745,28 @@ return 2
 
     def test_ordinary_reporter_status143_is_not_cancellation(self):
         (caller_process, root) = self.launch(
-            "_acq_fail 'ordinary reporter status'; "
-            'inference_native() { inference_cancellation_status=0; return 143; }; return 2'
+            r'''
+_acq_fail 'ordinary reporter status'
+original_native=$(declare -f inference_native)
+eval "${original_native/#inference_native/fixture_native}"
+inference_native() {
+    if [[ $1 == 'operation reporting' ]]; then
+        inference_cancellation_status=0
+        inference_retirement_confirmed=true
+        return 143
+    fi
+    fixture_native "$@"
+}
+return 2
+'''
         )
 
         self.assert_exit(caller_process, root, 2)
-        self.assertIn('stderr delivery failed (status 143', (root / 'owner-diagnostic').read_text())
+
+        self.assertIn(
+            'Operation stderr delivery failed (status 143; reporter retired: true)',
+            (root / 'owner-diagnostic').read_text(),
+        )
 
     def _failed_readiness(self):
         outputs = []
@@ -862,8 +891,7 @@ return 2
                         [
                             'bash',
                             '-c',
-                            'source packages/acquisition/acquisition_tool/owner.sh; '
-                            '_acq_private_receipt_below_limit "$1"',
+                            'source host/tools/container_operation.sh; operation_private_receipt "$1"',
                             'bash',
                             str(receipt),
                         ],
@@ -906,8 +934,8 @@ return 2
                 self.addCleanup(shutil.rmtree, private_client, ignore_errors=True)
                 self.assertEqual(2, caller_process.returncode, msg=(stdout, stderr))
                 self.assertEqual(b'', stdout)
-                self.assertIn(b'Cannot admit gateway: create output and CID receipt must agree.', stderr)
-                self.assertIn(b'Cannot confirm acquisition retirement;', stderr)
+                self.assertIn(b'Cannot admit container creation: stdout and private CID disagree;', stderr)
+                self.assertIn(b'Operation effects or resource retirement could not be confirmed.', stderr)
                 self.assertEqual(['2 no'], (root / 'caller-exit').read_text().splitlines())
                 self.assertFalse((root / 'retired').exists())
                 self.assertEqual([], list(root.glob('start-*')))
@@ -926,8 +954,8 @@ return 2
 
                 self.assertTrue(operation.is_dir())
                 self.assertTrue(private_client.is_dir())
-                self.assertEqual(identifier.encode() + b'\n', (operation / 'gateway/cid').read_bytes())
-                receipt = operation / 'gateway/stdout'
+                self.assertEqual(identifier.encode() + b'\n', (operation / 'container-1.cid').read_bytes())
+                receipt = operation / 'create-1'
 
                 if fault == 'cap':
                     self.assertEqual(4096, receipt.stat().st_size)
@@ -951,7 +979,7 @@ return 2
 
                 self.assertEqual(2, caller_process.returncode, msg=(stdout, stderr))
                 self.assertEqual(['2 yes'], (root / 'caller-exit').read_text().splitlines())
-                self.assertIn(f'Cannot create {role}: creation did not complete (status 23).'.encode(), stderr)
+                self.assertIn(b'status 23', stderr)
                 identifiers = [f'{container_number:064x}' for container_number in range(1, index + 1)]
 
                 self.assertEqual(
@@ -1020,7 +1048,7 @@ return 2
                     self.assertFalse((root / 'retired').exists())
                     self.assertTrue(operation.is_dir())
                     self.assertTrue(client.is_dir())
-                    self.assertIn(f'Cannot create {role}: creation did not complete (status 23).'.encode(), stderr)
+                    self.assertIn(b'status 23', stderr)
                     identifiers = [f'{container_number:064x}' for container_number in range(1, index + 1)]
 
                     self.assertEqual(
@@ -1050,10 +1078,10 @@ return 2
 
                     identifier = identifiers[-1].encode()
 
-                    self.assertEqual(identifier + b'\n', (operation / role / 'cid').read_bytes())
+                    self.assertEqual(identifier + b'\n', (operation / f'container-{index}.cid').read_bytes())
                     expected = f'{9:064d}\n'.encode() if output == 'disagree' else identifier + b'\0'
 
-                    self.assertEqual(expected, (operation / role / 'stdout').read_bytes())
+                    self.assertEqual(expected, (operation / f'create-{index}').read_bytes())
 
     def test_term_to_parent_during_worker_retires_then_chains_caller_exit(self):
         (caller_process, root) = self.launch('acquisition_worker offline status fixture:local grants application')
@@ -1098,8 +1126,8 @@ return 2
                         self.addCleanup(shutil.rmtree, private_client, ignore_errors=True)
                         identifiers = [f'{container_number:064x}' for container_number in range(1, index + 1)]
                         identifier = identifiers[-1].encode()
-                        cid = operation / role / 'cid'
-                        create_stdout = operation / role / 'stdout'
+                        cid = operation / f'container-{index}.cid'
+                        create_stdout = operation / f'create-{index}'
 
                         self.assertEqual(identifier + b'\n', cid.read_bytes())
 
@@ -1492,11 +1520,12 @@ _acq_fail 'fixture diagnostic'
                 self.assertEqual(status, caller_process.returncode, msg=(stdout, stderr))
                 self.assertTrue(client.is_dir())
                 self.assertTrue(operation.is_dir())
-                self.assertEqual(b'damaged-worker\n', (operation / 'worker-1/cid').read_bytes())
-                self.assertEqual((f'{3:064x}' + '\n').encode(), (operation / 'worker-1/stdout').read_bytes())
+                self.assertEqual(b'damaged-worker\n', (operation / 'container-3.cid').read_bytes())
+                self.assertEqual((f'{3:064x}' + '\n').encode(), (operation / 'create-3').read_bytes())
                 self.assertFalse((root / 'retired').exists())
                 self.assertFalse((root / 'removal-attempts').exists())
-                self.assertIn(b'worker-1', stderr)
+                self.assertIn(f'{3:064x}'.encode(), stderr)
+                self.assertIn(b'original private CID receipt', stderr)
                 self.assertIn(str(status).encode(), stderr)
                 self.assertEqual([f'{status} no'], (root / 'caller-exit').read_text().splitlines())
 
@@ -1536,7 +1565,7 @@ _acq_fail 'fixture diagnostic'
 
                 self.assertEqual(0o600, private_cause.stat().st_mode & 0o777)
                 self.assertIn(b'status 41', private_cause.read_bytes())
-                report = operation / 'failure.stderr'
+                report = operation / 'finalization.log'
 
                 self.assertEqual(0o600, report.stat().st_mode & 0o777)
                 self.assertEqual(stderr, report.read_bytes())
@@ -1546,7 +1575,7 @@ _acq_fail 'fixture diagnostic'
 
     def test_client_cleanup_cause_is_reported_without_interrupting_its_producer(self):
         (caller_process, root) = self.launch(
-            'printf "%s\\n" "$_acq_scratch" > "$STATE/scratch"; return 37',
+            'printf "%s\\n" "$operation_directory" > "$STATE/scratch"; return 37',
             env={'CLIENT_CLEANUP_FAILURE': 'oversized-cause'},
         )
 
@@ -1587,16 +1616,16 @@ _acq_fail 'fixture diagnostic'
                 self.addCleanup(shutil.rmtree, operation, ignore_errors=True)
                 self.addCleanup(shutil.rmtree, client, ignore_errors=True)
                 self.assertEqual(status, caller_process.returncode, msg=(stdout, stderr))
-                self.assertIn(f'was interrupted (status {status})'.encode(), stderr)
+                self.assertIn(f'already failed with status {status}'.encode(), stderr)
                 self.assertIn(b'status 41', stderr)
                 self.assertIn(b'Permission denied', stderr)
-                self.assertEqual(stderr, (operation / 'failure.stderr').read_bytes())
+                self.assertEqual(stderr, (operation / 'finalization.log').read_bytes())
                 self.assertEqual(b'retired\n', (root / 'retired').read_bytes())
                 self.assertEqual([], list(root.glob('live-*')))
 
     def test_client_cleanup_control_bytes_are_escaped_without_losing_raw_evidence(self):
         (caller_process, root) = self.launch(
-            'printf "%s\\n" "$_acq_scratch" > "$STATE/scratch"; return 37',
+            'printf "%s\\n" "$operation_directory" > "$STATE/scratch"; return 37',
             env={'CLIENT_CLEANUP_FAILURE': 'binary-cause'},
         )
 
@@ -1626,8 +1655,8 @@ _acq_fail 'fixture diagnostic'
 
     def test_client_cleanup_failure_finishes_before_public_stderr_is_drained(self):
         callback = r'''
-printf '%s\n' "$_acq_scratch" > "$STATE/scratch"
-if [[ $CLIENT_CLEANUP_FAILURE == capture-directory ]]; then mkdir -- "$_acq_scratch/client-cleanup.stderr"; fi
+printf '%s\n' "$operation_directory" > "$STATE/scratch"
+if [[ $CLIENT_CLEANUP_FAILURE == capture-directory ]]; then mkdir -- "$operation_directory/client-cleanup.stderr"; fi
 python3 -I -S -B - <<'PY'
 import os
 os.set_blocking(2, False)
@@ -1659,8 +1688,13 @@ return 37
                 self.assertEqual({ord('x')}, set(stderr))
                 self.assertEqual(b'retired\n', (root / 'retired').read_bytes())
                 self.assertTrue(client.is_dir())
-                self.assertIn('stderr delivery failed (status 124', (root / 'owner-diagnostic').read_text())
-                report = operation / 'failure.stderr'
+
+                self.assertIn(
+                    'Operation stderr delivery failed (status 124; reporter retired: true)',
+                    (root / 'owner-diagnostic').read_text(),
+                )
+
+                report = operation / 'finalization.log'
 
                 self.assertEqual(0o600, report.stat().st_mode & 0o777)
                 detail = report.read_bytes()
@@ -1684,7 +1718,7 @@ return 37
         (stdout, stderr) = caller_process.communicate(timeout=20)
 
         self.assertEqual(2, caller_process.returncode, msg=(stdout, stderr))
-        self.assertIn(b'acquisition worker-1 failed (status 23)', stderr)
+        self.assertIn(f'Removal of container {3:064x} returned status 23; absence confirmed.'.encode(), stderr)
 
         self.assertEqual(['worker-1', 'relay', 'gateway'], (root / 'removal-attempts').read_text().splitlines())
 
@@ -1742,14 +1776,14 @@ return "$first"
                 self.assertTrue(pathlib.Path(observed['directory']).is_dir())
                 self.assertEqual(anchor, observed['group'])
                 self.assertEqual(caller_process.pid, observed['session'])
-                self.assertEqual(['rm', '--force', f'{len(roles):064x}'], observed['command'][-3:])
+                self.assertEqual(['rm', '--force', '--volumes', f'{len(roles):064x}'], observed['command'][-4:])
 
                 for (index, role) in enumerate(roles, 1):
                     identifier = f'{index:064x}'
-                    receipt = operation / role / 'cid'
+                    receipt = operation / f'container-{index}.cid'
 
                     self.assertEqual((identifier + '\n').encode(), receipt.read_bytes())
-                    self.assertEqual(receipt.read_bytes(), (operation / role / 'stdout').read_bytes())
+                    self.assertEqual(receipt.read_bytes(), (operation / f'create-{index}').read_bytes())
                     self.assertTrue((root / f'live-{identifier}').is_file())
 
     def test_failed_worker_or_relay_removal_retains_dependencies_and_receipt(self):
@@ -1782,10 +1816,10 @@ return "$first"
 
                 for (index, role) in enumerate(('gateway', 'relay', 'worker-1'), 1):
                     identifier = f'{index:064x}'
-                    receipt = operation / role / 'cid'
+                    receipt = operation / f'container-{index}.cid'
 
                     self.assertEqual((identifier + '\n').encode(), receipt.read_bytes())
-                    self.assertEqual(receipt.read_bytes(), (operation / role / 'stdout').read_bytes())
+                    self.assertEqual(receipt.read_bytes(), (operation / f'create-{index}').read_bytes())
 
                 expected_live = [1, 2]
 

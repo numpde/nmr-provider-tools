@@ -1835,7 +1835,7 @@ hand-edited resolution results.
     dependency, whose issued result must precede runtime lock resolution.
 [x] Wheelhouse: through 19a0186. Its maintainer commands consume the shared
     owners while the Tool retains package semantics.
-[x] nmr-input: 329de6a. Maintainer effects move to the shared operation; input
+[x] nmr-input: through 29ea727. Maintainer effects move to the shared operation; input
     decoding and package contracts remain local.
 [x] SDK maintainer source: declared complete environments, common acquisition,
     checker/delivery construction and one release operation. Artifact recipes
@@ -1861,3 +1861,89 @@ completed batch containing its immutable reference on the selected engine.
 
 The earlier scores in sections 14 and 17 cover their stated earlier slices.
 They are not acceptance scores for this larger caller cutover.
+
+Final caller-cutover panel
+-------------------------
+
+Three independent Luna-low reviewers assessed these source criteria:
+C1. Each mechanism has one owner across its actual callers; no private controller
+    or forwarding copy competes with that owner.
+C2. Declarations select targets and complete environments; a normal target change
+    does not require a second roster or a merged installed dependency graph.
+C3. Cancellation, effects, cleanup, publication and leases retain one lifetime;
+    an uncertain effect cannot become a terminal success or release a borrower.
+C4. Domain contracts survive the cutover: immutable images, checkpoints, artifact
+    reproduction and the fixed scientific campaigns keep their actual assertions.
+C5. Make, scripts, Python imports, captured grants and shipped bundle contents
+    compose; a locally present module cannot stand in for a missing distribution.
+C6. Explicit phases, domain names and concise errors expose ownership without
+    redundant fact carriers, unexplained mutable state or generic workflow layers.
+C7. Each retained file has a distinct necessary role in the intended tree; copied
+    mechanisms, obsolete selections and implementation-shaped tests disappear.
+
+The scoring anchors are those above: 10 means no identified source defect after
+the assigned evidence was inspected. It does not mean execution was qualified.
+
+Round 1: C1=9, C2=8, C3=10, C4=10, C5=9, C6=9, C7=8.
+Accepted and corrected:
+  - Removed unused requirements/provider-core.in; complete role intent is already
+    generated from the canonical package metadata.
+  - Removed the redundant sdk_build bind. Worker import paths use the canonical
+    captured package parent; installed-artifact subprocesses remain isolated.
+  - Moved declared OCI image selection inside the shared capture and exclusive
+    operation. Deleted nmr-input's duplicate image-acquisition Make recipe.
+  - Deleted the unconsumed provider-core-advisories.json report. Its recorded
+    hashes name deleted locks and an obsolete first-party version; it is not
+    evidence for the newly declared environments. Historical bytes remain in Git.
+
+One follow-up lifecycle finding was rejected and withdrawn after reinspection:
+the images branch uses local Podman transfer processes, not an acquisition_scope
+controller. Its existing native owner joins that process group. The subsequent
+Docker load stays effect-pending until exact image inspection; adding a controller
+mode to the Python transfer would not create a missing retirement contract.
+
+The follow-up file-tree pass scored C7=7: acquisition still owned a second
+generic container lifecycle and retained six leaves marked for deletion. The
+coordinator rejected source closure and reopened that slice. Front-door
+delegation alone did not establish one owner across the complete call chain.
+
+Acquisition now keeps route, identity, grants and readiness policy; the common
+operation owns creation, CID admission, removal, isolated Compose settlement,
+private cleanup and retirement reporting. Failed removal is never replayed from
+an uncertain state. Ordered retirement admits the complete census before log
+capture can stop a background role. A retirement receipt follows joined private
+cleanup; a joined filesystem error may publish failure, while an unknown native
+cleanup process cannot release borrowed inputs.
+
+The six duplicate leaves are deleted. Identity CLI admission lives in
+identity_main.py, resolver selection in dns.py, and container metadata/lifecycle
+in container_operation.sh. Bundle members and actual callers follow those
+owners. The network qualification caller runs acquisition as a joined child,
+preserving its parent's operation state and lease. Existing fixture assertions
+were ported to the common owner; no new scenario tests were added or run.
+
+After that consolidation: C1=10, C2=10, C3=10, C4=10, C5=10, C6=9, C7=10.
+The C6 deduction identified a silent invalid-option refusal introduced while
+folding acquisition. Scope argument admission now names an active operation,
+missing option value, unknown option or missing required arguments before client
+preparation. The reviewer re-read that branch and reassessed C6=10.
+
+Final source scores: C1=10, C2=10, C3=10, C4=10, C5=10, C6=10, C7=10.
+Ruffer checker and formatter completed before and after the Python edits. Final
+syntax admission covered eight changed Python files and five Bash files; the
+diff whitespace check passed. No behavioral execution is implied by these checks.
+Runtime qualification, complete resolved environments and public adoption remain
+the unchecked gates above. No tests, builds, downloads, releases, pushes, image
+cleanup or deployments ran in this source phase. Ruffer findings outside the
+edited responsibilities remain; formatter success is not a clean-checker claim.
+
+Churn accounting for this parallel wave uses committed trees, excluding the
+pre-existing Chef/Mol bootstrap and Magnet dependency worktree changes. Baselines:
+Chef=905f8a0^, Mol=d606d17^, SECS=9f65733^, Magnet=61deb3f2^,
+Peak=d51f578, Net=a6e2941^, Wheelhouse=512466d^, nmr-input=329de6a^,
+SDK=9be820a3. Counts include this record and use git diff --no-renames --numstat.
+Aggregate delta: 32,092 added, 107,697 deleted; net -75,605 lines.
+Production delta: 16,249 added, 39,000 deleted; net -22,751 lines.
+Test delta: 11,700 added, 53,105 deleted; net -41,405 lines.
+Documentation delta: 552 added, 693 deleted; net -141 lines.
+Generated declarations/locks delta: 3,591 added, 14,899 deleted; net -11,308 lines.

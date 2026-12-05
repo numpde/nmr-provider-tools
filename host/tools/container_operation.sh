@@ -16,6 +16,14 @@ docker_inspect_container_state() {
     operation_metadata "$receipt" inspect --format '{{.State.Running}} {{.State.ExitCode}}' "$container_ref"
 }
 
+docker_inspect_container_network() {
+    operation_metadata "$1" inspect --format '{{.HostConfig.NetworkMode}}' "$2"
+}
+
+docker_inspect_container_network_running() {
+    operation_metadata "$1" inspect --format '{{.HostConfig.NetworkMode}} {{.State.Running}}' "$2"
+}
+
 docker_inspect_image_id_and_label() {
     local receipt=$1 image_ref=$2 label=$3
     operation_metadata "$receipt" image inspect --format "{{.Id}} {{index .Config.Labels \"$label\"}}" "$image_ref"
@@ -41,36 +49,16 @@ docker_inspect_image_id() {
     operation_metadata "$receipt" image inspect --format '{{.Id}}' "$image_ref"
 }
 
-operation_begin() {
-    local lease_mode=shared host_only=false
-    while [[ ${1-} == --exclusive || ${1-} == --host ]]; do
-        if [[ $1 == --exclusive ]]; then lease_mode=exclusive; else host_only=true; fi
-        shift
-    done
-    [[ $# -ge 1 && $# -le 4 ]] || { printf '%s\n' 'Begin an operation with its project root, operation, profile and optional output filename.' >&2; return 2; }
-    local record_operation= record_profile= record_output=${4-result.json} revision variable
-    if [[ $# == 2 ]]; then
-        record_operation=test
-        record_profile=$2
-    elif [[ $# -ge 3 ]]; then
-        record_operation=$2
-        record_profile=$3
-        [[ -n $record_operation && -n $record_profile ]] || return 2
-    fi
-    operation_record_label='Operation record'
-    if [[ $record_operation == test ]]; then operation_record_label='Test record'; fi
-    operation_project_root=$(cd -- "$1" && pwd -P) || return "$?"
-    source "$operation_tools/image_lifecycle.sh"
-    image_lifecycle_lock "$lease_mode" "$operation_project_root" || return "$?"
+_operation_initialize() {
     ordered_container_retirement=false
     operation_retire_order=()
     operation_acquisition_receipts=()
     operation_directory=$(umask 077; mktemp -d /tmp/nmr-provider-tools.XXXXXXXX) || return "$?"
     operation_label="org.nmr-provider-tools.operation=${operation_directory##*/}"
     docker_client_directory=
-    operation_engine_enabled=true
-    if "$host_only"; then operation_engine_enabled=false; fi
+    operation_engine_enabled=$1
     inference_retirement_confirmed=true
+    inference_cancellation_status=0
     create_pending=false
     retain_operation=false
     container_sequence=0
@@ -84,6 +72,22 @@ operation_begin() {
     # its own completion evidence. Local client retirement alone cannot prove
     # an engine operation or atomic replacement reached its intended result.
     operation_effect_pending=false
+    operation_scope=$2
+    operation_retired_receipt=$3
+    operation_lease_owned=$4
+    operation_active=true
+    operation_owner_pid=$BASHPID
+    operation_saved_exit=$(trap -p EXIT)
+    operation_saved_hup=$(trap -p HUP)
+    operation_saved_int=$(trap -p INT)
+    operation_saved_term=$(trap -p TERM)
+    operation_preserve_private=false
+    operation_pending_receipt=
+    operation_pending_cid=
+    operation_compose_state=idle
+    operation_compose_project=
+    operation_compose_command=()
+    declare -gA operation_removal_state=()
     operation_record_run=
     operation_source_revision=
     operation_worker_container=
@@ -105,6 +109,33 @@ operation_begin() {
             return 2
         fi
     fi
+}
+
+operation_begin() {
+    [[ ${operation_active-false} == false ]] || return 2
+    local lease_mode=shared host_only=false
+    while [[ ${1-} == --exclusive || ${1-} == --host ]]; do
+        if [[ $1 == --exclusive ]]; then lease_mode=exclusive; else host_only=true; fi
+        shift
+    done
+    [[ $# -ge 1 && $# -le 4 ]] || { printf '%s\n' 'Begin an operation with its project root, operation, profile and optional output filename.' >&2; return 2; }
+    local record_operation= record_profile= record_output=${4-result.json} revision variable
+    if [[ $# == 2 ]]; then
+        record_operation=test
+        record_profile=$2
+    elif [[ $# -ge 3 ]]; then
+        record_operation=$2
+        record_profile=$3
+        [[ -n $record_operation && -n $record_profile ]] || return 2
+    fi
+    operation_record_label='Operation record'
+    if [[ $record_operation == test ]]; then operation_record_label='Test record'; fi
+    operation_project_root=$(cd -- "$1" && pwd -P) || return "$?"
+    source "$operation_tools/image_lifecycle.sh"
+    image_lifecycle_lock "$lease_mode" "$operation_project_root" || return "$?"
+    local engine_enabled=true
+    if "$host_only"; then engine_enabled=false; fi
+    _operation_initialize "$engine_enabled" false "" true || return "$?"
     if [[ -n $record_profile ]]; then
         # Domain projections inherit the same checkout selection as capture.
         for variable in ${!GIT_@}; do unset "$variable"; done
@@ -121,6 +152,21 @@ operation_begin() {
     fi
 }
 
+operation_begin_scope() {
+    [[ $# == 2 && ${operation_active-false} == false && -n $1 ]] || return 2
+    [[ -z $2 || ( ! -e $2 && ! -L $2 ) ]] || return 2
+    local NMR_SELECTED_DOCKER_ENDPOINT=$1
+    _operation_initialize true true "$2" false
+}
+
+operation_restore_traps() {
+    trap - EXIT HUP INT TERM
+    [[ -z $operation_saved_exit ]] || eval "$operation_saved_exit"
+    [[ -z $operation_saved_hup ]] || eval "$operation_saved_hup"
+    [[ -z $operation_saved_int ]] || eval "$operation_saved_int"
+    [[ -z $operation_saved_term ]] || eval "$operation_saved_term"
+}
+
 operation_reserve_acquisition_receipt() {
     operation_acquisition_receipt=${1:-$operation_directory/acquisition-${#operation_acquisition_receipts[@]}.retired}
     operation_acquisition_receipts+=("$operation_acquisition_receipt")
@@ -131,6 +177,10 @@ operation_acquisition_retired() {
 }
 
 operation_can_dispatch() {
+    if "$retain_operation"; then
+        operation_diagnostic+=$'Cannot dispatch after an unresolved operation effect.\n'
+        return 2
+    fi
     local receipt
     if "$operation_engine_enabled" && [[ -z $docker_client_directory ]]; then
         operation_diagnostic+=$'Cannot dispatch a Docker client: private client preparation did not complete.\n'
@@ -157,6 +207,10 @@ operation_call() {
     if [[ ${1-} == --effect ]]; then external_effect=true; shift; fi
     if [[ ${1-} == --acquisition-receipt ]]; then acquisition_receipt=$2; shift 2; fi
     operation_can_dispatch || return "$?"
+    if "$external_effect" && "$operation_effect_pending"; then
+        operation_diagnostic+=$'Cannot dispatch another effect before the previous mutation is admitted.\n'
+        return 2
+    fi
     # Register the new borrower after admitting previous retirements, and before
     # launch. A missing receipt thereafter keeps this operation unfinished.
     if [[ -n $acquisition_receipt ]]; then operation_reserve_acquisition_receipt "$acquisition_receipt"; fi
@@ -174,7 +228,10 @@ operation_call() {
         printf -v operation_diagnostic '%sCannot confirm acquisition retirement from %q; retained inputs require inspection.\n' "$operation_diagnostic" "$acquisition_receipt"
         if [[ $status == 0 ]]; then status=2; fi
     fi
-    if [[ $inference_cancellation_status != 0 ]]; then return "$inference_cancellation_status"; fi
+    if [[ $inference_cancellation_status != 0 ]]; then
+        if "$operation_scope"; then exit "$inference_cancellation_status"; fi
+        return "$inference_cancellation_status"
+    fi
     return "$status"
 }
 
@@ -186,9 +243,43 @@ operation_metadata() {
         receipt=$1; shift
         umask 077
         ulimit -f 4
-        exec "$@" > "$receipt"
+        exec "$@" > "$receipt" 2> "$receipt.stderr"
     ' bash "$receipt" "${engine[@]}" "$@" || return "$?"
-    [[ -f $receipt && ! -L $receipt && $(stat -c %s -- "$receipt") -lt 4096 ]]
+    operation_private_receipt "$receipt" && operation_private_receipt "$receipt.stderr"
+}
+
+operation_private_receipt() {
+    local size
+    [[ -f $1 && ! -L $1 ]] || return 1
+    size=$(stat -c '%s' -- "$1") || return 1
+    [[ $size =~ ^(0|[1-9][0-9]{0,3})$ && $size -lt 4096 ]]
+}
+
+operation_container_receipt() {
+    docker_full_container_id "$1" && [[ -f $2 && ! -L $2 ]] && {
+        cmp -s "$2" <(printf '%s' "$1") || cmp -s "$2" <(printf '%s\n' "$1")
+    }
+}
+
+operation_admit_pending_container() {
+    local identifier cancelled=${1-false}
+    [[ -n $operation_pending_cid ]] || return 2
+    IFS= read -r -N 64 identifier < "$operation_pending_cid" || return 2
+    operation_container_receipt "$identifier" "$operation_pending_cid" || return 2
+    # A cancelled create may own its CID before stdout. Contradictory nonempty
+    # output never authorizes removal, even when the private CID is canonical.
+    if ! "$cancelled"; then
+        operation_private_receipt "$operation_pending_receipt" &&
+            operation_container_receipt "$identifier" "$operation_pending_receipt" || return 2
+    elif [[ -e $operation_pending_receipt || -L $operation_pending_receipt ]]; then
+        [[ -f $operation_pending_receipt && ! -L $operation_pending_receipt ]] || return 2
+        cmp -s "$operation_pending_receipt" /dev/null ||
+            operation_container_receipt "$identifier" "$operation_pending_receipt" || return 2
+    fi
+    operation_container=$identifier
+    operation_created_containers+=("$identifier")
+    operation_removal_state[$identifier]=pending
+    create_pending=false
 }
 
 operation_bind_image() {
@@ -210,34 +301,51 @@ operation_bind_image() {
 
 operation_create() {
     "$operation_engine_enabled" || { printf '%s\n' 'Cannot create a container from a host-only operation.' >&2; return 2; }
-    local identifier receipt cid create_status
+    operation_can_dispatch || return "$?"
+    if "$create_pending"; then
+        operation_diagnostic+=$'Cannot create another container before the previous creation is admitted.\n'
+        return 2
+    fi
+    if "$operation_effect_pending"; then return 2; fi
+    local receipt cid create_status=0
     local previous_create_pending=$create_pending
     operation_container=
     container_sequence=$((container_sequence + 1))
     receipt=$operation_directory/create-$container_sequence
     cid=$operation_directory/container-$container_sequence.cid
+    operation_pending_receipt=$receipt
+    operation_pending_cid=$cid
     create_pending=true
-    if operation_metadata "$receipt" create --label "$operation_label" --cidfile "$cid" \
-        --log-driver json-file --log-opt max-size=8388608 --log-opt max-file=1 "$@"; then :; else
-        create_status=$?
-        if "$inference_retirement_confirmed" && ! "$inference_dispatch_attempted"; then
-            # The native owner never released create. Restore the prior census
-            # count as well, so a first-call setup failure needs no engine probe.
-            create_pending=$previous_create_pending
-            container_sequence=$((container_sequence - 1))
-        fi
+    operation_metadata "$receipt" create --label "$operation_label" --cidfile "$cid" \
+        --log-driver json-file --log-opt max-size=8388608 --log-opt max-file=1 "$@" || create_status=$?
+    if "$inference_retirement_confirmed" && ! "$inference_dispatch_attempted"; then
+        create_pending=$previous_create_pending
+        container_sequence=$((container_sequence - 1))
         return "$create_status"
     fi
-    if ! IFS= read -r identifier < "$receipt"; then return 2; fi
-    if ! docker_full_container_id "$identifier" || [[ ! -f $cid || -L $cid ]] \
-        || ! cmp -s "$receipt" <(printf '%s\n' "$identifier") \
-        || ! { cmp -s "$cid" <(printf '%s' "$identifier") || cmp -s "$cid" <(printf '%s\n' "$identifier"); }; then
-        printf -v operation_diagnostic '%sCannot start container: create output and private CID receipt disagree; retained inputs at %q.\n' "$operation_diagnostic" "$operation_directory"
+    # A failed client with matching canonical stdout/CID still owns this exact
+    # container. Only cancellation permits absent or empty stdout recovery.
+    if "$inference_retirement_confirmed" && operation_admit_pending_container false; then :; else
+        retain_operation=true
+        operation_diagnostic+=$'Cannot admit container creation: stdout and private CID disagree; retained inputs require inspection.\n'
+        if [[ $create_status == 0 ]]; then create_status=2; fi
+    fi
+    return "$create_status"
+}
+
+operation_attach() {
+    local identifier=$1 budget=$2 status=0 running exit_code extra
+    operation_call 'container attachment' "$budget" stdio "${engine[@]}" start --attach "$identifier" || status=$?
+    "$inference_retirement_confirmed" || return 2
+    docker_inspect_container_state "$operation_directory/attached-state" "$identifier" || return "$?"
+    if ! read -r running exit_code extra < "$operation_directory/attached-state" ||
+        [[ $running != false || ! $exit_code =~ ^[0-9]+$ || -n $extra || $exit_code != "$status" ]] ||
+        ! cmp -s "$operation_directory/attached-state" <(printf '%s %s\n' "$running" "$exit_code"); then
+        printf -v operation_diagnostic '%sCannot admit container %s terminal result: client status %s disagrees with its exact private state receipt at %q.\n' \
+            "$operation_diagnostic" "$identifier" "$status" "$operation_directory/attached-state"
         return 2
     fi
-    create_pending=false
-    operation_container=$identifier
-    operation_created_containers+=("$identifier")
+    operation_attached_status=$exit_code
 }
 
 operation_run() {
@@ -327,22 +435,71 @@ operation_run() {
 }
 
 operation_remove() {
-    # A scientific fixture may retire one role mid-scenario. The common owner
-    # admits only its own exact container and confirms removal before reuse.
-    local identifier=$1 observed_owner
+    local identifier=$1 observed_owner status=0 created_index cid_receipt=
     docker_full_container_id "$identifier" || return 2
+    case ${operation_removal_state[$identifier]-} in
+        removed) return 0 ;;
+        pending) ;;
+        *) return 2 ;;
+    esac
+    # Admitted creations are appended once, in their CID sequence order. Keep
+    # removal bound to the original private receipt, even after worker success.
+    for created_index in "${!operation_created_containers[@]}"; do
+        if [[ ${operation_created_containers[$created_index]} == "$identifier" ]]; then
+            cid_receipt=$operation_directory/container-$((created_index + 1)).cid
+            break
+        fi
+    done
+    if [[ -z $cid_receipt ]] || ! operation_container_receipt "$identifier" "$cid_receipt"; then
+        printf -v operation_diagnostic '%sCannot remove container %s: its identity no longer matches the original private CID receipt at %q.\n' \
+            "$operation_diagnostic" "$identifier" "$cid_receipt"
+        retain_operation=true
+        return 2
+    fi
     operation_metadata "$operation_directory/remove-owner" inspect --format \
         '{{index .Config.Labels "org.nmr-provider-tools.operation"}}' "$identifier" || return "$?"
     read -r observed_owner < "$operation_directory/remove-owner" || return 2
     [[ $observed_owner == "${operation_label#*=}" ]] || {
-        printf 'Cannot remove container %s: it does not belong to this operation.\n' "$identifier" >&2
+        printf -v operation_diagnostic '%sCannot remove container %s: it does not belong to this operation.\n' "$operation_diagnostic" "$identifier"
+        retain_operation=true
         return 2
     }
     operation_retain_container "$identifier" || return "$?"
-    operation_call --effect 'retire fixture role' 30 discard "${engine[@]}" rm --force --volumes "$identifier" || return "$?"
-    operation_metadata "$operation_directory/remove-residue" ps --all --quiet --no-trunc --filter "id=$identifier" || return "$?"
-    [[ ! -s $operation_directory/remove-residue ]] || return 2
-    operation_effect_pending=false
+    operation_removal_state[$identifier]=uncertain
+    operation_call 'container removal' 30 discard "${engine[@]}" rm --force --volumes "$identifier" || status=$?
+    "$inference_retirement_confirmed" || { retain_operation=true; return 2; }
+    operation_metadata "$operation_directory/remove-residue" ps --all --quiet --no-trunc --filter "id=$identifier" || { retain_operation=true; return 2; }
+    [[ ! -s $operation_directory/remove-residue ]] || { retain_operation=true; return 2; }
+    operation_removal_state[$identifier]=removed
+    if [[ $status != 0 ]]; then
+        printf -v operation_diagnostic '%sRemoval of container %s returned status %s; absence confirmed.\n' "$operation_diagnostic" "$identifier" "$status"
+    fi
+    return "$status"
+}
+
+operation_compose_begin() {
+    [[ $operation_compose_state == idle && $# -ge 2 ]] || return 2
+    operation_compose_project=$1
+    shift
+    operation_compose_command=("$@")
+    operation_compose_state=pending
+}
+
+operation_compose_finish() {
+    [[ $operation_compose_state != idle ]] || return 0
+    [[ $operation_compose_state == pending ]] || return 2
+    local status=0
+    operation_compose_state=uncertain
+    operation_call 'isolated Compose teardown' 30 discard "${operation_compose_command[@]}" down --remove-orphans --timeout 10 || status=$?
+    "$inference_retirement_confirmed" || { retain_operation=true; return 2; }
+    operation_metadata "$operation_directory/compose-remaining" ps --all --quiet --no-trunc \
+        --filter "label=com.docker.compose.project=$operation_compose_project" || { retain_operation=true; return 2; }
+    [[ ! -s $operation_directory/compose-remaining && $status == 0 ]] || {
+        retain_operation=true
+        printf -v operation_diagnostic '%sCannot confirm retirement of isolated Compose project %s (teardown status %s).\n' "$operation_diagnostic" "$operation_compose_project" "$status"
+        return 2
+    }
+    operation_compose_state=idle
 }
 
 operation_collect_logs() {
@@ -482,31 +639,128 @@ operation_host_identity() {
 }
 
 operation_teardown() {
-    # Repeated caller signals cannot interrupt this bounded retirement attempt.
-    # A failed/expired client is not proof of daemon retirement.
-    timeout --signal=TERM --kill-after=2s 30s "${engine[@]}" "$@"
+    local status=0
+    inference_native 'operation resource retirement' 30 stdio "${engine[@]}" "$@" || status=$?
+    operation_diagnostic+=$inference_diagnostic
+    return "$status"
+}
+
+operation_cleanup_client() {
+    local cleanup_status=0
+    inference_native 'operation private client cleanup' 30 discard bash -eu -c '
+        source "$1"
+        docker_client_directory=$2
+        cleanup_log=$3
+        client_status=0 capture_status=0
+        # Preserve one lookahead byte, drain excess, and join before returning.
+        if docker_client_cleanup 2> >(
+            {
+                umask 077
+                retained_status=0
+                head -c 4097 > "$cleanup_log" || retained_status=$?
+                if cat >/dev/null; then :; else
+                    discard_status=$?
+                    if [[ $retained_status == 0 ]]; then retained_status=$discard_status; fi
+                fi
+                exit "$retained_status"
+            } 2>/dev/null
+        ); then :; else client_status=$?; fi
+        drain_pid=$!
+        wait "$drain_pid" || capture_status=$?
+        if [[ $client_status != 0 ]]; then exit "$client_status"; fi
+        exit "$capture_status"
+    ' bash "$operation_tools/docker_client.sh" "$docker_client_directory" \
+        "$operation_directory/client-cleanup.stderr" || cleanup_status=$?
+    operation_diagnostic+=$inference_diagnostic
+    if ! "$inference_retirement_confirmed"; then retain_operation=true; fi
+    if [[ $cleanup_status != 0 ]]; then
+        operation_preserve_private=true
+        printf -v operation_diagnostic '%sCannot confirm private Docker client cleanup (status %s); retained stderr prefix at %q.\n' \
+            "$operation_diagnostic" "$cleanup_status" "$operation_directory/client-cleanup.stderr"
+        if [[ -d $operation_directory/client-cleanup.stderr ]]; then
+            operation_diagnostic+=$'The cleanup stderr destination is a directory.\n'
+        fi
+    else
+        docker_client_directory=
+    fi
+    return "$cleanup_status"
 }
 
 operation_report() {
+    local diagnostic_directory=$operation_directory cause_path= report_path= report_status=0
+    if [[ -n $operation_record_run ]]; then diagnostic_directory=$operation_record_run/logs; fi
     if ! "$inference_retirement_confirmed"; then
-        local diagnostic_directory=$operation_directory
-        if [[ -n $operation_record_run ]]; then diagnostic_directory=$operation_record_run/logs; fi
-        # Do not start another native client after unknown retirement. Keep
-        # up to 64 KiB of queued diagnostics with the existing private evidence.
-        # A failed evidence write cannot establish settlement or authorize retry.
         { umask 077; LC_ALL=C printf '%.65536s' "$1" > "$diagnostic_directory/finalization.log"; } 2>/dev/null || :
         return 2
     fi
-    # This print-only child borrows no operation inputs.
-    inference_native 'operation reporting' 2 stdio bash -c '
-        printf "%s" "$1" >&2
-        printf "%s" "$2"
-    ' bash "$1" "$2"
+    if "$operation_preserve_private"; then
+        cause_path=$operation_directory/client-cleanup.stderr
+        report_path=$operation_directory/finalization.log
+    fi
+    inference_native 'operation reporting' 2 stdio \
+        python3 -I -S -B -c '
+import os
+import sys
+
+diagnostic, cause_path, report_path = sys.argv[1:4]
+status = 0
+if cause_path:
+    try:
+        with open(cause_path, "rb") as source:
+            captured = source.read(4097)
+    except OSError as error:
+        diagnostic += f"Cannot read captured cleanup stderr at {cause_path}: {error}\n"
+        status = 1
+    else:
+        if captured:
+            text = captured[:4096].decode("utf-8", errors="backslashreplace")
+            rendered = []
+            for char in text:
+                if char.isprintable() or char in "\n\t":
+                    rendered.append(char)
+                else:
+                    rendered.append(ascii(char)[1:-1])
+            text = "".join(rendered)
+            diagnostic += f"Cleanup stderr (control characters escaped; captured prefix at {cause_path}):\n{text}"
+            if not text.endswith("\n"):
+                diagnostic += "\n"
+            if len(captured) > 4096:
+                diagnostic += "Cleanup stderr truncated after 4096 bytes.\n"
+if report_path:
+    retained = diagnostic + f"Rendered operation error retained at {report_path}.\n"
+    try:
+        descriptor = os.open(report_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as record:
+            record.write(retained)
+    except OSError as error:
+        diagnostic += f"Cannot retain rendered operation error at {report_path}: {error}\n"
+        status = 1
+    else:
+        diagnostic = retained
+sys.stderr.write(diagnostic)
+sys.stdout.write(sys.argv[4])
+raise SystemExit(status)
+' "$1" "$cause_path" "$report_path" "$2" || report_status=$?
+    if [[ $report_status != 0 ]]; then
+        printf -v operation_diagnostic '%sOperation stderr delivery failed (status %s; reporter retired: %s).\n%s' \
+            "$operation_diagnostic" "$report_status" "$inference_retirement_confirmed" "$inference_diagnostic"
+    fi
+    if "$operation_scope" && [[ $inference_cancellation_status != 0 ]]; then
+        kill -s "$(kill -l "$inference_cancellation_status")" "$BASHPID"
+    fi
+    return "$report_status"
 }
 
 operation_exit() {
-    local status=$1
+    local status=$1 caller_exit=$operation_saved_exit
+    [[ $BASHPID == "$operation_owner_pid" ]] || return "$status"
     if operation_finish "$status"; then status=0; else status=$?; fi
+    if "$operation_scope" && [[ -n $caller_exit ]]; then
+        local caller_code
+        eval "set -- ${caller_exit#trap -- }"
+        caller_code=$1
+        if (exit "$status"); then eval "$caller_code"; else eval "$caller_code"; fi
+    fi
     exit "$status"
 }
 
@@ -516,10 +770,28 @@ operation_finish() {
     [[ $# == 1 || ( $# == 2 && $2 == keep-lease ) ]] || return 2
     local status=$1 failed=false identifier receipt public_error public_success= cleanup_status=0
     local -a identifiers=()
+    local removal_status=0
     if [[ $status == 0 && ${operation_worker_status-0} != 0 ]]; then status=$operation_worker_status; fi
     trap - EXIT
     trap '' HUP INT TERM
+    if "$create_pending" && "$inference_retirement_confirmed" && [[ $inference_cancellation_status != 0 ]]; then
+        operation_admit_pending_container true || retain_operation=true
+    fi
+    if "$inference_retirement_confirmed" && ! "$retain_operation"; then
+        operation_compose_finish || failed=true
+    fi
+    if "$operation_scope"; then
+        ordered_container_retirement=true
+        operation_retire_order=()
+        local reverse_index
+        for ((reverse_index=${#operation_created_containers[@]}-1; reverse_index>=0; reverse_index--)); do
+            operation_retire_order+=("${operation_created_containers[$reverse_index]}")
+        done
+    fi
     if "$operation_effect_pending"; then retain_operation=true; fi
+    for identifier in "${!operation_removal_state[@]}"; do
+        if [[ ${operation_removal_state[$identifier]} == uncertain ]]; then retain_operation=true; fi
+    done
     for receipt in "${operation_acquisition_receipts[@]}"; do
         if ! operation_acquisition_retired "$receipt"; then retain_operation=true; fi
     done
@@ -527,14 +799,6 @@ operation_finish() {
         if operation_capture_worker "$status"; then :; else
             if [[ $status == 0 ]]; then status=$operation_log_status; fi
         fi
-    fi
-    if "$inference_retirement_confirmed" && ! "$retain_operation"; then
-        for identifier in "${operation_created_containers[@]}"; do
-            if operation_retain_container "$identifier"; then :; else
-                if [[ $operation_log_status == 0 ]]; then operation_log_status=2; fi
-                if [[ $status == 0 ]]; then status=2; fi
-            fi
-        done
     fi
     if ! "$operation_engine_enabled" && [[ $container_sequence == 0 && ${#operation_acquisition_receipts[@]} == 0 ]] \
         && "$inference_retirement_confirmed" && ! "$retain_operation"; then
@@ -576,9 +840,11 @@ operation_finish() {
                 if ! "$failed"; then
                     for identifier in "${operation_retire_order[@]}"; do
                         [[ -n $identifier && -n ${actual[$identifier]:-} ]] || continue
-                        if ! operation_teardown rm --force --volumes "$identifier" > /dev/null; then
-                            failed=true
-                            break
+                        removal_status=0
+                        operation_remove "$identifier" > /dev/null || removal_status=$?
+                        if [[ $removal_status != 0 ]]; then
+                            if [[ ${operation_removal_state[$identifier]-} != removed ]]; then failed=true; break; fi
+                            if [[ $status == 0 ]]; then status=$removal_status; fi
                         fi
                         if ! operation_teardown ps --all --quiet --no-trunc --filter "id=$identifier" > "$operation_directory/ordered-residue" || [[ -s $operation_directory/ordered-residue ]]; then
                             failed=true
@@ -589,7 +855,12 @@ operation_finish() {
             else
                 for identifier in "${identifiers[@]}"; do
                     if docker_full_container_id "$identifier"; then
-                        if operation_teardown rm --force --volumes "$identifier" > /dev/null; then :; else failed=true; fi
+                        removal_status=0
+                        operation_remove "$identifier" > /dev/null || removal_status=$?
+                        if [[ $removal_status != 0 ]]; then
+                            if [[ ${operation_removal_state[$identifier]-} != removed ]]; then failed=true; break; fi
+                            if [[ $status == 0 ]]; then status=$removal_status; fi
+                        fi
                     else
                         failed=true
                     fi
@@ -628,33 +899,33 @@ operation_finish() {
             "$operation_diagnostic" "$operation_directory" "$docker_client_directory" "$operation_label"
         if [[ $status == 0 ]]; then status=2; fi
     else
-        # File cleanup has no public stream dependency either; its capped
-        # native evidence retains filesystem causes without pinning the lease
-        # behind an unread caller pipe.
+        operation_resources_retired=true
+        # Retired engine borrowers cannot be revived by a local cleanup error.
+        # Keep a bounded stderr prefix and join its drainer before reporting.
         cleanup_status=0
-        inference_native 'operation private input cleanup' 30 discard bash -eu -c '
-            source "$1"
-            docker_client_directory=$2
-            rm -rf -- "$3"
-            docker_client_cleanup
-        ' bash "$operation_tools/docker_client.sh" "$docker_client_directory" "$operation_directory" || cleanup_status=$?
-        operation_diagnostic+=$inference_diagnostic
-        if ! "$inference_retirement_confirmed"; then
-            retain_operation=true
-            if [[ $status == 0 ]]; then status=2; fi
-        elif [[ $cleanup_status == 0 ]]; then
-            docker_client_directory=
+        operation_cleanup_client || cleanup_status=$?
+        if [[ $status != 0 && $cleanup_status != 0 ]]; then
+            printf -v operation_diagnostic 'Operation already failed with status %s.\n%s' "$status" "$operation_diagnostic"
         fi
         if [[ $status == 0 && $cleanup_status != 0 ]]; then status=$cleanup_status; fi
+        if "$inference_retirement_confirmed" && ! "$operation_preserve_private"; then
+            inference_native 'operation private input cleanup' 30 discard rm -rf -- "$operation_directory" || cleanup_status=$?
+            operation_diagnostic+=$inference_diagnostic
+            if ! "$inference_retirement_confirmed"; then retain_operation=true; fi
+            if [[ $status == 0 && $cleanup_status != 0 ]]; then status=$cleanup_status; fi
+        fi
     fi
-    if ! "$create_pending" && ! "$retain_operation" && ! "$failed" \
-        && "$inference_retirement_confirmed"; then
-        # A settled filesystem cleanup error changes the result to failure;
-        # it cannot make already retired engine borrowers become unsettled.
-        operation_resources_retired=true
+    # A caller's receipt covers every borrower, including the native process
+    # that cleans private files. A joined filesystem error still permits the
+    # receipt; an unconfirmed cleanup process cannot release the caller's inputs.
+    if "$operation_resources_retired" && "$inference_retirement_confirmed" && ! "$retain_operation" \
+        && [[ -n $operation_retired_receipt ]]; then
+        if (umask 077; set -o noclobber; printf 'retired\n' > "$operation_retired_receipt"); then :; else
+            if [[ $status == 0 ]]; then status=2; fi
+        fi
     fi
     if [[ -n ${operation_record_run-} ]]; then
-        if "$operation_resources_retired"; then
+        if "$operation_resources_retired" && "$inference_retirement_confirmed" && ! "$retain_operation"; then
             local published
             if published=$(operation_publish_record "$status" 2>&1); then
                 operation_record_run=$published
@@ -672,15 +943,21 @@ operation_finish() {
     fi
     # Publication belongs to the same lease as capture and execution. A new
     # build/deployment must not race the final image record or retained inputs.
-    if [[ ${2-release-lease} == release-lease ]]; then
+    if "$operation_lease_owned" && "$inference_retirement_confirmed" && [[ ${2-release-lease} == release-lease ]]; then
         image_lifecycle_unlock || { if [[ $status == 0 ]]; then status=2; fi; }
     fi
     public_error+=$operation_diagnostic
     if [[ $status == 0 ]]; then public_success=$operation_success; fi
+    # Scope reporters run under the caller's restored dispositions, after
+    # cleanup has joined; only an observed native cancellation is forwarded.
+    if "$operation_scope"; then operation_restore_traps; fi
     # Best-effort delivery cannot rewrite a settled result or retry effects.
     # Preserve its retirement fact so adapters cannot start a later effect.
     if [[ -n $public_error || -n $public_success ]]; then
-        operation_report "$public_error" "$public_success" || :
+        local reporting_status=0
+        operation_report "$public_error" "$public_success" || reporting_status=$?
+        if "$operation_scope" && [[ $status == 0 && $reporting_status != 0 ]]; then status=$reporting_status; fi
     fi
+    if "$operation_resources_retired" && "$inference_retirement_confirmed" && ! "$retain_operation"; then operation_active=false; fi
     return "$status"
 }

@@ -450,7 +450,7 @@ class PackageArtifactTests(unittest.TestCase):
                     check=True,
                 ),
                 call(
-                    ["python3", "-I", "-S", "-B", str(extracted / "acquisition_tool/identity.py"), "--help"],
+                    ["python3", "-I", "-S", "-B", str(extracted / "acquisition_tool/identity_main.py"), "--help"],
                     check=True,
                     stdout=subprocess.DEVNULL,
                 ),

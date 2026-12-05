@@ -207,7 +207,7 @@ def qualify_acquisition_bundle(bundle, scratch, expected_source_files):
             "-I",  # Ignore PYTHON* settings and the user site
             "-S",  # Exclude site packages from the CLI check
             "-B",  # Keep bytecode out of the extracted tree
-            str(destination / "acquisition_tool/identity.py"),  # Load the issued identity CLI
+            str(destination / "acquisition_tool/identity_main.py"),  # Load the issued identity CLI
             "--help",  # Exercise startup without contacting Docker
         ],
         check=True,  # Reject an identity CLI that cannot start

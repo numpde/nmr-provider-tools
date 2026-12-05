@@ -31,16 +31,23 @@ def fixture_command(name):
             command = pathlib.Path(f"/proc/{anchor}/cmdline").read_bytes().split(b"\0")[:-1]
             role = pathlib.Path(os.environ["ENGINE_STATE"], "role-" + os.fsdecode(command[-1]))
 
-            if (command[-3:-1] != [b"rm", b"--force"]) or (not role.is_file()) or (role.read_text().strip() != selected):
+            if (
+                (command[-4:-1] != [b"rm", b"--force", b"--volumes"]) or
+                (not role.is_file()) or
+                (role.read_text().strip() != selected)
+            ):
                 os.execv("/bin/mv", [name, *arguments])
 
             assert anchor == os.getppid()
 
             identity = {
-                "command": [os.fsdecode(part) for part in command],
+                "command": [
+                    os.fsdecode(part)
+                    for part in command
+                ],
                 "start": pathlib.Path(f"/proc/{anchor}/stat").read_text().rsplit(")", 1)[1].split()[19],
                 "group": os.getpgid(anchor),
-                "session": os.getsid(anchor)
+                "session": os.getsid(anchor),
             }
 
         phase = os.environ["NATIVE_PUBLICATION_FAILURE"]
@@ -90,14 +97,10 @@ def fixture_command(name):
                 "nul": b"0\0\n",
                 "cr": b"0\r\n",
                 "missing-lf": b"0",
-                "extra-lf": (
-                    b"0\n"
-                    b"\n"
-                ),
-                "extra-line": (
-                    b"0\n"
-                    b"7\n"
-                ),
+                "extra-lf": (b"0\n"
+                    b"\n"),
+                "extra-line": (b"0\n"
+                    b"7\n"),
                 "negative": b"-1\n",
                 "256": b"256\n",
                 "text": b"unknown\n",
@@ -124,7 +127,11 @@ def fixture_command(name):
 
                 return 0
 
-    if (name == "head") and arguments[-1].endswith("/status") and (os.environ["NATIVE_STATUS_MUTATION"] == "read-error"):
+    if (
+        (name == "head") and
+        arguments[-1].endswith("/status") and
+        (os.environ["NATIVE_STATUS_MUTATION"] == "read-error")
+    ):
         return 31
 
     if (name == "head") and (arguments == ["-c", "8388608"]) and (os.environ.get("NATIVE_DRAIN_FAILURE") == "1"):

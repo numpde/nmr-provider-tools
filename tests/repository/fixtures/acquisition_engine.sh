@@ -5,7 +5,7 @@ if [[ ${0##*/} == python3 ]]; then
     # The generalized probe is an external port: publish only the selected
     # scenario's wire output and independent retirement evidence.
     [[ $1 == -I && $2 == -S && $3 == -B ]] || exit 97
-    [[ $4 == "$ACQUISITION_SOURCE_ROOT/acquisition_tool/identity.py" ]] || exit 97
+    [[ $4 == "$ACQUISITION_SOURCE_ROOT/acquisition_tool/identity_main.py" ]] || exit 97
     [[ $5 == --endpoint && $7 == --image && ${@: -2:1} == --retired-receipt ]] || exit 97
     printf '%s\n' "${@:5}" >> "$ENGINE_STATE/identity-projection-arguments"
     case "$IDENTITY_RECEIPT" in
@@ -19,7 +19,7 @@ if [[ ${0##*/} == python3 ]]; then
     exit "$IDENTITY_STATUS"
   fi
   [[ $# == 14 && $1 == -I && $2 == -S && $3 == -B ]] || exit 97
-  [[ $4 == "$ACQUISITION_SOURCE_ROOT/acquisition_tool/identity.py" ]] || exit 97
+  [[ $4 == "$ACQUISITION_SOURCE_ROOT/acquisition_tool/identity_main.py" ]] || exit 97
   [[ $5 == --endpoint && $7 == --image && $9 == --host-uid ]] || exit 97
   [[ ${11} == --host-gid && ${13} == --retired-receipt ]] || exit 97
   [[ -n $6 && -n $8 && -n ${10} && -n ${12} ]] || exit 97
@@ -48,7 +48,7 @@ if [[ ${0##*/} == rm ]]; then
 fi
 if [[ ! -v READINESS_ROLE ]]; then exec 2>>"$ENGINE_STATE/engine-error"; fi
 if [[ ${0##*/} == stat ]]; then
-  if [[ $# == 4 && $1 == -c && $2 == '%s' && $3 == -- && $4 == */gateway/stdout ]]; then
+  if [[ $# == 4 && $1 == -c && $2 == '%s' && $3 == -- && $4 == */create-1 ]]; then
     printf '%s\n' "${ACQUISITION_STDOUT_STAT_FAULT:?}" > "$ENGINE_STATE/stat-fault-reached"
     case "$ACQUISITION_STDOUT_STAT_FAULT" in
       failure) exit 41 ;;
@@ -106,11 +106,25 @@ case "$operation" in
     ;;
   create)
     printf '%s\n' "$@" >> "$ENGINE_STATE/create-arguments"
-    while [[ "$1" != --cidfile ]]; do shift; done
-    receipt=$2
-    role=${receipt%/cid}
-    role=${role##*/}
-    scratch=${receipt%/$role/cid}
+    receipt= label= role=
+    arguments=("$@")
+    for ((index=0; index<${#arguments[@]}; index++)); do
+      case ${arguments[index]} in
+        --cidfile) receipt=${arguments[index+1]} ;;
+        --label) label=${arguments[index+1]} ;;
+        acquisition_tool.gateway) role=gateway ;;
+        provider_core.bound_http_proxy) role=relay ;;
+      esac
+    done
+    [[ -n $receipt && $label == org.nmr-provider-tools.operation=* ]] || exit 97
+    if [[ -z $role ]]; then
+      worker_count=0
+      [[ ! -f $ENGINE_STATE/worker-counter ]] || worker_count=$(<"$ENGINE_STATE/worker-counter")
+      worker_count=$((worker_count+1))
+      printf '%s' "$worker_count" > "$ENGINE_STATE/worker-counter"
+      role=worker-$worker_count
+    fi
+    scratch=${receipt%/*}
     count=0
     [[ ! -f "$ENGINE_STATE/counter" ]] || count=$(<"$ENGINE_STATE/counter")
     count=$((count+1))
@@ -118,6 +132,8 @@ case "$operation" in
     printf -v identifier '%064x' "$count"
     printf '%s\n' "$identifier" > "$receipt"
     : > "$ENGINE_STATE/live-$identifier"
+    printf '%s\n' "$receipt" > "$ENGINE_STATE/cid-$identifier"
+    printf '%s\n' "$label" > "$ENGINE_STATE/label-$identifier"
     printf '%s\n' "$role" > "$ENGINE_STATE/role-$identifier"
     printf '%s\n' "$scratch" > "$ENGINE_STATE/scratch"
     if [[ -v CAP_CREATE_STDOUT_ROLE && $CAP_CREATE_STDOUT_ROLE == "$role" ]]; then
@@ -154,6 +170,9 @@ case "$operation" in
     identifier=${!#}
     role=$(<"$ENGINE_STATE/role-$identifier")
     case "$2" in
+      '{{index .Config.Labels "org.nmr-provider-tools.operation"}}')
+        label=$(<"$ENGINE_STATE/label-$identifier")
+        printf '%s\n' "${label#*=}" ;;
       '{{.State.Running}}')
         printf '%s\n' "$role" >> "$ENGINE_STATE/readiness-inspections"
         case "${READINESS_SCENARIO:?}" in
@@ -195,7 +214,7 @@ case "$operation" in
     fi
     : > "$ENGINE_STATE/started-worker"
     if [[ -v CORRUPT_COMPLETED_WORKER_CID ]]; then
-      printf '%s\n' "$CORRUPT_COMPLETED_WORKER_CID" > "$scratch/$role/cid"
+      printf '%s\n' "$CORRUPT_COMPLETED_WORKER_CID" > "$(<"$ENGINE_STATE/cid-$identifier")"
     fi
     if [[ -v STREAM_WITNESS && $STREAM_WITNESS == 1 ]]; then
       printf 'streamed\n'
@@ -236,10 +255,20 @@ case "$operation" in
       exit 0
     fi
     printf '%s\n' "$@" >> "$ENGINE_STATE/absence-probes"
+    selected_id= selected_label=
     for arg in "$@"; do
-      case "$arg" in id=*) identifier=${arg#id=} ;; esac
+      case "$arg" in
+        id=*) selected_id=${arg#id=} ;;
+        label=*) selected_label=${arg#label=} ;;
+      esac
     done
-    [[ ! -f "$ENGINE_STATE/live-$identifier" ]] || printf '%s\n' "$identifier"
+    for live in "$ENGINE_STATE"/live-*; do
+      [[ -f $live ]] || continue
+      identifier=${live##*/live-}
+      [[ -z $selected_id || $identifier == "$selected_id" ]] || continue
+      [[ -z $selected_label || $(<"$ENGINE_STATE/label-$identifier") == "$selected_label" ]] || continue
+      printf '%s\n' "$identifier"
+    done
     ;;
   *) exit 97 ;;
 esac
