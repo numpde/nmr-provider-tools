@@ -5,7 +5,18 @@ import json
 import math
 import unittest
 
-from nmr_diagnostics import DiagnosticCodec, DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, render, sensitivity, snapshot
+from nmr_diagnostics import (
+    DiagnosticCodec,
+    DiagnosticError,
+    DiagnosticSnapshot,
+    Sensitive,
+    Sensitivity,
+    render,
+    project,
+    sensitivity,
+    snapshot,
+)
+
 from nmr_diagnostics.core import _Field, _Message, _Value
 from nmr_diagnostics.codec import MAX_DIAGNOSTIC_BYTES
 
@@ -23,6 +34,85 @@ class DiagnosticCodecTests(unittest.TestCase):
             failure = DiagnosticError(t"{expected_points=} but {got_points=}; {location=}; {secret=}")
 
         return snapshot(failure)
+
+    def test_literal_capture_reserves_marker_space_within_its_codec_bound(self) -> None:
+        for message_character in ("x", "λ"):
+            for message_characters in (8191, 8192, 8193):
+                for producer_kind in ("exception", "observation"):
+                    with self.subTest(
+                        message_character=message_character,
+                        message_characters=message_characters,
+                        producer_kind=producer_kind,
+                    ):
+                        literal_message = message_character * message_characters
+
+                        captured_diagnostic = (
+                            snapshot(DiagnosticError(literal_message))
+                            if producer_kind == "exception"
+                            else DiagnosticSnapshot.from_message(literal_message)
+                        )
+
+                        expected_message = (
+                            literal_message if message_characters <= 8192 else literal_message[:8181] + "[truncated]"
+                        )
+
+                        encoded_diagnostic = self.codec.encode(captured_diagnostic)
+                        decoded_diagnostic = self.codec.decode(encoded_diagnostic)
+
+                        self.assertEqual(captured_diagnostic.occurrence, decoded_diagnostic.occurrence)
+                        self.assertEqual(encoded_diagnostic, self.codec.encode(decoded_diagnostic))
+                        self.assertEqual(expected_message, render(decoded_diagnostic).removeprefix("DiagnosticError: "))
+                        redacted_diagnostic = captured_diagnostic.redacted(lambda literal_text: literal_text)
+
+                        self.assertEqual(
+                            expected_message,
+                            render(redacted_diagnostic).removeprefix("DiagnosticError: ")
+                        )
+
+                        self.codec.encode(redacted_diagnostic)
+
+                        public_projection = project(
+                            decoded_diagnostic,
+                            allowed=frozenset({Sensitivity.PUBLIC}),
+                            origins=frozenset()
+                        )
+
+                        self.assertTrue(public_projection["nodes"][0]["omitted"])
+
+    def test_note_capture_marks_reduction_without_changing_external_classification(self) -> None:
+        for note_count in (8, 9):
+            with self.subTest(note_count=note_count):
+                noted_failure = ValueError("original external cause")
+
+                for note_index in range(note_count):
+                    noted_failure.add_note(f"external-note-{note_index}")
+
+                captured_diagnostic = snapshot(noted_failure)
+                decoded_diagnostic = self.codec.decode(self.codec.encode(captured_diagnostic))
+
+                self.assertEqual(8, len(decoded_diagnostic.notes))
+                self.assertEqual(note_count > 8, captured_diagnostic.omitted)
+                self.assertEqual(note_count > 8, decoded_diagnostic.omitted)
+                external_view = render(decoded_diagnostic, allowed=frozenset({Sensitivity.EXTERNAL}))
+                public_view = render(decoded_diagnostic)
+
+                for note_index in range(8):
+                    self.assertIn(f"external-note-{note_index}", external_view)
+                    self.assertNotIn(f"external-note-{note_index}", public_view)
+
+                self.assertNotIn("external-note-8", external_view)
+                self.assertEqual(note_count > 8, "[evidence omitted]" in external_view)
+
+                # This public view omits native notes independently of capture.
+                public_projection = project(
+                    decoded_diagnostic,
+                    allowed=frozenset({Sensitivity.PUBLIC}),
+                    origins=frozenset()
+                )
+
+                self.assertTrue(public_projection["nodes"][0]["omitted"])
+                self.assertEqual(decoded_diagnostic.occurrence, public_projection["nodes"][0]["occurrence"])
+                self.assertNotIn("external-note", str(public_projection))
 
     def test_roundtrip_preserves_identity_classification_and_authorized_facts(self):
         original = self.captured()
@@ -89,7 +179,7 @@ class DiagnosticCodecTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.codec.decode(json.dumps(document).encode())
 
-        for scalar in (True, 0, -1, 2 ** 40, "12"):
+        for scalar in (True, 0, -1, 2**40, "12"):
             document = json.loads(encoded)
             document["diagnostic"]["locations"][0]["line"]["scalar"] = scalar
 
@@ -136,7 +226,10 @@ class DiagnosticCodecTests(unittest.TestCase):
                 self.codec.decode(json.dumps(document).encode())
 
     def test_duplicate_fields_and_noncanonical_nonfinite_numbers_are_rejected(self):
-        for payload in (b'{"format":"nmr.diagnostic.v1","format":"other","diagnostic":{}}', b'{"format":"nmr.diagnostic.v1","diagnostic":NaN}'):
+        for payload in (
+            b'{"format":"nmr.diagnostic.v1","format":"other","diagnostic":{}}',
+            b'{"format":"nmr.diagnostic.v1","diagnostic":NaN}',
+        ):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 self.codec.decode(payload)
 
@@ -169,7 +262,17 @@ class DiagnosticCodecTests(unittest.TestCase):
         captured = snapshot(group)
         decoded = self.codec.decode(self.codec.encode(captured))
 
-        self.assertEqual([child.occurrence for child in captured.children], [child.occurrence for child in decoded.children])
+        self.assertEqual(
+            [
+                child.occurrence
+                for child in captured.children
+            ],
+            [
+                child.occurrence
+                for child in decoded.children
+            ]
+        )
+
         self.assertIn("Cleanup failure", render(decoded))
         omitted = replace(captured, omitted=True)
 
@@ -185,7 +288,10 @@ class DiagnosticCodecTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.codec.encode(captured)
 
-        captured = replace(self.captured(), _message=_Message((_Field(_Value(frozenset({Sensitivity.INPUT}), scalar=Unsafe()), None, ""),)))
+        captured = replace(
+            self.captured(),
+            _message=_Message((_Field(_Value(frozenset({Sensitivity.INPUT}), scalar=Unsafe()), None, ""),)),
+        )
 
         with self.assertRaises(ValueError):
             self.codec.encode(captured)
@@ -197,7 +303,11 @@ class DiagnosticCodecTests(unittest.TestCase):
 
         self.assertNotIn(b"SYNTHETIC", encoded)
         self.assertNotIn(b"a" * 100, encoded)
-        self.assertIn("string capture bound", render(self.codec.decode(encoded), allowed=frozenset({Sensitivity.EXTERNAL})))
+
+        self.assertIn(
+            "string capture bound",
+            render(self.codec.decode(encoded), allowed=frozenset({Sensitivity.EXTERNAL}))
+        )
 
     def test_dynamic_format_spec_cannot_smuggle_private_text_into_bytes(self):
         width = "SYNTHETIC-PRIVATE-FORMAT-CANARY"

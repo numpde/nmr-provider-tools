@@ -152,6 +152,7 @@ class DiagnosticSnapshot:
 
         origin = _origin.get() or uuid4().hex
         token = _origin.set(origin)
+
         try:
             return cls(uuid4().hex, None, _message(message), origin=origin)
         finally:
@@ -182,7 +183,11 @@ class DiagnosticSnapshot:
 
             if type(original.scalar) is str:
                 if drop_external_text and (Sensitivity.EXTERNAL in original.levels):
-                    return replace(original, scalar=None, unavailable="unreviewed external text omitted at channel admission")
+                    return replace(
+                        original,
+                        scalar=None,
+                        unavailable="unreviewed external text omitted at channel admission"
+                    )
 
                 protected = text(original.scalar, 2048)
 
@@ -216,26 +221,45 @@ class DiagnosticSnapshot:
                     # with a harmless token so policy can protect the field
                     # without formatting or flattening its actual value.
                     marker = "DIAGNOSTIC_FIELD_PROBE"
+
                     labeled_probe = preceding_literal + marker
                     protected_probe = redact_text(labeled_probe)
+
                     if marker not in protected_probe:
-                        admitted = replace(part.value, scalar=None, children=None, unavailable="credential field omitted at channel admission")
+                        admitted = replace(
+                            part.value,
+                            scalar=None,
+                            children=None,
+                            unavailable="credential field omitted at channel admission",
+                        )
                     else:
                         admitted = fact(part.value)
+
                     parts.append(replace(part, value=admitted))
 
             return replace(
                 original,
-                error_type=None if original.error_type is None else (text(original.error_type, 512) or "[type omitted by admission bound]"),
+                error_type=None
+                if original.error_type is None
+                else (text(original.error_type, 512) or "[type omitted by admission bound]"),
                 _message=_Message(tuple(parts)),
                 cause=None if original.cause is None else node(original.cause, depth + 1),
                 context=None if original.context is None else node(original.context, depth + 1),
                 # repo-check: allow-tuple-generator -- Eagerly retain admitted group members in the immutable output graph.
-                children=tuple(node(child, depth + 1) for child in original.children),
+                children=tuple(
+                    node(child, depth + 1)
+                    for child in original.children
+                ),
                 # repo-check: allow-tuple-generator -- Eagerly retain admitted notes without exposing a mutable collection.
-                notes=tuple(fact(note) for note in original.notes),
+                notes=tuple(
+                    fact(note)
+                    for note in original.notes
+                ),
                 # repo-check: allow-tuple-generator -- Eagerly detach the admitted scalar location records from their original graph.
-                locations=tuple(_Location(fact(location.file), fact(location.function), fact(location.line)) for location in original.locations),
+                locations=tuple(
+                    _Location(fact(location.file), fact(location.function), fact(location.line))
+                    for location in original.locations
+                ),
                 omitted=omitted,
             )
 
@@ -297,14 +321,20 @@ def _freeze(value: object, levels: frozenset[Sensitivity], budget: list[int], de
 def _supported_format_spec(format_spec):
     """Admit only bounded scalar formatting, never opaque nested spec values."""
 
-    return re.fullmatch(r"[<>=^+ -]?[0-9]{0,2}(?:\.[0-9]{1,2})?[bcdeEfFgGnosxX%]?", format_spec) is not None
+    return (re.fullmatch(r"[<>=^+ -]?[0-9]{0,2}(?:\.[0-9]{1,2})?[bcdeEfFgGnosxX%]?", format_spec) is not None)
 
 
 def _message(message: Template | LiteralString) -> _Message:
     if type(message) is str:
-        return _Message((message[:8192] + ("[truncated]" if len(message) > 8192 else ""),))
+        if len(message) > 8192:
+            # The codec's literal bound includes the reduction marker.
+            truncation_marker = "[truncated]"
 
-    if type(message) is not Template:
+            message = message[: 8192 - len(truncation_marker)] + truncation_marker
+
+        return _Message((message,))
+
+    if not (type(message) is Template):
         raise TypeError("Diagnostic message must be a Template or literal text")
 
     budget = [128]
@@ -332,11 +362,14 @@ class DiagnosticError(Exception):
 
     def __init__(self, message: Template | LiteralString) -> None:
         self._diagnostic_origin = _origin.get() or uuid4().hex
+
         token = _origin.set(self._diagnostic_origin)
+
         try:
             self._diagnostic_message = _message(message)
         finally:
             _origin.reset(token)
+
         self._diagnostic_occurrence = uuid4().hex
 
         # Exception.args and standard repr must never contain the raw Template.
@@ -344,7 +377,8 @@ class DiagnosticError(Exception):
 
 
 def snapshot(
-    error: BaseException, *,
+    error: BaseException,
+    *,
     related: Callable[[BaseException], Iterator[BaseException | DiagnosticSnapshot]] | None = None,
     details: Callable[[BaseException], Template | LiteralString | None] | None = None,
 ) -> DiagnosticSnapshot:
@@ -379,13 +413,19 @@ def snapshot(
 
     def visit(current: BaseException | DiagnosticSnapshot, depth: int) -> DiagnosticSnapshot:
         if isinstance(current, DiagnosticSnapshot):
-            occurrence, origin = current.occurrence, current.origin
+            (occurrence, origin) = (current.occurrence, current.origin)
         else:
             occurrence = current._diagnostic_occurrence if isinstance(current, DiagnosticError) else uuid4().hex
             origin = current._diagnostic_origin if isinstance(current, DiagnosticError) else None
 
         if (id(current) in seen) or (remaining[0] <= 0) or (depth >= 8):
-            return DiagnosticSnapshot(occurrence, "omitted", _Message(("[cause omitted]",)), omitted=True, origin=origin)
+            return DiagnosticSnapshot(
+                occurrence,
+                "omitted",
+                _Message(("[cause omitted]",)),
+                omitted=True,
+                origin=origin
+            )
 
         seen.add(id(current))
         remaining[0] -= 1
@@ -397,8 +437,11 @@ def snapshot(
                 current,
                 cause=None if current.cause is None else visit(current.cause, depth + 1),
                 context=None if current.context is None else visit(current.context, depth + 1),
-                children=tuple(visit(child, depth + 1) for child in current.children[:32]),
-                omitted=current.omitted or len(current.children) > 32,
+                children=tuple(
+                    visit(child, depth + 1)
+                    for child in current.children[:32]
+                ),
+                omitted=current.omitted or (len(current.children) > 32),
             )
 
         if isinstance(current, DiagnosticError):
@@ -410,14 +453,17 @@ def snapshot(
 
             if details is not None:
                 owned = details(current)
+
                 if owned is not None:
                     # Reviewed native-owner facts belong to this node. Never
                     # inherit a wrapper's source or mint a new authorized cause.
                     token = _origin.set(origin)
+
                     try:
                         extra = _message(owned)
                     finally:
                         _origin.reset(token)
+
                     message = _Message((*message.parts, "; ", *extra.parts))
 
         cause = visit(current.__cause__, depth + 1) if current.__cause__ is not None else None
@@ -427,23 +473,47 @@ def snapshot(
             context = visit(current.__context__, depth + 1)
 
         # repo-check: allow-tuple-generator -- Eagerly detach group members from native exception objects into the immutable snapshot.
-        children = tuple(visit(child, depth + 1) for child in current.exceptions[:32]) if isinstance(current, BaseExceptionGroup) else ()
+        children = (
+            tuple(
+                visit(child, depth + 1)
+                for child in current.exceptions[:32]
+            )
+            if isinstance(current, BaseExceptionGroup)
+            else ()
+        )
 
         relations_omitted = False
+
         if related is not None:
             owned = []
+
             for child in related(current):
-                if child is not None and child is not current.__cause__ and not (context is not None and child is current.__context__):
-                    if len(children) + len(owned) >= 32:
+                if (
+                    (child is not None) and
+                    (child is not current.__cause__) and
+                    (not ((context is not None) and (child is current.__context__)))
+                ):
+                    if (len(children) + len(owned)) >= 32:
                         relations_omitted = True
+
                         break
+
                     owned.append(visit(child, depth + 1))
+
             children += tuple(owned)
 
         notes = getattr(current, "__notes__", ())
+        notes_omitted = (type(notes) in (list, tuple)) and (len(notes) > 8)
 
         # repo-check: allow-tuple-generator -- Snapshot notes eagerly so later mutation cannot alter retained evidence.
-        frozen_notes = tuple(_freeze(note, frozenset({Sensitivity.EXTERNAL}), [16]) for note in notes[:8]) if type(notes) in (list, tuple) else ()
+        frozen_notes = (
+            tuple(
+                _freeze(note, frozenset({Sensitivity.EXTERNAL}), [16])
+                for note in notes[:8]
+            )
+            if type(notes) in (list, tuple)
+            else ()
+        )
 
         (captured_locations, locations_omitted) = locations(current)
 
@@ -455,7 +525,10 @@ def snapshot(
             context,
             children,
             frozen_notes,
-            locations_omitted or relations_omitted or (isinstance(current, BaseExceptionGroup) and (len(current.exceptions) > 32)),
+            (locations_omitted) or
+            (relations_omitted) or
+            (notes_omitted) or
+            (isinstance(current, BaseExceptionGroup) and (len(current.exceptions) > 32)),
             captured_locations,
             origin,
         )
@@ -463,14 +536,26 @@ def snapshot(
     return visit(error, 0)
 
 
-def _value_text(value: _Value, allowed: frozenset[Sensitivity], conversion: str | None = None, format_spec: str = "", *, origins: frozenset[str] | None = None) -> str:
+def _value_text(
+    value: _Value,
+    allowed: frozenset[Sensitivity],
+    conversion: str | None = None,
+    format_spec: str = "",
+    *,
+    origins: frozenset[str] | None = None,
+) -> str:
     if (Sensitivity.SECRET in value.levels) or not value.levels.issubset(allowed):
         return "[withheld]"
 
-    if origins is not None and Sensitivity.INPUT in value.levels and value.origin not in origins:
+    if (origins is not None) and (Sensitivity.INPUT in value.levels) and (value.origin not in origins):
         return "[withheld: source]"
 
-    if origins is not None and Sensitivity.OPERATOR in value.levels and value.origin is not None and value.origin not in origins:
+    if (
+        (origins is not None) and
+        (Sensitivity.OPERATOR in value.levels) and
+        (value.origin is not None) and
+        (value.origin not in origins)
+    ):
         return "[withheld: origin]"
 
     if value.unavailable is not None:
@@ -501,11 +586,28 @@ def _value_text(value: _Value, allowed: frozenset[Sensitivity], conversion: str 
     return "".join((character if character.isprintable() else ascii(character)[1:-1]) for character in rendered)
 
 
-def _render_message(message: _Message, allowed: frozenset[Sensitivity], *, origins: frozenset[str] | None = None) -> str:
-    return "".join((part if isinstance(part, str) else _value_text(part.value, allowed, part.conversion, part.format_spec, origins=origins)) for part in message.parts)
+def _render_message(
+    message: _Message,
+    allowed: frozenset[Sensitivity],
+    *,
+    origins: frozenset[str] | None = None
+) -> str:
+    return "".join(
+        (
+            part
+            if isinstance(part, str)
+            else _value_text(part.value, allowed, part.conversion, part.format_spec, origins=origins)
+        )
+        for part in message.parts
+    )
 
 
-def render(error: BaseException | DiagnosticSnapshot, *, allowed: frozenset[Sensitivity] = frozenset(), origins: frozenset[str] | None = None) -> str:
+def render(
+    error: BaseException | DiagnosticSnapshot,
+    *,
+    allowed: frozenset[Sensitivity] = frozenset(),
+    origins: frozenset[str] | None = None,
+) -> str:
     """Classification-only view, not authorization for a Job or mixed-source graph.
 
     SECRET is never rendered. Callers retaining evidence pass a snapshot; native
@@ -520,8 +622,10 @@ def render(error: BaseException | DiagnosticSnapshot, *, allowed: frozenset[Sens
         lines.append(relation + heading + _render_message(node._message, allowed, origins=origins))
 
         visible_locations = node.locations if Sensitivity.OPERATOR in allowed else ()
-        if node.locations and not visible_locations:
+
+        if node.locations and (not visible_locations):
             lines.append("[operator locations withheld]")
+
         for location in visible_locations:
             coordinates = (
                 "file=" + _value_text(location.file, allowed, "r"),
@@ -549,4 +653,5 @@ def render(error: BaseException | DiagnosticSnapshot, *, allowed: frozenset[Sens
     append(captured, "")
     result = "\n".join(lines)
 
-    return result[:32768] + ("\n" "[output truncated]" if len(result) > 32768 else "")
+    return result[:32768] + ("\n"
+        "[output truncated]" if len(result) > 32768 else "")
