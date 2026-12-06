@@ -667,8 +667,8 @@
     },
     "tools/package.sh": {
       "mode": 420,
-      "sha256": "7a1bb46f064c4e7b58dc57b5926a5e01e58bc727768a7c9449d299f2f39a52b8",
-      "size": 12089
+      "sha256": "715555e8496e660223ac8f7443f958b90e63b40d00ee7e04c0ade5cf739103fd",
+      "size": 12102
     },
     "tools/provider.mk": {
       "mode": 420,
@@ -707,5 +707,5 @@
     }
   },
   "release_version": "0.16.0",
-  "source_revision": "f75daf7a482f2dcbe042fadab3baf6aefc573bba"
+  "source_revision": "ad043af3be6b120afc0e2c2a0d73b1a86596a749"
 }
