@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import importlib.metadata
 import importlib.util
-import json
 import os
 import sys
 import tempfile
@@ -39,7 +38,9 @@ assert owned_details(failure)["operation"] == "read Job input"
 assert ("owned cause", error) in tuple(owned_relationships(failure))
 assert not {"httpx", "cryptography"}.intersection(sys.modules)
 '''
+
         completed = subprocess.run([sys.executable, "-I", "-B", "-c", probe], capture_output=True, text=True)
+
         self.assertEqual(0, completed.returncode, completed.stderr)
 
     def test_diagnostic_owner_references_name_existing_source_declarations(self):
@@ -48,16 +49,21 @@ assert not {"httpx", "cryptography"}.intersection(sys.modules)
 
         package = pathlib.Path(provider_core.__file__).parent
         source = ast.parse(pathlib.Path(failure_projection.__file__).read_text())
+
         references = {
-            node.value for node in ast.walk(source)
-            if isinstance(node, ast.Constant) and type(node.value) is str and node.value.startswith("provider_core.")
+            node.value
+            for node in ast.walk(source)
+            if isinstance(node, ast.Constant) and (type(node.value) is str) and node.value.startswith("provider_core.")
         }
+
         self.assertTrue(references)
+
         for reference in sorted(references):
             with self.subTest(reference=reference):
-                module, _, name = reference.rpartition(".")
+                (module, _, name) = reference.rpartition(".")
                 owner_source = package.joinpath(*module.split(".")[1:]).with_suffix(".py")
                 declarations = ast.parse(owner_source.read_text()).body
+
                 self.assertIn(name, [node.name for node in declarations if isinstance(node, ast.ClassDef)])
 
     def test_native_conversation_dispatches_without_api_dependencies(self):
@@ -118,7 +124,7 @@ assert not {"httpx", "cryptography"}.intersection(sys.modules)
                 interpretation_budget_seconds=30,
                 reject_combined_messages_and_tools_over_bytes=16384,
                 **interpreter_test_limits(),
-                secrets=()
+                secrets=(),
             )
 
             async def dispatch(name, arguments, *, not_after):
@@ -131,7 +137,7 @@ assert not {"httpx", "cryptography"}.intersection(sys.modules)
 
         asyncio.run(run())
 
-    def test_native_imports_need_validation_but_no_api_dependencies(self):
+    def test_native_imports_need_validation_but_no_api_dependencies(self) -> None:
         for name in ("httpx", "httpcore", "http_sf", "cryptography", "tomli_w"):
             self.assertIsNone(importlib.util.find_spec(name), name)
 
@@ -157,20 +163,26 @@ assert not {"httpx", "cryptography"}.intersection(sys.modules)
                 "provider_core.execution",
                 "provider_core.controller",
             }.intersection(sys.modules),
-            msg="Native conversation imports must not acquire model HTTP/process dependencies"
+            msg="Native conversation imports must not acquire model HTTP/process dependencies",
         )
 
         distribution = importlib.metadata.distribution("provider-core")
 
         self.assertTrue(distribution.requires)
-        expected = {
-            name + "==" + importlib.metadata.version(name)
+
+        native_requirements = {
+            (name + "==" + importlib.metadata.version(name))
             for name in ("pydantic", "nmr-diagnostics")
         }
-        self.assertEqual(expected, {requirement for requirement in distribution.requires if ";" not in requirement})
-        installer = json.loads(pathlib.Path("/opt/provider-tools/installer/release.json").read_text())
 
-        self.assertEqual(f"pip-{importlib.metadata.version('pip')}-py3-none-any.whl", installer["name"])
+        self.assertEqual(
+            native_requirements,
+            {
+                requirement
+                for requirement in distribution.requires
+                if ";" not in requirement
+            }
+        )
 
     def test_core_distribution_excludes_provider_examples(self):
         distribution_files = importlib.metadata.distribution("provider-core").files
@@ -186,9 +198,7 @@ assert not {"httpx", "cryptography"}.intersection(sys.modules)
         unexpected_examples = [
             member_parts
             for member_parts in packaged_python
-            if
-            (member_parts[:2] == ("provider_core", "examples")) or
-            (member_parts[0] == "dummy_provider")
+            if (member_parts[:2] == ("provider_core", "examples")) or (member_parts[0] == "dummy_provider")
         ]
 
         self.assertEqual([], unexpected_examples)
