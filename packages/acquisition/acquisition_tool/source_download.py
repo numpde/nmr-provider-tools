@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 from urllib.parse import urlsplit
 
 from acquisition_tool import source_update
@@ -126,11 +127,11 @@ def acquire_images(*, network_interface: str, output_directory: pathlib.Path, im
 
     with bound_proxy(network_interface, dns_servers=capture_dns_servers(network_interface)) as proxy_port:
         command_environment = {
-            name: value
-            for (name, value) in os.environ.items()
+            environment_name: environment_value
+            for (environment_name, environment_value) in os.environ.items()
             if
-            (name.lower() not in {'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy', 'ftp_proxy'}) and
-            not name.startswith('CONTAINER_')
+            (environment_name.lower() not in {'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy', 'ftp_proxy'}) and
+            not environment_name.startswith('CONTAINER_')
         }
 
         proxy_url = f'http://127.0.0.1:{proxy_port}'
@@ -178,15 +179,15 @@ def acquire_images(*, network_interface: str, output_directory: pathlib.Path, im
                 ),
             }
 
-            if expected_digest not in observed_digests:
+            if not (expected_digest in observed_digests):
                 raise ValueError(f'Cannot import image {image_reference}: Podman did not retain its requested digest')
 
-            image_identifier = image_metadata['Id']
+            configuration_identifier = image_metadata['Id']
 
-            if not image_identifier.startswith('sha256:'):
-                image_identifier = 'sha256:' + image_identifier
+            if not configuration_identifier.startswith('sha256:'):
+                configuration_identifier = 'sha256:' + configuration_identifier
 
-            if not re.fullmatch(r'sha256:[0-9a-f]{64}', image_identifier):
+            if not re.fullmatch(r'sha256:[0-9a-f]{64}', configuration_identifier):
                 raise ValueError(f'Cannot import image {image_reference}: Podman returned a malformed configuration identity')
 
             archive_path = output_directory / f'{image_number}.tar'
@@ -197,19 +198,28 @@ def acquire_images(*, network_interface: str, output_directory: pathlib.Path, im
                     '--remote=false',
                     'save',
                     '--format',
-                    'docker-archive',
+                    'oci-archive',
                     '--output',
                     str(archive_path),
-                    image_identifier,
+                    configuration_identifier,
                 ],
                 env=command_environment,
                 check=True,
             )
 
+            # OCI preserves the exact manifest identity used by Docker's image
+            # store. A Podman configuration ID identifies a different object.
+            with (
+                tarfile.open(archive_path) as image_archive,
+                image_archive.extractfile('index.json') as index_stream,
+            ):
+                (image_descriptor,) = json.load(index_stream)['manifests']
+
             image_selection.append(
                 {
                     'reference': image_reference,
-                    'id': image_identifier,
+                    'id': image_descriptor['digest'],
+                    'configuration_id': configuration_identifier,
                     'archive': archive_path.name,
                     'os': image_metadata['Os'],
                     'architecture': image_metadata['Architecture'],
