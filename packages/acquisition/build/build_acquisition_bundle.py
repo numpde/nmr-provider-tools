@@ -14,6 +14,7 @@ import re
 import reprlib
 import tarfile
 import tempfile
+import tomllib
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -388,27 +389,28 @@ def bootstrap_build(
         if wheel_name != installer_pin["name"]
     }
 
-    proxy_members = {}
+    # Pair the new host callers with their own proxy API. Only third-party
+    # dependencies come from the issued graph; authored code comes from capture.
+    core_source = repository_root / "packages/provider-core"
 
-    for (member_name, member_identity) in issued_manifest["payload_files"].items():
-        if PurePosixPath(member_name).parts[0] == "provider_core":
-            with regular_file(issued_source / member_name) as proxy_stream:
-                member_bytes = proxy_stream.read()
+    proxy_members = {
+        ("provider_core/" + module_path): (core_source / "src/provider_core" / module_path).read_bytes()
+        for module_path in (*PROXY_FILES, "type_requirements.py")
+    }
 
-            if not (
-                (len(member_bytes) == member_identity["size"]) and
-                (hashlib.sha256(member_bytes).hexdigest() == member_identity["sha256"])
-            ):
-                raise ValueError(f"Cannot bootstrap source: issued proxy member {member_name} changed after verification")
+    proxy_members["provider_core/_type_requirements.py"] = (
+        repository_root / "packages/type-requirements/src/type_requirements.py"
+    ).read_bytes()
 
-            proxy_members[member_name] = member_bytes
+    with (core_source / "pyproject.toml").open("rb") as project_stream:
+        candidate_version = tomllib.load(project_stream)["project"]["version"]
 
     (archive_members, source_record) = assemble_contents(
         wheel_pool=wheel_pool,
         repository_root=repository_root,
         wheel_hashes=wheel_hashes,
         proxy_members=proxy_members,
-        release_version=issued_manifest["release_version"],
+        release_version=candidate_version,
         source_revision=source_revision,
     )
 
@@ -418,7 +420,8 @@ def bootstrap_build(
         "candidate": True,
         "publicly_issued": False,
         "source_revision": source_revision,
-        "issued_proxy_version": issued_manifest["release_version"],
+        "candidate_version": candidate_version,
+        "issued_dependency_version": issued_manifest["release_version"],
         "issued_source_revision": issued_manifest["source_revision"],
         "archive_sha256": hashlib.sha256(archive_path.read_bytes()).hexdigest(),
     }

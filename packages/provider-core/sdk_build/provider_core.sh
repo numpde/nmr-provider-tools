@@ -233,7 +233,7 @@ receipt = bootstrap_build(wheel_pool=pathlib.Path("/pool"), archive_path=archive
     repository_root=source, issued_source=pathlib.Path("/issued"), source_revision=revision)
 (output / "candidate.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
 (output / "candidate-pin.json").write_text(json.dumps({
-    "version": receipt["issued_proxy_version"], "archive_sha256": receipt["archive_sha256"]
+    "version": receipt["candidate_version"], "archive_sha256": receipt["archive_sha256"]
 }, indent=2, sort_keys=True) + "\n")
 ' "$revision")
     sdk_bootstrap_worker() {

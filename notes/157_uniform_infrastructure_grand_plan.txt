@@ -1972,11 +1972,12 @@ Only Make dry-run parsing and diff checks were performed for this correction.
 
 The stage-0 boundary is source assembly, not dependency resolution. The existing
 bundler can construct candidate authored host/acquisition code using an already
-verified distribution's exact dependency identities and proxy sources. Its
+verified distribution's exact third-party dependency identities. Host callers
+and proxy sources must come from the same candidate commit. Its
 issued acquisition_scope owns the offline assembly worker. This requires no
 new Tool capability, generic compiler or alternative cleanup owner. Candidate
 source revision and archive hash must be recorded separately from the reused
-issued proxy version; no public release is claimed. The concrete recipe belongs
+issued dependency version; no public release is claimed. The concrete recipe belongs
 in provider_core.sh and build_acquisition_bundle.py, not another bootstrap tree.
 
 [x] Implement that fixed candidate-source action using the issued owner and
