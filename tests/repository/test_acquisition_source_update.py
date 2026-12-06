@@ -5,6 +5,7 @@ from tools.container_guard import require_container
 require_container()
 
 import hashlib
+import http.client
 import http.server
 import importlib
 import io
@@ -869,6 +870,29 @@ class PinnedSourceRouteTests(unittest.TestCase):
     def test_ambient_proxy_and_no_proxy_cannot_bypass_owned_tunnel(self) -> None:
         """Exercise urllib CONNECT while forbidding every non-proxy socket."""
         observed_targets: list[str] = []
+        observed_origin_hosts: list[str] = []
+        standard_request = http.client.HTTPSConnection.request
+
+        def request_origin(
+            https_connection: http.client.HTTPSConnection,
+            request_method: str,
+            request_target: str,
+            request_body: bytes | None,
+            request_headers: dict[str, str],
+            *,
+            encode_chunked: bool = False,
+        ) -> None:
+            # Observe the exact HTTP headers urllib hands to its TLS client.
+            observed_origin_hosts.append(request_headers["Host"])
+
+            standard_request(
+                https_connection,
+                request_method,
+                request_target,
+                request_body,
+                request_headers,
+                encode_chunked=encode_chunked,
+            )
 
         class RejectTunnel(http.server.BaseHTTPRequestHandler):
             def do_CONNECT(self) -> None:
@@ -911,6 +935,7 @@ class PinnedSourceRouteTests(unittest.TestCase):
                         },
                     ),
                     patch.object(socket, "create_connection", side_effect=connect_owned_proxy),
+                    patch.object(http.client.HTTPSConnection, "request", request_origin),
                     self.assertRaisesRegex(public_release.urllib.error.URLError, "Tunnel connection failed: 502"),
                 ):
                     public_release.download_asset(
@@ -927,6 +952,7 @@ class PinnedSourceRouteTests(unittest.TestCase):
                 self.assertFalse(probe_thread.is_alive())
 
         self.assertEqual(["github.com:443"], observed_targets)
+        self.assertEqual(["github.com"], observed_origin_hosts)
 
     def test_https_redirects_preserve_transport_in_both_owned_modes(self) -> None:
         """Redirects keep explicit routing where required and never allow downgrade."""
@@ -948,6 +974,12 @@ class PinnedSourceRouteTests(unittest.TestCase):
                         proxy_authority or public_release.urllib.parse.urlsplit(redirect_url).netloc,
                         routed_request.host,
                     )
+
+                    if proxy_authority is not None:
+                        self.assertEqual(
+                            public_release.urllib.parse.urlsplit(redirect_url).netloc,
+                            routed_request.get_header("Host"),
+                        )
 
                 with self.assertRaises(ValueError):
                     redirects.redirect_request(
