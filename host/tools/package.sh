@@ -32,7 +32,7 @@ package_capture() {
     package_stage=$package_run/inputs
     cd -- "$checkout_root"
     operation_call 'package source verification' 30 stdio python3 -I -S -B \
-        "$package_tools/../acquisition_tool/source_update.py" verify --source-dir "$package_tools/.." \
+        "$package_tools/../acquisition_tool/source_update.py" verify --source-dir "$(dirname -- "$package_tools")" \
         > "$package_run/logs/source-verification.log" 2>&1
     for selection_argument in "$@"; do
         if [[ $selection_argument == --profile || $selection_argument == --profile=* ]]; then
