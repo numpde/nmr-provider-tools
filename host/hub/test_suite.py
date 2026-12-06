@@ -1,7 +1,7 @@
 """Discover suites and report failures, including unowned asyncio errors.
 
-Module fixtures stay together, workers have bounded lifetimes, and nested
-runners observe each asyncio error once.
+Module fixtures stay together, workers settle on completion or cancellation,
+and nested runners observe each asyncio error once.
 Containment and installed-package admission belong to the invoking lane.
 """
 
@@ -318,11 +318,8 @@ def _run_module(
         try:
             exit_status = 1
 
+            # Wait for this module's completion or the caller's cancellation.
             while not stop_workers.is_set():
-                if (time.monotonic() - started_at) >= 300:
-                    print(f"Module {module_name} exceeded its 300-second budget", file=worker_output)
-                    break
-
                 try:
                     exit_status = worker_process.wait(timeout=0.2)
 

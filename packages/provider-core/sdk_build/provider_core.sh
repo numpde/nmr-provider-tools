@@ -84,6 +84,7 @@ sdk_worker() {
     if [[ -n $wheelhouse_directory ]]; then
         bootstrap_grant=(--mount "type=bind,src=$wheelhouse_directory,dst=/bootstrap-wheels,readonly")
     fi
+    # SDK tests exercise the runner captured with their source.
     # Socket-group proofs require a nonzero primary GID even on rootless engines.
     # The mapped host GID remains supplementary so retained output stays writable.
     operation_run untimed --pull never --network none --read-only --init \
@@ -101,7 +102,7 @@ sdk_worker() {
         --mount "type=bind,src=$sdk_source/packages/$sdk_product,dst=/package,readonly" \
         --mount "type=bind,src=$sdk_source/examples,dst=/examples,readonly" \
         --mount "type=bind,src=$sdk_source/mocks,dst=/mocks,readonly" \
-        --mount "type=bind,src=$operation_record_run/inputs/hub/hub/test_suite.py,dst=/shared-test-suite.py,readonly" \
+        --mount "type=bind,src=$sdk_source/host/hub/test_suite.py,dst=/shared-test-suite.py,readonly" \
         --mount "type=bind,src=$sdk_environments,dst=/environments,readonly" \
         "${bootstrap_grant[@]}" \
         --mount "$artifact_mount" \

@@ -138,7 +138,11 @@ class Cases(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
 
     def test_module_fixtures_and_all_cases_run_once(self):
-        result = self.run_fixture('''import unittest
+        result = self.run_fixture('''import itertools, sys, types, unittest
+import test_suite
+if '--module' not in sys.argv:
+    # Patch only the parent runner's reporting clock, not stdlib/subprocess time.
+    test_suite.time = types.SimpleNamespace(monotonic=itertools.count(step=301).__next__)
 def setUpModule():
     print("MODULE_SETUP_WITNESS")
 def tearDownModule():
@@ -153,6 +157,9 @@ class Cases(unittest.TestCase):
         self.assertEqual(result.stdout.count("MODULE_TEARDOWN_WITNESS"), 1)
         self.assertIn("Ran 2 tests", result.stdout)
         self.assertIn("MODULE_RESULT tests.unit.test_fixture status=0", result.stdout)
+        module_result = next(line for line in result.stdout.splitlines() if line.startswith('MODULE_RESULT '))
+
+        self.assertGreater(float(module_result.rsplit('seconds=', 1)[1]), 300)
         self.assertIn("SUITE_TIME tests/unit mode=parallel workers=2 seconds=", result.stdout)
         self.assertIn("SUITE_TIME tests/unit mode=serial seconds=", result.stdout)
 
