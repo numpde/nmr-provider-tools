@@ -2004,14 +2004,27 @@ derives wheelhouse-tool-<SDK version>.pyz from the acquisition manifest; the new
 distribution deliberately contains no such Tool. A separate old Tool pin would
 retain the displaced implementation, so it is not the cutover.
 
-[ ] Move API acquisition to current Wheelhouse constraints/lock/acquire/check.
+[x] Move API acquisition to current Wheelhouse constraints/lock/acquire/check.
     Its existing parser supplies each entire admitted API lock set as project
     roots and hash constraints. The Tool owns resolution; exact selection checks
     retain the API's existing package/version/hash and publication contract.
-[ ] Declare the actual Tool compiler with the API's unchanged Python 3.13 base
+[x] Declare the actual Tool compiler with the API's unchanged Python 3.13 base
     and pinned uv, using the shared resolver stage and image owner. The existing
     API compiler has no uv; do not silently use it or introduce a local builder.
-[ ] Acquire the qualified Tool independently through shared public_release,
-    remove manifest-derived selection and the copied downloader, then qualify
-    the actual caller after public shared-source adoption. API application images,
+[x] Route independent Tool acquisition through shared public_release and remove
+    manifest-derived selection, the copied downloader and its generic selftests.
+[ ] Supply the qualified public Tool descriptor and SDK source pin, then run
+    the actual API caller through ordinary acquisition. API application images,
     database, signing, upload and web behavior are outside this host-tool change.
+
+Unblocking source commits: SDK a752a687 (candidate assembly), a9a5ffae (first
+installation); API 8cea8973 (current standalone Tool caller). The final source
+reviews found no remaining defect in those bounded changes. API composition was
+rated C5=10/10 with executable adoption explicitly open. Ruffer ran before and
+after on all changed Python paths; the API caller's findings fell from 259 to
+145. Source syntax, Bash syntax, Make dry-run parsing and whitespace checks
+passed. Behavioral tests, candidate assembly/import, builds, public releases,
+pushes and rollouts have not run in this source phase.
+
+Adding API baseline 9823b810 to the nine-repository baselines above, the updated
+aggregate is 33,941 added / 108,750 deleted: net -74,809 lines, including this note.
