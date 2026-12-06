@@ -13,6 +13,12 @@ runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)
 ' "$package_root")
 
 case "$operation" in
+    shell)
+        # Parse-time $(shell ...) does not inherit variables exported by Make.
+        # Pass its checkout and complete recipe as data, including newlines.
+        [[ $# == 2 ]] || { printf '%s\n' 'Make must supply its checkout and one complete shell recipe.' >&2; exit 2; }
+        exec "${python_command[@]}" acquisition_tool.source_update exec \
+            --root "$1" -- /bin/bash -eu -o pipefail -c "$2" ;;
     exec|verify|bootstrap-update|remove|clean)
         exec "${python_command[@]}" acquisition_tool.source_update "$operation" "$@" ;;
     setup|setup-import) ;;

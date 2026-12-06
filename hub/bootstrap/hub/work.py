@@ -377,10 +377,6 @@ def clean_runs(root, *, now=None):
     with run_lock(root) as parent:
         (entries, protected) = run_snapshot(parent)
 
-        for (directory, _request, _facts, completed) in entries.values():
-            if (completed is not None) and (completed > now):
-                raise ValueError(f'Cannot clean run {directory=}: its completion time is in the future')
-
         for (name, (directory, _request, _facts, completed)) in entries.items():
             if name in protected:
                 continue

@@ -534,17 +534,12 @@ def _exchange_directories(source_directory, replacement_directory):
         raise OSError(number, os.strerror(number), os.fspath(source_directory), None, os.fspath(replacement_directory))
 
 
-def _publish(source, stage):
-    # Everything is verified before this single publication operation.
-    # Code and its manifest change together; the consumer's pin is never rewritten.
-    try:
-        _exchange_directories(source, stage)
-    except BaseException as error:
-        error.add_note("Bootstrap snapshot exchange did not complete normally.")
-        raise
+def _replace_bootstrap(destination: pathlib.Path, staged: pathlib.Path) -> None:
+    """Exchange the complete tree before removing the previous snapshot."""
+    _exchange_directories(destination, staged)
 
     try:
-        shutil.rmtree(stage)
+        shutil.rmtree(staged)
     except BaseException as error:
         error.add_note("New bootstrap is published; cleanup of the previous snapshot failed.")
         raise
@@ -858,8 +853,7 @@ def refresh_bootstrap(root: pathlib.Path) -> pathlib.Path:
                 raise RuntimeError(f"Cannot update bootstrap for {root}: its release pin changed during capture.")
 
             if replace_existing:
-                verify(destination)
-                _publish(destination, stage)
+                _replace_bootstrap(destination, stage)
             else:
                 from acquisition_tool.context import publish_directory
 
