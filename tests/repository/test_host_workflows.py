@@ -721,7 +721,7 @@ class RetainedRunTests(unittest.TestCase):
 
                     path.unlink()
                     arguments = ['profiles']
-                    expected = 'bounded operator-owned regular file'
+                    expected = 'operator-owned regular file'
                 else:
                     path = run / 'inputs/image-id'
                     arguments = ['publish', str(run), '--image-id-file', str(path), '--tag', 'provider:local']
@@ -732,6 +732,7 @@ class RetainedRunTests(unittest.TestCase):
 
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(expected, result.stderr)
+                self.assertIn(str(path), result.stderr)
 
     def test_terminal_timestamp_cannot_be_reallocated_before_effects(self):
         for outcome in ('success', 'failure'):

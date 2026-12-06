@@ -391,6 +391,47 @@ sys.stdin.readline()
 
         self.owner.verify(bootstrap)
         self.assertEqual(pin_bytes, (self.checkout / 'hub/release.json').read_bytes())
+
+        record_program = '''import json,os,pathlib,sys
+from datetime import UTC,datetime,timedelta
+sys.path.insert(0,os.environ['HUB_RELEASE_ROOT'])
+from hub.work import allocate_run,complete_run,clean_runs,read_record
+root=pathlib.Path(sys.argv[1])
+request={'profile':'provider','engine':'host','dependencies':[]}
+run=allocate_run(root,'inspection',request,'configuration.json')
+configuration={'services':{f'worker-{index}':{'image':'scientific-worker:local','command':['--role','prediction']} for index in range(1024)}}
+completed=complete_run(root,run,configuration,'success')
+result=read_record(completed/'configuration.json')
+assert result['services']==configuration['services']
+assert result['outcome']=='success'
+clean_runs(root,now=datetime.now(UTC)+timedelta(days=31))
+assert read_record(completed/'configuration.json')==result
+print(completed/'configuration.json')
+'''
+
+        record_result = subprocess.run(
+            [
+                'bash',
+                str(bootstrap / 'acquisition_tool/maintain_source.sh'),
+                'exec',
+                '--root',
+                str(self.checkout),
+                '--',
+                sys.executable,
+                '-I',
+                '-S',
+                '-B',
+                '-c',
+                record_program,
+                str(self.checkout),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+        self.assertEqual(0, record_result.returncode, record_result.stderr)
+        self.assertGreater(Path(record_result.stdout.strip()).stat().st_size, 65536)
         prior_manifest = (bootstrap / 'acquisition-manifest.json').read_bytes()
 
         (release / 'bootstrap-files.json').write_text('[]\n')
