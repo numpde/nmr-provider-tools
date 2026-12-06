@@ -218,31 +218,36 @@ class SourceUpdateTests(unittest.TestCase):
         (root / "acquisition-manifest.json").write_text(json.dumps(self.manifest(version, payload)))
         (root / "acquisition-manifest.json").chmod(0o644)
 
-    def write_archive(self, *, extra):
-        payload = dict(self.new)
-        payload["acquisition-manifest.json"] = json.dumps(self.manifest("2.0.0", self.new)).encode()
+    def write_archive(self, *, extra, manifest_bytes: bytes | None = None) -> None:
+        candidate_files = dict(self.new)
+
+        if manifest_bytes is None:
+            manifest_bytes = json.dumps(self.manifest("2.0.0", self.new)).encode()
+
+        candidate_files["acquisition-manifest.json"] = manifest_bytes
 
         with tarfile.open(self.archive, "w:gz") as archive:
-            for (name, archive_member_bytes) in payload.items():
-                member = tarfile.TarInfo(name)
-                (member.mode, member.size) = (0o644, len(archive_member_bytes))
+            for (member_name, archive_member_bytes) in candidate_files.items():
+                archive_member = tarfile.TarInfo(member_name)
+                (archive_member.mode, archive_member.size) = (0o644, len(archive_member_bytes))
 
-                archive.addfile(member, io.BytesIO(archive_member_bytes))
+                archive.addfile(archive_member, io.BytesIO(archive_member_bytes))
 
-            for (name, kind) in extra:
-                member = tarfile.TarInfo(name)
-                (member.mode, member.type) = (0o644, kind)
+            for (member_name, member_kind) in extra:
+                archive_member = tarfile.TarInfo(member_name)
+                (archive_member.mode, archive_member.type) = (0o644, member_kind)
 
-                if member.isfile():
-                    archive.addfile(member, io.BytesIO())
+                if archive_member.isfile():
+                    archive.addfile(archive_member, io.BytesIO())
                 else:
-                    archive.addfile(member)
+                    archive.addfile(archive_member)
 
         self.pin.write_text(
             json.dumps(
                 {
                     "version": "2.0.0",
                     "archive_sha256": hashlib.sha256(self.archive.read_bytes()).hexdigest(),
+                    "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
                 }
             )
         )
@@ -272,10 +277,14 @@ class SourceUpdateTests(unittest.TestCase):
         self.assertEqual(b"local edit", (self.source / "acquisition_tool/old.py").read_bytes())
 
     def test_release_pin_errors_identify_the_invalid_field(self):
+        valid_pin = json.loads(self.pin.read_text())
+
         for (release_pin, expected_message) in (
-            ({"version": "2.0.0"}, "require exactly version and archive_sha256"),
-            ({"version": "latest", "archive_sha256": "a" * 64}, "must be X.Y.Z in ASCII digits without leading zeroes"),
-            ({"version": "2.0.0", "archive_sha256": "bad"}, "archive_sha256"),
+            ({"version": "2.0.0"}, "require exactly version, archive_sha256 and manifest_sha256"),
+            (valid_pin | {"source_revision": 'b' * 40}, "require exactly version, archive_sha256 and manifest_sha256"),
+            (valid_pin | {"version": "latest"}, "must be X.Y.Z in ASCII digits without leading zeroes"),
+            (valid_pin | {"archive_sha256": "bad"}, "archive_sha256"),
+            (valid_pin | {"manifest_sha256": "bad"}, "manifest_sha256"),
         ):
             with self.subTest(release_pin=release_pin):
                 self.pin.write_text(json.dumps(release_pin))
@@ -387,6 +396,48 @@ class SourceUpdateTests(unittest.TestCase):
         self.assertEqual(first="2.0.0", second=manifest["release_version"])
         self.assertEqual(first="2.0.0", second=self.source_updates.verify(self.source)["release_version"])
 
+    def test_crossed_manifest_pin_refuses_before_parsing_or_publication(self) -> None:
+        """A trusted download cannot supply a different, even malformed, inventory."""
+        expected_manifest = json.dumps(self.manifest('2.0.0', self.new)).encode()
+
+        self.write_archive(extra=(), manifest_bytes=b'{')
+        release_pin = json.loads(self.pin.read_text())
+        release_pin['manifest_sha256'] = hashlib.sha256(expected_manifest).hexdigest()
+
+        self.pin.write_text(json.dumps(release_pin))
+
+        with self.assertRaisesRegex(ValueError, 'Cannot admit tooling manifest.*pinned'):
+            self.source_updates.import_archive(self.source, self.pin, self.archive)
+
+        self.assert_old_source()
+        self.assertEqual([], list(self.root.glob('.acquisition-next-*')))
+
+    def test_pinned_verification_rejects_changed_manifest_offline(self) -> None:
+        """Rewriting an installed inventory cannot redefine the selected source."""
+        self.source_updates.import_archive(self.source, self.pin, self.archive)
+        expected_sha256 = json.loads(self.pin.read_text())['manifest_sha256']
+
+        self.source_updates.verify(self.source, expected_manifest_sha256=expected_sha256)
+        manifest_path = self.source / 'acquisition-manifest.json'
+        installed_manifest = json.loads(manifest_path.read_text())
+        installed_manifest['source_revision'] = 'b' * 40
+
+        manifest_path.write_text(json.dumps(installed_manifest))
+
+        with self.assertRaisesRegex(ValueError, 'Cannot admit tooling manifest.*pinned'):
+            self.source_updates.verify(self.source, expected_manifest_sha256=expected_sha256)
+
+    def test_pinned_verification_checks_payload_under_authentic_manifest(self) -> None:
+        """An authentic inventory still requires the installed files to match it."""
+        self.source_updates.import_archive(self.source, self.pin, self.archive)
+        expected_sha256 = json.loads(self.pin.read_text())['manifest_sha256']
+        installed_member = self.source / 'acquisition_tool/new.py'
+
+        installed_member.write_bytes(installed_member.read_bytes().replace(b'new', b'bad'))
+
+        with self.assertRaisesRegex(ValueError, 'actual_sha256'):
+            self.source_updates.verify(self.source, expected_manifest_sha256=expected_sha256)
+
     def test_nonregular_archive_is_rejected_without_waiting_for_input(self):
         fifo = self.root / "archive-fifo"
 
@@ -421,6 +472,7 @@ class SourceUpdateTests(unittest.TestCase):
 
                 pin = json.loads(self.pin.read_text())
                 pin["archive_sha256"] = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+                pin['manifest_sha256'] = hashlib.sha256(payload['acquisition-manifest.json']).hexdigest()
 
                 self.pin.write_text(json.dumps(pin))
 
@@ -619,11 +671,11 @@ class SourceUpdateTests(unittest.TestCase):
         (primary, cleanup) = (ValueError("candidate stage failed"), PermissionError("stage cleanup failed"))
         verify = self.source_updates.verify
 
-        def reject_stage(source_path):
+        def reject_stage(source_path, *, expected_manifest_sha256=None):
             if pathlib.Path(source_path).name.startswith(".acquisition-next-"):
                 raise primary
 
-            return verify(source_path)
+            return verify(source_path, expected_manifest_sha256=expected_manifest_sha256)
 
         with (
             patch.object(self.source_updates, "verify", side_effect=reject_stage),
@@ -796,7 +848,7 @@ class SourceUpdateTests(unittest.TestCase):
 
     def test_pin_edit_during_download_does_not_retarget_the_selected_archive(self):
         self.install_reviewed_updater()
-        changed_pin = {"version": "3.0.0", "archive_sha256": "0" * 64}
+        changed_pin = {"version": "3.0.0", "archive_sha256": "0" * 64, "manifest_sha256": "f" * 64}
 
         def download_and_change_pin(url, *, timeout):
             response = self.download(url, timeout=timeout)

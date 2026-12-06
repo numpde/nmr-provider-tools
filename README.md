@@ -266,6 +266,31 @@ interfaces refer to that host.
 
 ## Authored execution boundaries
 
+### Who does what, and when
+
+The hub cutover has this intended division of responsibility. Its implementation and
+adoption are tracked in the [cutover checklist](notes/157_uniform_infrastructure_grand_plan.txt).
+
+| When | Who | Responsibility |
+|---|---|---|
+| Shared release | SDK maintainer | Qualifies and publishes the shared tools, their generated bootstrap and release hashes. Maintains the common algorithms and tests. |
+| Creating a provider repository | Provider maintainer | Adds the release-generated bootstrap and pin, the application and scientific code, dependency requirements and deployment configuration. |
+| Before publishing the provider | Provider maintainer | Generates and commits exact dependency locks through Wheelhouse, then qualifies the provider's actual behavior. |
+| First installation on a host | Host operator | Clones the repository, supplies that host's network settings, Docker context, wheel cache and deployment choices, and runs setup when the pinned tools are absent. |
+| During setup | Bootstrap code | Downloads using that host's network settings, checks the archive and manifest hashes, and atomically installs the tools. Verifies and reuses an existing matching installation. Retains the setup result and logs. |
+| Preparing execution | Host operator | Runs ordinary acquisition and build commands using the committed locks. |
+| During those commands | Shared tools | Own leases, captured inputs, transfers, workers, logs, outcomes and cleanup. Provider recipes supply scientific decisions and required resources. |
+| Starting the service | Host operator | Runs the ordinary deployment command for that host. |
+| During startup | Shared deployment code and provider application | The deployment code checks the configuration and starts the declared services. The application initializes and registers its availability with the API. |
+
+For a shared correction, the SDK maintainer publishes a release. The provider
+maintainer or release coordinator updates the applicable repositories' pins and
+qualifies adoption. The host operator pulls those commits, acquires missing
+artifacts, builds and runs the ordinary rollout. Setup does not change pins or
+dependency locks; those are reviewed repository changes.
+
+### Source ownership
+
 `host/tools/` contains the Bash orchestrators and the Python helpers they invoke
 on the operator's host. `packages/acquisition/acquisition_tool/` owns the authored acquisition
 owner and resolver/identity sources. Host Python does not depend on the

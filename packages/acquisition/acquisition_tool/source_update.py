@@ -49,39 +49,55 @@ class AcquisitionManifest(TypedDict):
     dependency_inputs: dict[str, str]
 
 
-def _version(release_version):
+class ReleasePin(TypedDict):
+    """One release's download identity and independently verifiable installed inventory."""
+
+    version: str
+    archive_sha256: str
+    manifest_sha256: str
+
+
+def _version(release_version: object) -> bool:
     return (
         (type(release_version) is str) and
-        re.fullmatch(
-            r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",
-            release_version
+        (
+            re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", release_version) is not None
         )
     )
 
 
-def is_checksum(candidate_checksum):
+def is_checksum(candidate_checksum: object) -> bool:
+    """Recognize the SHA-256 spelling used by release pins and inventories."""
+
     return (type(candidate_checksum) is str) and (re.fullmatch(r"[0-9a-f]{64}", candidate_checksum) is not None)
 
 
-def read_pin(release_pin_path):
+def read_pin(release_pin_path: pathlib.Path) -> ReleasePin:
     """Read the consumer's expected release; downloads never rewrite this pin."""
     (pin_bytes, _) = _regular_bytes(pathlib.Path(release_pin_path))
-    pin = json.loads(pin_bytes)
+    release_pin = json.loads(pin_bytes)
 
-    require_type(pin, dict, error_factory=lambda diagnostic: TypeError(f"{release_pin_path=}; " + diagnostic))
+    require_type(release_pin, dict, error_factory=lambda diagnostic: TypeError(f"{release_pin_path=}; " + diagnostic))
 
-    if set(pin) != {"version", "archive_sha256"}:
-        raise ValueError(f"Acquisition {release_pin_path=}: require exactly version and archive_sha256; {sorted(pin)=}")
+    if not (set(release_pin) == {"version", "archive_sha256", "manifest_sha256"}):
+        raise ValueError(
+            f"Cannot read tooling release pin {release_pin_path}: require exactly "
+            f"version, archive_sha256 and manifest_sha256; received fields {sorted(release_pin)!r}."
+        )
 
-    release_version = pin["version"]
+    release_version = release_pin["version"]
 
     if not _version(release_version):
         raise ValueError(f"Acquisition {release_pin_path=}: {release_version=} must be X.Y.Z in ASCII digits without leading zeroes")
 
-    if not is_checksum(pin["archive_sha256"]):
-        raise ValueError(f"Acquisition {release_pin_path=}: archive_sha256 must have 64 lowercase hexadecimal characters")
+    for digest_field in ("archive_sha256", "manifest_sha256"):
+        if not is_checksum(release_pin[digest_field]):
+            raise ValueError(
+                f"Cannot read tooling release pin {release_pin_path}: "
+                f"{digest_field} must have 64 lowercase hexadecimal characters."
+            )
 
-    return pin
+    return release_pin
 
 
 def _relative_name(acquisition_path):
@@ -105,8 +121,21 @@ def _relative_name(acquisition_path):
     return posix_path
 
 
-def read_manifest(manifest_json: str | bytes | bytearray) -> AcquisitionManifest:
+def read_manifest(
+    manifest_json: str | bytes | bytearray,
+    *,
+    expected_sha256: str | None = None,
+) -> AcquisitionManifest:
     """Admit the recorded inventory, excluding only the manifest's own bytes."""
+
+    # Authenticate the inventory before interpreting any of its claimed files.
+    if expected_sha256 is not None:
+        manifest_bytes = manifest_json.encode('utf-8') if isinstance(manifest_json, str) else manifest_json
+        observed_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+
+        if not (observed_sha256 == expected_sha256):
+            raise ValueError(f"Cannot admit tooling manifest: SHA-256 {observed_sha256} does not match the pinned {expected_sha256}.")
+
     manifest = json.loads(manifest_json)
 
     require_type(manifest, dict)
@@ -151,7 +180,13 @@ def read_manifest(manifest_json: str | bytes | bytearray) -> AcquisitionManifest
             if parent.as_posix() in payload_files:
                 raise ValueError(f"Acquisition {acquisition_rel_path=} has an inventoried {parent=}")
 
-        require_type(entry, dict, error_factory=lambda diagnostic: TypeError(f"{acquisition_rel_path=}; " + diagnostic))
+        require_type(
+            entry,
+            dict,
+            error_factory=lambda diagnostic, acquisition_rel_path=acquisition_rel_path: TypeError(
+                f"{acquisition_rel_path=}; " + diagnostic
+            ),
+        )
 
         if set(entry) != {"sha256", "size", "mode"}:
             raise ValueError(f"Acquisition {acquisition_rel_path=}: metadata must contain exactly sha256, size and mode; {sorted(entry)=}")
@@ -162,7 +197,9 @@ def read_manifest(manifest_json: str | bytes | bytearray) -> AcquisitionManifest
         require_type(
             (entry_size := entry["size"]),
             int,
-            error_factory=lambda diagnostic: TypeError(f"{acquisition_rel_path=}; " + diagnostic),
+            error_factory=lambda diagnostic, acquisition_rel_path=acquisition_rel_path: TypeError(
+                f"{acquisition_rel_path=}; " + diagnostic
+            ),
         )
 
         if not (0 <= entry["size"]):
@@ -171,7 +208,9 @@ def read_manifest(manifest_json: str | bytes | bytearray) -> AcquisitionManifest
         require_type(
             (entry_mode := entry["mode"]),
             int,
-            error_factory=lambda diagnostic: TypeError(f"{acquisition_rel_path=}; " + diagnostic),
+            error_factory=lambda diagnostic, acquisition_rel_path=acquisition_rel_path: TypeError(
+                f"{acquisition_rel_path=}; " + diagnostic
+            ),
         )
 
         if not (entry["mode"] in (0o644, 0o755)):
@@ -187,7 +226,9 @@ def read_manifest(manifest_json: str | bytes | bytearray) -> AcquisitionManifest
         require_type(
             dependency_sha256,
             str,
-            error_factory=lambda diagnostic: TypeError(f"{dependency_name=}; " + diagnostic)
+            error_factory=lambda diagnostic, dependency_name=dependency_name: TypeError(
+                f"{dependency_name=}; " + diagnostic
+            ),
         )
 
         if not dependency_name:
@@ -234,12 +275,11 @@ def _raise_walk_error(error: OSError) -> None:
     raise error
 
 
-def verify(source_dir):
-    """Check installed files against their OLD manifest and return that manifest.
+def verify(source_dir, *, expected_manifest_sha256: str | None = None) -> AcquisitionManifest:
+    """Check the complete source inventory, authenticating its manifest when pinned.
 
-    This deliberately takes no incoming pin: a maintainer can select the next
-    release before updating the old snapshot. Git review remains the trust
-    boundary for coordinated changes to metadata, payload or this updater.
+    Unselected verification admits the old reviewed tree during replacement.
+    Runtime selection supplies its independently pinned manifest digest.
     """
     source = pathlib.Path(source_dir).absolute()
 
@@ -258,7 +298,7 @@ def verify(source_dir):
     if manifest_link_count != 1:
         raise ValueError(f"Acquisition {manifest_path=}: {manifest_link_count=} ≠ 1")
 
-    manifest = read_manifest(manifest_bytes)
+    manifest = read_manifest(manifest_bytes, expected_sha256=expected_manifest_sha256)
     payload_files = manifest["payload_files"]
 
     expected_dirs = {
@@ -324,6 +364,7 @@ def _admit_archive(
     *,
     archive_bytes: bytes,
     expected_archive_sha256: str,
+    expected_manifest_sha256: str,
 ) -> tuple[dict[str, bytes], AcquisitionManifest]:
     """Authenticate the exact archive before reading its manifest or payload.
 
@@ -363,7 +404,11 @@ def _admit_archive(
             raise ValueError(f"Acquisition archive manifest {manifest_member.mode=:04o} ≠ 0644 (octal)")
 
         payload = {member.name: archive.extractfile(member).read() for member in members}
-        manifest = read_manifest(payload["acquisition-manifest.json"])
+
+        manifest = read_manifest(
+            payload["acquisition-manifest.json"],
+            expected_sha256=expected_manifest_sha256,
+        )
 
         payload_files = manifest["payload_files"]
 
@@ -450,7 +495,7 @@ def admit_destination(source: pathlib.Path) -> bool:
 def _import_admitted_destination(
     *,
     source: pathlib.Path,
-    pin: dict[str, str],
+    pin: ReleasePin,
     archive: pathlib.Path,
     replace_existing: bool,
 ) -> AcquisitionManifest:
@@ -459,6 +504,7 @@ def _import_admitted_destination(
     (payload, manifest) = _admit_archive(
         archive_bytes=archive_bytes,
         expected_archive_sha256=pin["archive_sha256"],
+        expected_manifest_sha256=pin["manifest_sha256"],
     )
 
     stage = pathlib.Path(tempfile.mkdtemp(prefix=".acquisition-next-", dir=source.parent))
@@ -484,7 +530,7 @@ def _import_admitted_destination(
         for (root, _directories, _files) in os.walk(stage):
             pathlib.Path(root).chmod(0o755)
 
-        verify(stage)
+        verify(stage, expected_manifest_sha256=pin['manifest_sha256'])
 
         # A download or staging can take time. Refuse an old-source edit made
         # while this command was preparing the replacement, before exchanging.
