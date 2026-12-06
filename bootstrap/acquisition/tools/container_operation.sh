@@ -12,8 +12,8 @@ source "$operation_tools/inference_native.sh"
 
 # Metadata projections use this operation's held client and native command owner.
 docker_inspect_container_state() {
-    local receipt=$1 container_ref=$2
-    operation_metadata "$receipt" inspect --format '{{.State.Running}} {{.State.ExitCode}}' "$container_ref"
+    local state_receipt=$1 container_ref=$2
+    operation_metadata "$state_receipt" inspect --format '{{.State.Running}} {{.State.ExitCode}}' "$container_ref"
 }
 
 docker_inspect_container_network() {
@@ -25,28 +25,28 @@ docker_inspect_container_network_running() {
 }
 
 docker_inspect_image_id_and_label() {
-    local receipt=$1 image_ref=$2 label=$3
-    operation_metadata "$receipt" image inspect --format "{{.Id}} {{index .Config.Labels \"$label\"}}" "$image_ref"
+    local image_receipt=$1 image_ref=$2 label=$3
+    operation_metadata "$image_receipt" image inspect --format "{{.Id}} {{index .Config.Labels \"$label\"}}" "$image_ref"
 }
 
 docker_inspect_image_label() {
-    local receipt=$1 image_ref=$2 label=$3
-    operation_metadata "$receipt" image inspect --format "{{index .Config.Labels \"$label\"}}" "$image_ref"
+    local image_receipt=$1 image_ref=$2 label=$3
+    operation_metadata "$image_receipt" image inspect --format "{{index .Config.Labels \"$label\"}}" "$image_ref"
 }
 
 docker_inspect_image_id_and_platform() {
-    local receipt=$1 image_ref=$2
-    operation_metadata "$receipt" image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image_ref"
+    local image_receipt=$1 image_ref=$2
+    operation_metadata "$image_receipt" image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image_ref"
 }
 
 docker_inspect_image_references() {
-    local receipt=$1 image_ref=$2
-    operation_metadata "$receipt" image inspect --format '{{range .RepoTags}}{{println .}}{{end}}{{range .RepoDigests}}{{println .}}{{end}}' "$image_ref"
+    local image_receipt=$1 image_ref=$2
+    operation_metadata "$image_receipt" image inspect --format '{{range .RepoTags}}{{println .}}{{end}}{{range .RepoDigests}}{{println .}}{{end}}' "$image_ref"
 }
 
 docker_inspect_image_id() {
-    local receipt=$1 image_ref=$2
-    operation_metadata "$receipt" image inspect --format '{{.Id}}' "$image_ref"
+    local image_receipt=$1 image_ref=$2
+    operation_metadata "$image_receipt" image inspect --format '{{.Id}}' "$image_ref"
 }
 
 _operation_initialize() {
@@ -237,15 +237,17 @@ operation_call() {
 
 operation_metadata() {
     "$operation_engine_enabled" || { printf '%s\n' 'Cannot inspect Docker from a host-only operation.' >&2; return 2; }
-    local receipt=$1
+    # A cancellation can invoke the caller's EXIT trap before these locals
+    # unwind. Keep its public receipt variable outside this helper's scope.
+    local metadata_receipt=$1
     shift
     operation_call 'container metadata' 30 stdio bash -eu -c '
         receipt=$1; shift
         umask 077
         ulimit -f 4
         exec "$@" > "$receipt" 2> "$receipt.stderr"
-    ' bash "$receipt" "${engine[@]}" "$@" || return "$?"
-    operation_private_receipt "$receipt" && operation_private_receipt "$receipt.stderr"
+    ' bash "$metadata_receipt" "${engine[@]}" "$@" || return "$?"
+    operation_private_receipt "$metadata_receipt" && operation_private_receipt "$metadata_receipt.stderr"
 }
 
 operation_private_receipt() {
@@ -307,21 +309,25 @@ operation_create() {
         return 2
     fi
     if "$operation_effect_pending"; then return 2; fi
-    local receipt cid create_status=0
+    local creation_receipt cid create_status=0
     local previous_create_pending=$create_pending
     operation_container=
     container_sequence=$((container_sequence + 1))
-    receipt=$operation_directory/create-$container_sequence
+    creation_receipt=$operation_directory/create-$container_sequence
     cid=$operation_directory/container-$container_sequence.cid
-    operation_pending_receipt=$receipt
+    operation_pending_receipt=$creation_receipt
     operation_pending_cid=$cid
     create_pending=true
-    operation_metadata "$receipt" create --label "$operation_label" --cidfile "$cid" \
+    operation_metadata "$creation_receipt" create --label "$operation_label" --cidfile "$cid" \
         --log-driver json-file --log-opt max-size=8388608 --log-opt max-file=1 "$@" || create_status=$?
     if "$inference_retirement_confirmed" && ! "$inference_dispatch_attempted"; then
         create_pending=$previous_create_pending
         container_sequence=$((container_sequence - 1))
         return "$create_status"
+    fi
+    if [[ $create_status != 0 ]]; then
+        printf -v operation_diagnostic '%sContainer creation returned status %s.\n' \
+            "$operation_diagnostic" "$create_status"
     fi
     # A failed client with matching canonical stdout/CID still owns this exact
     # container. Only cancellation permits absent or empty stdout recovery.
@@ -639,6 +645,8 @@ operation_host_identity() {
 }
 
 operation_teardown() {
+    # A new metadata client must not overwrite an earlier unknown retirement.
+    "$inference_retirement_confirmed" || return 2
     local status=0
     inference_native 'operation resource retirement' 30 stdio "${engine[@]}" "$@" || status=$?
     operation_diagnostic+=$inference_diagnostic
@@ -768,7 +776,7 @@ operation_exit() {
 # Signals stay ignored after return so final reporting cannot interrupt cleanup.
 operation_finish() {
     [[ $# == 1 || ( $# == 2 && $2 == keep-lease ) ]] || return 2
-    local status=$1 failed=false identifier receipt public_error public_success= cleanup_status=0
+    local status=$1 failed=false identifier acquisition_receipt public_error public_success= cleanup_status=0
     local -a identifiers=()
     local removal_status=0
     if [[ $status == 0 && ${operation_worker_status-0} != 0 ]]; then status=$operation_worker_status; fi
@@ -792,8 +800,8 @@ operation_finish() {
     for identifier in "${!operation_removal_state[@]}"; do
         if [[ ${operation_removal_state[$identifier]} == uncertain ]]; then retain_operation=true; fi
     done
-    for receipt in "${operation_acquisition_receipts[@]}"; do
-        if ! operation_acquisition_retired "$receipt"; then retain_operation=true; fi
+    for acquisition_receipt in "${operation_acquisition_receipts[@]}"; do
+        if ! operation_acquisition_retired "$acquisition_receipt"; then retain_operation=true; fi
     done
     if [[ -n ${operation_worker_container-} ]] && "$inference_retirement_confirmed" && ! "$retain_operation"; then
         if operation_capture_worker "$status"; then :; else

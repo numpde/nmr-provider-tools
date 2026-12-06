@@ -354,7 +354,11 @@ acquisition_worker() {
     _acq_exit=$operation_attached_status
     if ! operation_remove "${_acq_cids[$_acq_worker_role]}"; then
         operation_worker_status=2
-        [[ $_acq_exit == 0 ]] || return "$_acq_exit"
+        if [[ $_acq_exit != 0 ]]; then
+            printf -v operation_diagnostic '%sWorker %s exited with status %s before its removal failed.\n' \
+                "$operation_diagnostic" "${_acq_cids[$_acq_worker_role]}" "$_acq_exit"
+            return "$_acq_exit"
+        fi
         return 2
     fi
     printf -v "$_acq_result_name" '%s' "$_acq_exit"
