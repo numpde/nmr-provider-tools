@@ -2269,11 +2269,46 @@ distribution, using the same ten baselines. No untracked user note is counted.
 Remaining straight-line gates
 ----------------------------
 
-[ ] Qualify and publish the runner fixes after public 0.17.2, then acquire that
+[x] Qualify and publish the runner fixes after public 0.17.2, then acquire that
     release normally. Commit 57eb8c33 and the serial-warning correction are
     authored source changes; they are not present in public 0.17.2.
-[ ] Use that issued runner for the API's existing repository-check lane with
+[x] Use that issued runner for the API's existing repository-check lane with
     declared parallel resources; avoid another runner or test registry.
 [ ] Resolve and qualify every maintained scientific, GPU, benchmark and utility
     profile, then activate complete deployments through ordinary lanes.
     No service or scientific rollout was performed by this reviewed slice.
+
+Public runner adoption and main integration, 2026-12-06
+-----------------------------------------------------
+
+SDK 0.17.3 is public from 0972bb13. Its ordinary four-worker preparation passed
+the unit suite, 352 integration, 18 original + 18 rebuilt contract and 319 native
+checks. All 156 runtime package files are byte-identical to public 0.17.2.
+Preparation: tmp/20261206-192253-191651_release-prepare; publication:
+tmp/20261206-192858-599778_release-publish, including downloaded-byte verification.
+
+All ten clients completed normal public setup, cold regeneration, verification
+and help. Pins and generated cold descriptors are byte-identical across all ten.
+The
+archive SHA is 0d89ca7fb9004127246d3e33fffca5d8821c982b0aa0d6034355d27d9597b589;
+its embedded manifest SHA is
+20f9eefafb141feb82a993e74a6b95e6b3caa7f735966731f8b7bce5f8570ee0.
+An initial handoff mistakenly supplied the artifact-list hash as the manifest
+pin. Setup refused it; those terminal failed records remain. The corrected pin
+comes from the qualified release record's acquisition_source_files entry and
+matches the archive member. No public bytes were replaced or admission bypassed.
+
+API fc269446 now uses the issued runner with four workers and declared aggregate
+resources in its existing checker. Its FULL 525-case run passed in 729.855 seconds
+(previous serial run: 1310.033 seconds); the normal package phase passed 58.
+The 61-case integration module completed in 632.453 seconds, demonstrating why
+the former 300-second cutoff was invalid. Both ordinary coordinators retired
+with zero receipts. Records: nmr-api-v1/tmp/20261206-193917-786427_test and
+195134-012604_test. The four-file change passed independent review and Ruffer's
+checker and formatter ran before and after; unrelated findings remain.
+
+The user then requested integration into main. The eight pending feature-branch
+integrations are fast-forwards; API and nmr-input were already on main. Existing
+feature branches and all history remain. No new test run is needed for an
+unchanged-content fast-forward. Scientific/profile qualification and activation
+above remain the next completion gate.
