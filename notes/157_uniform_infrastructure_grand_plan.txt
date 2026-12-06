@@ -2215,3 +2215,65 @@ positive borrower evidence permitted bounded recovery. The owning correction
 must keep API coordinator status separate from SDK native-group/lease/publication
 responsibility. The remaining review scores are not raised by these releases or
 LOC totals; actual corrected entrypoint evidence and reassessment are still due.
+
+Final assessment of the limits and API caller slice, 2026-12-06
+------------------------------------------------------------
+
+The returning independent reviewers now score ALL SEVEN criteria 10/10:
+justified limits, one authority, truthful failure state, routine recovery,
+clear code, meaningful minimal tests and ordinary maintenance. Their final
+assessment covers the shared metadata/acquisition paths, runner correction
+and API caller integration. It does not qualify scientific profiles or rollout.
+The earlier unfavorable rounds remain above; scores do not replace evidence.
+
+[x] Complete the tenth ordinary public 0.17.2 adoption: API b8b5980a is pushed,
+    with the normal cold entry and captured dependency verified. All ten clients
+    now use the scoped installation/capture model. This supersedes the older
+    distribution and API-pending checkpoints, not the remaining rollout gates.
+[x] Join cancellation through the actual API Make entrypoint. Each phase execs
+    its owner; repeated TERM during held worker removal leaves Make terminated
+    by SIGTERM and the retained API run records 143 after exact retirement.
+    Coordinator status remains separate from native-group retirement. The lease
+    then reacquires and captured source remains intact.
+[x] Keep the durable marker as the single affirmative retirement fact.
+    Persist intent deletion before marker deletion; inherited lease ownership
+    protects a surviving helper. No new phase or recovery registry was added.
+[x] Complete proportional API validation: the full checker ran 525 cases,
+    with 522 passing. Three cache/source-policy failures were corrected and
+    their affected checks passed separately: cache 2, tuple policy 3 and source
+    inventory 11. The existing package phase passed 58. All lifecycle and
+    cancellation cases passed in the full run. This is not a claim that a
+    second complete 525-case matrix ran after those corrections.
+[x] Remove the runner's arbitrary 300-second module deadline in SDK 57eb8c33.
+    Completion and caller cancellation remain owned by the existing runner;
+    there is no implied automatic deadline. SDK tests select the runner from
+    their captured authored source; consumer tests retain the public dependency.
+    The extended real-module regression failed on the old deadline. A separate
+    wrong-subject attempt exposed the source-selection bug; the corrected
+    maintained candidate lane passed all 6 cases in
+    tmp/20261206-190521-815609_sdk-unit. Cancellation joining remains covered.
+
+API evidence: full checker tmp/20261206-181721-419909_test.failed;
+affected corrections 184130-534350_test, 184409-293565_test.failed
+(tuple cases passed; its inventory failure was fixed next),
+184525-899021_test, and package phase 184620-035946_test, all under
+nmr-api-v1/tmp/20261206-*. Production hashes stayed unchanged during the final
+cache/policy corrections. A second 22-minute run would not resolve a remaining
+identified behavior in this slice; the reviewers accepted the affected proof.
+
+Committed aggregate at SDK 57eb8c33 and API b8b5980a: 104,513 added /
+213,772 deleted, net -109,259 text lines; binaries 0 added / 8 removed /
+0 modified. This includes tracked source, tests, documentation and generated
+distribution, using the same ten baselines. No untracked user note is counted.
+
+Remaining straight-line gates
+----------------------------
+
+[ ] Qualify and publish the runner fixes after public 0.17.2, then acquire that
+    release normally. Commit 57eb8c33 and the serial-warning correction are
+    authored source changes; they are not present in public 0.17.2.
+[ ] Use that issued runner for the API's existing repository-check lane with
+    declared parallel resources; avoid another runner or test registry.
+[ ] Resolve and qualify every maintained scientific, GPU, benchmark and utility
+    profile, then activate complete deployments through ordinary lanes.
+    No service or scientific rollout was performed by this reviewed slice.
