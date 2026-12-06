@@ -1,0 +1,58 @@
+{
+  "inputs": {
+    "requirements/acquisition-bootstrap.pyproject.toml": "5622e0a157b26f5d2e6bf3a4683d37c492a1dd66a28aa8cff510aad0a5070f22"
+  },
+  "metadata": {
+    "460ebada04f33cfdcfda065b3113553948219cfddfb66002b4b8f57833584674": "49138cefd127c147e2f57554795dab9d246ee34e0a4bf61f1105e6ca713d6e22",
+    "e0d464617bc24fb9511cf668ce67ea87efdcfec19d60ac149ad301065058f443": "c280a9b9431806af46f0b00818f99d823529aa9dc04b0e8f407e7c00d1b16cce"
+  },
+  "requested-groups": [],
+  "resolution": {
+    "created-by": "uv",
+    "lock-version": "1.0",
+    "packages": [
+      {
+        "index": "https://github.com/numpde/container-tools/releases/download/v0.3.5/linux_idmap-0.3.5-py3-none-any.whl",
+        "name": "linux-idmap",
+        "version": "0.3.5",
+        "wheels": [
+          {
+            "hashes": {
+              "sha256": "460ebada04f33cfdcfda065b3113553948219cfddfb66002b4b8f57833584674"
+            },
+            "name": "linux_idmap-0.3.5-py3-none-any.whl",
+            "url": "https://github.com/numpde/container-tools/releases/download/v0.3.5/linux_idmap-0.3.5-py3-none-any.whl"
+          }
+        ]
+      },
+      {
+        "index": "https://files.pythonhosted.org/packages/74/8a/992a5afb92ceec69d29b6b04016e5cad1b119cbe9284b2ffbf42cd4a748d/python_socks-3.2.2-py3-none-any.whl",
+        "name": "python-socks",
+        "version": "3.2.2",
+        "wheels": [
+          {
+            "hashes": {
+              "sha256": "e0d464617bc24fb9511cf668ce67ea87efdcfec19d60ac149ad301065058f443"
+            },
+            "name": "python_socks-3.2.2-py3-none-any.whl",
+            "url": "https://files.pythonhosted.org/packages/74/8a/992a5afb92ceec69d29b6b04016e5cad1b119cbe9284b2ffbf42cd4a748d/python_socks-3.2.2-py3-none-any.whl"
+          }
+        ]
+      }
+    ],
+    "requires-python": ">=3.14.10"
+  },
+  "target": {
+    "abi": "cpython-314-x86_64-linux-gnu",
+    "implementation_name": "cpython",
+    "implementation_version": "3.14.10",
+    "os_name": "posix",
+    "platform_machine": "x86_64",
+    "platform_python_implementation": "CPython",
+    "platform_system": "Linux",
+    "python_full_version": "3.14.10",
+    "python_version": "3.14",
+    "sys_platform": "linux"
+  },
+  "wheelhouse-lock": 1
+}
