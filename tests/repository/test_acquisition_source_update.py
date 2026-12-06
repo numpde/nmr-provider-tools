@@ -1,4 +1,4 @@
-"""A pinned replacement preserves old-source admission and honest publication."""
+"""Pinned setup authenticates retained inputs and preserves honest publication."""
 
 from tools.container_guard import require_container
 
@@ -55,9 +55,9 @@ class SourceUpdateTests(unittest.TestCase):
 
         for module_name in tuple(sys.modules):
             if (
-                (module_name in {"acquisition_tool", "provider_core"}) or
+                (module_name in {"acquisition_tool", "provider_core", "hub"}) or
                 module_name.startswith(
-                    ("acquisition_tool.", "provider_core.")
+                    ("acquisition_tool.", "provider_core.", "hub.")
                 )
             ):
                 del sys.modules[module_name]
@@ -188,7 +188,12 @@ class SourceUpdateTests(unittest.TestCase):
 
         self.write_snapshot(self.source, "1.0.0", self.old)
         self.archive = self.root / "candidate.tar.gz"
-        self.pin = self.root / "release-pin.json"
+        self.checkout = self.root / "checkout"
+
+        (self.checkout / "hub").mkdir(parents=True)
+        self.pin = self.checkout / "hub/release.json"
+
+        self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "data")}))
 
         resolver_capture = patch.object(self.downloader, "capture_dns_servers", return_value=("192.0.2.53",))
 
@@ -257,25 +262,36 @@ class SourceUpdateTests(unittest.TestCase):
         self.assertEqual("1.0.0", self.source_updates.verify(self.source)["release_version"])
         self.assertEqual(b"old source\n", (self.source / "acquisition_tool/old.py").read_bytes())
 
-    def test_old_snapshot_and_next_pin_replace_membership_without_rewriting_pin(self):
-        pin_bytes = self.pin.read_bytes()
-        manifest = self.source_updates.import_archive(self.source, self.pin, self.archive)
+    def install_candidate(self) -> dict:
+        """Admit an explicit archive through the actual host setup phases."""
+        run = self.source_updates.begin_setup(self.checkout, archive=self.archive)
+        manifest = self.source_updates.install_setup(run)
 
-        self.assertEqual("2.0.0", manifest["release_version"])
-        self.assertEqual(self.new.keys(), self.source_updates.verify(self.source)["payload_files"].keys())
-        self.assertFalse((self.source / "acquisition_tool/old.py").exists())
-        self.assertEqual(pin_bytes, self.pin.read_bytes())
-        self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
+        self.source_updates.finish_setup(run, 0)
 
-    def test_local_edit_refuses_update_before_download(self):
-        self.install_reviewed_updater()
-        (self.source / "acquisition_tool/old.py").write_bytes(b"local edit")
+        return manifest
 
-        with patch.object(self.downloader, "download_asset") as download, self.assertRaises(ValueError):
-            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
+    def assert_no_release(self) -> None:
+        """Refused admission must leave the host release store empty."""
+        self.assertEqual([], list((self.source_updates.host_directory() / 'releases').iterdir()))
 
-        download.assert_not_called()
-        self.assertEqual(b"local edit", (self.source / "acquisition_tool/old.py").read_bytes())
+    def published_source(self, run: pathlib.Path) -> pathlib.Path:
+        """Read the operation's publication, even if the caller pin later changed."""
+
+        return pathlib.Path(json.loads((run / 'result.json').read_text())['release'])
+
+    def prepare_bootstrap(self) -> pathlib.Path:
+        """Install a declared cold subset and create its previous reviewed tree."""
+        self.new['bootstrap-files.json'] = json.dumps(sorted(self.new)).encode()
+
+        self.write_archive(extra=())
+        self.install_candidate()
+        bootstrap = self.checkout / 'hub/bootstrap'
+
+        bootstrap.mkdir()
+        self.write_snapshot(bootstrap, '1.0.0', self.old)
+
+        return bootstrap
 
     def test_release_pin_errors_identify_the_invalid_field(self):
         valid_pin = json.loads(self.pin.read_text())
@@ -351,10 +367,7 @@ class SourceUpdateTests(unittest.TestCase):
                 "-I",  # Exclude ambient Python paths
                 "-S",  # Require only the standard library and explicit source
                 "-B",  # Keep the checkout free of bytecode
-                "-c",  # Supply the helper before executing unbundled authored source
-                "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_path(sys.argv.pop(1), run_name='__main__')",  # Preserve the updater's original CLI arguments
-                str(ROOT / "packages/type-requirements/src"),  # A released bundle supplies this helper at its root
-                str(ROOT / "packages/acquisition/acquisition_tool/source_update.py"),  # Exercise the authored updater
+                str(pathlib.Path(self.source_updates.__file__)),  # Run the actual issued owner
                 "verify",  # Check the selected source snapshot
                 "--source-dir",  # Name the input snapshot explicitly
                 str(self.source),  # Use the test's private snapshot
@@ -375,27 +388,29 @@ class SourceUpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"unobserved_files=\['acquisition_tool/old\.py'\]"):
             self.source_updates.verify(self.source)
 
-    def test_checksum_failure_precedes_tar_parsing_and_preserves_source(self):
+    def test_checksum_failure_precedes_tar_parsing_and_publication(self):
         self.archive.write_bytes(b"not an authenticated archive")
 
         with (
             patch.object(self.source_updates.tarfile, "open") as parse,
             self.assertRaisesRegex(ValueError, "checksum mismatch"),
         ):
-            self.source_updates.import_archive(self.source, self.pin, self.archive)
+            self.install_candidate()
 
         parse.assert_not_called()
-        self.assert_old_source()
+        self.assert_no_release()
 
     def test_reviewed_digest_authenticates_archive_without_a_version_comparison(self) -> None:
         release_pin = json.loads(self.pin.read_text())
-        release_pin["version"] = "9.0.0"
+        release_pin['version'] = '9.0.0'
 
         self.pin.write_text(json.dumps(release_pin))
-        manifest = self.source_updates.import_archive(source_dir=self.source, pin_file=self.pin, archive=self.archive)
+        manifest = self.install_candidate()
 
-        self.assertEqual(first="2.0.0", second=manifest["release_version"])
-        self.assertEqual(first="2.0.0", second=self.source_updates.verify(self.source)["release_version"])
+        self.assertEqual('2.0.0', manifest['release_version'])
+
+        with self.source_updates.installed_release(self.checkout) as (installed, _pin, _descriptor):
+            self.assertEqual('2.0.0', self.source_updates.verify(installed)['release_version'])
 
     def test_crossed_manifest_pin_refuses_before_parsing_or_publication(self) -> None:
         """A trusted download cannot supply a different, even malformed, inventory."""
@@ -408,36 +423,37 @@ class SourceUpdateTests(unittest.TestCase):
         self.pin.write_text(json.dumps(release_pin))
 
         with self.assertRaisesRegex(ValueError, 'Cannot admit tooling manifest.*pinned'):
-            self.source_updates.import_archive(self.source, self.pin, self.archive)
+            self.install_candidate()
 
-        self.assert_old_source()
-        self.assertEqual([], list(self.root.glob('.acquisition-next-*')))
+        self.assert_no_release()
 
     def test_pinned_verification_rejects_changed_manifest_offline(self) -> None:
         """Rewriting an installed inventory cannot redefine the selected source."""
-        self.source_updates.import_archive(self.source, self.pin, self.archive)
+        self.install_candidate()
         expected_sha256 = json.loads(self.pin.read_text())['manifest_sha256']
 
-        self.source_updates.verify(self.source, expected_manifest_sha256=expected_sha256)
-        manifest_path = self.source / 'acquisition-manifest.json'
-        installed_manifest = json.loads(manifest_path.read_text())
-        installed_manifest['source_revision'] = 'b' * 40
+        with self.source_updates.installed_release(self.checkout) as (installed, _pin, _descriptor):
+            manifest_path = installed / 'acquisition-manifest.json'
+            installed_manifest = json.loads(manifest_path.read_text())
+            installed_manifest['source_revision'] = 'b' * 40
 
-        manifest_path.write_text(json.dumps(installed_manifest))
+            manifest_path.write_text(json.dumps(installed_manifest))
 
-        with self.assertRaisesRegex(ValueError, 'Cannot admit tooling manifest.*pinned'):
-            self.source_updates.verify(self.source, expected_manifest_sha256=expected_sha256)
+            with self.assertRaisesRegex(ValueError, 'Cannot admit tooling manifest.*pinned'):
+                self.source_updates.verify(installed, expected_manifest_sha256=expected_sha256)
 
     def test_pinned_verification_checks_payload_under_authentic_manifest(self) -> None:
         """An authentic inventory still requires the installed files to match it."""
-        self.source_updates.import_archive(self.source, self.pin, self.archive)
+        self.install_candidate()
         expected_sha256 = json.loads(self.pin.read_text())['manifest_sha256']
-        installed_member = self.source / 'acquisition_tool/new.py'
 
-        installed_member.write_bytes(installed_member.read_bytes().replace(b'new', b'bad'))
+        with self.source_updates.installed_release(self.checkout) as (installed, _pin, _descriptor):
+            member = installed / 'acquisition_tool/new.py'
 
-        with self.assertRaisesRegex(ValueError, 'actual_sha256'):
-            self.source_updates.verify(self.source, expected_manifest_sha256=expected_sha256)
+            member.write_bytes(member.read_bytes().replace(b'new', b'bad'))
+
+            with self.assertRaisesRegex(ValueError, 'actual_sha256'):
+                self.source_updates.verify(installed, expected_manifest_sha256=expected_sha256)
 
     def test_capture_retains_exact_bytes_and_modes_after_source_removal(self) -> None:
         """Retained inputs preserve the authenticated release independently."""
@@ -529,15 +545,32 @@ class SourceUpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.source_updates.verify(destination, expected_manifest_sha256=expected_sha256)
 
-    def test_nonregular_archive_is_rejected_without_waiting_for_input(self):
-        fifo = self.root / "archive-fifo"
+    def test_nonregular_archive_is_rejected_without_waiting_for_input(self) -> None:
+        fifo = self.root / 'archive-fifo'
 
-        os.mkfifo(fifo)
+        os.mkfifo(fifo, 0o600)
 
-        with self.assertRaisesRegex(ValueError, "regular file"):
-            self.source_updates.import_archive(self.source, self.pin, fifo)
+        result = subprocess.run(
+            [
+                sys.executable,
+                '-I',
+                '-S',
+                '-B',
+                str(pathlib.Path(self.source_updates.__file__)),
+                'begin-setup',
+                '--root',
+                str(self.checkout),
+                '--archive',
+                str(fifo),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
 
-        self.assert_old_source()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('regular file', result.stderr)
+        self.assert_no_release()
 
     def test_archive_metadata_errors_report_the_actual_mismatch(self):
         member_name = "acquisition_tool/new.py"
@@ -568,7 +601,7 @@ class SourceUpdateTests(unittest.TestCase):
                 self.pin.write_text(json.dumps(pin))
 
                 with self.assertRaises(ValueError) as caught:
-                    self.source_updates.import_archive(self.source, self.pin, self.archive)
+                    self.install_candidate()
 
                 diagnostic = str(caught.exception)
 
@@ -580,8 +613,7 @@ class SourceUpdateTests(unittest.TestCase):
                 other_field = {"size": "member.mode=", "mode": "member.size="}[mismatch]
 
                 self.assertNotIn(other_field, diagnostic)
-                self.assert_old_source()
-                self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
+                self.assert_no_release()
 
     def test_archive_manifest_mode_is_reported_before_manifest_parsing(self):
         with tarfile.open(self.archive, "w:gz") as archive:
@@ -596,18 +628,17 @@ class SourceUpdateTests(unittest.TestCase):
         self.pin.write_text(json.dumps(pin))
 
         with self.assertRaisesRegex(ValueError, "manifest_member.mode=0755 ≠ 0644"):
-            self.source_updates.import_archive(self.source, self.pin, self.archive)
+            self.install_candidate()
 
-        self.assert_old_source()
-        self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
+        self.assert_no_release()
 
     def test_archive_reports_missing_and_unrecorded_members(self):
         self.write_archive(extra=(("unexpected", tarfile.REGTYPE),))
 
         with self.assertRaisesRegex(ValueError, r"unrecorded_members=\['unexpected'\]"):
-            self.source_updates.import_archive(self.source, self.pin, self.archive)
+            self.install_candidate()
 
-        self.assert_old_source()
+        self.assert_no_release()
         manifest_bytes = json.dumps(self.manifest("2.0.0", self.new)).encode()
 
         with tarfile.open(self.archive, "w:gz") as archive:
@@ -626,10 +657,9 @@ class SourceUpdateTests(unittest.TestCase):
         self.pin.write_text(json.dumps(pin))
 
         with self.assertRaisesRegex(ValueError, r"missing_members=\['acquisition_tool/new\.py'\]"):
-            self.source_updates.import_archive(self.source, self.pin, self.archive)
+            self.install_candidate()
 
-        self.assert_old_source()
-        self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
+        self.assert_no_release()
 
     def test_unsafe_archive_members_never_publish(self):
         for (name, kind) in (
@@ -644,18 +674,18 @@ class SourceUpdateTests(unittest.TestCase):
                 self.write_archive(extra=((name, kind),))
 
                 with self.assertRaises(ValueError):
-                    self.source_updates.import_archive(self.source, self.pin, self.archive)
+                    self.install_candidate()
 
-                self.assert_old_source()
+                self.assert_no_release()
 
     def test_duplicate_archive_member_reports_extra_occurrences(self):
         self.write_archive(extra=(("acquisition_tool/new.py", tarfile.REGTYPE),))
 
         with self.assertRaises(ValueError) as caught:
-            self.source_updates.import_archive(self.source, self.pin, self.archive)
+            self.install_candidate()
 
         self.assertIn("extra_member_occurrences=Counter({'acquisition_tool/new.py': 1})", str(caught.exception))
-        self.assert_old_source()
+        self.assert_no_release()
 
     def test_git_checkout_modes_preserve_only_the_executable_contract(self):
         old_source_path = self.source / "acquisition_tool/old.py"
@@ -714,76 +744,55 @@ class SourceUpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "directory is a symlink"):
             self.source_updates.verify(self.source)
 
-    def test_missing_exchange_candidate_reports_both_paths_and_keeps_old_source(self):
-        missing_candidate = self.root / "missing-candidate"
+    def test_missing_exchange_candidate_preserves_the_reviewed_bootstrap(self) -> None:
+        bootstrap = self.checkout / 'hub/bootstrap'
+
+        bootstrap.mkdir()
+        self.write_snapshot(bootstrap, '1.0.0', self.old)
+        missing_candidate = self.root / 'missing-candidate'
 
         with self.assertRaises(FileNotFoundError) as caught:
-            self.source_updates._exchange_directories(self.source, missing_candidate)
+            self.source_updates._publish(bootstrap, missing_candidate)
 
-        self.assertEqual(str(self.source), caught.exception.filename)
+        self.assertEqual(str(bootstrap), caught.exception.filename)
         self.assertEqual(str(missing_candidate), caught.exception.filename2)
-        self.assert_old_source()
+        self.assertEqual('1.0.0', self.source_updates.verify(bootstrap)['release_version'])
         self.assertFalse(missing_candidate.exists())
 
-    def test_exchange_failure_keeps_old_source_and_retains_candidate_evidence(self):
-        failure = PermissionError("exchange denied")
+    def test_exchange_failure_keeps_reviewed_bootstrap_and_retained_candidate(self) -> None:
+        bootstrap = self.prepare_bootstrap()
+        failure = PermissionError('exchange denied')
 
         with (
-            patch.object(self.source_updates, "_exchange_directories", side_effect=failure),
+            patch.object(self.source_updates, '_exchange_directories', side_effect=failure),
             self.assertRaises(PermissionError) as caught,
         ):
-            self.source_updates.import_archive(self.source, self.pin, self.archive)
+            self.source_updates.refresh_bootstrap(self.checkout)
 
         self.assertIs(failure, caught.exception)
-        self.assert_old_source()
-        stages = list(self.root.glob(".acquisition-next-*"))
+        self.assertEqual('1.0.0', self.source_updates.verify(bootstrap)['release_version'])
+        (run,) = (self.checkout / 'tmp').glob('*_bootstrap.failed')
+        stage = run / 'inputs/bootstrap'
 
-        self.assertEqual(1, len(stages))
-        self.assertEqual("2.0.0", self.source_updates.verify(stages[0])["release_version"])
-        self.assertIn(str(stages[0]), " ".join(failure.__notes__))
+        self.assertEqual('2.0.0', self.source_updates.verify(stage)['release_version'])
+        self.assertIn(str(stage), ' '.join(failure.__notes__))
 
-    def test_cleanup_failure_reports_published_source_and_original_error(self):
-        failure = PermissionError("previous snapshot cleanup denied")
+    def test_cleanup_failure_reports_published_bootstrap_and_original_error(self) -> None:
+        bootstrap = self.prepare_bootstrap()
+        failure = PermissionError('previous bootstrap cleanup denied')
 
         with (
-            patch.object(self.source_updates.shutil, "rmtree", side_effect=failure),
+            patch.object(self.source_updates.shutil, 'rmtree', side_effect=failure),
             self.assertRaises(PermissionError) as caught,
         ):
-            self.source_updates.import_archive(self.source, self.pin, self.archive)
+            self.source_updates.refresh_bootstrap(self.checkout)
 
         self.assertIs(failure, caught.exception)
-        self.assertEqual("2.0.0", self.source_updates.verify(self.source)["release_version"])
-        self.assertIn("published", " ".join(failure.__notes__))
-        stages = list(self.root.glob(".acquisition-next-*"))
+        self.assertEqual('2.0.0', self.source_updates.verify(bootstrap)['release_version'])
+        self.assertIn('published', ' '.join(failure.__notes__))
+        (run,) = (self.checkout / 'tmp').glob('*_bootstrap.failed')
 
-        self.assertEqual("1.0.0", self.source_updates.verify(stages[0])["release_version"])
-
-    def test_staging_and_cleanup_failures_both_remain_available(self):
-        (primary, cleanup) = (ValueError("candidate stage failed"), PermissionError("stage cleanup failed"))
-        verify = self.source_updates.verify
-
-        def reject_stage(source_path, *, expected_manifest_sha256=None):
-            if pathlib.Path(source_path).name.startswith(".acquisition-next-"):
-                raise primary
-
-            return verify(source_path, expected_manifest_sha256=expected_manifest_sha256)
-
-        with (
-            patch.object(self.source_updates, "verify", side_effect=reject_stage),
-            patch.object(self.source_updates.shutil, "rmtree", side_effect=cleanup),
-            self.assertRaises(BaseExceptionGroup) as caught,
-        ):
-            self.source_updates.import_archive(self.source, self.pin, self.archive)
-
-        self.assertEqual((primary, cleanup), caught.exception.exceptions)
-        self.assert_old_source()
-
-    def install_reviewed_updater(self):
-        self.old["acquisition_tool/source_update.py"] = (
-            ROOT / "bootstrap/acquisition/acquisition_tool/source_update.py"
-        ).read_bytes()
-
-        self.write_snapshot(self.source, "1.0.0", self.old)
+        self.assertEqual('1.0.0', self.source_updates.verify(run / 'inputs/bootstrap')['release_version'])
 
     def download(self, asset_request: public_release.urllib.request.Request, *, timeout: float) -> io.BytesIO:
         self.assertEqual(
@@ -799,52 +808,54 @@ class SourceUpdateTests(unittest.TestCase):
 
         return io.BytesIO(self.archive.read_bytes())
 
-    def test_remote_update_downloads_one_asset_through_the_common_admission_path(self):
-        self.install_reviewed_updater()
+    def test_remote_setup_downloads_one_asset_through_the_common_admission_path(self) -> None:
+        run = self.source_updates.begin_setup(self.checkout)
 
         with (
-            patch.object(self.public_release.urllib.request, "build_opener") as opener,
-            patch.object(self.downloader, "download_asset", wraps=self.downloader.download_asset) as download,
-            patch.object(
-                subprocess,
-                "run",
-                side_effect=AssertionError("Bootstrap downloading must not invoke external commands")
-            ),
+            patch.object(self.public_release.urllib.request, 'build_opener') as opener,
+            patch.object(self.downloader, 'download_asset', wraps=self.downloader.download_asset) as download,
+            patch.object(subprocess, 'run', side_effect=AssertionError('Cold setup must not invoke external commands')),
         ):
             opener.return_value.open.side_effect = self.download
 
-            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
+            self.downloader.setup(run=run, network_interface='lo')
 
         self.assertEqual(1, download.call_count)
-        self.assertEqual("2.0.0", self.source_updates.verify(self.source)["release_version"])
-        self.assertFalse(download.call_args.args[3].parent.exists())
+        self.assertEqual('2.0.0', self.source_updates.verify(self.published_source(run))['release_version'])
+        self.assertFalse((run / 'inputs/release.tar.gz').exists())
+        self.assertTrue((run / 'inputs/release.json').is_file())
+        self.source_updates.finish_setup(run, 0)
 
     def test_route_capture_failure_refuses_before_transfer_or_publication(self) -> None:
         """A missing selected DNS route never delegates to the host default."""
-        resolver_failure = OSError("selected interface DNS capture failed")
+        run = self.source_updates.begin_setup(self.checkout)
+        resolver_failure = OSError('selected interface DNS capture failed')
 
         with (
-            patch.object(self.downloader, "capture_dns_servers", side_effect=resolver_failure),
-            patch.object(self.downloader, "download_asset") as source_transfer,
+            patch.object(self.downloader, 'capture_dns_servers', side_effect=resolver_failure),
+            patch.object(self.downloader, 'download_asset') as source_transfer,
             self.assertRaises(OSError) as rejected,
         ):
-            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
+            self.downloader.setup(run=run, network_interface='lo')
 
         self.assertIs(resolver_failure, rejected.exception)
         source_transfer.assert_not_called()
-        self.assert_old_source()
+        self.assert_no_release()
+        self.source_updates.finish_setup(run, 1)
 
-    def test_source_import_waits_for_the_last_actual_route_handler(self) -> None:
+    def test_setup_waits_for_the_last_actual_route_handler(self) -> None:
         """A downloaded archive cannot publish while its route still has work."""
         from provider_core import bound_http_proxy
+
+        run = self.source_updates.begin_setup(self.checkout)
 
         request_admitted = threading.Event()
         release_request = threading.Event()
         transfer_returned = threading.Event()
         handler_finished = threading.Event()
         closing_route = threading.Event()
-        update_finished = threading.Event()
-        update_failures: list[BaseException] = []
+        setup_finished = threading.Event()
+        setup_failures: list[BaseException] = []
         proxy_connections: list[socket.socket] = []
 
         class HeldRequest(socketserver.BaseRequestHandler):
@@ -877,69 +888,62 @@ class SourceUpdateTests(unittest.TestCase):
             archive_path.write_bytes(self.archive.read_bytes())
             transfer_returned.set()
 
-        def update_source() -> None:
+        def setup_source() -> None:
             try:
-                self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
-            except BaseException as update_failure:
-                update_failures.append(update_failure)
+                self.downloader.setup(run=run, network_interface="lo")
+            except BaseException as setup_failure:
+                setup_failures.append(setup_failure)
             finally:
-                update_finished.set()
+                setup_finished.set()
 
         with (
             patch.object(bound_http_proxy, "ProxyServer", HeldRouteServer),
             patch.object(self.downloader, "download_asset", side_effect=capture_archive),
         ):
-            updater_thread = threading.Thread(target=update_source, daemon=True)
+            setup_thread = threading.Thread(target=setup_source, daemon=True)
 
-            updater_thread.start()
+            setup_thread.start()
 
             try:
                 self.assertTrue(transfer_returned.wait(timeout=3))
                 self.assertTrue(closing_route.wait(timeout=3))
-                self.assertFalse(update_finished.wait(timeout=0.15))
+                self.assertFalse(setup_finished.wait(timeout=0.15))
                 self.assertFalse(handler_finished.is_set())
-                self.assert_old_source()
+                self.assert_no_release()
             finally:
                 release_request.set()
 
                 for connection in proxy_connections:
                     connection.close()
 
-                updater_thread.join(timeout=5)
-                self.assertFalse(updater_thread.is_alive())
+                setup_thread.join(timeout=5)
+                self.assertFalse(setup_thread.is_alive())
 
-        self.assertEqual([], update_failures)
+        self.assertEqual([], setup_failures)
         self.assertTrue(handler_finished.is_set())
-        self.assertEqual("2.0.0", self.source_updates.verify(self.source)["release_version"])
+        self.assertEqual("2.0.0", self.source_updates.verify(self.published_source(run))["release_version"])
 
-    def test_downloaded_bytes_must_match_the_pin_before_source_replacement(self):
-        self.install_reviewed_updater()
+        self.source_updates.finish_setup(run, 0)
+
+    def test_downloaded_bytes_must_match_the_frozen_pin_before_installation(self) -> None:
+        run = self.source_updates.begin_setup(self.checkout)
 
         with (
-            patch.object(self.public_release.urllib.request, "build_opener") as opener,
+            patch.object(self.public_release.urllib.request, 'build_opener') as opener,
             self.assertRaises(ValueError),
         ):
-            opener.return_value.open.return_value = io.BytesIO(b"untrusted response bytes")
+            opener.return_value.open.return_value = io.BytesIO(b'untrusted response bytes')
 
-            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
+            self.downloader.setup(run=run, network_interface='lo')
 
-        self.assert_old_source()
-        self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
+        self.assert_no_release()
+        self.assertEqual(b'untrusted response bytes', (run / 'inputs/release.tar.gz').read_bytes())
+        self.source_updates.finish_setup(run, 1)
 
-    def test_target_updater_is_data_and_is_never_executed(self):
-        self.old["acquisition_tool/source_update.py"] = b"raise AssertionError('Target code must not execute')\n"
-
-        self.write_snapshot(self.source, "1.0.0", self.old)
-
-        with patch.object(self.public_release.urllib.request, "build_opener") as opener:
-            opener.return_value.open.side_effect = self.download
-            manifest = self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
-
-        self.assertEqual("2.0.0", manifest["release_version"])
-
-    def test_pin_edit_during_download_does_not_retarget_the_selected_archive(self):
-        self.install_reviewed_updater()
-        changed_pin = {"version": "3.0.0", "archive_sha256": "0" * 64, "manifest_sha256": "f" * 64}
+    def test_pin_edit_during_download_does_not_retarget_the_selected_archive(self) -> None:
+        run = self.source_updates.begin_setup(self.checkout)
+        selected_pin = json.loads((run / 'inputs/release.json').read_text())
+        changed_pin = {'version': '3.0.0', 'archive_sha256': '0' * 64, 'manifest_sha256': 'f' * 64}
 
         def download_and_change_pin(url, *, timeout):
             response = self.download(url, timeout=timeout)
@@ -948,63 +952,46 @@ class SourceUpdateTests(unittest.TestCase):
 
             return response
 
-        with patch.object(self.public_release.urllib.request, "build_opener") as opener:
+        with patch.object(self.public_release.urllib.request, 'build_opener') as opener:
             opener.return_value.open.side_effect = download_and_change_pin
-            manifest = self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
 
-        self.assertEqual("2.0.0", manifest["release_version"])
+            self.downloader.setup(run=run, network_interface='lo')
+
+        self.assertEqual('2.0.0', self.source_updates.verify(self.published_source(run))['release_version'])
         self.assertEqual(changed_pin, json.loads(self.pin.read_text()))
+        self.assertEqual(selected_pin, json.loads((run / 'inputs/release.json').read_text()))
+        self.source_updates.finish_setup(run, 0)
 
-    def test_download_cleanup_failure_reports_published_source(self):
-        self.install_reviewed_updater()
-        download_directory = self.root / "download"
+    def test_archive_cleanup_failure_preserves_published_release_and_cause(self) -> None:
+        run = self.source_updates.begin_setup(self.checkout)
+        captured_archive = run / 'inputs/release.tar.gz'
+        cleanup_failure = PermissionError('captured archive cleanup denied')
+        unlink = pathlib.Path.unlink
 
-        download_directory.mkdir()
-        cleanup_failure = PermissionError("download cleanup failed")
-
-        class DownloadDirectory:
-            def __enter__(self):
-                return str(download_directory)
-
-            def __exit__(self, exception_type, exception, traceback):
+        def deny_archive_cleanup(candidate_path, *arguments, **options):
+            if candidate_path == captured_archive:
                 raise cleanup_failure
 
+            return unlink(candidate_path, *arguments, **options)
+
         with (
-            patch.object(self.downloader.tempfile, "TemporaryDirectory", return_value=DownloadDirectory()),
-            patch.object(self.public_release.urllib.request, "build_opener") as opener,
+            patch.object(pathlib.Path, 'unlink', deny_archive_cleanup),
+            patch.object(self.public_release.urllib.request, 'build_opener') as opener,
             self.assertRaises(PermissionError) as caught,
         ):
             opener.return_value.open.side_effect = self.download
 
-            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
+            self.downloader.setup(run=run, network_interface='lo')
 
         self.assertIs(cleanup_failure, caught.exception)
-        self.assertIn("published", " ".join(cleanup_failure.__notes__))
-        self.assertIn(str(self.source), " ".join(cleanup_failure.__notes__))
-        self.assertEqual("2.0.0", self.source_updates.verify(self.source)["release_version"])
+        self.assertEqual('2.0.0', self.source_updates.verify(self.published_source(run))['release_version'])
+        self.assertTrue(captured_archive.is_file())
+        terminal = self.source_updates.finish_setup(run, 1)
+        facts = json.loads((terminal / 'result.json').read_text())
 
-    def test_edit_during_download_is_not_overwritten(self):
-        self.install_reviewed_updater()
-
-        def download_and_edit(url, *, timeout):
-            response = self.download(url, timeout=timeout)
-
-            (self.source / "acquisition_tool/old.py").write_bytes(b"edit during download")
-
-            return response
-
-        with (
-            patch.object(self.public_release.urllib.request, "build_opener") as opener,
-            patch.object(self.downloader, "download_asset", wraps=self.downloader.download_asset) as download,
-            self.assertRaises(ValueError),
-        ):
-            opener.return_value.open.side_effect = download_and_edit
-
-            self.downloader.update(source_directory=self.source, pin_file=self.pin, interface="lo")
-
-        self.assertEqual(b"edit during download", (self.source / "acquisition_tool/old.py").read_bytes())
-        self.assertFalse(download.call_args.args[3].parent.exists())
-        self.assertEqual([], list(self.root.glob(".acquisition-next-*")))
+        self.assertEqual('failure', facts['outcome'])
+        self.assertEqual(1, facts['exit_status'])
+        self.assertTrue(pathlib.Path(facts['release']).is_dir())
 
 
 class PinnedSourceRouteTests(unittest.TestCase):

@@ -15,6 +15,8 @@ import tempfile
 import time
 import unittest
 
+from tests.repository.fixtures.hub import issued_hub
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -25,36 +27,17 @@ class DeploymentTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
 
-        bundle = self.root / 'make/bootstrap/acquisition'
+        self.hub_environment = issued_hub(self, self.root)
 
-        (bundle / 'tools').mkdir(parents=True)
-
-        for name in (
-            'deployment.sh',
-            'deployment.py',
-            'container_operation.sh',
-            'image_lifecycle.sh',
-            'work.py',
-            '__init__.py',
-            'inference_native.sh',
-        ):
-            source_directory = 'hub' if name.endswith('.py') else 'tools'
-
-            (bundle / source_directory).mkdir(exist_ok=True)
-            shutil.copyfile(ROOT / 'host' / source_directory / name, bundle / source_directory / name)
-
-        shutil.copyfile(ROOT / 'host/tools/docker_client.sh', bundle / 'tools/docker_client.sh')
-        verifier = bundle / 'acquisition_tool/source_update.py'
-
-        verifier.parent.mkdir()
-        verifier.write_text('')
         (self.root / 'deployments').mkdir()
         adapter = self.root / 'make/deploy.sh'
+
+        adapter.parent.mkdir()
 
         adapter.write_text(r'''#!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-source "$root/make/bootstrap/acquisition/tools/deployment.sh"
+source "$HUB_RELEASE_ROOT/tools/deployment.sh"
 deployment_compose_argv() { printf 'compose\0--project-directory\0%s\0' "$1" > "$3"; }
 deployment_admit() {
     [[ ! -v GIT_DIR && ! -v GIT_WORK_TREE && ! -v GIT_CONFIG_COUNT ]]
@@ -106,9 +89,9 @@ printf 'unreachable\n' > "$root/after-owner"
             (self.root / 'bin' / name).symlink_to(ROOT / 'tests/repository/fixtures/deployment_engine.py')
 
         self.environment = dict(
-            os.environ,
+            os.environ | self.hub_environment,
             TEST_ROOT=str(self.root),
-            PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH']
+            PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'],
         )
 
         self.command = ['bash', str(self.root / 'make/deploy.sh'), 'up', 'unix:///fixture.sock', 'local']

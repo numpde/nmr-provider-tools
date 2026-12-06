@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 from hub.work import allocate_run, latest_output, publish_images
-from tests.repository.quality.sources import ROOT
+from tests.repository.fixtures.hub import issued_hub
 
 
 class TestOperationLogsTests(unittest.TestCase):
@@ -26,22 +26,11 @@ class TestOperationLogsTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixture_directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.checkout_root = self.fixture_directory / "checkout"
-        self.bundle_root = self.fixture_directory / "installed-host"
 
         self.checkout_root.mkdir()
 
-        for source_relative in (
-            "host/tools/container_operation.sh",
-            "host/tools/docker_client.sh",
-            "host/tools/image_lifecycle.sh",
-            "host/tools/inference_native.sh",
-            "host/hub/work.py",
-            "host/hub/__init__.py",
-        ):
-            captured_source = self.bundle_root / Path(source_relative).relative_to("host")
-
-            captured_source.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / source_relative, captured_source)
+        self.hub_environment = issued_hub(self, self.checkout_root)
+        self.bundle_root = Path(self.hub_environment["HUB_RELEASE_ROOT"])
 
         self.engine_script = self.fixture_directory / "engine.sh"
 
@@ -129,20 +118,24 @@ case "$1" in
 esac
 ''')
 
-        self.environment = os.environ | {
-            "GIT_DIR": "/unreviewed-git-directory",
-            "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/fixture.sock",
-            "PROBE_ENGINE": str(self.engine_script),
-            "PROBE_CALLS": str(self.fixture_directory / "calls"),
-            "PROBE_STATE": str(self.fixture_directory / "state"),
-            "PROBE_STARTED": str(self.fixture_directory / "started"),
-            "PROBE_OPERATION": str(self.fixture_directory / "operation"),
-            "PROBE_CLEANUP_STARTED": str(self.fixture_directory / "cleanup-started"),
-            "PROBE_CLEANUP_RELEASE": str(self.fixture_directory / "cleanup-release"),
-            "PROBE_REPORT_READY": str(self.fixture_directory / "report-ready"),
-            "PROBE_REPORT_RELEASE": str(self.fixture_directory / "report-release"),
-            "PROBE_REPORT_FACT": str(self.fixture_directory / "report-fact"),
-        }
+        self.environment = (
+            os.environ
+            | self.hub_environment
+            | {
+                "GIT_DIR": "/unreviewed-git-directory",
+                "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/fixture.sock",
+                "PROBE_ENGINE": str(self.engine_script),
+                "PROBE_CALLS": str(self.fixture_directory / "calls"),
+                "PROBE_STATE": str(self.fixture_directory / "state"),
+                "PROBE_STARTED": str(self.fixture_directory / "started"),
+                "PROBE_OPERATION": str(self.fixture_directory / "operation"),
+                "PROBE_CLEANUP_STARTED": str(self.fixture_directory / "cleanup-started"),
+                "PROBE_CLEANUP_RELEASE": str(self.fixture_directory / "cleanup-release"),
+                "PROBE_REPORT_READY": str(self.fixture_directory / "report-ready"),
+                "PROBE_REPORT_RELEASE": str(self.fixture_directory / "report-release"),
+                "PROBE_REPORT_FACT": str(self.fixture_directory / "report-fact"),
+            }
+        )
 
     def command(self) -> list[str]:
         return [

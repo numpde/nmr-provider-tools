@@ -40,7 +40,7 @@ test_worker() {
     case $workers in 1|2|3|4) ;; *) printf '%s\n' 'TEST_WORKERS must be 1 through 4.' >&2; return 2 ;; esac
     test_capture "$image_profile"
     read -r test_image < "$test_run/inputs/test-image.id"
-    export TEST_CHECKOUT=$test_run/inputs/repository TEST_IMAGE=$test_image
+    export TEST_CHECKOUT=$test_run/inputs/repository TEST_HUB=$test_run/inputs/hub TEST_IMAGE=$test_image
     export TEST_UID=0 TEST_GID=0 TEST_PATTERN=$pattern TEST_WORKERS=$workers
     # Rendering has no Engine effects. The first view selects identity facts;
     # the final view binds grants to the actual mapped host caller.
@@ -87,6 +87,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
             bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
             python3 -I -S -B "$test_tools/../hub/image_build.py" test-source "$repository_root" "$operation_record_run"
         source_directory=$operation_record_run/inputs/repository
+        export TEST_HUB=$operation_record_run/inputs/hub
         operation_call 'host tool suite' untimed stdio bash -c '
             cd -- "$1"; shift
             exec "$@"

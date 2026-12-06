@@ -16,7 +16,8 @@ import tempfile
 import time
 import unittest
 
-from hub.work import checkout_image_lease
+from hub.work import directory_lease
+from tests.repository.fixtures.hub import issued_hub
 from tests.repository.quality.sources import ROOT
 
 
@@ -354,7 +355,7 @@ exit 23
         self.assertIn(str(private_client_cause), preparation_process.stderr)
         self.assertTrue(all(not path.exists() for path in allocated_paths if path != private_client_cause))
 
-        with checkout_image_lease(consumer_root, exclusive=True):
+        with directory_lease(consumer_root, exclusive=True):
             pass
 
     def test_false_success_removal_and_failed_enumeration_retain_inputs(self) -> None:
@@ -484,7 +485,10 @@ def source_git(root, *arguments):
             }
         )
 
+        hub_environment = issued_hub(self, project)
+
         committed_sources = {
+            "hub/release.json": (project / "hub/release.json").read_text(),
             "compose/images.yaml": (
                 f"x-build-targets: &build-targets\n"
                 f"  provider:\n"
@@ -608,16 +612,25 @@ if sys.argv[1:2] == ['--git']:
         position = arguments.index('--')
         if arguments[position - 1] != 'a' * 40:
             raise SystemExit('Unexpected source revision')
-        selectors = arguments[position + 1:]
-        if not selectors or any(name not in ('.', 'Dockerfile', 'Dockerfile.dockerignore', 'compose/images.yaml') for name in selectors):
-            raise SystemExit('Unexpected source selector')
-        if not recursive and selectors == ['.']:
-            sys.stdout.buffer.write(b'040000 tree ' + b'd' * 40 + b'\t.\n')
-        else:
-            separator = b'\0' if terminated else b'\n'
-            for object_id, (name, contents) in sorted(blobs.items(), key=lambda item: item[1][0]):
-                if any(selector == '.' or selector == name or name.startswith(selector + '/') for selector in selectors):
-                    sys.stdout.buffer.write(b'100644 blob ' + object_id.encode() + b'\t' + name.encode() + separator)
+        selectors = arguments[position + 1:] or ['.']
+        entries = {}
+        for object_id, (name, contents) in blobs.items():
+            for selector in selectors:
+                if selector != '.' and selector != name and not name.startswith(selector + '/'):
+                    continue
+                selected_name = name
+                if not recursive:
+                    if selector == '.':
+                        selected_name = name.split('/', 1)[0]
+                    elif selector != name:
+                        selected_name = selector
+                if selected_name == name:
+                    entries[selected_name] = ('100644 blob', object_id)
+                else:
+                    entries[selected_name] = ('040000 tree', 'd' * 40)
+        separator = b'\0' if terminated else b'\n'
+        for name, (entry_kind, object_id) in sorted(entries.items()):
+            sys.stdout.buffer.write(entry_kind.encode() + b' ' + object_id.encode() + b'\t' + name.encode() + separator)
     else:
         raise SystemExit('Unexpected source Git operation')
     raise SystemExit(0)
@@ -706,14 +719,18 @@ elif a[0]=='rm':
 else: raise SystemExit('unsupported fake engine call '+repr(a))
 ''')
 
-        environment = self.environment | {
-            "PROOF_POOL": str(pool),
-            "PROOF_REAL_PYTHON": sys.executable,
-            "PROOF_ENGINE": str(self.engine),
-            "PROOF_PROJECT": str(project),
-            "PROOF_COMMITTED_SOURCE": json.dumps(committed_sources),
-            "BUILD_SOURCE_TOOLS": str(bundle / "tools"),
-        }
+        environment = (
+            self.environment
+            | hub_environment
+            | {
+                "PROOF_POOL": str(pool),
+                "PROOF_REAL_PYTHON": sys.executable,
+                "PROOF_ENGINE": str(self.engine),
+                "PROOF_PROJECT": str(project),
+                "PROOF_COMMITTED_SOURCE": json.dumps(committed_sources),
+                "BUILD_SOURCE_TOOLS": str(bundle / "tools"),
+            }
+        )
 
         command = [
             "bash",
@@ -778,7 +795,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                         time.sleep(0.01)
 
                     with self.assertRaises(RuntimeError):
-                        with checkout_image_lease(project, exclusive=False):
+                        with directory_lease(project, exclusive=False):
                             self.fail("The transaction released its publication lease")
 
                     (evidence / ready.replace(".ready", ".release")).touch()
@@ -825,7 +842,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         busy.mkdir()
 
-        with checkout_image_lease(project, exclusive=False):
+        with directory_lease(project, exclusive=False):
             rejected = subprocess.run(
                 command,
                 env=environment | {"PROOF_DIR": str(busy)},
@@ -860,13 +877,16 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         captured_source = run / "inputs/source-capture/source"
 
-        self.assertEqual(
-            {"Dockerfile", "payload.py", "compose/images.yaml", "pyproject.toml", "pylock.toml"},
-            {
-                item["path"]
-                for item in json.loads((run / "inputs/sources.json").read_text())["contexts"]
-            },
-        )
+        committed_sources = json.loads(environment["PROOF_COMMITTED_SOURCE"])
+        captured_contexts = json.loads((run / "inputs/sources.json").read_text())["contexts"]
+
+        self.assertEqual(set(committed_sources), {context_member["path"] for context_member in captured_contexts})
+
+        for context_member in captured_contexts:
+            captured_bytes = (captured_source / context_member["path"]).read_bytes()
+
+            self.assertEqual(committed_sources[context_member["path"]].encode(), captured_bytes)
+            self.assertEqual(hashlib.sha256(captured_bytes).hexdigest(), context_member["sha256"])
 
         self.assertEqual((project / "payload.py").read_bytes(), (captured_source / "payload.py").read_bytes())
         invocation_source = run.with_name(run.name + ".in-progress") / "inputs/source-capture/source"

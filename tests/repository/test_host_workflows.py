@@ -324,7 +324,9 @@ class RetainedRunTests(unittest.TestCase):
 
         service = next(units.glob('*.service'))
 
-        self.assertIn(str(Path(work.__file__).resolve()), service.read_text())
+        self.assertIn(str(self.root / 'hub/bootstrap/acquisition_tool/maintain_source.sh'), service.read_text())
+        self.assertIn('"exec" "--root"', service.read_text())
+        self.assertIn('"XDG_DATA_HOME=', service.read_text())
         self.assertEqual(execute.call_args_list[-1].args[0], ['systemctl', '--user', 'enable', '--now', timer.name])
         service.write_text('operator-owned replacement')
 

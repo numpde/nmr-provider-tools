@@ -23,7 +23,7 @@ import unittest
 import zipfile
 
 from acquisition_tool.source_update import verify
-from build_acquisition_bundle import INSTALLER_SOURCES, PROXY_FILES, SOURCE_FILES, bootstrap_build, build
+from build_acquisition_bundle import INSTALLER_SOURCES, PROXY_FILES, SOURCE_FILES, build
 from tests.repository.quality.sources import ROOT
 
 
@@ -365,6 +365,16 @@ class AcquisitionBundleTests(unittest.TestCase):
             consumer = root / "consumer with spaces"
 
             consumer.mkdir()
+            (consumer / "hub").mkdir()
+            manifest_bytes = (extracted / "acquisition-manifest.json").read_bytes()
+
+            release_pin = {
+                "version": json.loads(manifest_bytes)["release_version"],
+                "archive_sha256": hashlib.sha256(archive_path.read_bytes()).hexdigest(),
+                "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            }
+
+            (consumer / "hub/release.json").write_text(json.dumps(release_pin))
             engine_fixture = root / "engine.sh"
 
             engine_fixture.write_text(
@@ -391,12 +401,39 @@ esac
 '''
             )
 
+            probe_environment = os.environ | {
+                "XDG_DATA_HOME": str(root / "data"),
+                "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/bundle-fixture.sock",
+                "PROBE_STATE": str(root / "worker-state"),
+                "GIT_DIR": "/untrusted-git-directory",
+            }
+
+            maintenance = extracted / "acquisition_tool/maintain_source.sh"
+
+            offline_setup = subprocess.run(
+                ["bash", str(maintenance), "setup-import", "--root", str(consumer), "--archive", str(archive_path)],
+                env=probe_environment,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=20,
+            )
+
+            self.assertEqual(0, offline_setup.returncode, offline_setup.stderr)
+
             operation_probe = subprocess.run(
                 [
                     "bash",
+                    str(maintenance),
+                    "exec",
+                    "--root",
+                    str(consumer),
+                    "--",
+                    "bash",
                     "-c",
                     r'''set -euo pipefail
-project=$1 bundle=$2 worker=$3
+project=$1 worker=$2
+bundle=${HUB_RELEASE_ROOT:?Run through the cold entrypoint}
 root=/not-an-sdk-checkout
 git() {
     [[ $# == 5 && $1 == -C && $2 == "$project" && $3 == rev-parse && $4 == --verify && $5 == HEAD ]]
@@ -410,15 +447,9 @@ operation_run untimed --network none fixture-image
 ''',
                     "bash",
                     str(consumer),
-                    str(extracted),
                     str(engine_fixture),
                 ],
-                env=os.environ
-                | {
-                    "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/bundle-fixture.sock",
-                    "PROBE_STATE": str(root / "worker-state"),
-                    "GIT_DIR": "/untrusted-git-directory",
-                },
+                env=probe_environment,
                 cwd=consumer,
                 capture_output=True,
                 text=True,
@@ -739,11 +770,11 @@ operation_run untimed --network none fixture-image
 
             self.assertIn("--interface", resolver_help.stdout)
 
-            update_help = subprocess.run(
+            setup_help = subprocess.run(
                 [
                     "bash",  # Run the issued maintenance launcher
                     str(extracted / "acquisition_tool/maintain_source.sh"),  # Use the extracted source package
-                    "update",  # Select bootstrap downloading
+                    "setup",  # Select cold setup
                     "--help",  # Import the downloader without starting a transfer
                 ],
                 cwd=extracted,
@@ -753,7 +784,7 @@ operation_run untimed --network none fixture-image
                 timeout=10,
             )
 
-            self.assertIn("--pin-file", update_help.stdout)
+            self.assertIn("--root", setup_help.stdout)
 
     def test_legacy_proxy_without_type_helpers_keeps_its_wheel_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -871,132 +902,3 @@ operation_run untimed --network none fixture-image
             manifest = verify(extracted)
 
             self.assertIn("linux_idmap/ordinary_new_module.py", manifest["payload_files"])
-
-    def test_current_bootstrap_imports_a_new_bundle_with_the_authored_updater(self) -> None:
-        with tempfile.TemporaryDirectory() as fixture_directory:
-            fixture_root = pathlib.Path(fixture_directory)
-            (source_tree, core_wheel, _identity, bootstrap_pin) = self.fixture(fixture_root)
-            authored_updater = ROOT / "packages/acquisition/acquisition_tool/source_update.py"
-
-            (source_tree / "packages/acquisition/acquisition_tool/source_update.py").write_bytes(
-                authored_updater.read_bytes()
-            )
-
-            archive_path = fixture_root / "candidate.tar.gz"
-
-            # Stage zero must pair current callers and proxy source, even when the
-            # issued distribution predates the host proxy API.
-            issued_archive = fixture_root / "issued.tar.gz"
-
-            self.build(fixture_root, issued_archive, source_tree, core_wheel, bootstrap_pin)
-            issued_source = fixture_root / "issued"
-
-            issued_source.mkdir()
-
-            with tarfile.open(issued_archive) as source_archive:
-                source_archive.extractall(issued_source, filter="data")
-
-            legacy_proxy = b"raise RuntimeError('issued proxy cannot run on the host')\n"
-
-            (issued_source / "provider_core/bound_http_proxy.py").write_bytes(legacy_proxy)
-            issued_manifest_path = issued_source / "acquisition-manifest.json"
-            issued_manifest = json.loads(issued_manifest_path.read_text())
-
-            issued_manifest["payload_files"]["provider_core/bound_http_proxy.py"].update(
-                size=len(legacy_proxy),
-                sha256=hashlib.sha256(legacy_proxy).hexdigest(),
-            )
-
-            issued_manifest_path.write_text(json.dumps(issued_manifest))
-
-            for module_path in (*PROXY_FILES, "type_requirements.py"):
-                proxy_source = source_tree / "packages/provider-core/src/provider_core" / module_path
-
-                proxy_source.parent.mkdir(parents=True, exist_ok=True)
-                proxy_source.write_bytes((ROOT / proxy_source.relative_to(source_tree)).read_bytes())
-
-            (source_tree / "packages/provider-core/pyproject.toml").write_text('[project]\n'
-                'version = "0.16.0"\n')
-
-            candidate = bootstrap_build(
-                wheel_pool=fixture_root,
-                archive_path=archive_path,
-                repository_root=source_tree,
-                issued_source=issued_source,
-                source_revision="b" * 40,
-            )
-
-            self.assertEqual("0.6.0", candidate["issued_dependency_version"])
-            self.assertEqual("0.16.0", candidate["candidate_version"])
-            self.assertFalse(candidate["publicly_issued"])
-            self.assertEqual(issued_manifest["dependency_inputs"], candidate["dependency_inputs"])
-
-            release_pin = fixture_root / "release-pin.json"
-
-            release_pin.write_text(
-                json.dumps(
-                    {
-                        "version": "0.16.0",
-                        "archive_sha256": hashlib.sha256(archive_path.read_bytes()).hexdigest(),
-                    }
-                )
-            )
-
-            imported_source = fixture_root / "snapshot"
-
-            shutil.copytree(ROOT / "bootstrap/acquisition", imported_source)
-
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-I",
-                    "-B",
-                    str(ROOT / "bootstrap/acquisition/acquisition_tool/source_update.py"),
-                    "import",
-                    "--source-dir",
-                    str(imported_source),
-                    "--pin-file",
-                    str(release_pin),
-                    "--archive",
-                    str(archive_path),
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-
-            self.assertEqual(
-                authored_updater.read_bytes(),
-                (imported_source / "acquisition_tool/source_update.py").read_bytes()
-            )
-
-            self.assertEqual("0.16.0", verify(imported_source)["release_version"])
-
-            subprocess.run(
-                [
-                    sys.executable,  # Use the contained interpreter
-                    "-I",  # Exclude ambient Python paths
-                    "-S",  # Prove the bundle needs no installed dependencies
-                    "-B",  # Preserve the authenticated snapshot
-                    str(
-                        imported_source / "acquisition_tool/source_update.py"
-                    ),  # Run the newly imported updater directly
-                    "verify",  # Verify its complete installed source closure
-                    "--source-dir",  # Select the authenticated bundle root
-                    str(imported_source),  # Include the bundled type helper in verification
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-
-            # Import the real host downloader without site packages or a container
-            # marker; its bound_proxy dependency must come from this candidate.
-            subprocess.run(
-                self._proxy_command(imported_source, "--help", target_module="acquisition_tool.source_download"),
-                cwd=imported_source,
-                env={},
-                check=True,
-                capture_output=True,
-                timeout=5,
-            )

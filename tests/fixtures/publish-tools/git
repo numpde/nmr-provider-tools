@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'git %s\n' "$*" >> "$PUBLISH_TEST_TRACE"
-while [[ $1 == -c ]]; do shift 2; done
+while [[ $1 == -c || $1 == -C ]]; do shift 2; done
 case "$1" in
     status)
         if [[ $PUBLISH_TEST_MODE == status-error ]]; then exit 3; fi

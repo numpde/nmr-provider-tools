@@ -31,6 +31,37 @@ from acquisition_tool.context import (
     source_git,
 )
 
+from acquisition_tool.source_update import capture_source, read_pin
+
+
+def capture_hub(*, repository_root: Path, operation_run: Path) -> None:
+    """Retain the executing dependency once; nested phases reuse that identity."""
+    pin = read_pin(repository_root / 'hub/release.json')
+    running_pin = json.loads(os.environ['HUB_RELEASE_PIN'])
+
+    if pin != running_pin:
+        raise ValueError(f'Cannot capture shared tools for {repository_root}: its pin differs from the running command; rerun through make.')
+
+    request_path = operation_run / 'inputs/request.json'
+    request = read_record(request_path)
+    destination = operation_run / 'inputs/hub'
+
+    if destination.exists():
+        if request['hub'] != pin:
+            raise ValueError(f'Cannot reuse shared tools in {operation_run}: the captured dependency has another pin.')
+
+        return
+
+    capture_source(
+        source_dir=Path(os.environ['HUB_RELEASE_ROOT']),
+        destination=destination,
+        expected_manifest_sha256=pin['manifest_sha256'],
+    )
+
+    request['hub'] = pin
+
+    write_record(request_path, request)
+
 
 def image_id(digest_text: object) -> str:
     """Admit the immutable reference returned by this build invocation."""
@@ -867,7 +898,9 @@ def capture_target(
     repository_root: Path,
     source_revision: str,
     bake_target: dict[str, Any],
-    capture_directory: Path
+    capture_directory: Path,
+    release_root: Path | None = None,
+    hub_inputs: Path | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, str]]]:
     """Preserve committed source, explicit Gitlinks and BuildKit ignore ownership."""
     (repository_root, capture_directory) = (Path(repository_root).resolve(strict=True), Path(capture_directory))
@@ -887,6 +920,14 @@ def capture_target(
     context_paths = {}
 
     for (context_name, context_value) in declared_contexts.items():
+        if context_name == 'contexts.hub':
+            if (release_root is None) or (hub_inputs is None) or (Path(context_value) != release_root):
+                raise ValueError('Cannot capture the hub build context: it must name this command\'s authenticated release.')
+
+            captured_target['contexts']['hub'] = str(hub_inputs)
+
+            continue
+
         if context_value.startswith('target:'):
             raise ValueError(f'Cannot capture context {context_name}: declare an immutable image or source context instead of unresolved Bake dependency {context_value}')
 
@@ -921,13 +962,22 @@ def capture_target(
 
     primary_context = context_paths['context']
     dockerfile_relative_path = bake_target.get('dockerfile', 'Dockerfile')
-    dockerfile_path = resolve_context_path(repository_root, str(Path(primary_context) / dockerfile_relative_path))
 
-    source_selectors.append(dockerfile_path)
-    dockerfile_ignore_path = dockerfile_path + '.dockerignore'
+    if (release_root is not None) and (Path(dockerfile_relative_path) == (release_root / 'images/python.Dockerfile')):
+        if hub_inputs is None:
+            raise ValueError('Cannot capture the shared Python recipe without the operation\'s retained hub inputs.')
 
-    if source_git(repository_root, 'ls-tree', source_revision, '--', dockerfile_ignore_path):
-        source_selectors.append(dockerfile_ignore_path)
+        captured_dockerfile = hub_inputs / 'images/python.Dockerfile'
+    else:
+        dockerfile_path = resolve_context_path(repository_root, str(Path(primary_context) / dockerfile_relative_path))
+
+        source_selectors.append(dockerfile_path)
+        dockerfile_ignore_path = dockerfile_path + '.dockerignore'
+
+        if source_git(repository_root, 'ls-tree', source_revision, '--', dockerfile_ignore_path):
+            source_selectors.append(dockerfile_ignore_path)
+
+        captured_dockerfile = source_directory / dockerfile_path
 
     capture_directory.mkdir(mode=0o755)
 
@@ -947,7 +997,7 @@ def capture_target(
     )
 
     captured_target['context'] = str(source_directory / primary_context)
-    captured_target['dockerfile'] = str(source_directory / dockerfile_path)
+    captured_target['dockerfile'] = str(captured_dockerfile)
 
     for (context_name, relative_path) in context_paths.items():
         if context_name != 'context':
@@ -966,8 +1016,10 @@ def capture_declaration(*, repository_root: Path, run_directory: Path, package_a
             repository_root=repository_root,
             source_revision=source_revision,
             capture_directory=captured_inputs / 'declaration',
-            source_selectors=['compose/images.yaml'],
+            source_selectors=['compose/images.yaml', 'hub/release.json'],
         )
+
+        capture_hub(repository_root=captured_inputs / 'declaration', operation_run=run_directory)
     else:
         declaration_sha256 = copy_input(
             input_path=repository_root / 'compose/images.yaml',
@@ -976,7 +1028,14 @@ def capture_declaration(*, repository_root: Path, run_directory: Path, package_a
 
         declaration_inventory = [{'path': 'compose/images.yaml', 'sha256': declaration_sha256}]
 
-    write_record(captured_inputs / 'sources.json', {'declaration': declaration_inventory, 'contexts': []})
+    write_record(
+        captured_inputs / 'sources.json',
+        {
+            'declaration': declaration_inventory,
+            'contexts': [],
+            'hub': read_record(captured_inputs / 'request.json')['hub'],
+        },
+    )
 
 
 def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name: str) -> None:
@@ -990,6 +1049,8 @@ def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name
         source_revision=build_request['revision'],
         bake_target=bake_target,
         capture_directory=captured_inputs / 'source-capture',
+        release_root=Path(os.environ['HUB_RELEASE_ROOT']),
+        hub_inputs=captured_inputs / 'hub',
     )
 
     declared_service = read_record(captured_inputs / 'compose.json')['x-build-targets'][profile_name]
@@ -1095,10 +1156,7 @@ def environment_plan(
     base_platform = observed_base['os'] + '/' + observed_base['architecture']
 
     if not recipe_path.exists():
-        copy_input(
-            input_path=Path(__file__).resolve().parents[1] / 'images/python.Dockerfile',
-            captured_path=recipe_path
-        )
+        copy_input(input_path=captured_inputs / 'hub/images/python.Dockerfile', captured_path=recipe_path)
 
     empty_context = captured_inputs / 'empty'
 
@@ -1272,11 +1330,11 @@ def capture_tests(*, repository_root: Path, operation_run: Path) -> None:
         capture_directory=captured_inputs / 'repository'
     )
 
-    # Use the helper from the same snapshot, not a second read of live source.
-    engine_relative_path = Path(__file__).resolve().relative_to(repository_root).with_name('test_suite.py')
+    capture_hub(repository_root=captured_inputs / 'repository', operation_run=operation_run)
 
+    # The suite engine belongs to the captured dependency, not the domain tree.
     copy_input(
-        input_path=captured_inputs / 'repository' / engine_relative_path,
+        input_path=captured_inputs / 'hub/hub/test_suite.py',
         captured_path=captured_inputs / 'test_suite.py',
     )
 
@@ -1416,6 +1474,8 @@ def main(phase_arguments: list[str]) -> None:
     """Dispatch the shell owner's fixed phases with explicit argument shapes."""
 
     match phase_arguments:
+        case ['hub-source', repository_directory, operation_directory]:
+            capture_hub(repository_root=Path(repository_directory), operation_run=Path(operation_directory))
         case ['test-source', repository_directory, operation_directory]:
             capture_tests(
                 repository_root=Path(repository_directory),
@@ -1442,7 +1502,7 @@ def main(phase_arguments: list[str]) -> None:
                     repository_root=Path(repository_directory),
                     source_revision=read_record(operation_run / 'inputs/request.json')['revision'],
                     capture_directory=operation_run / 'inputs/repository',
-                    source_selectors=source_selectors,
+                    source_selectors=sorted(set([*source_selectors, 'hub/release.json'])),
                 )
 
                 write_record(operation_run / 'inputs/source.json', {'files': source_inventory})
@@ -1453,6 +1513,8 @@ def main(phase_arguments: list[str]) -> None:
                 )
 
                 write_record(operation_run / 'inputs/source.json', {'sha256': source_digest})
+
+            capture_hub(repository_root=operation_run / 'inputs/repository', operation_run=operation_run)
         case [
             'snapshot',
             repository_directory,

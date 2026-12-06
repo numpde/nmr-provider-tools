@@ -1,15 +1,15 @@
-"""Install or explicitly replace a consumer's checked-in acquisition source.
+"""Authenticate shared host tools, install pinned releases and retain their inputs.
 
-Only standard-library code runs before package acquisition. The old, reviewed
-updater checks the old snapshot and authenticates incoming archive bytes before
-reading candidate metadata. Builds never call the network update implicitly.
-Source maintenance requires quiescent readers; a directory exchange cannot
-retire processes that already hold source files open.
+Only standard-library code runs before package acquisition. The checked-in
+bootstrap authenticates archive bytes before reading candidate metadata.
+Ordinary commands authenticate and lease their exact installed dependency;
+network setup and bootstrap regeneration remain explicit commands.
 """
 
 import argparse
 from collections import Counter
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 import ctypes
 import hashlib
 import io
@@ -22,8 +22,7 @@ import shutil
 import stat
 import sys
 import tarfile
-import tempfile
-from typing import TypedDict
+from typing import NoReturn, TypedDict
 
 if __name__ == "__main__":
     # Issued bundles keep the helper at their root
@@ -31,6 +30,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from type_requirements import require_type
+from hub.work import allocate_run, clean_runs, complete_run, directory_lease, read_record, write_record
 
 
 class PayloadFileMetadata(TypedDict):
@@ -540,13 +540,13 @@ def _publish(source, stage):
     try:
         _exchange_directories(source, stage)
     except BaseException as error:
-        error.add_note(f"Snapshot exchange did not complete normally; retain and inspect {source=} and {stage=}")
+        error.add_note("Bootstrap snapshot exchange did not complete normally.")
         raise
 
     try:
         shutil.rmtree(stage)
     except BaseException as error:
-        error.add_note(f"New acquisition {source=} is published; previous snapshot cleanup failed at {stage=}")
+        error.add_note("New bootstrap is published; cleanup of the previous snapshot failed.")
         raise
 
 
@@ -570,14 +570,188 @@ def admit_destination(source: pathlib.Path) -> bool:
     return True
 
 
-def _import_admitted_destination(
-    *,
-    source: pathlib.Path,
-    pin: ReleasePin,
-    archive: pathlib.Path,
-    replace_existing: bool,
-) -> AcquisitionManifest:
-    (archive_bytes, _metadata) = _regular_bytes(pathlib.Path(archive))
+def host_directory(*, create: bool = False) -> pathlib.Path:
+    """Locate this user's host tools; ordinary commands never install implicitly."""
+    configured_home = os.environ.get("XDG_DATA_HOME")
+    data_home = pathlib.Path(configured_home) if configured_home else pathlib.Path.home() / ".local/share"
+
+    if not data_home.is_absolute():
+        raise ValueError(f"Cannot locate host tools: XDG_DATA_HOME must be absolute, received {str(data_home)!r}.")
+
+    root = (data_home / "hub").resolve()
+
+    for directory in (root, root / "releases"):
+        if create:
+            directory.mkdir(mode=0o755, parents=True, exist_ok=True)
+
+        metadata = directory.lstat()
+
+        if not stat.S_ISDIR(metadata.st_mode) or (metadata.st_uid != os.getuid()) or (metadata.st_mode & 0o022):
+            raise ValueError(f"Cannot use host tools directory {directory}: it must be an operator-owned directory without group or public write access.")
+
+    return root
+
+
+def _installed_path(pin: ReleasePin) -> pathlib.Path | None:
+    """Distinguish an absent installation from damaged, existing source."""
+
+    try:
+        source = host_directory() / "releases" / pin["archive_sha256"]
+
+        source.lstat()
+    except FileNotFoundError:
+        return None
+
+    return source
+
+
+@contextmanager
+def installed_release(root: pathlib.Path) -> Iterator[tuple[pathlib.Path, ReleasePin, int]]:
+    """Authenticate the exact pinned release while holding its live borrower lease."""
+    pin_path = root / "hub/release.json"
+    pin = read_pin(pin_path)
+    source = _installed_path(pin)
+
+    if source is None:
+        raise FileNotFoundError(f"Cannot run shared tools for {root}: release {pin['version']} is not installed; run make hub/setup.")
+
+    with directory_lease(source, exclusive=False) as descriptor:
+        if read_pin(pin_path) != pin:
+            raise RuntimeError(f"Cannot run shared tools for {root}: its release pin changed while acquiring the lease; rerun the command.")
+
+        verify(source, expected_manifest_sha256=pin["manifest_sha256"])
+        yield (source, pin, descriptor)
+
+
+def execute(root: pathlib.Path, command: list[str]) -> NoReturn:
+    """Replace this process with the command, inheriting the authenticated lease."""
+
+    if not command:
+        raise ValueError("Cannot run shared tools: supply the command after --.")
+
+    root = root.resolve(strict=True)
+
+    with installed_release(root) as (source, pin, descriptor):
+        # Make has already read its cold recipe. A later pin edit cannot pair
+        # that recipe with another release during the same invocation.
+        command_root = os.environ.get("HUB_CHECKOUT_ROOT")
+
+        if (command_root is not None) and (pathlib.Path(command_root).resolve() == root):
+            frozen_pin = os.environ.get("HUB_RELEASE_PIN")
+
+            if (frozen_pin is not None) and (json.loads(frozen_pin) != pin):
+                raise RuntimeError(f"Cannot run shared tools for {root}: its pin changed since this command started; rerun make.")
+
+        environment = os.environ.copy()
+
+        environment.update(
+            HUB_RELEASE_ROOT=str(source),
+            HUB_RELEASE_PIN=json.dumps(pin, sort_keys=True),
+            HUB_CHECKOUT_ROOT=str(root),
+            PYTHONPATH=os.pathsep.join((str(root), str(source))),
+        )
+
+        os.set_inheritable(descriptor, True)
+        os.execvpe(command[0], command, environment)
+
+
+def begin_setup(root: pathlib.Path, archive: pathlib.Path | None = None) -> pathlib.Path:
+    """Capture the request before transfer or installation, including local refusal."""
+    root = root.resolve(strict=True)
+    pin = read_pin(root / "hub/release.json")
+    owner = pathlib.Path(__file__).resolve().parents[1]
+    (owner_manifest, _manifest_bytes) = _source_manifest(owner, expected_manifest_sha256=None)
+    store = host_directory(create=True)
+
+    run = allocate_run(
+        store,
+        "setup",
+        {
+            "checkout": str(root),
+            "profile": pin["version"],
+            "engine": "host",
+            "revision": owner_manifest["source_revision"],
+            "dependencies": [],
+        },
+        "result.json",
+    )
+
+    try:
+        write_record(run / "inputs/release.json", pin)
+
+        if archive is not None:
+            (archive_bytes, _metadata) = _regular_bytes(archive)
+
+            with (run / "inputs/release.tar.gz").open("xb") as captured_archive:
+                os.fchmod(captured_archive.fileno(), 0o600)
+                captured_archive.write(archive_bytes)
+    except BaseException as primary:
+        try:
+            complete_run(store, run, {"phase": "input capture", "exit_status": 1}, "failure")
+        except BaseException as publication:
+            raise BaseExceptionGroup(
+                "Host setup input capture and failure publication both failed",
+                [primary, publication]
+            )
+
+        raise
+
+    return run
+
+
+def _setup_run(run: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, ReleasePin]:
+    """Read the frozen inputs of this host owner's unfinished setup."""
+    store = host_directory()
+    run = run.absolute()
+
+    if (
+        (run.parent != (store / "tmp")) or
+        not run.name.endswith("_setup.in-progress") or
+        (run.resolve(strict=True) != run)
+    ):
+        raise ValueError(f"Cannot use setup run {run}: require this host's unfinished setup record.")
+
+    request = read_record(run / "inputs/request.json")
+
+    if (request["operation"] != "setup") or (request["engine"] != "host"):
+        raise ValueError(f"Cannot use setup run {run}: it belongs to another operation.")
+
+    return (store, run, read_pin(run / "inputs/release.json"))
+
+
+def _publish_setup(*, store: pathlib.Path, run: pathlib.Path, pin: ReleasePin, stage: pathlib.Path | None) -> bool:
+    """Serialize the short installation commit and its actual result."""
+    from acquisition_tool.context import publish_directory
+
+    source = store / "releases" / pin["archive_sha256"]
+
+    with directory_lease(source.parent, exclusive=True, blocking=True):
+        reused = source.exists() or source.is_symlink()
+
+        if not reused:
+            if stage is None:
+                return False
+
+            publish_directory(stage, source)
+
+        verify(source, expected_manifest_sha256=pin["manifest_sha256"])
+        write_record(run / "result.json", {"hub": pin, "release": str(source), "reused": reused})
+
+    return True
+
+
+def reuse_setup(run: pathlib.Path) -> bool:
+    """An authenticated installed release needs no network connection."""
+    (store, run, pin) = _setup_run(run)
+
+    return _publish_setup(store=store, run=run, pin=pin, stage=None)
+
+
+def install_setup(run: pathlib.Path) -> AcquisitionManifest:
+    """Admit frozen archive bytes, then publish or reuse one complete release."""
+    (store, run, pin) = _setup_run(run)
+    archive = run / "inputs/release.tar.gz"
+    (archive_bytes, _metadata) = _regular_bytes(archive)
 
     (payload, manifest) = _admit_archive(
         archive_bytes=archive_bytes,
@@ -585,93 +759,195 @@ def _import_admitted_destination(
         expected_manifest_sha256=pin["manifest_sha256"],
     )
 
-    stage = pathlib.Path(tempfile.mkdtemp(prefix=".acquisition-next-", dir=source.parent))
+    stage = run / "inputs/release"
 
-    try:
-        _write_payload(
-            stage,
-            payload["acquisition-manifest.json"],
-            (
-                (name, payload[name], entry["mode"])
-                for (name, entry) in manifest["payload_files"].items()
-            ),
-        )
+    stage.mkdir(mode=0o755)
 
-        verify(stage, expected_manifest_sha256=pin['manifest_sha256'])
+    _write_payload(
+        stage,
+        payload["acquisition-manifest.json"],
+        (
+            (name, payload[name], entry["mode"])
+            for (name, entry) in manifest["payload_files"].items()
+        ),
+    )
 
-        # A download or staging can take time. Refuse an old-source edit made
-        # while this command was preparing the replacement, before exchanging.
-        if replace_existing:
-            verify(source)
-    except BaseException as primary:
-        try:
-            shutil.rmtree(stage)
-        except OSError as cleanup:
-            raise BaseExceptionGroup("Acquisition staging failed and its cleanup also failed", [primary, cleanup])
+    verify(stage, expected_manifest_sha256=pin["manifest_sha256"])
+    _publish_setup(store=store, run=run, pin=pin, stage=stage)
 
-        raise
+    if stage.exists():
+        shutil.rmtree(stage)
 
-    if replace_existing:
-        _publish(source, stage)
-    else:
-        # Replacement uses exchange; first installation uses the existing
-        # no-replacement primitive so a concurrent creator is never overwritten.
-        from acquisition_tool.context import publish_directory
-
-        try:
-            publish_directory(stage, source)
-        except BaseException as publication_failure:
-            publication_failure.add_note(
-                f"First acquisition publication did not complete normally; retain and inspect {source=} and {stage=}"
-            )
-
-            raise
+    archive.unlink()
 
     return manifest
 
 
-def import_archive(
-    source_dir: pathlib.Path,
-    pin_file: pathlib.Path,
-    archive: pathlib.Path,
-) -> AcquisitionManifest:
-    """Install authenticated source offline, or replace its verified old tree.
+def finish_setup(run: pathlib.Path, status: int) -> pathlib.Path:
+    """Publish after the shell owner has joined the complete native process group."""
+    (store, run, pin) = _setup_run(run)
+    facts = read_record(run / "result.json") if (run / "result.json").exists() else {"hub": pin}
+    facts["exit_status"] = status
+    outcome = "success" if status == 0 else "failure"
 
-    Positional paths retain the established importer API used by issued callers.
-    """
-    source = pathlib.Path(source_dir).absolute()
-    replace_existing = admit_destination(source)
+    if (status == 0) and ("release" not in facts):
+        raise ValueError(f"Cannot complete setup {run}: installation did not publish its result.")
 
-    return _import_admitted_destination(
-        source=source,
-        pin=read_pin(pin_file),
-        archive=archive,
-        replace_existing=replace_existing,
-    )
+    return complete_run(store, run, facts, outcome)
 
 
-def main():
-    """Expose offline source verification and authenticated archive import."""
+def remove_release(digest: str) -> None:
+    """Remove one explicit release only while no command borrows its inode."""
+
+    if not is_checksum(digest):
+        raise ValueError("Cannot remove shared tools: supply the release archive's 64-character SHA-256.")
+
+    releases = host_directory() / "releases"
+
+    with directory_lease(releases, exclusive=True, blocking=True):
+        source = releases / digest
+
+        with directory_lease(source, exclusive=True):
+            shutil.rmtree(source)
+
+
+def refresh_bootstrap(root: pathlib.Path) -> pathlib.Path:
+    """Derive the checked-in cold files from the authenticated installed inventory."""
+    root = root.resolve(strict=True)
+
+    with installed_release(root) as (source, pin, _descriptor), directory_lease(root, exclusive=True):
+        manifest = verify(source, expected_manifest_sha256=pin["manifest_sha256"])
+        names = json.loads(_regular_bytes(source / "bootstrap-files.json")[0])
+        entries = {name: manifest["payload_files"][name] for name in names}
+        cold_manifest = manifest | {"payload_files": entries, "dependency_inputs": {}}
+        cold_bytes = (json.dumps(cold_manifest, indent=2, sort_keys=True) + "\n").encode()
+
+        run = allocate_run(
+            root,
+            "bootstrap",
+            {
+                "engine": "host",
+                "profile": pin["version"],
+                "revision": manifest["source_revision"],
+                "dependencies": [],
+                "hub": pin,
+            },
+            "result.json",
+        )
+
+        stage = run / "inputs/bootstrap"
+        destination = root / "hub/bootstrap"
+
+        try:
+            replace_existing = admit_destination(destination)
+
+            stage.mkdir(mode=0o755)
+
+            _write_payload(
+                stage,
+                cold_bytes,
+                (
+                    (name, _regular_bytes(source / name)[0], entry["mode"])
+                    for (name, entry) in entries.items()
+                ),
+            )
+
+            verify(stage, expected_manifest_sha256=hashlib.sha256(cold_bytes).hexdigest())
+
+            if read_pin(root / "hub/release.json") != pin:
+                raise RuntimeError(f"Cannot update bootstrap for {root}: its release pin changed during capture.")
+
+            if replace_existing:
+                verify(destination)
+                _publish(destination, stage)
+            else:
+                from acquisition_tool.context import publish_directory
+
+                publish_directory(stage, destination)
+
+        except BaseException as primary:
+            try:
+                failed_run = complete_run(root, run, {"hub": pin, "exit_status": 1}, "failure")
+            except BaseException as publication:
+                raise BaseExceptionGroup("Bootstrap update and failure publication both failed", [primary, publication])
+
+            # Completion renames the run, so only this owner knows the retained paths.
+            primary.add_note(
+                f"Inspect bootstrap {destination} and retained snapshot {failed_run / 'inputs/bootstrap'}; "
+                f"update record: {failed_run}."
+            )
+
+            raise
+
+        complete_run(root, run, {"hub": pin, "bootstrap": str(destination)}, "success")
+
+    return destination
+
+
+def main() -> None:
+    """Dispatch explicit host setup, verification and leased execution."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="operation", required=True)
+    cached = commands.add_parser("verify-if-installed")
 
-    for operation in ("verify", "import"):
-        command = commands.add_parser(operation)
+    cached.add_argument("--root", type=pathlib.Path, required=True)
 
-        command.add_argument("--source-dir", type=pathlib.Path, required=True)
+    verification = commands.add_parser("verify")
+    target = verification.add_mutually_exclusive_group(required=True)
 
-        if operation != "verify":
-            command.add_argument("--pin-file", type=pathlib.Path, required=True)
+    target.add_argument("--source-dir", type=pathlib.Path)
+    target.add_argument("--root", type=pathlib.Path)
 
-        if operation == "import":
-            command.add_argument("--archive", type=pathlib.Path, required=True)
+    execution = commands.add_parser("exec")
 
+    execution.add_argument("--root", type=pathlib.Path, required=True)
+    execution.add_argument("command", nargs=argparse.REMAINDER)
+    begin = commands.add_parser("begin-setup")
+
+    begin.add_argument("--root", type=pathlib.Path, required=True)
+    begin.add_argument("--archive", type=pathlib.Path)
+    install = commands.add_parser("install-setup")
+
+    install.add_argument("--run", type=pathlib.Path, required=True)
+    finish = commands.add_parser("finish-setup")
+
+    finish.add_argument("--run", type=pathlib.Path, required=True)
+    finish.add_argument("--status", type=int, required=True)
+    bootstrap = commands.add_parser("bootstrap-update")
+
+    bootstrap.add_argument("--root", type=pathlib.Path, required=True)
+    removal = commands.add_parser("remove")
+
+    removal.add_argument("--release", required=True)
+    commands.add_parser("clean")
     args = parser.parse_args()
 
-    if args.operation == "verify":
-        verify(args.source_dir)
+    if args.operation == "verify-if-installed":
+        if _installed_path(read_pin(args.root / "hub/release.json")) is None:
+            raise SystemExit(3)
+
+        with installed_release(args.root) as (source, _pin, _descriptor):
+            print(source)
+    elif args.operation == "verify":
+        if args.root is not None:
+            with installed_release(args.root) as (source, _pin, _descriptor):
+                print(source)
+        else:
+            verify(args.source_dir)
+    elif args.operation == "exec":
+        execute(args.root, args.command[1:] if args.command[:1] == ["--"] else args.command)
+    elif args.operation == "begin-setup":
+        print(begin_setup(args.root, args.archive))
+    elif args.operation == "install-setup":
+        install_setup(args.run)
+    elif args.operation == "finish-setup":
+        print(finish_setup(args.run, args.status))
+    elif args.operation == "bootstrap-update":
+        print(refresh_bootstrap(args.root))
+    elif args.operation == "remove":
+        remove_release(args.release)
     else:
-        import_archive(args.source_dir, args.pin_file, args.archive)
+        clean_runs(host_directory())
 
 
 if __name__ == "__main__":

@@ -2127,6 +2127,10 @@ Current public inputs and distribution assessment, 2026-12-06
 [x] Reuse source admission and payload writing for exact retained dependency
     copies. All 56 source-update tests passed, including independent retained
     bytes/modes, rejection before allocation and partial-evidence behavior.
+[x] Implement the issuer's host installation, leased cold Make entry and exact
+    operation dependency capture. The eight focused lanes passed 173 tests,
+    including concurrent reuse, offline setup, pin drift, cancellation and
+    retained failure evidence. Public release and consumer adoption follow.
 [ ] Implement that scoped distribution/capture cutover and its ordinary cold
     setup/frontdoor contract across all ten clients. Note 161 is a proposal and
     plan assessment, not installed-source or deployment acceptance.

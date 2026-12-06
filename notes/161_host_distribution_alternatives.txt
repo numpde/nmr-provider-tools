@@ -1,8 +1,9 @@
 Host infrastructure distribution: alternatives to ten complete source copies
 ==========================================================================
 
-2026-12-06. Revised end-state proposal after the requested alternatives workshop.
-No replacement layout has been implemented or installed.
+2026-12-06. End-state design and implementation record after the alternatives workshop.
+The installation, cold entry point and dependency capture are under qualification;
+consumer acquisition and removal of full checked-in runtime copies follow release.
 Note 157 remains the implementation checklist and completion contract.
 
 Goal
@@ -321,6 +322,7 @@ Scoped trees and necessity
   ${XDG_DATA_HOME:-$HOME/.local/share}/hub/
     releases/<archive-sha256>/
       tools/                   published shared owners
+      hub/                     published shared Python package
       acquisition_tool/        published acquisition policy
       provider_core/           published host-proxy subset
       images/                  shared image recipe
@@ -347,7 +349,7 @@ Scoped trees and necessity
       hub/release.json         selected pin from that SAME snapshot
     hub/
       acquisition-manifest.json  pinned identity of captured dependency
-      tools/, acquisition_tool/, ...  admitted payload for this operation
+      tools/, hub/, acquisition_tool/, ...  admitted payload for this operation
     sources.json/request.json  EXISTING records extended with dependency identity
 
   Engine grants reference retained inputs, never the live host installation.

@@ -134,6 +134,11 @@ operation_begin() {
             --operation "$record_operation" --profile "$record_profile" --engine "$record_engine" \
             --revision "$revision" --output "$record_output") || return "$?"
         printf '%s: %s\n' "$operation_record_label" "$operation_record_run" >&2
+        operation_call --controller 'capture shared tools' untimed stdio \
+            bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
+            python3 -I -S -B "${HUB_RELEASE_ROOT:?Run through make}/hub/image_build.py" hub-source \
+            "$operation_project_root" "$operation_record_run" \
+            > "$operation_record_run/logs/hub-capture.log" 2>&1 || return "$?"
     fi
 }
 

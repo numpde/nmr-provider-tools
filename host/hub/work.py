@@ -95,7 +95,7 @@ def allocate_run(root, operation, request, output):
     return directory
 
 
-def complete_run(root, directory, facts, outcome):
+def complete_run(root: Path, directory: Path, facts: dict[str, Any] | None, outcome: str) -> Path:
     """The caller must establish terminal effects before requesting publication."""
 
     if outcome not in ('success', 'failure'):
@@ -136,7 +136,13 @@ def complete_run(root, directory, facts, outcome):
 
         directory.rename(target)
 
-    clean_runs(root)
+    try:
+        clean_runs(root)
+    except BaseException as cleanup_failure:
+        cleanup_failure.add_note(f"Run outcome is published at {target}; retention cleanup failed.")
+        raise
+
+    return target
 
 
 @contextmanager
@@ -403,14 +409,27 @@ def timer_units(root):
 
         return '"' + value.replace('%', '%%').replace('\\', '\\\\').replace('"', '\\"').replace('$', '$$') + '"'
 
-    command = (
-        quoted(sys.executable)
-        + ' -B '
-        + quoted(str(Path(__file__).resolve()))
-        + ' --root '
-        + quoted(str(root.resolve()))
-        + ' clean'
+    # The job follows the checkout's pin, rather than keeping an old installed
+    # path alive forever. Bind the user's actual data home as part of this job's
+    # context, even when the service manager has a different login environment.
+    command_arguments = (
+        '/usr/bin/env',
+        'XDG_DATA_HOME=' + (os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share')),
+        '/bin/bash',
+        str(root.resolve() / 'hub/bootstrap/acquisition_tool/maintain_source.sh'),
+        'exec',
+        '--root',
+        str(root.resolve()),
+        '--',
+        '/bin/bash',
+        '-eu',
+        '-o',
+        'pipefail',
+        '-c',
+        'exec python3 -I -S -B "$HUB_RELEASE_ROOT/hub/work.py" --root "$HUB_CHECKOUT_ROOT" clean',
     )
+
+    command = ' '.join(quoted(argument) for argument in command_arguments)
 
     service = (
         ('[Unit]\n'
@@ -485,21 +504,31 @@ def install_timer(root):
 
 
 @contextmanager
-def checkout_image_lease(root: Path, *, exclusive: bool):
-    """Keep build publication apart from deployment, using the existing root inode."""
-    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+def directory_lease(root: Path, *, exclusive: bool, blocking: bool = False) -> Iterator[int]:
+    """Hold this directory's inode until its caller and borrowed resources finish.
+
+    Short installation commits wait on their common parent. Live borrowers and
+    removal use nonblocking leaf leases so a conflicting operation refuses.
+    """
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 
     try:
         try:
             mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
 
-            fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
+            fcntl.flock(descriptor, mode if blocking else mode | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise RuntimeError(
-                "Cannot change checkout images or services: another build or deployment is active; retry after it finishes"
+                f"Cannot lock directory {root}: another operation holds a conflicting lease; retry after it finishes."
             ) from error
 
-        yield
+        opened = os.fstat(descriptor)
+        current = root.stat(follow_symlinks=False)
+
+        if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+            raise RuntimeError(f"Cannot lock directory {root}: its pathname changed while acquiring the lease.")
+
+        yield descriptor
     finally:
         os.close(descriptor)
 

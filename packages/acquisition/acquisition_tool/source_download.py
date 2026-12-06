@@ -7,7 +7,6 @@ command needs only Python's standard library and a public HTTPS download.
 import argparse
 import json
 import pathlib
-import tempfile
 import os
 import re
 import subprocess
@@ -231,64 +230,43 @@ def acquire_images(*, network_interface: str, output_directory: pathlib.Path, im
     (output_directory / 'selection.json').write_text(json.dumps(image_selection, indent=2) + '\n')
 
 
-def update(*, source_directory: pathlib.Path, pin_file: pathlib.Path, interface: str) -> dict:
-    """Install or replace source through the maintenance package's importer."""
+def setup(*, run: pathlib.Path, network_interface: str) -> None:
+    """Download the frozen request, join the route, then admit and install it."""
+    (_store, run, pin) = source_update._setup_run(run)
 
-    source_directory = pathlib.Path(source_directory).absolute()
+    if source_update.reuse_setup(run):
+        return
 
-    replace_existing = source_update.admit_destination(source_directory)
-    release_pin = source_update.read_pin(pin_file)
+    if not network_interface:
+        raise ValueError('Cannot download missing shared tools: supply NETWORK_INTERFACE on the make command line.')
 
-    asset_name = (
-        f"acquisition-owner-{release_pin['version']}.tar.gz"  # machine-string: acquisition source asset filename
-    )
+    asset_name = f"acquisition-owner-{pin['version']}.tar.gz"
 
-    source_published = False
+    with bound_proxy(network_interface, dns_servers=capture_dns_servers(network_interface)) as proxy_port:
+        download_asset(
+            "numpde/nmr-provider-tools",
+            f"v{pin['version']}",
+            asset_name,
+            run / "inputs/release.tar.gz",
+            timeout_seconds=60,
+            proxy_port=proxy_port,
+        )
 
-    try:
-        with tempfile.TemporaryDirectory(prefix="provider-tools-release-") as download_directory:
-            archive_path = pathlib.Path(download_directory) / asset_name
-            captured_pin = pathlib.Path(download_directory) / "release-pin.json"
-
-            # The offline importer must use the pin selected before the transfer
-            captured_pin.write_text(json.dumps(release_pin), encoding="ascii")
-
-            release_tag = f"v{release_pin['version']}"  # machine-string: selected release tag
-
-            with bound_proxy(interface, dns_servers=capture_dns_servers(interface)) as proxy_port:
-                download_asset(
-                    "numpde/nmr-provider-tools",
-                    release_tag,
-                    asset_name,
-                    archive_path,
-                    timeout_seconds=60,
-                    proxy_port=proxy_port,
-                )
-
-            # The source is published only after the last route handler joins.
-            release_manifest = source_update._import_admitted_destination(
-                source=source_directory,
-                pin=source_update.read_pin(captured_pin),
-                archive=archive_path,
-                replace_existing=replace_existing,
-            )
-
-            source_published = True
-    except BaseException as download_failure:
-        if source_published:
-            download_failure.add_note(
-                f"Acquisition source was published at {source_directory=}; release-download cleanup failed."
-            )
-
-        raise
-
-    return release_manifest
+    source_update.install_setup(run)
 
 
 def main() -> None:
     """Acquire declared public inputs through one explicitly selected interface."""
 
-    if sys.argv[1:2] == ['images']:
+    if sys.argv[1:2] == ['setup']:
+        setup_parser = argparse.ArgumentParser(description=setup.__doc__)
+
+        setup_parser.add_argument('--run', type=pathlib.Path, required=True)
+        setup_parser.add_argument('--interface', required=True)
+        setup_arguments = setup_parser.parse_args(sys.argv[2:])
+
+        setup(run=setup_arguments.run, network_interface=setup_arguments.interface)
+    elif sys.argv[1:2] == ['images']:
         image_parser = argparse.ArgumentParser(
             description='Acquire pinned OCI content through one selected host interface'
         )
@@ -323,18 +301,8 @@ def main() -> None:
     else:
         arguments_parser = argparse.ArgumentParser(description=__doc__)
 
-        arguments_parser.add_argument("--source-dir", type=pathlib.Path, required=True)
-        arguments_parser.add_argument("--pin-file", type=pathlib.Path, required=True)
-
-        arguments_parser.add_argument(
-            "--interface",
-            required=True,
-            help="Named host interface for DNS and source transfer."
-        )
-
-        arguments = arguments_parser.parse_args()
-
-        update(source_directory=arguments.source_dir, pin_file=arguments.pin_file, interface=arguments.interface)
+        arguments_parser.add_argument("operation", choices=("setup", "images", "git"))
+        arguments_parser.parse_args()
 
 
 if __name__ == "__main__":

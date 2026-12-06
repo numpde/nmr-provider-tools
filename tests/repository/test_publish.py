@@ -20,6 +20,8 @@ import tempfile
 import unittest
 import pathlib
 
+from tests.repository.fixtures.hub import issued_hub
+
 
 class PublicationTests(unittest.TestCase):
     def test_diagnostics_release_uses_its_namespaced_tag_and_exact_closed_assets(self):
@@ -90,6 +92,7 @@ class PublicationTests(unittest.TestCase):
 
         self.addCleanup(temporary.cleanup)
         self.root = pathlib.Path(temporary.name)
+        self.hub_environment = issued_hub(self, self.root)
 
         for name in (
             "operations/release/publish.sh",
@@ -103,9 +106,15 @@ class PublicationTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(name, target)
 
-        # Assemble the shared tools at their issued distribution path. Publication
-        # uses the actual operation, process-retirement, lease and record owners.
-        shutil.copytree("host/tools", self.root / "bootstrap/acquisition/tools")
+        # Only the unknown-retirement case replaces the native control function.
+        # Dependency capture always uses the separate authenticated issued tree.
+        control_root = self.root / "bootstrap/acquisition"
+
+        shutil.copytree("host/tools", control_root / "tools")
+        (control_root / "hub").mkdir()
+
+        for name in ("__init__.py", "work.py"):
+            shutil.copyfile(pathlib.Path("host/hub") / name, control_root / "hub" / name)
 
         sdk_recipe = self.root / "packages/provider-core/sdk_build/provider_core.sh"
 
@@ -168,17 +177,10 @@ class PublicationTests(unittest.TestCase):
         self.trace = self.root / "calls"
         self.bin = self.root / "bin"
 
-        shutil.copytree("tests/fixtures/publish-tools", self.bin)
-        git = self.bin / "git"
+        self.bin.mkdir()
 
-        git.write_text(
-            git
-            .read_text()
-            .replace(
-                "while [[ $1 == -c ]]; do shift 2; done",
-                "while [[ $1 == -c || $1 == -C ]]; do shift 2; done",
-            )
-        )
+        for fixture_command in pathlib.Path("tests/fixtures/publish-tools").resolve().iterdir():
+            (self.bin / fixture_command.name).symlink_to(fixture_command)
 
     def run_publisher(self, scenario, action, *, environment=None):
         selected_environment = {}
@@ -190,6 +192,7 @@ class PublicationTests(unittest.TestCase):
             ["bash", str(self.root / "operations/release/publish.sh"), action],
             cwd=self.root,
             env={
+                **self.hub_environment,
                 "PATH": os.pathsep.join((str(self.bin), str(pathlib.Path(sys.executable).parent), os.defpath)),
                 "TMPDIR": str(self.root),
                 "TAG_INPUT_ORIGIN": "command line",
@@ -428,8 +431,10 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue((self.inputs / "artifacts").is_dir())
 
     def test_unknown_native_retirement_stops_before_any_tag_or_draft_effect(self):
-        (self.root / "bootstrap/acquisition/tools/inference_native.sh").write_text(
-            """inference_native() {
+        with (self.root / "bootstrap/acquisition/tools/inference_native.sh").open("a") as native_control:
+            native_control.write(
+                """
+inference_native() {
     local operation=$1 status=0
     inference_dispatch_attempted=true
     inference_cancellation_status=0
@@ -448,12 +453,28 @@ class PublicationTests(unittest.TestCase):
     return "$status"
 }
 """
-        )
+            )
 
         publisher_process = self.run_publisher("publish", "release")
 
-        self.assertEqual(1, publisher_process.returncode, msg=publisher_process.stderr)
         calls = self.trace.read_text()
+
+        operation_evidence = "\n".join(
+            (
+                str(record_directory)
+                + "\n"
+                + (record_directory / "inputs/request.json").read_text()
+                + "\n"
+                + (record_directory / "logs/hub-capture.log").read_text()
+            )
+            for record_directory in sorted(self.root.glob("tmp/*_release-publish*"))
+        )
+
+        self.assertEqual(
+            2,
+            publisher_process.returncode,
+            msg=publisher_process.stderr + "\n" + calls + "\n" + operation_evidence,
+        )
 
         self.assertIn("gh api --hostname github.com --include", calls)
         self.assertNotIn("continued after unknown retirement", calls)

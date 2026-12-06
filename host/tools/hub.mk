@@ -5,9 +5,14 @@ ifndef REPOSITORY_ROOT
 $(error Set REPOSITORY_ROOT before including the shared provider fragment)
 endif
 override SHELL := /bin/bash
-override .SHELLFLAGS := -eu -o pipefail -c
-override provider_tools := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-override hub_python := $(abspath $(provider_tools)/../hub)
+override hub_bootstrap := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
+override .SHELLFLAGS := "$(hub_bootstrap)/acquisition_tool/maintain_source.sh" exec --root "$(REPOSITORY_ROOT)" -- /bin/bash -eu -o pipefail -c
+override provider_tools := $${HUB_RELEASE_ROOT}/tools
+override hub_python := $${HUB_RELEASE_ROOT}/hub
+override export HUB_CHECKOUT_ROOT := $(REPOSITORY_ROOT)
+override export HUB_RELEASE_PIN := $(file <$(REPOSITORY_ROOT)/hub/release.json)
+override export HUB_ARCHIVE_INPUT := $(if $(filter command line,$(origin ARCHIVE)),$(value ARCHIVE))
+override export HUB_REMOVE_INPUT := $(if $(filter command line,$(origin RELEASE_SHA)),$(value RELEASE_SHA))
 override export REPRO_EXPLICIT_INPUTS := $(foreach name,PROFILE WHEELHOUSE DEPLOYMENT STAGE UPGRADE_PACKAGE TEST_SUITE,$(if $(filter command line,$(origin $(name))),$(name)))
 override export REPRO_PROFILE := $(value PROFILE)
 override export REPRO_WHEELHOUSE := $(value WHEELHOUSE)
@@ -21,7 +26,26 @@ override export DOCKER_CONTEXT_INPUT := $(value DOCKER_CONTEXT)
 override export DOCKER_CONTEXT_INPUT_ORIGIN := $(origin DOCKER_CONTEXT)
 override export NETWORK_INTERFACE_INPUT := $(if $(filter command line,$(origin NETWORK_INTERFACE)),$(value NETWORK_INTERFACE))
 override export NETWORK_INTERFACE_INPUT_ORIGIN := $(origin NETWORK_INTERFACE)
-unexport PROFILE WHEELHOUSE DEPLOYMENT STAGE UPGRADE_PACKAGE TEST_SUITE TEST_PATTERN TEST_WORKERS DOCKER_CONTEXT NETWORK_INTERFACE NMR_SELECTED_DOCKER_ENDPOINT
+unexport PROFILE WHEELHOUSE DEPLOYMENT STAGE UPGRADE_PACKAGE TEST_SUITE TEST_PATTERN TEST_WORKERS DOCKER_CONTEXT NETWORK_INTERFACE NMR_SELECTED_DOCKER_ENDPOINT ARCHIVE RELEASE_SHA
+
+# Cold commands use only the checked-in bootstrap. Every other recipe, including
+# Make's shell-based discovery, authenticates and leases its pinned host release.
+.PHONY: hub/setup hub/import hub/verify hub/bootstrap/update hub/remove hub/tmp/clean
+help hub/setup hub/import hub/verify hub/bootstrap/update hub/remove hub/tmp/clean: override .SHELLFLAGS := -eu -o pipefail -c
+hub/setup: ## Download and install the pinned shared tools using this host's network settings.
+	@exec bash "$(hub_bootstrap)/acquisition_tool/maintain_source.sh" setup --root "$(REPOSITORY_ROOT)"
+hub/import: ## Install the pinned shared tools from an explicit offline ARCHIVE.
+	@[[ -n $$HUB_ARCHIVE_INPUT ]] || { printf '%s\n' 'Supply ARCHIVE on the make command line.' >&2; exit 2; }; \
+	exec bash "$(hub_bootstrap)/acquisition_tool/maintain_source.sh" setup-import --root "$(REPOSITORY_ROOT)" --archive "$$HUB_ARCHIVE_INPUT"
+hub/verify: ## Authenticate the complete installed release against this repository's pin.
+	@exec bash "$(hub_bootstrap)/acquisition_tool/maintain_source.sh" verify --root "$(REPOSITORY_ROOT)"
+hub/bootstrap/update: ## Regenerate checked-in bootstrap source from the authenticated installed release.
+	@exec bash "$(hub_bootstrap)/acquisition_tool/maintain_source.sh" bootstrap-update --root "$(REPOSITORY_ROOT)"
+hub/remove: ## Remove RELEASE_SHA only when no command borrows that installed release.
+	@[[ -n $$HUB_REMOVE_INPUT ]] || { printf '%s\n' 'Supply the archive SHA-256 as RELEASE_SHA on the make command line.' >&2; exit 2; }; \
+	exec bash "$(hub_bootstrap)/acquisition_tool/maintain_source.sh" remove --release "$$HUB_REMOVE_INPUT"
+hub/tmp/clean: ## Clean expired host setup records with the existing retention policy.
+	@exec bash "$(hub_bootstrap)/acquisition_tool/maintain_source.sh" clean
 
 override provider_inputs := source "$(provider_tools)/operator.sh" "$(REPOSITORY_ROOT)"; source "$(provider_tools)/docker_context.sh"; select_docker_context
 override provider_declaration := env -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES docker --host "$$NMR_SELECTED_DOCKER_ENDPOINT" compose --project-directory "$(REPOSITORY_ROOT)" --env-file /dev/null -f "$(REPOSITORY_ROOT)/compose/images.yaml" config --no-path-resolution --format json
