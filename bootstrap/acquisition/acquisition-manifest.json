@@ -222,18 +222,18 @@
     },
     "provider_core/adapters/dns.py": {
       "mode": 420,
-      "sha256": "7c656dcda8d3fb31dcc3e70545ec14283b0a2976d537ffda88206ff2adb2ef3a",
-      "size": 896
+      "sha256": "b01f8d7093fe40d429bf8eaf24148c5f6fbfeac69cd1b5af9b4caa0ab8d86297",
+      "size": 814
     },
     "provider_core/adapters/http_proxy.py": {
       "mode": 420,
-      "sha256": "fc148d234ff0c8ced70d344d549769e7180aa929ab3ae11a235086a265722aef",
-      "size": 2524
+      "sha256": "3d482c883f476134466853eea9163b92b0b8199f55aa89f7c8fef3fc34a28d05",
+      "size": 2491
     },
     "provider_core/bound_http_proxy.py": {
       "mode": 420,
-      "sha256": "fcde786e459814e35f1ad88f650f9d22fae0c5b7e6f05ea19c7c5e19abde97c1",
-      "size": 30858
+      "sha256": "0cbf8309c8e1b0a3a92c30178a2072929eb85b49cbfcff6a762b9202f7091531",
+      "size": 32125
     },
     "provider_core/container_guard.py": {
       "mode": 420,
@@ -242,8 +242,8 @@
     },
     "provider_core/diagnostic_text.py": {
       "mode": 420,
-      "sha256": "6bc37fddd5332bf1dffa23320f02b0f2a12704400d5cc2f7adbfae34cfce7cf9",
-      "size": 13239
+      "sha256": "ca2cb475fdc88b9fd225d4b64588b14a243fb63569fd41c2cabee5db61399911",
+      "size": 13140
     },
     "provider_core/type_requirements.py": {
       "mode": 420,
@@ -262,18 +262,18 @@
     },
     "provider_core/validation/upstream/dns.py": {
       "mode": 420,
-      "sha256": "79fb42a4fc0eb84cc9aa5e1780e7de7d5fb0e4454a35d63c3348c32ff9c468b5",
-      "size": 7885
+      "sha256": "87ebaef18ca2fed8e167f5d166d52773094577ac79e838df8f2aa87139af334d",
+      "size": 7804
     },
     "provider_core/validation/upstream/host_resolver.py": {
       "mode": 420,
-      "sha256": "0c0b24f5091a534fbc862d8ecdc7e395a48873dcf512d6eb68c5039731efed83",
-      "size": 457
+      "sha256": "461059b6909f13338df162d40a4c7c3907d0ba32688a5f723846051538be03a3",
+      "size": 375
     },
     "provider_core/validation/upstream/http_proxy.py": {
       "mode": 420,
-      "sha256": "23bbb2d6d1d491e78cd58f8bb1313516e9110ab4a49e95c212052fb58edbb71d",
-      "size": 2774
+      "sha256": "a3bbe288cb898fe3037087ab0c187ff3e0124b021afcdf82fa082bacd334d111",
+      "size": 2692
     },
     "python_socks-3.2.2.dist-info/METADATA": {
       "mode": 420,
@@ -706,6 +706,6 @@
       "size": 5494
     }
   },
-  "release_version": "0.15.9",
-  "source_revision": "7ba4959321e7dd27bab28bb958729577002b4c50"
+  "release_version": "0.16.0",
+  "source_revision": "5538b07111c21bdeda4d45dc26b424f20a423e0e"
 }
