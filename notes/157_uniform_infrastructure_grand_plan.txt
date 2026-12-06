@@ -154,6 +154,13 @@ paths relative to the declaration and reads the canonical lock. BuildKit/Bake
 owns Dockerfile and ignore semantics. No handwritten Dockerfile dependency
 parser or Python copy of ignore rules is introduced.
 
+Author the target map once as x-build-targets: &build-targets and reference it
+with services: *build-targets. Compose's JSON serializer drops service extensions
+but retains root extensions. The same pattern, x-test-suites with one services
+alias, preserves optional test identity metadata. Shared metadata selection uses
+these retained maps; actual runtime grants use Compose's normalized services.
+This needs no additional parser, dependency or separately maintained role list.
+
 Keep existing dependency-project homes where they describe a real environment:
 Chef/Mol builds/<role>/pyproject.toml, SECS builds/packages-cpu/pyproject.toml,
 Magnet provider/runner projects and Peak's family project/group. Net's raw pip

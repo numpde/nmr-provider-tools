@@ -468,13 +468,14 @@ def source_git(root, *arguments):
 
         committed_sources = {
             "compose/images.yaml": (
-                f"services:\n"
+                f"x-build-targets: &build-targets\n"
                 f"  provider:\n"
                 f"    build: {{context: ., dockerfile: Dockerfile}}\n"
                 f"    x-package:\n"
                 f"      project: ../pyproject.toml\n"
                 f"      lock: ../pylock.toml\n"
                 f"      base: {base}\n"
+                f"services: *build-targets\n"
             ),
             "Dockerfile": "FROM environment\n"
                 "COPY payload.py /payload.py\n",
@@ -610,8 +611,12 @@ while a and a[0] in ('--config','--host'):
     a=a[2:]
 with (p/'calls.jsonl').open('a') as f: f.write(json.dumps(a)+'\n')
 if a[0]=='compose':
-    declaration={'services':{'provider':{'build':{'context':'.','dockerfile':'Dockerfile'},
-        'x-package':{'project':'../pyproject.toml','lock':'../pylock.toml','base':'sha256:'+'c'*64}}}}
+    targets={'provider':{'build':{'context':'.','dockerfile':'Dockerfile'},
+        'x-package':{'project':'../pyproject.toml','lock':'../pylock.toml','base':'sha256:'+'c'*64}}}
+    # Compose retains generic root extensions but drops typed service extensions.
+    declaration={'x-build-targets':targets, 'services':{
+        role:{key:value for key,value in target.items() if not key.startswith('x-')}
+        for role,target in targets.items()}}
     print(json.dumps(declaration))
 elif a[0]=='create':
     label=next(value for value in a if value.startswith('org.nmr-provider-tools.operation='))

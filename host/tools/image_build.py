@@ -1,7 +1,9 @@
 """Project declared environments and captured sources for package and image operations.
 
 Compose and Bake parse their own declarations; Wheelhouse resolves and checks
-packages. This module binds those results to the exact inputs of an owned run.
+packages. The single x-build-targets map is aliased into Compose services: its
+top-level copy retains extensions that Compose's service JSON drops. This module
+binds those results to the exact inputs of an owned run.
 """
 
 import argparse
@@ -250,7 +252,7 @@ def package_selection(*, repository_root: Path, operation_run: Path, selection_a
         ):
             argument_parser.error('A declared profile owns its package inputs; use --project for an independent recipe')
 
-        declared_services = json.loads((operation_run / 'inputs/compose.json').read_text())['services']
+        declared_services = json.loads((operation_run / 'inputs/compose.json').read_text())['x-build-targets']
         selected_service = declared_services[selection_options.profile]
 
         if 'x-package' not in selected_service:
@@ -991,7 +993,7 @@ def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name
         capture_directory=captured_inputs / 'source-capture',
     )
 
-    declared_service = read_record(captured_inputs / 'compose.json')['services'][profile_name]
+    declared_service = read_record(captured_inputs / 'compose.json')['x-build-targets'][profile_name]
     borrowed_contexts = []
 
     for (context_name, producer_input) in declared_service.get('x-build-inputs', {}).items():
@@ -1285,7 +1287,7 @@ def capture_tests(*, repository_root: Path, operation_run: Path) -> None:
 def select_test_image(*, repository_root: Path, operation_run: Path, profile_name: str, engine_endpoint: str) -> None:
     """A built application uses its published output; a library uses its declared environment."""
     captured_inputs = operation_run / 'inputs'
-    selected_service = read_record(captured_inputs / 'test-profiles.json')['services'][profile_name]
+    selected_service = read_record(captured_inputs / 'test-profiles.json')['x-build-targets'][profile_name]
 
     if 'build' in selected_service:
         (captured_inputs / 'test-image.id').write_text(
@@ -1366,8 +1368,6 @@ def test_arguments(operation_run: Path, suite_name: str) -> None:
     # image was selected from the same profile's published build record.
     test_service.pop('build', None)
 
-    test_service.pop('x-identity', None)
-
     observed_image = read_record(captured_inputs / 'test-image.json')
 
     if observed_image['id'] != read_record(operation_run / 'tests.json')['image']:
@@ -1388,7 +1388,11 @@ def test_arguments(operation_run: Path, suite_name: str) -> None:
 def test_identity(operation_run: Path, suite_name: str) -> None:
     """Use an explicit Python bootstrap when the selected test image is not Python."""
     captured_inputs = operation_run / 'inputs'
-    selected_service = read_record(captured_inputs / 'test-compose.json')['services'][suite_name]
+
+    # Runtime grants use normalized services; the retained authored map supplies
+    # the optional bootstrap identity for non-Python test images.
+    selected_service = read_record(captured_inputs / 'test-compose.json')['x-test-suites'][suite_name]
+
     identity_declaration = selected_service.get('x-identity')
 
     if identity_declaration is None:
@@ -1497,7 +1501,7 @@ def main(phase_arguments: list[str]) -> None:
                 member_names=member_names,
             )
         case ['profiles']:
-            rendered_services = json.load(sys.stdin)['services']
+            rendered_services = json.load(sys.stdin)['x-build-targets']
 
             print(
                 *(
@@ -1508,21 +1512,23 @@ def main(phase_arguments: list[str]) -> None:
                 sep='\n',
             )
         case ['package-required', profile_name]:
-            print('true' if 'x-package' in json.load(sys.stdin)['services'][profile_name] else 'false')
+            print('true' if 'x-package' in json.load(sys.stdin)['x-build-targets'][profile_name] else 'false')
         case ['test-pool-required', profile_name]:
-            selected_service = json.load(sys.stdin)['services'][profile_name]
+            selected_service = json.load(sys.stdin)['x-build-targets'][profile_name]
 
             print('true' if ('x-package' in selected_service) and ('build' not in selected_service) else 'false')
-        case ['image-sources']:
+        case ['image-sources', declaration_filename]:
+            # The native owner disconnects stdin; read the exact retained
+            # declaration instead of relying on an inherited input stream.
             declared_images = set()
 
-            for service_declaration in json.load(sys.stdin)['services'].values():
+            for service_declaration in read_record(Path(declaration_filename))['x-build-targets'].values():
                 package_intent = service_declaration.get('x-package', {})
 
                 declared_images.update(
-                    package_intent[field]
-                    for field in ('base', 'resolver')
-                    if field in package_intent
+                    package_intent[image_role]
+                    for image_role in ('base', 'resolver')
+                    if image_role in package_intent
                 )
 
                 if ('build' not in service_declaration) and ('image' in service_declaration):

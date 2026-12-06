@@ -37,7 +37,7 @@ def prepare(operation_run: Path, checkpoint_action: str) -> None:
     python_base = acquired_image(
         repository_root,
         engine_endpoint,
-        image_declarations['services']['provider']['x-package']['base'],
+        image_declarations['x-build-targets']['provider']['x-package']['base'],
     )
 
     (captured_inputs / 'base.txt').write_text(python_base + '\n')

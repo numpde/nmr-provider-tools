@@ -7,7 +7,7 @@ x-environment: &sdk-environment
   base: *python-base
   resolver: *resolver-image
   groups: []
-services:
+x-build-targets: &build-targets
   diagnostics-runtime:
     # Diagnostics has no runtime dependencies; its installed proof uses the
     # acquired immutable Python base, without a synthetic package environment.
@@ -86,3 +86,6 @@ services:
       <<: *sdk-environment
       project: ../requirements/delivery.pyproject.toml
       lock: ../requirements/delivery.wheelhouse.lock
+
+# Compose validates this same target map; the extension retains metadata in JSON.
+services: *build-targets
