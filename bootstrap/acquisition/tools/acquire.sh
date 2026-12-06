@@ -24,7 +24,7 @@ if [[ ${1-} == --images ]]; then
             --project-directory "$declared_root" --env-file /dev/null -f "$declared_root/compose/images.yaml" \
             config --no-path-resolution --format json > "$operation_record_run/inputs/images.json"
         operation_call 'select declared immutable images' 30 stdio python3 -I -S -B \
-            "$bundle/tools/image_build.py" image-sources < "$operation_record_run/inputs/images.json" \
+            "$bundle/tools/image_build.py" image-sources "$operation_record_run/inputs/images.json" \
             > "$operation_record_run/inputs/image-references"
         mapfile -t image_references < "$operation_record_run/inputs/image-references"
         [[ ${#image_references[@]} != 0 && -n ${image_references[0]} ]] || {

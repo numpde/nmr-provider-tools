@@ -602,8 +602,8 @@
     },
     "tools/acquire.sh": {
       "mode": 420,
-      "sha256": "2aba4e07fab3b3e56def11812c95b0a2eac59a8a7afd25b3ce6d817eec5ebc2d",
-      "size": 5555
+      "sha256": "99ecd1e8821681f188f27da1e7201c39da6a7b3c3979402e0eac5dfdef71577e",
+      "size": 5553
     },
     "tools/container_operation.sh": {
       "mode": 420,
@@ -632,8 +632,8 @@
     },
     "tools/image_build.py": {
       "mode": 420,
-      "sha256": "67fb03929eb7ddc7e87b0456931be6288dbd60cd3476e59eaba3384712a83d09",
-      "size": 68224
+      "sha256": "e59077b9a315dac4b51cbb2803992867dc3414bce47ad05d46e57885f5c2c7b7",
+      "size": 68728
     },
     "tools/image_build.sh": {
       "mode": 420,
@@ -687,8 +687,8 @@
     },
     "tools/weights.py": {
       "mode": 420,
-      "sha256": "17a248ba9a64fd5a76666cb1241c702c99185929a6e48c581d891e6334344f44",
-      "size": 4795
+      "sha256": "aab099bc55e078a587b4b1f3e9ff0038000e911291931d87581e48b7e9f88f1a",
+      "size": 4802
     },
     "tools/weights.sh": {
       "mode": 420,
@@ -707,5 +707,5 @@
     }
   },
   "release_version": "0.15.9",
-  "source_revision": "02289d631e07be88151ff8b1d2d0ab985e84ce2e"
+  "source_revision": "7ba4959321e7dd27bab28bb958729577002b4c50"
 }
