@@ -1,0 +1,219 @@
+Host infrastructure distribution: alternatives to ten complete source copies
+==========================================================================
+
+2026-12-06. Assessment requested by the user; no replacement layout selected.
+Note 157 remains the implementation checklist and completion contract.
+
+Goal
+----
+
+One authored implementation must supply shared host behavior. Each checkout
+must be usable from public, immutable inputs through its normal WLAN-bound
+acquisition commands. Generated copies must not dominate repository changes,
+and packaging must not conceal code, binary bytes or new installed-state work.
+
+These are separate measurements:
+  - authored implementations and duplicated decisions;
+  - source and binaries checked into each consumer;
+  - acquired runtime bytes installed on disk;
+  - commands, state and recovery responsibilities needed to maintain them.
+Moving a runtime out of Git changes the second measure, not the first or third.
+
+Current facts
+-------------
+
+The ten repositories already import the same public SDK 0.16.2 source archive.
+Its authored owners remain in this repository; consumer copies are generated.
+Each imported tree has 140 payload files plus its manifest:
+  17,999 payload text lines + 711 manifest lines = 18,710 text lines;
+  2,560,822 total bytes, including the 1,819,850-byte pip wheel.
+Ten such trees contain 25,608,220 installed bytes before filesystem deduplication.
+
+The existing-file closure needed for cold archive acquisition is much smaller:
+  24 payload files + a derived manifest;
+  4,238 payload lines + 127 manifest lines = 4,365 lines / 167,538 bytes;
+  no binary dependency.
+This is a measured closure of current files, not a claim that every function in
+those files is needed before installation or that no further reduction is possible.
+
+Committed-tree accounting before this assessment:
+  134,579 added / 121,328 deleted = +13,251 text lines;
+  two binary additions, both generated pip wheels, counted separately.
+This includes all tracked distributions. It excludes the existing three Magnet
+dependency worktree changes and API note 197. C9 is still open.
+
+The snapshot used SDK e9c8239f, Wheelhouse c25741f, input 53ff215, API 877a7e02,
+Chef 096daa3, Mol e6d50a0, SECS a522c4b, Magnet fefd8098, Peak 230d857 and
+Net 08878d5. Baselines are those already recorded in note 157, including API
+9823b810. Counts use git diff --no-renames --numstat against committed HEADs.
+
+Seven decision criteria
+-----------------------
+
+1. Each shared mechanism and each selected dependency identity has one owner.
+2. A cold checkout works without a mutable sibling repository, prior hub install
+   or undeclared package environment; network access uses the selected interface.
+3. Exact pinned inputs become offline-usable; no current/latest alias or fallback
+   can substitute another implementation.
+4. Ordinary Make commands own setup, logs, outcomes and cleanup. No hand-built
+   launch scripts or completion records are required.
+5. Source capture, root-inode leases, cancellation, joined retirement and unknown
+   effects keep their current semantics, including inside captured checkouts.
+6. Count actual source, binaries, installed copies and new maintenance duties.
+   A smaller text diff alone is not an architectural improvement.
+7. An ordinary target addition or shared correction changes its owned declaration
+   or implementation, without another role roster, installer or controller.
+
+Alternatives
+------------
+
+A. Small checked-in bootstrap; acquired runtime per checkout
+
+Keep the existing archive distribution and trusted cold acquisition closure.
+Acquire the complete pinned runtime explicitly, as a dependency rather than a
+checked-in implementation copy. Its installer remains the existing downloader,
+archive admission and atomic directory publisher. Normal commands stay offline
+after setup; absent runtime produces a setup instruction, not an implicit fetch.
+
+Measured checked-in closure: 4,365 lines / 167,538 bytes per checkout. The full
+runtime remains 18,710 lines / 2,560,822 bytes per installation. If the small
+closure is also retained separately after setup, its bytes are additional.
+The existing wheel pool may cache downloaded archives; it need not become a
+host-wide installation registry. No new source release product is inherently
+required: bootstrap updates can be derived from the authenticated archive.
+
+This requires a coherent capture change. Git currently owns tracked/nonignored
+source membership. Merely ignoring the runtime loses files needed by captured
+tests and Docker contexts. The current capture owner must explicitly retain the
+selected runtime as a dependency and record its identity, under the same lease.
+That dependency must enter every applicable capture; no per-provider copying.
+
+Concrete current examples:
+  - host/tools/image_build.py::capture_tests reads test_suite.py from the same
+    retained repository snapshot.
+  - Net's provider/checker/geometry/inference Dockerfiles COPY the distributed
+    installer container_guard.py from that snapshot.
+The complete capture must still supply those exact bytes before either runs.
+
+B. One immutable hub installation per host
+
+Use the same trusted bootstrap and archive admission. A repository's existing
+version + archive_sha256 pin selects one immutable directory by digest. There
+is no mutable current path, no provider-local fallback and no extra revision pin.
+
+One shared runtime costs 2,560,822 bytes per installed version, plus bootstraps
+and any necessary locator. Ten repositories can share those runtime bytes.
+This directly reduces physical copies, which A does not.
+
+It adds a host installation location, exact-pin lookup and shared-version
+retention. Updating one checkout must not replace bytes borrowed by another.
+An archive manifest verifies file content; archive identity is admitted during
+installation, not inferred later from a self-describing tree alone. The normal
+installer must preserve that binding without a second installer/receipt system.
+Safe automatic deletion also needs knowledge of other checkouts' borrowers.
+Retaining old releases avoids unsafe deletion but leaves additional installed
+state to maintain. This trade-off is not justified merely to save about 23 MB.
+
+C. Smaller distributions for different repository purposes
+
+The clearly omittable maintainer leaves currently total 423 lines per tree:
+deployment.sh and weights.sh/weights.py. Other providers that do not use the
+shared weights recipe could omit its 265 lines. Across the current consumers,
+these concrete omissions save about 2,752 text lines before manifest changes.
+
+This alone does not close +13,251 lines. It adds separate payload inventories
+and their publication/qualification duties. deployment.py cannot simply be
+omitted from maintainer trees: test argument projection uses service_probe.
+Do not add distribution profiles or optional-file fallbacks for this modest gain.
+
+D. Let the SDK execute its authored tree without its issued copy
+
+The SDK distribution duplicates 54 authored files: 11,923 lines / 509,053 bytes.
+However, current Make and provider_core.sh actually execute the issued tree.
+Deleting it alone breaks bootstrap and qualification. Pointing some commands at
+authored files and others at a prior release also needs a clear candidate boundary.
+
+This is useful self-adoption within A: the SDK has the same acquired dependency
+as other clients, and its builder captures candidate authored files explicitly.
+It is not a safe standalone deletion or a reason to invent a second self-hosting
+controller. The cold importer still has to exist before that dependency is usable.
+
+E. Git submodule or a separate hub source repository
+
+An exact gitlink is technically feasible. Existing capture admits initialized
+submodules at their committed revisions; no mutable sibling checkout is needed.
+Existing interface-bound Git acquisition could be reused rather than accepting
+ambient git submodule networking.
+
+It still needs cold acquisition, changes the selected artifact from an issued
+archive to a Git tree, and adds .gitmodules plus Git object/checkout state.
+Pointing at this SDK repository also brings its source layout rather than the
+assembled runtime and admitted installer dependencies. A dedicated generated
+hub repository instead adds another publication product and synchronization.
+Neither eliminates installed source copies. There is no current benefit over
+the already qualified archive and its digest pin.
+
+F. Python wheel or zipapp installed as host tooling
+
+A host-compatible wheel could carry Python and Bash resources. It still needs
+an installer, interpreter/environment selection, exact resource paths and cold
+acquisition. The current provider-core wheel contains runtime library code, not
+the host owners. Wheelhouse's existing zipapp requires Python 3.13; this host
+has 3.12.3, and the zipapp does not carry an interpreter.
+
+Bash cannot source shell resources directly from a zipapp. Extracting them adds
+installed state; rewriting their signal/join semantics in Python is unrelated
+work. Packaging may be appropriate for an actual host-tools product later, but
+does not make this cutover simpler than the existing source archive.
+
+G. OCI image as the host owner
+
+The owner deliberately acts on the host: source/Git capture, checkout-inode
+lease, interface/DNS selection and supervision of engine clients. An OCI tool
+would still need an outer host launcher, selected engine socket, checkout and
+Git grants, route/DNS visibility, identity mapping and publication credentials.
+The engine socket itself grants daemon authority. The new image adds its own
+acquisition and lifetime without removing that host boundary. It is unsuitable
+as a replacement for the complete owner, though individual workers remain OCI.
+
+Recommended direction
+---------------------
+
+Prefer A. Retain the existing archive and lifecycle owners. Make shared runtime
+an explicit acquired dependency; keep only genuine cold-start code in Git.
+Use B only if sharing installed runtime bytes is an actual requirement. Neither
+submodules, a Python installation nor an OCI launcher is needed for this goal.
+
+The cold closure's necessary homes are already present:
+  acquisition_tool/{maintain_source.sh,source_download.py,source_update.py}
+    Explicit interface selection, authenticated download, admission/publication.
+  acquisition_tool/{dns.py,context.py,adapters/public_release.py,__init__.py,
+                    adapters/__init__.py}
+    Selected-interface DNS, atomic directory publication, existing transfer owner
+    and Python package markers. Current context/source_download also contain warm
+    helpers; do not create a new library merely to make this number smaller.
+  provider_core/{bound_http_proxy.py,diagnostic_text.py,container_guard.py,
+                 type_requirements.py,_type_requirements.py,__init__.py,
+                 adapters/{__init__.py,dns.py,http_proxy.py},
+                 validation/{__init__.py,upstream/{__init__.py,dns.py,
+                              host_resolver.py,http_proxy.py}}}
+    Existing host route/DNS, safe diagnostics and their actual import closure.
+  type_requirements.py; tools/operator.sh; acquisition-manifest.json
+    Import admission, literal interface input and derived file inventory.
+
+Straight implementation boundary, if A is selected:
+  1. Keep one public runtime archive and one owned bootstrap derivation. Reuse
+     source_update/source_download; do not add another loader or cache manager.
+  2. Make normal setup acquire/verify the exact runtime before ordinary commands.
+     Keep the checkout root distinct from the runtime's location everywhere.
+  3. Extend existing source capture once to include this declared dependency,
+     including SDK self-adoption, Docker contexts and test snapshots.
+  4. Move all ten clients together, delete full checked-in distributions and
+     old path assumptions, then prove cold setup, offline operation, capture,
+     cancellation and a shared update through the existing owner tests.
+  5. Recount authored changes, generated source and binary changes separately.
+     Report moved runtime source as acquired code, not deleted implementation.
+     C9 and deployment/profile qualification remain open until actually proved.
+
+No host installation, submodule, package environment or replacement bootstrap
+was created for this assessment. It does not authorize a lower completion bar.

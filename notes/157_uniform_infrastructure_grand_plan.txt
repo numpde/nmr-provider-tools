@@ -2090,3 +2090,36 @@ phase reduction is insufficient for the complete distribution. Count generated
 text and binaries separately; do not remove scientific tests to hide that gap.
 The unused Peak snapshot controller is deleted; further ownership consolidation
 must close the aggregate delta before claiming the complete cutover.
+
+Current public inputs and distribution assessment, 2026-12-06
+-----------------------------------------------------------
+
+[x] Publish SDK 0.16.2 and replace all ten candidate source selections through
+    ordinary WLAN-bound import. The full release passed 2 artifact, 1,429 unit,
+    352 integration, 18 original + 18 rebuilt contract and 319 native tests.
+    Its 156 runtime package files match 0.16.1. Archive SHA-256:
+    080c3527c2533119f22cfbb3bddc3fa9dc06c81d25b12643e0fc31915afae662.
+[x] Publish Wheelhouse 0.3.1 with the corrected seed-group evolution contract;
+    its 71 release checks passed. All six provider Tool acquisitions and the
+    affected API Tool caller passed through the regular public lanes.
+[x] Exercise nmr-input's new package/release preparation flow at clean 53ff215:
+    132 scientific tests, source rebuild, installed-wheel and lightweight
+    contracts passed. Exact nine-file publication inventory passed admission.
+    Publication then correctly refused the already public v0.2.6; no tag or
+    asset was replaced. Its public source and pyproject are identical to the
+    current library. Reuse those immutable public artifacts, not a replacement
+    release. Shared maintainer fixes do not require a new scientific version.
+
+[ ] Resolve the distribution choice after the user's request to explore
+    alternatives. Note 161 compares minimal bootstrap + acquired runtime,
+    host installation, smaller distributions, SDK self-adoption, submodules,
+    Python packaging and OCI. It recommends explicit per-checkout acquisition;
+    no replacement layout is selected or implemented.
+[ ] Complete runtime/source dependency capture if changing distribution.
+    Ignoring generated source alone would break captured tests and Docker COPY.
+[ ] Resolve every maintained profile against public inputs, then qualify and
+    activate the complete provider deployments through the ordinary lanes.
+
+Before note 161, the committed ten-repository delta was +13,251 text lines,
+with two binary additions counted separately. This remains a failed C9 gate;
+generated copying cannot be excluded from the count or disguised as code loss.
