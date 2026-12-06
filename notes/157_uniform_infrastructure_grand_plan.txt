@@ -2146,3 +2146,40 @@ generated copying cannot be excluded from the count or disguised as code loss.
 At the end of the alternatives workshop, the measured snapshot was
 135,197 added / 121,328 deleted; net +13,869 text lines, plus two binary
 additions reported separately. C9 is still open; the distribution is not cut over.
+
+Limits, recovery and test quality iteration, 2026-12-06
+----------------------------------------------------
+
+This assessment covers the shared metadata/acquisition paths and the API's
+caller integration. It does not qualify every provider/profile or rollout.
+The seven criteria are justified limits, one authority, truthful failure state,
+routine recovery, clear code, meaningful minimal tests, and ordinary maintenance.
+Required score: at least 9.5/10 for EACH criterion, with decisive evidence.
+
+Independent round 1: 8, 9, 8, 5, 6, 6, 7 respectively. Accepted findings were
+lost retirement proof during API record cleanup, missing failure-ordering
+coverage and missing actual cold-entry large-result coverage. An unsupported
+memory concern was not grounds for replacing the arbitrary 64 KiB ceiling.
+
+Corrections: remove that ceiling while retaining descriptor/ownership checks;
+fold the large-result lifecycle into the authentic installation regression;
+delete its standalone duplicate; restore API worker-failure-before-publication
+coverage; delete the include-only API bootstrap test covered by real Make cases.
+API recovery keeps the EXISTING retirement marker durable until intent deletion
+is persisted. No new phase, registry or completion inference from absence.
+A surviving helper inherits the directory lease after coordinator SIGKILL.
+
+The APT correction passed actual WLAN-bound acquisition with unchanged worker
+grants: magnet-deploy/tmp/20261206-164201-584793_acquire. The exact candidate
+source is retained as inputs/package-candidate.sh; the issued dependency capture
+correctly identifies public 0.17.1. Host workflows 28, installation 7 and actual
+offline identity 13 checks passed. SDK commits 2188f786, 51bad19e and ad578c4b
+carry these coherent fixes; 622f7e7b is ordinary public-bootstrap adoption.
+
+Round 2: limits 10, authority 10, truthful failure 8, recovery 10, clear code 9,
+tests 9, maintenance 8. The remaining concrete failure finding is missing
+retirement forwarding through read-only image-acquisition preflight. Normal
+API execution also exposed missing GNU timeout/flock in its Alpine checker;
+these belong in the existing APK declaration/lock, not compatibility wrappers.
+The other deductions await terminal API-frontdoor evidence. These scores remain
+open pending correction and independent reassessment; they are not acceptance.
