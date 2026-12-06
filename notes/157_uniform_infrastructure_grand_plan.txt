@@ -2110,11 +2110,15 @@ Current public inputs and distribution assessment, 2026-12-06
     current library. Reuse those immutable public artifacts, not a replacement
     release. Shared maintainer fixes do not require a new scientific version.
 
-[ ] Resolve the distribution choice after the user's request to explore
-    alternatives. Note 161 compares minimal bootstrap + acquired runtime,
-    host installation, smaller distributions, SDK self-adoption, submodules,
-    Python packaging and OCI. It recommends explicit per-checkout acquisition;
-    no replacement layout is selected or implemented.
+[x] Workshop the alternatives and explicit scoped trees in note 161. The revised
+    proposal is one acquired host runtime per exact digest, one small checked-in
+    bootstrap and release pin per checkout, and explicit operation captures.
+    The issuer's existing manifest digest joins version/archive SHA in that ONE
+    pin; this removes retained archives and a new paired publisher. The host,
+    checkout, SDK-authored and captured-input responsibilities are separate.
+[ ] Implement that scoped distribution/capture cutover and its ordinary cold
+    setup/frontdoor contract across all ten clients. Note 161 is a proposal and
+    plan assessment, not installed-source or deployment acceptance.
 [ ] Complete runtime/source dependency capture if changing distribution.
     Ignoring generated source alone would break captured tests and Docker COPY.
 [ ] Resolve every maintained profile against public inputs, then qualify and
@@ -2123,3 +2127,7 @@ Current public inputs and distribution assessment, 2026-12-06
 Before note 161, the committed ten-repository delta was +13,251 text lines,
 with two binary additions counted separately. This remains a failed C9 gate;
 generated copying cannot be excluded from the count or disguised as code loss.
+
+Including the alternatives/workshop notes, this commit's measured snapshot is
+135,197 added / 121,328 deleted; net +13,869 text lines, plus two binary
+additions reported separately. C9 is still open; the distribution is not cut over.

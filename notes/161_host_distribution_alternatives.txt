@@ -1,7 +1,8 @@
 Host infrastructure distribution: alternatives to ten complete source copies
 ==========================================================================
 
-2026-12-06. Assessment requested by the user; no replacement layout selected.
+2026-12-06. Revised end-state proposal after the requested alternatives workshop.
+No replacement layout has been implemented or installed.
 Note 157 remains the implementation checklist and completion contract.
 
 Goal
@@ -64,6 +65,10 @@ Seven decision criteria
 7. An ordinary target addition or shared correction changes its owned declaration
    or implementation, without another role roster, installer or controller.
 
+Plan scoring anchors: 0 contradicts the goal; 5 has an unresolved architecture
+boundary; 8 has a localized specification defect; 10 has no identified plan
+defect after relevant source inspection. These scores are not runtime proof.
+
 Alternatives
 ------------
 
@@ -97,9 +102,9 @@ The complete capture must still supply those exact bytes before either runs.
 
 B. One immutable hub installation per host
 
-Use the same trusted bootstrap and archive admission. A repository's existing
-version + archive_sha256 pin selects one immutable directory by digest. There
-is no mutable current path, no provider-local fallback and no extra revision pin.
+Use the same trusted bootstrap and archive admission. One per-checkout pin
+selects one installed release by digest. There is no mutable current path,
+provider-local fallback or extra source-revision selector.
 
 One shared runtime costs 2,560,822 bytes per installed version, plus bootstraps
 and any necessary locator. Ten repositories can share those runtime bytes.
@@ -107,9 +112,9 @@ This directly reduces physical copies, which A does not.
 
 It adds a host installation location, exact-pin lookup and shared-version
 retention. Updating one checkout must not replace bytes borrowed by another.
-An archive manifest verifies file content; archive identity is admitted during
-installation, not inferred later from a self-describing tree alone. The normal
-installer must preserve that binding without a second installer/receipt system.
+The installed manifest must be authenticated independently of its own contents.
+The workshop below resolves this with its already-issued digest in the same
+pin, avoiding both retained archives and a new installer/receipt system.
 Safe automatic deletion also needs knowledge of other checkouts' borrowers.
 Retaining old releases avoids unsafe deletion but leaves additional installed
 state to maintain. This trade-off is not justified merely to save about 23 MB.
@@ -176,15 +181,11 @@ The engine socket itself grants daemon authority. The new image adds its own
 acquisition and lifetime without removing that host boundary. It is unsuitable
 as a replacement for the complete owner, though individual workers remain OCI.
 
-Recommended direction
----------------------
+Existing cold-source closure
+---------------------------
 
-Prefer A. Retain the existing archive and lifecycle owners. Make shared runtime
-an explicit acquired dependency; keep only genuine cold-start code in Git.
-Use B only if sharing installed runtime bytes is an actual requirement. Neither
-submodules, a Python installation nor an OCI launcher is needed for this goal.
-
-The cold closure's necessary homes are already present:
+These measured files already provide acquisition and import, but not the
+complete cold Make interface or its logging/lease contract:
   acquisition_tool/{maintain_source.sh,source_download.py,source_update.py}
     Explicit interface selection, authenticated download, admission/publication.
   acquisition_tool/{dns.py,context.py,adapters/public_release.py,__init__.py,
@@ -201,19 +202,376 @@ The cold closure's necessary homes are already present:
   type_requirements.py; tools/operator.sh; acquisition-manifest.json
     Import admission, literal interface input and derived file inventory.
 
-Straight implementation boundary, if A is selected:
-  1. Keep one public runtime archive and one owned bootstrap derivation. Reuse
-     source_update/source_download; do not add another loader or cache manager.
-  2. Make normal setup acquire/verify the exact runtime before ordinary commands.
-     Keep the checkout root distinct from the runtime's location everywhere.
-  3. Extend existing source capture once to include this declared dependency,
-     including SDK self-adoption, Docker contexts and test snapshots.
-  4. Move all ten clients together, delete full checked-in distributions and
-     old path assumptions, then prove cold setup, offline operation, capture,
-     cancellation and a shared update through the existing owner tests.
-  5. Recount authored changes, generated source and binary changes separately.
-     Report moved runtime source as acquired code, not deleted implementation.
-     C9 and deployment/profile qualification remain open until actually proved.
+Workshop findings and revised proposal
+--------------------------------------
 
-No host installation, submodule, package environment or replacement bootstrap
-was created for this assessment. It does not authorize a lower completion bar.
+The first independent round assessed the initial A recommendation at 36aae387:
+  criterion        1  2  3  4  5  6  7
+  plan score /10   8  5  8  5  6  5  6
+These are plan ratings, not execution evidence or averaged acceptance scores.
+
+Accepted findings:
+  - The 24-file closure is not a complete cold frontdoor. Nine Makefiles include
+    the full provider.mk; only five repositories expose Make source maintenance.
+    Missing runtime would prevent Make parsing in the others. Fix the owner,
+    rather than adding ten different bootstrap exceptions.
+  - Neither installed path, exact selection nor capture propagation was specified.
+    A mutable in-tree manifest alone does not authenticate the external pin.
+  - A reduces Git copying but keeps ten runtime installations, adds bootstrap
+    bytes and adds per-checkout setup. That is insufficient reason to prefer it
+    for the user's maximal-sharing and least-maintenance objective.
+  - One canonical archive membership inventory is necessary. The evolution rule
+    forbids a second provider/role roster, not adding a real file to that inventory.
+
+The revised recommendation is B: one exact acquired runtime per user/host/digest,
+with a small trusted bootstrap scoped inside each checkout. A further workshop
+correction removes the proposed retained archive and paired publication:
+
+  hub/release.json = {version, archive_sha256, manifest_sha256}
+
+The public release already issues the manifest digest. The archive digest
+authenticates downloaded bytes; the manifest digest authenticates installed
+source. These are complementary facts in ONE selector. Setup checks both;
+ordinary offline use needs no archive, install receipt or alternate identity.
+Update the cold reader and its pin together in each consumer's cutover commit;
+do not implement a permanent two-format fallback. This remains a proposed
+end-state, not an installation or implementation claim.
+
+Scoped trees and necessity
+-------------------------
+
+1. SDK repository: authored implementations and release assembly
+
+  nmr-provider-tools/
+    host/
+      tools/
+        hub.mk                 RENAME provider.mk; one shared Make frontdoor
+        operator.sh            literal operator selections
+        image_lifecycle.sh     existing directory-lease primitive
+        work.py                dated records and their retention
+        container_operation.sh joined worker/resource lifetime
+        inference_native.sh    native process supervision
+        package.sh             fixed package operations
+        image_build.{sh,py}    construction and pure capture/projection
+        test.sh                existing test lifetime
+        test_suite.py          existing suite engine
+        deployment.{sh,py}     deployment lifetime and pure projections
+        image_retirement.*     owned image selection/retirement
+        acquire.sh             declared acquisition phases
+        weights.{sh,py}        actual common checkpoint recipe
+        docker_{client,context}.sh
+      images/python.Dockerfile common environment/image recipe
+    packages/
+      acquisition/
+        acquisition_tool/     authored route, byte transfer and source import
+        compose/               acquisition topology
+        build/                 ONE archive and bootstrap derivation
+      provider-core/src/       runtime SDK and canonical proxy source
+    operations/release/        SDK artifact/reproduction/publication recipe
+    hub/                       this repository consumes the same client tree
+
+  Existing note 157 retains the complete leaf ledger for SDK-only qualification
+  callers as well as these shared runtime owners.
+  Acquisition, host mechanisms and runtime library have distinct duties. Their
+  existing authored homes need no cosmetic relocation into another monorepo.
+
+2. Every consumer checkout, including all maintainer clients and the SDK itself
+
+  <repository>/
+    Makefile                   include the ONE cold hub.mk; domain targets only
+    hub/
+      release.json             ONE version/archive/manifest selector as above
+      bootstrap/               tracked, generated trusted cold source
+        acquisition_tool/      existing cold closure listed above
+        provider_core/         existing host-proxy import closure only
+        type_requirements.py   its existing stdlib admission helper
+        tools/
+          hub.mk               same authored frontdoor as host/tools/hub.mk
+          operator.sh          current interface/input selection
+          image_lifecycle.sh   reuse the existing lease primitive
+          work.py              setup owns dated logs/results before runtime exists
+          inference_native.sh  join cold host processes before publishing results
+        acquisition-manifest.json
+    make/                      actual domain recipes/projections, where present
+    compose/                   actual roles, grants and test declarations
+    builds/ or requirements/   existing environment/scientific artifact intent
+    tmp/<dated-operation>/     retained operation inputs, logs and outputs
+
+  There is NO full runtime tree or runtime alias in this checkout. All shared
+  client files live under hub/. Existing alternative source pins move to
+  hub/release.json; they are deleted rather than retained as selectors.
+  Bootstrap package names remain those required by existing imports. A generic
+  name must not obscure the distinction between this host-only provider_core
+  subset and the complete installed runtime SDK.
+
+  Each provider's scientific package, checkpoint/data homes and actual recipes
+  retain their existing semantic locations. make/deploy.sh/deployment.py provide
+  domain topology and scientific admission; they cannot regain shared lifecycle,
+  package solving, source copying or retirement implementations.
+
+3. User-owned host installation and its setup records, outside every checkout
+
+  ${XDG_DATA_HOME:-$HOME/.local/share}/hub/
+    releases/<archive-sha256>/
+      tools/                   published shared owners
+      acquisition_tool/        published acquisition policy
+      provider_core/           published host-proxy subset
+      images/                  shared image recipe
+      compose/                 acquisition topology
+      type_requirements.py
+      acquisition-manifest.json  exact bytes authenticated by manifest_sha256
+    tmp/<dated-setup>/
+      inputs/                  pin, temporary transfer/stage and actual receipts
+      logs/                    cold host operation's logs
+      result.json              existing work.py result, after joined completion
+
+  One digest names one installed release. There is no current symlink, host
+  settings file, provider registry, sibling checkout or alternate search path.
+  This conventional user data location is derived once by the existing source
+  owner. It is not a new per-provider HUB_ROOT policy or selection mechanism.
+  Setup stages within its OWNED dated inputs on the installation filesystem,
+  then publishes the completed source by rename. Do not leave a second hidden
+  .acquisition-next-* directory class beside the persistent releases.
+
+4. Each operation's retained inputs, owned by the existing operation
+
+  tmp/<dated-operation>/inputs/
+    repository/                selected committed or editable domain snapshot
+      hub/release.json         selected pin from that SAME snapshot
+    hub/
+      acquisition-manifest.json  pinned identity of captured dependency
+      tools/, acquisition_tool/, ...  admitted payload for this operation
+    sources.json/request.json  EXISTING records extended with dependency identity
+
+  Engine grants reference retained inputs, never the live host installation.
+  Shared build/test projection supplies the runtime as a named context or an
+  explicit read-only tool grant. Docker COPY uses that context; test imports of
+  the full SDK continue to select the actual installed package. No global hub
+  PYTHONPATH, per-provider overlay, duplicated dependency loader or live fallback.
+
+Concrete operating contract
+---------------------------
+
+The existing provider.mk becomes hub.mk and remains the sole Make recipe owner.
+It lives in the cold bootstrap and owns normal dispatch as well as cold targets.
+It does not include another warm copy, recursively restart Make, or maintain a
+second target list. Runtime access, including profile discovery, starts only
+after its existing maintenance entrypoint selects and leases the exact release.
+
+Cold setup uses the supported Linux host: GNU Make, Bash, Git, Python 3.12+
+standard library, flock/core utilities, /proc process identity and renameat2.
+The selected interface must have usable configured DNS and permit the existing
+device-bound sockets. Docker, Podman, pip, a virtualenv and a prior hub are not
+cold-source prerequisites. These document existing owners' needs; they do not
+introduce a second platform/version preflight in every command. The cold owner
+derives an absolute canonical same-user storage root from XDG_DATA_HOME or the
+HOME fallback, admits its ownership/write permissions, and explains an unusable
+path. A relative/unusable XDG path cannot silently select some other location.
+
+  make help
+    Works without an installed runtime or network access.
+  make hub/setup NETWORK_INTERFACE=<literal-WLAN>
+    Capture the pin; download with the existing route owner; admit archive SHA
+    before metadata; require its manifest SHA to match the same pin. Stage and
+    atomically publish ONLY the admitted source tree without replacement.
+    Discard temporary download bytes. Verify/reuse an occupied correct leaf.
+    If concurrent identical setup wins publication, verify and reuse its complete
+    leaf; a losing atomic create must not become an avoidable operator failure.
+    A damaged occupied leaf is an error, never a silent overwrite or fallback.
+  make hub/import ARCHIVE=<literal-path>
+    Same admission/publication, from explicit offline bytes.
+  make hub/verify
+    Authenticate installed manifest bytes against manifest_sha256 in the pin,
+    then check its complete payload using the existing verifier. This is offline;
+    a digest-shaped path or mutable manifest alone does not authenticate source.
+  make hub/bootstrap/update
+    Mechanically derive the trusted checked-in cold closure from the authenticated
+    installed source, under this checkout's exclusive lease. Its changes are
+    reviewed/committed as source. Setup never silently edits this source or pin.
+  make hub/remove RELEASE_SHA=<literal-digest>
+    Explicitly remove only that installed release under its exclusive leaf lease.
+    Refuse a live borrower; do not scan other repositories or alter their pins.
+    Removing a dependency can require setup before another pinned checkout runs;
+    this command does not promise that checkout remains provisioned afterward.
+  make hub/tmp/clean
+    Invoke existing work.py cleanup for the HOST hub's dated setup records.
+    Persistent releases are not tmp artifacts and are not evicted here.
+
+All these commands are reachable through the same cold fragment in all ten
+clients, including the API's distinct Make surface. Setup/import/verification
+use the checked-in source owner; they cannot require the runtime being installed.
+Their host-only dated logs/results live under the host hub and use existing
+work.py, not a second ledger, hand redirection or fabricated completion. The
+request records the calling checkout, its revision and selected pin. Failed
+setup remains safe to rerun: existing content is verified, never overwritten
+by normal setup.
+The existing native supervisor joins cold downloader/DNS processes. A known
+joined cancellation publishes host failure and retains its evidence; publication
+may already have installed the complete leaf, which the next setup verifies and
+reuses. Unproved local retirement remains unfinished with engine='host'; it
+cannot block unrelated image retirement or become evidence of an engine effect.
+SIGKILL of an owner is not a terminal receipt. Its stage remains in that owner's
+dated inputs; existing retained-run cleanup/recovery requires actual writer
+retirement before releasing it. A store-parent lock being free is NOT evidence
+that an earlier installer stopped: download/staging occurs outside that lock.
+The next setup uses a fresh owned run and can verify/reuse a complete leaf;
+there is no age sweep or name-based deletion of a potentially active stage.
+
+Ordinary build/test/deployment commands never fetch implicitly. Missing or
+damaged selected runtime produces its exact identity/path and the setup or
+remove/setup instruction. A different installed version cannot satisfy the pin.
+
+Lease, capture and update order
+------------------------------
+
+The release-leaf lease protects real host readers against explicit removal.
+The store-parent lease serializes publication and removal. The checkout-root
+lease protects domain capture, effects and retained inputs. These are distinct
+resources using the existing flock owner, not new controllers or registries.
+
+  - The cold entrypoint snapshots the pin, opens that digest's leaf and obtains
+    its shared lease BEFORE opening runtime code. Recheck that the pathname still
+    names the locked inode, authenticate the manifest and verify the source.
+  - Exec the selected command in the SAME process, inheriting the leaf lease.
+    The existing operation then acquires its usual checkout shared/exclusive
+    lease. Recheck its captured pin against the selected release before effects.
+    A changed pin refuses the operation; it never silently retargets it.
+  - Ordinary lock order is release leaf, then checkout. Bootstrap update follows
+    that order while executing trusted cold code, not runtime code.
+  - Install downloads/stages outside the store mutation lock. Atomic publication,
+    final verification and its observed result hold the stable releases-parent
+    exclusive lease. Reuse of an existing leaf is verified under its shared lease.
+  - Removal takes the store-parent exclusive lease, then the selected leaf's
+    exclusive NONBLOCKING lease. A busy leaf refuses removal and releases the
+    parent. No store mutation takes a checkout lease; ordinary readers never
+    take the parent lease. Thus there is no inverse waiting order or lock file.
+  - Removing a leaf needs no permanent lock file or empty-directory tombstone.
+    A reader that opened its old inode before deletion must recheck the path
+    after acquiring the shared lock and refuse a missing/different inode.
+    A remove that observes an absent leaf reports absence at that moment; a
+    concurrent setup can subsequently publish it. It does not create a permanent
+    tombstone or promise to prevent a future explicit installation.
+  - Capture the pin, manifest and exact dependency bytes once under the existing
+    capture owner. Compare copied files with the authenticated manifest so a
+    same-user edit cannot publish a mixed capture. Record its identity in the
+    existing inputs; do not create an installation receipt as a second authority.
+  - Builds require the committed snapshot pin to match the executing dependency;
+    editable tests record the working snapshot pin. SDK stage-zero qualification
+    keeps its existing explicit candidate-source/issued-dependency distinction.
+  - Native/engine cleanup joins before operation inputs are released. Host code
+    keeps its release-leaf lease through that join. Engines consume retained
+    copies, so an unknown engine run does not automatically pin the host install.
+
+Normal acquisition is append-only; old installed digests remain dependencies,
+not fallback execution paths. There is no background hub GC. Explicit removal
+is an ordinary operation with a narrow source-borrow lease. Existing tmp/clean
+continues to own dated runs, not persistent installations. Same-user malicious
+writes are not prevented by an inode lease; pin-backed verification/capture
+detect changed bytes without claiming an OS isolation boundary.
+
+Honest cost and decisive implementation checks
+---------------------------------------------
+
+The public archive is 1,948,582 bytes, used only by acquisition and discarded
+after admission/publication. One installed release is the 2,560,822-byte payload.
+The third pin field avoids storing or recapturing the archive and avoids a new
+paired archive/source publisher. The current public issuer already supplies it:
+  packages/acquisition/build/build_acquisition_bundle.py:286-296
+  packages/provider-core/sdk_build/core_environment.py:407-420
+  provider_core-0.16.2-release.json:
+    acquisition_source_files["acquisition-manifest.json"].sha256 =
+    653108565b3164c31c36bf59aee7e1af4cc23f8de5445757a1f986b92a839f3f
+The measured cold base plus existing frontdoor/lease/record/native files is about
+5,610 lines per checkout before new dispatch code. This supersedes 4,365 as a
+prospective COMPLETE-bootstrap budget; final counts require implementation.
+Ten such bootstrap copies plus one installed release are about 4.81 MB before
+new code and retained operation captures, versus 25.61 MB of current sources.
+No statement here credits packaging as deleted authored implementation.
+
+The storage model is:
+  ten bootstrap trees
+  + 2,560,822 bytes per installed digest
+  + 2,560,822 bytes per retained operation that needs the complete runtime
+  + the actual domain inputs, logs and outputs.
+
+Each operation that needs the full dependency retains another 2.56 MB, plus its
+actual source/evidence. This is owned input retention, not necessarily transient:
+existing work.py removes unprotected completed-run inputs after seven days and
+records after 30 days; unfinished/protected inputs remain. Current full-checkout
+captures already include the distributed runtime. The new capture must move that
+one copy into its explicit dependency home, not silently add an overlay copy.
+Historical Git objects and scientific/Docker assets are outside this installed-
+source footprint; no immediate whole-filesystem savings are claimed.
+
+The implementation must close these checks before this proposal is accepted:
+  - Cold Make help/setup/import works in each of ten fresh checkouts.
+  - Two checkouts with the same pin reuse one exact leaf; different pins coexist.
+  - Missing/corrupt runtime never fetches or selects another version implicitly.
+  - Concurrent installation cannot overwrite an occupied leaf; failed staging
+    cannot make a partial release selectable.
+  - A valid archive paired with another release's manifest digest refuses before
+    publication. Offline verification refuses modified manifest or payload bytes.
+  - PID-directed cancellation and repeated signals retain the existing joined
+    owner; explicit removal refuses a held release borrower.
+  - Captured builds/tests use exact recorded dependency bytes after the host leaf
+    becomes unavailable; SDK self-adoption and Net COPY/import cases are included.
+  - A new profile/service/role is a domain declaration, not a shared-owner edit.
+    A new generic Make operation changes the sole hub.mk recipe owner; a new
+    shared module may change the ONE canonical archive membership inventory.
+    A shared correction reaches every applicable client by pin + normal
+    acquisition, without mirrored code or a second provider/role roster.
+  - Measured aggregate authored, test, documentation and tracked-distribution
+    deltas meet C9. Captured/acquired source and binaries are reported separately.
+
+These are boundaries to exercise in existing owner/capture/frontdoor tests,
+not permission for ten copied generic suites. Provider science and CPU/GPU
+qualification remain in note 157; a plan workshop does not complete them.
+
+Dependency-ordered cutover
+-------------------------
+
+1. Implement the shared owner/reader/capture changes in the SDK's authored
+   files. Use its already-existing issued-owner/stage-zero qualification path;
+   the new release must not first acquire itself to become publishable.
+2. Qualify and publish the new public archive and its existing release metadata,
+   including both digests. One builder derives the cold subset from that source.
+3. In each of ten main checkouts, commit the generated cold subset, three-field
+   pin, common include/caller paths and deletion of the full distributed tree
+   together. SDK self-adoption is the same client transaction. Run ordinary
+   setup per host; other checkouts verify/reuse the identical installed leaf.
+4. Prove the concrete cold/capture/lifetime checks above, finish all declared
+   complete environments and scientific checks, and activate through the normal
+   owner. No old installed tree, compatibility reader or candidate pin is a
+   fallback in the completed cutover. Final measured C9 remains mandatory.
+
+Workshop disposition and acceptance boundary
+-------------------------------------------
+
+Three initially independent reviewers owned distinct criteria. Returning
+reviewers checked the corrected specifications; no target grade was supplied.
+Their numerical progression, retaining the unfavorable assessments, was:
+  ownership/tree:  C1 8 -> 9 -> 10; C7 6 -> 8 -> 10
+  pin/lifetime:    C3 8 -> 9 -> 10; C5 6 -> 9 -> 10
+  operations/cost: C2/C4/C6 each 5 -> 8 -> 10
+Final primary plan scores: C1=10, C2=10, C3=10, C4=10, C5=10, C6=10, C7=10.
+The final operational/lifetime reading used candidate text SHA-256
+a00eb0af8b3ec5c4af03765b4930135a3030d081210653b2983b9c0e3b59a9e4.
+This record and heading changes do not alter that specification.
+
+An additional maintainer cross-check graded the earlier retained-archive draft
+C4=8, C6=7. Accepted corrections: use the already-issued manifest hash instead
+of storing archives; serialize store mutations; include retained operation
+copies and actual cleanup semantics in cost. The suggested extra naming rollback
+was rejected: the user requested a clear neutral scope and explicitly allowed
+hub. Existing authored host/acquisition homes stay; no new product or wrapper
+is created merely for that name. Those older scores are not final reassessments.
+
+Two proposed guards were also rejected on evidence: a permanent lock tombstone
+is unnecessary with inode/path recheck, and a free publication lock cannot prove
+that an installer staging elsewhere has retired. Owned dated inputs and the
+existing native lifetime provide the actual scope; no guessed cleanup authority.
+
+The panel found no remaining concrete specification defect. Implementation,
+execution, complete profile qualification and negative aggregate C9 are still
+required. No new runtime installer, host files, source layout or deployment was
+created during this workshop. The notes are not a claim of completed cutover.
