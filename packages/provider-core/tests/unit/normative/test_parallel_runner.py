@@ -8,11 +8,12 @@ import sys
 import time
 from tempfile import TemporaryDirectory
 import unittest
+import zipfile
 import test_suite
 
 
 class ParallelRunnerTests(unittest.TestCase):
-    def run_fixture(self, source, workers="2", *, interrupt=False):
+    def run_fixture(self, source, workers="2", *, interrupt=False, interpreter_options: tuple[str, ...] | None = None):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             tests = root / "tests"
@@ -26,6 +27,27 @@ class ParallelRunnerTests(unittest.TestCase):
             (unit / "test_fixture.py").write_text(source)
             command = [sys.executable, "-I", "-B", str(tests / "run_suite.py"), "unit", "test*.py"]
             environment = os.environ | {"PROVIDER_CORE_TEST_WORKERS": workers}
+
+            if interpreter_options is not None:
+                admitted_archive = root / "admitted.zip"
+
+                with zipfile.ZipFile(admitted_archive, "w") as admitted_zip:
+                    admitted_zip.writestr("lane_artifact.py", "VALUE = 'admitted'\n")
+
+                admitted_archive.chmod(0o444)
+                environment["PYTHONPATH"] = str(admitted_archive)
+
+                command = [
+                    sys.executable,
+                    *interpreter_options,
+                    "-B",
+                    str(root / "test_suite.py"),
+                    str(unit),
+                    "--top-level",
+                    str(root),
+                    "--workers",
+                    workers,
+                ]
 
             if interrupt:
                 process = subprocess.Popen(
@@ -55,12 +77,51 @@ class ParallelRunnerTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
             return subprocess.run(
-                [sys.executable, "-I", "-B", str(tests / "run_suite.py"), "unit", "test*.py"],
-                env=os.environ | {"PROVIDER_CORE_TEST_WORKERS": workers},
+                command,
+                env=environment,
                 capture_output=True,
                 text=True,
                 timeout=30,
             )
+
+    def test_no_site_parent_keeps_admitted_pythonpath_in_parallel_worker(self) -> None:
+        """Parallel workers retain the lane-admitted archive and no-site mode."""
+
+        suite_report = self.run_fixture(
+            '''import sys, unittest
+import lane_artifact
+class Cases(unittest.TestCase):
+    def test_options(self):
+        self.assertEqual('admitted', lane_artifact.VALUE)
+        self.assertEqual(1, sys.flags.no_site)
+        self.assertEqual(0, sys.flags.isolated)
+        self.assertTrue(sys.dont_write_bytecode)
+''',
+            interpreter_options=("-S",),
+        )
+
+        self.assertEqual(0, suite_report.returncode, suite_report.stdout + suite_report.stderr)
+        self.assertIn("MODULE_RESULT tests.unit.test_fixture status=0", suite_report.stdout)
+        self.assertIn("mode=parallel workers=2", suite_report.stdout)
+
+    def test_isolated_no_site_parent_ignores_pythonpath_in_parallel_worker(self) -> None:
+        """An isolated parent keeps hostile archive imports excluded in workers."""
+
+        suite_report = self.run_fixture(
+            '''import importlib.util, sys, unittest
+class Cases(unittest.TestCase):
+    def test_options(self):
+        self.assertIsNone(importlib.util.find_spec('lane_artifact'))
+        self.assertEqual(1, sys.flags.isolated)
+        self.assertEqual(1, sys.flags.no_site)
+        self.assertTrue(sys.dont_write_bytecode)
+''',
+            interpreter_options=("-I", "-S"),
+        )
+
+        self.assertEqual(0, suite_report.returncode, suite_report.stdout + suite_report.stderr)
+        self.assertIn("MODULE_RESULT tests.unit.test_fixture status=0", suite_report.stdout)
+        self.assertIn("mode=parallel workers=2", suite_report.stdout)
 
     def test_parent_termination_joins_worker_process(self):
         result = self.run_fixture(
