@@ -495,7 +495,11 @@ exec bash "$@"
             self.checkout / 'Makefile'
         ).write_text('''override REPOSITORY_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(REPOSITORY_ROOT)/hub/bootstrap/tools/hub.mk
-.PHONY: help borrow change-pin mark
+ifneq ($(MAKECMDGOALS),help)
+PARSED_RELEASE := $(shell printf '%s' "$$HUB_RELEASE_ROOT")
+endif
+.PHONY: help borrow change-pin mark multiline
+.SILENT: multiline
 help:
 \t@printf '%s\\n' cold-help
 borrow:
@@ -504,9 +508,32 @@ change-pin:
 \t@python3 -I -S -B -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); p.write_text(json.dumps(json.loads(p.read_text()) | {"version":"9.0.0"})); print("pin-changed")' "$(REPOSITORY_ROOT)/hub/release.json"
 mark:
 \t@printf '%s\\n' ran > "$(REPOSITORY_ROOT)/must-not-execute"
+multiline:
+\tselected="$$HUB_RELEASE_ROOT"; \\
+\tprintf '%s\\n' "$$selected" "$(PARSED_RELEASE)"
+\tprintf '%s\\n' second-line
 ''')
 
         release = self.data_home / 'hub/releases' / self.release_pin['archive_sha256']
+
+        (self.checkout / 'oneshell.mk').write_text('.ONESHELL:\n')
+
+        for makefiles in (['-f', 'Makefile'], ['-f', 'Makefile', '-f', 'oneshell.mk']):
+            with self.subTest(makefiles=makefiles):
+                multiline = subprocess.run(
+                    ['make', '--no-print-directory', *makefiles, 'multiline'],
+                    cwd=self.checkout,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+
+                self.assertEqual(0, multiline.returncode, multiline.stderr)
+
+                self.assertEqual(f'{release}\n'
+                    f'{release}\n'
+                    f'second-line\n',
+                    multiline.stdout)
 
         with subprocess.Popen(
             ['make', '--no-print-directory', 'borrow'],

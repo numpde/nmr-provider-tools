@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+import subprocess
 
 from acquisition_tool.source_update import verify
 from hub.work import directory_lease
@@ -14,7 +15,7 @@ from tests.repository.test_acquisition_bundle import AcquisitionBundleTests
 
 
 def issued_hub(test_case: unittest.TestCase, checkout_root: Path) -> dict[str, str]:
-    """Keep one authenticated issued tree leased until this test finishes."""
+    """Install and lease one authenticated issued release for a private checkout."""
     fixture_root = Path(test_case.enterContext(tempfile.TemporaryDirectory()))
     builder = AcquisitionBundleTests()
     (release_source, wheel, _identity, bootstrap_pin) = builder.fixture(fixture_root)
@@ -36,15 +37,44 @@ def issued_hub(test_case: unittest.TestCase, checkout_root: Path) -> dict[str, s
         "manifest_sha256": manifest_sha256,
     }
 
-    test_case.enterContext(directory_lease(release_root, exclusive=False))
     pin_path = checkout_root / "hub/release.json"
 
     pin_path.parent.mkdir(parents=True, exist_ok=True)
     pin_path.write_text(json.dumps(release_pin, sort_keys=True) + "\n")
+    xdg_data_home = fixture_root / "xdg"
+    setup_environment = os.environ | {"XDG_DATA_HOME": str(xdg_data_home)}
+    maintenance_script = release_root / "acquisition_tool/maintain_source.sh"
+
+    subprocess.run(
+        [
+            "bash",
+            str(maintenance_script),
+            "setup-import",
+            "--root",
+            str(checkout_root),
+            "--archive",
+            str(archive_path),
+        ],
+        env=setup_environment,
+        check=True,
+        timeout=60,
+    )
+
+    subprocess.run(
+        ["bash", str(maintenance_script), "bootstrap-update", "--root", str(checkout_root)],
+        env=setup_environment,
+        check=True,
+        timeout=30,
+    )
+
+    installed_release = xdg_data_home / "hub/releases" / release_pin["archive_sha256"]
+
+    test_case.enterContext(directory_lease(installed_release, exclusive=False))
 
     return {
-        "HUB_RELEASE_ROOT": str(release_root),
+        "HUB_RELEASE_ROOT": str(installed_release),
         "HUB_RELEASE_PIN": json.dumps(release_pin, sort_keys=True),
         "HUB_CHECKOUT_ROOT": str(checkout_root),
-        "PYTHONPATH": os.pathsep.join((str(checkout_root), str(release_root))),
+        "PYTHONPATH": os.pathsep.join((str(checkout_root), str(installed_release))),
+        "XDG_DATA_HOME": str(xdg_data_home),
     }

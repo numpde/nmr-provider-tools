@@ -3,7 +3,7 @@
 # Application image construction and Python environments use shared build lanes.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-shared=$root/bootstrap/acquisition/tools
+shared=$HUB_RELEASE_ROOT/tools
 action=${1:?Supply download, check or capture}
 case "$action" in download|check|capture) ;; *) printf 'Unknown checker dependency operation: %s\n' "$action" >&2; exit 2 ;; esac
 source "$shared/operator.sh" "$root"
@@ -16,11 +16,11 @@ source "$shared/container_operation.sh"
 record_operation=checker-$action
 if [[ $action == capture ]]; then record_operation=checker-dependencies; fi
 operation_begin --exclusive "$root" "$record_operation" checker
-operation_call 'capture checker dependency policy' 30 stdio python3 -I -S -B "$shared/image_build.py" source \
+operation_call 'capture checker dependency policy' 30 stdio python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" source \
     "$root" "$operation_record_run" operations/checker/image/dependencies.py requirements/checker-dependencies.json requirements/installer-release.json
 captured=$operation_record_run/inputs/repository
-image=$(python3 -I -S -B "$shared/image_build.py" selected-image "$root" checker-bootstrap "$NMR_SELECTED_DOCKER_ENDPOINT")
-operation_host_identity "$root/bootstrap/acquisition" "$image" /usr/local/bin/python "$(id -u)" "$(id -g)"
+image=$(python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" selected-image "$root" checker-bootstrap "$NMR_SELECTED_DOCKER_ENDPOINT")
+operation_host_identity "$operation_record_run/inputs/hub" "$image" /usr/local/bin/python "$(id -u)" "$(id -g)"
 mkdir -p -- "$operation_record_run/outputs/dependencies"
 worker=(--read-only --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory 512m --pids-limit 64
     --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1 --workdir /opt/provider-tools

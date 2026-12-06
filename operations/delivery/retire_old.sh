@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-source "$root/bootstrap/acquisition/tools/docker_client.sh"
+source "$HUB_RELEASE_ROOT/tools/docker_client.sh"
 source "$root/operations/delivery/deploy.sh"
 [[ $# == 2 && $1 =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] && docker_full_image_id "$2" || {
     printf '%s\n' 'Cannot retire old delivery sockets: select the project and immutable shared delivery image.' >&2
@@ -11,9 +11,9 @@ source "$root/operations/delivery/deploy.sh"
 }
 project=$1 image=$2 uid=$(id -u) gid=$(id -g)
 [[ $uid != 0 && $gid != 0 ]] || { printf '%s\n' 'Cannot retire old delivery sockets as root; use the installing account.' >&2; exit 2; }
-source "$root/bootstrap/acquisition/tools/docker_context.sh"
+source "$HUB_RELEASE_ROOT/tools/docker_context.sh"
 select_docker_context
-source "$root/bootstrap/acquisition/tools/container_operation.sh"
+source "$HUB_RELEASE_ROOT/tools/container_operation.sh"
 operation_begin "$root" retire delivery
 source "$root/operations/delivery/image_identity.sh"
 delivery_admit_release "$image"

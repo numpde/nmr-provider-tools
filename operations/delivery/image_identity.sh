@@ -2,7 +2,7 @@
 # Select an explicitly published installed artifact, not current-source equality.
 delivery_select_image() {
     operation_call 'select published delivery image' 30 stdio python3 -I -S -B \
-        "$root/bootstrap/acquisition/tools/image_build.py" selected-image \
+        "$HUB_RELEASE_ROOT/hub/image_build.py" selected-image \
         "$root" delivery "$NMR_SELECTED_DOCKER_ENDPOINT"
 }
 

@@ -14,7 +14,6 @@ import re
 import reprlib
 import tarfile
 import tempfile
-import tomllib
 import zipfile
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -373,77 +372,3 @@ def write_archive(
         fsync_directory(archive_path.parent)
 
     return source_record
-
-
-def bootstrap_build(
-    *,
-    wheel_pool: Path,
-    archive_path: Path,
-    repository_root: Path,
-    issued_source: Path,
-    source_revision: str,
-) -> dict[str, Any]:
-    """Assemble candidate authored code over the verified issued dependency graph.
-
-    The caller imports the already-issued verifier and mounts its source read-only.
-    No resolution, lock generation, runtime package build or public issuance occurs.
-    """
-
-    # Only stage zero mounts the issued verifier; normal release assembly uses
-    # the newly qualified wheel and does not import a prior source distribution.
-    from acquisition_tool.source_update import verify
-
-    issued_manifest = verify(issued_source)
-    installer_pin = installer_release(repository_root / "requirements/installer-release.json")
-    issued_hashes = issued_manifest["dependency_inputs"]
-
-    if not (issued_hashes.get(installer_pin["name"]) == installer_pin["sha256"]):
-        raise ValueError("Cannot bootstrap source: current installer differs from the issued dependency identity")
-
-    if not re.fullmatch(r"[0-9a-f]{40}", source_revision):
-        raise ValueError("Cannot bootstrap source: candidate source revision must identify one commit")
-
-    # The installer is embedded by its existing owner at its existing location.
-    # Every other dependency is retained from the complete issued hash map.
-    wheel_hashes = {
-        wheel_name: expected_sha256
-        for (wheel_name, expected_sha256) in issued_hashes.items()
-        if wheel_name != installer_pin["name"]
-    }
-
-    # Pair the new host callers with their own proxy API. Only third-party
-    # dependencies come from the issued graph; authored code comes from capture.
-    core_source = repository_root / "packages/provider-core"
-
-    proxy_members = {
-        ("provider_core/" + module_path): (core_source / "src/provider_core" / module_path).read_bytes()
-        for module_path in (*PROXY_FILES, "type_requirements.py")
-    }
-
-    proxy_members["provider_core/_type_requirements.py"] = (
-        repository_root / "packages/type-requirements/src/type_requirements.py"
-    ).read_bytes()
-
-    with (core_source / "pyproject.toml").open("rb") as project_stream:
-        candidate_version = tomllib.load(project_stream)["project"]["version"]
-
-    (archive_members, source_record) = assemble_contents(
-        wheel_pool=wheel_pool,
-        repository_root=repository_root,
-        wheel_hashes=wheel_hashes,
-        proxy_members=proxy_members,
-        release_version=candidate_version,
-        source_revision=source_revision,
-    )
-
-    archive_record = write_archive(archive_path, archive_members, source_record)
-
-    return archive_record | {
-        "candidate": True,
-        "publicly_issued": False,
-        "source_revision": source_revision,
-        "candidate_version": candidate_version,
-        "issued_dependency_version": issued_manifest["release_version"],
-        "issued_source_revision": issued_manifest["source_revision"],
-        "archive_sha256": hashlib.sha256(archive_path.read_bytes()).hexdigest(),
-    }

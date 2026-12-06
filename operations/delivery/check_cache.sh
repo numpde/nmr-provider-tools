@@ -3,9 +3,9 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 [[ $# == 1 ]] || exit 2
-source "$root/bootstrap/acquisition/tools/docker_context.sh"
+source "$HUB_RELEASE_ROOT/tools/docker_context.sh"
 select_docker_context
-source "$root/bootstrap/acquisition/tools/package.sh"
+source "$HUB_RELEASE_ROOT/tools/package.sh"
 package_begin check "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$1" --profile delivery
 package_check
 package_project source "$root" "$package_run" requirements/delivery-release.json operations/delivery/build_inputs.py

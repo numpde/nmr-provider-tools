@@ -4,9 +4,9 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 acquire=false
 if [[ $# == 1 && $1 == --acquire ]]; then acquire=true; elif [[ $# != 0 ]]; then exit 2; fi
-source "$root/bootstrap/acquisition/tools/docker_context.sh"
+source "$HUB_RELEASE_ROOT/tools/docker_context.sh"
 select_docker_context
-source "$root/bootstrap/acquisition/tools/operator.sh" "$root"
+source "$HUB_RELEASE_ROOT/tools/operator.sh" "$root"
 select_wheelhouse
 if "$acquire"; then mkdir -p -- "$wheelhouse_directory"; fi
 require_wheelhouse_pool
@@ -15,10 +15,10 @@ uid=$(id -u) gid=$(id -g)
     printf '%s\n' 'Run delivery assembly as a nonzero caller with a mountable checkout path.' >&2; exit 2;
 }
 if "$acquire"; then
-    source "$root/bootstrap/acquisition/tools/operator.sh" "$root"
+    source "$HUB_RELEASE_ROOT/tools/operator.sh" "$root"
     route=$(choose_network_interface "${NETWORK_INTERFACE_INPUT-}" "${NETWORK_INTERFACE_INPUT_ORIGIN-}")
 fi
-source "$root/bootstrap/acquisition/tools/image_build.sh"
+source "$HUB_RELEASE_ROOT/tools/image_build.sh"
 package_begin build "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$wheelhouse_directory" --profile delivery
 if "$acquire"; then
     package_route=$route

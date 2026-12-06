@@ -77,12 +77,14 @@ done
 # The preview does not create files or contact an engine. The real invocation
 # substitutes a private host snapshot of root names/types, without their contents.
 metadata=/tmp/nmr-provider-tools-root-entries
-shared=$root/bootstrap/acquisition/tools
+shared=$HUB_RELEASE_ROOT/tools
+test_hub=/captured-hub
 source "$shared/container_operation.sh"
 if [[ $printing == 1 ]]; then
     if ! docker_client_prepare print; then printf '%s' "$docker_client_diagnostic" >&2; exit 2; fi
 else
     operation_begin "$root" test "$1" tests.json
+    test_hub=$operation_record_run/inputs/hub
     checker_admit_tools
     image=$checker_image
     metadata=$operation_directory/root-entries
@@ -100,7 +102,7 @@ arguments=(--init --pull=never --network=none --read-only
     "${mounts[@]}"
     "${selection_mounts[@]}" "${selection_environment[@]}"
     --mount "type=bind,src=$metadata,dst=/repository-source-inventory/root-entries,readonly"
-    --mount "type=bind,src=$shared/test_suite.py,dst=/shared-test-suite.py,readonly"
+    --mount "type=bind,src=$test_hub/hub/test_suite.py,dst=/shared-test-suite.py,readonly"
     --entrypoint python3 "$image" -B -m)
 if [[ $1 == tests/repository/quality/report ]]; then
     # HTML travels over stdout; the checker receives no writable host mount

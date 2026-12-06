@@ -13,7 +13,7 @@ case "$action" in
             && -v ENGINE_CONFIG_INPUT && -n $ENGINE_CONFIG_INPUT ]] || {
             printf '%s\n' 'Use make engine/cache/gc/install DOCKER_CONTEXT=<context> ENGINE_CONFIG=/absolute/daemon.json.' >&2; exit 2;
         }
-        source "$root/bootstrap/acquisition/tools/docker_context.sh"
+        source "$HUB_RELEASE_ROOT/tools/docker_context.sh"
         select_docker_context
         exec python3 -I -S -B "$root/operations/docker/engine_cache_gc.py" install "$root" \
             "$DOCKER_CONTEXT_INPUT" "$NMR_SELECTED_DOCKER_ENDPOINT" "$ENGINE_CONFIG_INPUT"
@@ -23,7 +23,7 @@ case "$action" in
         export DOCKER_CONTEXT_INPUT_ORIGIN='command line' DOCKER_CONTEXT_INPUT=$1
         expected_endpoint=$2 native_config=$3
         unset NMR_SELECTED_DOCKER_ENDPOINT
-        source "$root/bootstrap/acquisition/tools/docker_context.sh"
+        source "$HUB_RELEASE_ROOT/tools/docker_context.sh"
         select_docker_context
         [[ $NMR_SELECTED_DOCKER_ENDPOINT == "$expected_endpoint" ]] || {
             printf '%s\n' 'Cache GC context now selects another engine; reinstall the timer for the intended engine.' >&2; exit 2;
@@ -35,7 +35,7 @@ case "$action" in
         source "$root/operations/docker/adapters/cache_gc.sh"
         # Cache pruning shares the ordinary private client, retained command
         # evidence and cancellation owner; the native daemon owns cache policy.
-        source "$root/bootstrap/acquisition/tools/container_operation.sh"
+        source "$HUB_RELEASE_ROOT/tools/container_operation.sh"
         operation_begin "$root" cache-gc engine result.json
         prune_arguments=()
         docker_prune_all_cache_arguments prune_arguments default "${limits[0]}" "${limits[1]}" "${limits[2]}"

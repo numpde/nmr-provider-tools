@@ -42,13 +42,6 @@ override WHEELHOUSE_INPUT := $(value WHEELHOUSE)
 export WHEELHOUSE_INPUT
 endif
 
-unexport INPUT_RELEASE_ARCHIVE SOURCE_ARCHIVE_INPUT SOURCE_ARCHIVE_INPUT_ORIGIN
-override export SOURCE_ARCHIVE_INPUT_ORIGIN := $(origin INPUT_RELEASE_ARCHIVE)
-ifeq ($(origin INPUT_RELEASE_ARCHIVE),command line)
-override SOURCE_ARCHIVE_INPUT := $(value INPUT_RELEASE_ARCHIVE)
-export SOURCE_ARCHIVE_INPUT
-endif
-
 unexport PRIVACY_TESTS PRIVACY_TESTS_INPUT PRIVACY_TESTS_INPUT_ORIGIN
 override export PRIVACY_TESTS_INPUT_ORIGIN := $(origin PRIVACY_TESTS)
 ifeq ($(origin PRIVACY_TESTS),command line)
@@ -238,11 +231,7 @@ endif
 
 # SDK maintainer inputs use the same released front doors as consumers.
 override REPOSITORY_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-# Source maintenance must remain reachable before the selected release provides
-# the normal front doors. These goals use only the already-issued updater.
-ifneq ($(strip $(filter-out help provider-tools/%,$(or $(MAKECMDGOALS),help))),)
-include $(REPOSITORY_ROOT)/bootstrap/acquisition/tools/provider.mk
-endif
+include $(REPOSITORY_ROOT)/hub/bootstrap/tools/hub.mk
 
 .PHONY: packages/intent packages/intent/check
 packages/intent: ## Refresh reviewable environment projects from canonical SDK metadata.
@@ -313,9 +302,10 @@ help:
 	  '== Cache acquisition and reproducible checker ==' \
 	  'make tests/acquisition/network DOCKER_CONTEXT=<name> Qualify the isolated relay on the selected engine.' \
 	  'make tests/acquisition/shared-network ARTIFACTS=<artifact-dir> DOCKER_CONTEXT=<name> Qualify the released shared owner.' \
-	  'make provider-tools/verify-checked-in-source-hashes Verify checked-in acquisition source offline.' \
-	  'make provider-tools/update-checked-in-source-from-pinned-release Download the reviewed acquisition archive.' \
-	  'make provider-tools/import-checked-in-source INPUT_RELEASE_ARCHIVE=<path> Import it offline with acquisitions/builds quiescent.' \
+	  'make hub/setup NETWORK_INTERFACE=<device> Install the pinned shared tools through this host network device.' \
+	  'make hub/import ARCHIVE=<path> Install the same pinned tools from an offline archive.' \
+	  'make hub/verify Authenticate the installed shared tools offline.' \
+	  'make hub/bootstrap/update Regenerate the checked-in cold bootstrap from the authenticated release.' \
 	  'make tests/acquisition/identity WHEELHOUSE=<cache-dir> Test cold identity mapping and retirement receipts offline.' \
 	  'make tests/acquisition/owner Test common session cancellation, streams and retirement offline.' \
 	  'make tests/acquisition/compose Test Compose worker results, cancellation and retirement offline.' \
@@ -466,17 +456,6 @@ tests/repository/quality/report:
 .PHONY: tests/repository/bytecode
 tests/repository/bytecode:
 	@bash tests/repository/run.sh tests/repository/bytecode
-
-.PHONY: provider-tools/verify-checked-in-source-hashes provider-tools/update-checked-in-source-from-pinned-release provider-tools/import-checked-in-source
-provider-tools/verify-checked-in-source-hashes:
-	@bash bootstrap/acquisition/acquisition_tool/maintain_source.sh verify --source-dir bootstrap/acquisition
-
-provider-tools/update-checked-in-source-from-pinned-release:
-	@bash bootstrap/acquisition/acquisition_tool/maintain_source.sh update --source-dir bootstrap/acquisition --pin-file requirements/provider-tools-source.json
-
-provider-tools/import-checked-in-source:
-	@[[ "$${SOURCE_ARCHIVE_INPUT_ORIGIN}" == 'command line' && -n "$${SOURCE_ARCHIVE_INPUT}" ]] || { printf '%s\n' 'Set INPUT_RELEASE_ARCHIVE=<archive path> on the Make command line.' >&2; exit 2; }
-	@bash bootstrap/acquisition/acquisition_tool/maintain_source.sh import --source-dir bootstrap/acquisition --pin-file requirements/provider-tools-source.json --archive "$${SOURCE_ARCHIVE_INPUT}"
 
 tests/repository/provisioning:
 	bash tests/repository/run.sh tests/repository/provisioning

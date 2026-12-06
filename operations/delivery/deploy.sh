@@ -139,9 +139,9 @@ mountable_path() {
     [[ $1 == /* && $1 != / && $(realpath -m -- "$1") == "$1" && ! -L $1 && ! $1 =~ [[:cntrl:],] ]] \
         || { refuse 'input paths must be canonical absolute files without links or mount delimiters.'; return 2; }
 }
-source "$root/bootstrap/acquisition/tools/docker_context.sh"
+source "$HUB_RELEASE_ROOT/tools/docker_context.sh"
 select_docker_context
-source "$root/bootstrap/acquisition/tools/container_operation.sh"
+source "$HUB_RELEASE_ROOT/tools/container_operation.sh"
 operation_begin "$root" deploy delivery
 
 admit_image() {
@@ -165,7 +165,7 @@ grant_helper_input() {
     local mapped host_settings_gid
     local -a values=()
     host_settings_gid=$(stat -c %g -- "$definition") || return "$?"
-    operation_project_ids "$root/bootstrap/acquisition" values 2 "$image" \
+    operation_project_ids "$operation_record_run/inputs/hub" values 2 "$image" \
         --interpreter /usr/local/bin/python --user-uid "$uid" --user-gid "$gid" \
         --memory-bytes 67108864 --pids-limit 16 --nano-cpus 1000000000 \
         --map uid forward "$uid" --map gid inverse "$host_settings_gid" || return "$?"
@@ -268,7 +268,7 @@ select_shared_definition() {
         "$operation_directory/shared.toml" > "$operation_directory/interface"
     IFS= read -r proxy_interface < "$operation_directory/interface"
     operation_call 'capture shared proxy resolvers' 10 stdio python3 -I -S -B \
-        "$root/bootstrap/acquisition/acquisition_tool/dns.py" --interface "$proxy_interface" --output "$operation_directory/resolv.conf"
+        "$HUB_RELEASE_ROOT/acquisition_tool/dns.py" --interface "$proxy_interface" --output "$operation_directory/resolv.conf"
     grant_helper_input "$operation_directory/resolv.conf"
     grants=(--mount "type=bind,src=$operation_directory/shared.toml,dst=/input/shared.toml,readonly"
         --mount "type=bind,src=$operation_directory/resolv.conf,dst=/input/resolv.conf,readonly")

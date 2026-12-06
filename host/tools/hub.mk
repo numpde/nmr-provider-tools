@@ -4,9 +4,9 @@
 ifndef REPOSITORY_ROOT
 $(error Set REPOSITORY_ROOT before including the shared provider fragment)
 endif
-override SHELL := /bin/bash
 override hub_bootstrap := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
-override .SHELLFLAGS := "$(hub_bootstrap)/acquisition_tool/maintain_source.sh" exec --root "$(REPOSITORY_ROOT)" -- /bin/bash -eu -o pipefail -c
+override SHELL := /bin/bash
+override .SHELLFLAGS := $(hub_bootstrap)/acquisition_tool/maintain_source.sh shell $(REPOSITORY_ROOT)
 override provider_tools := $${HUB_RELEASE_ROOT}/tools
 override hub_python := $${HUB_RELEASE_ROOT}/hub
 override export HUB_CHECKOUT_ROOT := $(REPOSITORY_ROOT)
@@ -31,6 +31,7 @@ unexport PROFILE WHEELHOUSE DEPLOYMENT STAGE UPGRADE_PACKAGE TEST_SUITE TEST_PAT
 # Cold commands use only the checked-in bootstrap. Every other recipe, including
 # Make's shell-based discovery, authenticates and leases its pinned host release.
 .PHONY: hub/setup hub/import hub/verify hub/bootstrap/update hub/remove hub/tmp/clean
+help hub/setup hub/import hub/verify hub/bootstrap/update hub/remove hub/tmp/clean: override SHELL := /bin/bash
 help hub/setup hub/import hub/verify hub/bootstrap/update hub/remove hub/tmp/clean: override .SHELLFLAGS := -eu -o pipefail -c
 hub/setup: ## Download and install the pinned shared tools using this host's network settings.
 	@exec bash "$(hub_bootstrap)/acquisition_tool/maintain_source.sh" setup --root "$(REPOSITORY_ROOT)"

@@ -752,7 +752,7 @@ class SourceUpdateTests(unittest.TestCase):
         missing_candidate = self.root / 'missing-candidate'
 
         with self.assertRaises(FileNotFoundError) as caught:
-            self.source_updates._publish(bootstrap, missing_candidate)
+            self.source_updates._replace_bootstrap(bootstrap, missing_candidate)
 
         self.assertEqual(str(bootstrap), caught.exception.filename)
         self.assertEqual(str(missing_candidate), caught.exception.filename2)

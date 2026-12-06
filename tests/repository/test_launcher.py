@@ -17,12 +17,32 @@ import tempfile
 import unittest
 import pathlib
 
+from tests.repository.fixtures.hub import issued_hub
 from tests.repository.quality.sources import ROOT
 
 
 class LauncherTests(unittest.TestCase):
+    def _checkout_fixture(self) -> tuple[pathlib.Path, dict[str, str]]:
+        """Give each Make query a private checkout and an installed issued release."""
+        fixture_parent = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        checkout_root = fixture_parent / "checkout"
+
+        checkout_root.mkdir()
+
+        shutil.copyfile(ROOT / "Makefile", checkout_root / "Makefile")
+        shutil.copytree(ROOT / "operations/checker", checkout_root / "operations/checker")
+        shutil.copytree(ROOT / "operations/testing", checkout_root / "operations/testing")
+        shutil.copytree(ROOT / "tests/repository", checkout_root / "tests/repository")
+        (checkout_root / ".work").mkdir()
+        (checkout_root / "future-source").mkdir()
+        (checkout_root / ".aws").mkdir()
+        (checkout_root / "release-artifacts").mkdir()
+
+        return (checkout_root, issued_hub(self, checkout_root))
+
     def test_quality_filter_selects_a_test_and_rejects_invalid_selection(self):
-        environment = os.environ | {"NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/test.sock"}
+        (checkout_root, hub_environment) = self._checkout_fixture()
+        environment = os.environ | hub_environment | {"NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/test.sock"}
         command = ["bash", "tests/repository/run.sh", "--print", "tests/repository/quality"]
 
         for (origin, pattern, expected) in (
@@ -35,7 +55,7 @@ class LauncherTests(unittest.TestCase):
 
                 completed_process = subprocess.run(
                     command,
-                    cwd=ROOT,
+                    cwd=checkout_root,
                     env=environment,
                     capture_output=True,
                     text=True,
@@ -51,7 +71,7 @@ class LauncherTests(unittest.TestCase):
 
         completed_process = subprocess.run(
             command,
-            cwd=ROOT,
+            cwd=checkout_root,
             env=environment,
             capture_output=True,
             text=True,
@@ -71,7 +91,7 @@ class LauncherTests(unittest.TestCase):
 
                 completed_process = subprocess.run(
                     command,
-                    cwd=ROOT,
+                    cwd=checkout_root,
                     env=environment,
                     capture_output=True,
                     text=True,
@@ -87,7 +107,7 @@ class LauncherTests(unittest.TestCase):
 
         completed_process = subprocess.run(
             command,
-            cwd=ROOT,
+            cwd=checkout_root,
             env=environment,
             capture_output=True,
             text=True,
@@ -98,18 +118,24 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("requires tests/repository or tests/repository/quality", completed_process.stderr)
 
     def test_preview_ignores_ambient_engine_and_make_overrides(self):
-        environment = os.environ | {
-            "DOCKER_HOST": "tcp://unreviewed.invalid:2375",
-            "DOCKER_CONTEXT": "default",
-            "DOCKER_CONFIG": "/unreviewed",
-            "COMPOSE_FILE": "unreviewed.yml",
-            "MAKEFLAGS": "SHELL=malicious .DEFAULT_GOAL=unreviewed",
-            "PATH": f"{ROOT / 'tests/repository/fixtures/docker-context'}:{os.environ['PATH']}",
-        }
+        (checkout_root, hub_environment) = self._checkout_fixture()
+
+        environment = (
+            os.environ
+            | hub_environment
+            | {
+                "DOCKER_HOST": "tcp://unreviewed.invalid:2375",
+                "DOCKER_CONTEXT": "default",
+                "DOCKER_CONFIG": "/unreviewed",
+                "COMPOSE_FILE": "unreviewed.yml",
+                "MAKEFLAGS": "SHELL=malicious .DEFAULT_GOAL=unreviewed",
+                "PATH": f"{ROOT / 'tests/repository/fixtures/docker-context'}:{os.environ['PATH']}",
+            }
+        )
 
         completed_process = subprocess.run(
             ["make", "--no-print-directory", "tests/repository/command", "DOCKER_CONTEXT=default"],
-            cwd=ROOT,
+            cwd=checkout_root,
             env=environment,
             capture_output=True,
             text=True,
@@ -128,17 +154,23 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn("--privileged", arguments)
 
     def test_missing_context_without_terminal_refuses_before_engine_use(self):
-        environment = os.environ | {
-            "DOCKER_CONTEXT": "unreviewed",
-            "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/poison.sock",
-            "DOCKER_CONTEXT_INPUT_ORIGIN": "command line",
-            "DOCKER_CONTEXT_INPUT": "local-test",
-            "MAKELEVEL": "1",
-        }
+        (checkout_root, hub_environment) = self._checkout_fixture()
+
+        environment = (
+            os.environ
+            | hub_environment
+            | {
+                "DOCKER_CONTEXT": "unreviewed",
+                "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/poison.sock",
+                "DOCKER_CONTEXT_INPUT_ORIGIN": "command line",
+                "DOCKER_CONTEXT_INPUT": "local-test",
+                "MAKELEVEL": "1",
+            }
+        )
 
         completed_process = subprocess.run(
             ["make", "--no-print-directory", "tests/repository/command"],
-            cwd=ROOT,
+            cwd=checkout_root,
             env=environment,
             stdin=subprocess.DEVNULL,
             start_new_session=True,
@@ -152,28 +184,50 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn("docker --config", completed_process.stdout)
 
     def test_selected_context_is_resolved_to_local_socket_and_remote_is_refused(self):
+        (checkout_root, hub_environment) = self._checkout_fixture()
         directory = ROOT / "tests/repository/fixtures/docker-context"
 
-        env = os.environ | {
-            "PATH": f"{directory}:{os.environ['PATH']}",
-            "DOCKER_CONTEXT": "local-test",
-            "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/poison.sock",
-            "MAKELEVEL": "1",
-        }
+        env = (
+            os.environ
+            | hub_environment
+            | {
+                "PATH": f"{directory}:{os.environ['PATH']}",
+                "DOCKER_CONTEXT": "local-test",
+                "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/poison.sock",
+                "MAKELEVEL": "1",
+            }
+        )
 
         command = ["make", "--no-print-directory", "tests/repository/command", "DOCKER_CONTEXT=local-test"]
-        completed_process = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, check=False)
+
+        completed_process = subprocess.run(
+            command,
+            cwd=checkout_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False
+        )
 
         self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
         self.assertIn("unix:///run/user/1000/docker.sock", completed_process.stdout)
         self.assertNotIn("unix:///tmp/poison.sock", completed_process.stdout)
         command[-1] = "DOCKER_CONTEXT=remote-test"
-        completed_process = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, check=False)
+
+        completed_process = subprocess.run(
+            command,
+            cwd=checkout_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False
+        )
 
         self.assertNotEqual(0, completed_process.returncode)
         self.assertNotIn("ssh://example.invalid", completed_process.stdout)
 
     def test_interactive_menu_offers_only_local_contexts(self):
+        (checkout_root, hub_environment) = self._checkout_fixture()
         fixture = ROOT / "tests/repository/fixtures/docker-context"
 
         environment = {
@@ -189,10 +243,12 @@ class LauncherTests(unittest.TestCase):
         }
 
         environment["PATH"] = f"{fixture}:{os.environ['PATH']}"
+
+        environment.update(hub_environment)
         (pid, terminal) = pty.fork()
 
         if pid == 0:
-            os.chdir(ROOT)
+            os.chdir(checkout_root)
             os.execvpe("make", ["make", "--no-print-directory", "tests/repository/command"], environment)
 
         output = b""
@@ -229,14 +285,24 @@ class LauncherTests(unittest.TestCase):
         self.assertIn(b"--host unix:///run/user/1000/docker.sock", output)
 
     def test_multiple_make_goals_resolve_the_context_once(self):
+        (checkout_root, hub_environment) = self._checkout_fixture()
+
         with tempfile.TemporaryDirectory() as directory:
             log = pathlib.Path(directory) / "context-inspections"
             fixture = ROOT / "tests/repository/fixtures/docker-context"
-            environment = os.environ | {"PATH": f"{fixture}:{os.environ['PATH']}", "FAKE_CONTEXT_LOG": str(log)}
+
+            environment = (
+                os.environ
+                | hub_environment
+                | {
+                    "PATH": f"{fixture}:{os.environ['PATH']}",
+                    "FAKE_CONTEXT_LOG": str(log),
+                }
+            )
 
             completed_process = subprocess.run(
                 ["make", "--no-print-directory", "tests/repository/command", "help", "DOCKER_CONTEXT=local-test"],
-                cwd=ROOT,
+                cwd=checkout_root,
                 env=environment,
                 capture_output=True,
                 text=True,
@@ -247,6 +313,7 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(["inspect"], log.read_text().splitlines())
 
     def test_make_queries_do_not_select_resources_with_a_terminal(self):
+        (checkout_root, hub_environment) = self._checkout_fixture()
         fixture = ROOT / "tests/repository/fixtures/docker-context"
 
         with tempfile.TemporaryDirectory() as directory:
@@ -258,14 +325,14 @@ class LauncherTests(unittest.TestCase):
                 if key not in {"MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "GNUMAKEFLAGS", "MAKELEVEL"}
             }
 
-            environment.update(PATH=f"{fixture}:{os.environ['PATH']}", FAKE_CONTEXT_LOG=str(log))
+            environment.update(hub_environment, PATH=f"{fixture}:{os.environ['PATH']}", FAKE_CONTEXT_LOG=str(log))
 
             for options in (("-rR", "-qp"), ("--question",), ("--dry-run",)):
                 with self.subTest(options=options):
                     (pid, terminal) = pty.fork()
 
                     if pid == 0:
-                        os.chdir(ROOT)
+                        os.chdir(checkout_root)
                         os.execvpe("make", ["make", "--no-print-directory", *options, "checks/prepare"], environment)
 
                     output = b""
@@ -309,9 +376,8 @@ class LauncherTests(unittest.TestCase):
             for name in ("tools", "requirements", "operations"):
                 shutil.copytree(ROOT / name, root / name)
 
-            # Capture the current shared implementation at its shipped path;
-            # the domain caller does not source an SDK-only host wrapper.
-            shutil.copytree(ROOT / "host/tools", root / "bootstrap/acquisition/tools")
+            shutil.copytree(ROOT / "hub/bootstrap", root / "hub/bootstrap")
+            hub_environment = issued_hub(self, root)
 
             shutil.copytree(ROOT / "packages/type-requirements", root / "packages/type-requirements")
 
@@ -325,7 +391,7 @@ class LauncherTests(unittest.TestCase):
 
             launcher.write_bytes((ROOT / "tests/repository/run.sh").read_bytes())
 
-            environment = os.environ | {"NMR_SELECTED_DOCKER_ENDPOINT": "unix:///var/run/docker.sock"}
+            environment = os.environ | hub_environment | {"NMR_SELECTED_DOCKER_ENDPOINT": "unix:///var/run/docker.sock"}
             command = ["bash", str(launcher), "--print", "tests/repository"]
             completed_process = subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
 
@@ -352,6 +418,9 @@ class LauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
 
+            shutil.copytree(ROOT / "hub/bootstrap", root / "hub/bootstrap")
+            hub_environment = issued_hub(self, root)
+
             launcher = root / "tests/repository/run.sh"
 
             launcher.parent.mkdir(parents=True)
@@ -369,6 +438,7 @@ class LauncherTests(unittest.TestCase):
             ):
                 completed_process = subprocess.run(
                     ["bash", str(launcher), "--print", target],
+                    env=os.environ | hub_environment,
                     capture_output=True,
                     text=True,
                     check=False,
@@ -380,11 +450,14 @@ class LauncherTests(unittest.TestCase):
 
     def test_empty_unittest_discovery_is_not_success(self):
         with tempfile.TemporaryDirectory() as directory:
+            hub_environment = issued_hub(self, pathlib.Path(directory))
+            test_suite = pathlib.Path(hub_environment["HUB_RELEASE_ROOT"]) / "hub/test_suite.py"
+
             completed_process = subprocess.run(
                 [
                     sys.executable,
                     "-B",
-                    str(ROOT / "host/hub/test_suite.py"),
+                    str(test_suite),
                     directory,
                     "--top-level",
                     directory,
@@ -393,6 +466,7 @@ class LauncherTests(unittest.TestCase):
                     "--workers",
                     "1",
                 ],
+                env=os.environ | hub_environment,
                 capture_output=True,
                 text=True,
                 check=False,

@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 from operations.docker.engine_cache_gc import configured, install, limits, native_config, unit_files
+from tests.repository.fixtures.hub import issued_hub
 from tests.repository.quality.sources import ROOT
 
 
@@ -134,35 +135,14 @@ class EngineCacheGCTests(unittest.TestCase):
     def test_periodic_command_uses_native_limits_and_isolated_selected_engine(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-
-            common = root / "bootstrap/acquisition/tools"
-
-            common.mkdir(parents=True)
-
-            for name in (
-                "docker_context.sh",
-                "docker_client.sh",
-                "container_operation.sh",
-                "inference_native.sh",
-                "image_lifecycle.sh",
-                "work.py",
-                "__init__.py",
-            ):
-                captured_directory = "hub" if name.endswith(".py") else "tools"
-                captured_destination = common.parent / captured_directory / name
-
-                captured_destination.parent.mkdir(exist_ok=True)
-                shutil.copyfile(ROOT / "host" / captured_directory / name, captured_destination)
+            hub_environment = issued_hub(self, root)
 
             binary = root / "bin"
 
             binary.mkdir()
             git = binary / "git"
 
-            git.write_text("#!/bin/sh\n"
-                "printf '%040d\\n' 0\n")
-
-            git.chmod(0o755)
+            git.symlink_to(ROOT / "tests/repository/fixtures/deployment_engine.py")
             (root / "operations/docker").mkdir(parents=True)
 
             for name in ("engine_cache_gc.sh", "engine_cache_gc.py"):
@@ -198,6 +178,7 @@ class EngineCacheGCTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 env=os.environ
+                | hub_environment
                 | {
                     "PATH": str(binary)
                     + os.pathsep
@@ -205,6 +186,7 @@ class EngineCacheGCTests(unittest.TestCase):
                     + os.pathsep
                     + os.environ["PATH"],
                     "GC_PROBE": str(probe),
+                    "TEST_ROOT": str(root),
                     "DOCKER_HOST": "unix:///tmp/wrong.sock",
                     "HTTP_PROXY": "http://unselected.invalid",
                 },

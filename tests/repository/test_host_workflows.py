@@ -175,7 +175,13 @@ class RetainedRunTests(unittest.TestCase):
     def test_obsolete_payload_expires_then_whole_run_is_removed(self):
         old = self.publish()
         self.now += timedelta(days=8)
-        current = self.publish()
+
+        with patch('hub.work.clean_runs'):
+            current = self.publish()
+
+        self.assertTrue((old / 'inputs/payload').exists())
+        clean_runs(self.root, now=self.now - timedelta(microseconds=1))
+        self.assertTrue((current / 'inputs/payload').exists())
 
         self.assertFalse((old / 'inputs/payload').exists())
         self.assertTrue((old / 'inputs/request.json').exists())

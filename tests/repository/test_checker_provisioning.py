@@ -13,6 +13,7 @@ import tempfile
 import unittest
 import pathlib
 
+from tests.repository.fixtures.hub import issued_hub
 from tests.repository.quality.sources import ROOT
 
 
@@ -26,16 +27,17 @@ class CheckerProvisioningTests(unittest.TestCase):
         for name in ("tools", "requirements", "operations", "compose", "builds"):
             shutil.copytree(ROOT / name, self.root / name)
 
-        # The domain Make caller loads the shipped tree; capture the canonical
-        # owner source there rather than depending on an installed older release.
-        shutil.copytree(ROOT / "host/tools", self.root / "bootstrap/acquisition/tools")
+        shutil.copytree(ROOT / "hub/bootstrap", self.root / "hub/bootstrap")
+        hub_environment = issued_hub(self, self.root)
 
         shutil.copytree(ROOT / "packages/type-requirements", self.root / "packages/type-requirements")
         shutil.copyfile(ROOT / "Makefile", self.root / "Makefile")
 
-        self.environment = os.environ | {
-            "PATH": f"{ROOT / 'tests/repository/fixtures/docker-context'}:{os.environ['PATH']}"
-        }
+        self.environment = (
+            os.environ
+            | hub_environment
+            | {"PATH": f"{ROOT / 'tests/repository/fixtures/docker-context'}:{os.environ['PATH']}"}
+        )
 
     def invoke_make(self, target, *, wheelhouse, interface):
         # This test selects inputs; the native lane qualifies bootstrap builds.

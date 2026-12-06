@@ -122,27 +122,32 @@ settings file, so health has no separately maintained endpoint list.
 
 
 
-## Updating checked-in bootstrap source
+## Installing shared host tools
 
-`requirements/provider-tools-source.json` selects the acquisition source release
-and its archive SHA-256. After reviewing that pin, update the checked-in snapshot:
+`hub/release.json` selects one public release by version, archive SHA-256 and
+manifest SHA-256. Each checkout keeps its generated cold source in `hub/bootstrap`;
+the complete tools are installed once per digest in the user's data directory:
 
 ```sh
-make provider-tools/update-checked-in-source-from-pinned-release
+make hub/setup NETWORK_INTERFACE=<host-network-device>
+make hub/verify
 ```
 
-This maintenance command downloads the public archive directly over HTTPS using
-Python's standard library. The reviewed maintenance package verifies the target
-as data and checks the selected hash and archive before replacing clean source.
-The selected pin is captured before downloading; editing the pin during a transfer does not
-retarget that update. Bootstrap updating requires neither Git nor `gh`.
+Setup downloads the public archive through that host's network settings, authenticates
+its bytes and manifest, and atomically installs it. A matching installation is reused
+without networking. The frozen pin prevents an edit during transfer from retargeting
+the operation. Setup retains its own logs and result and needs neither Git nor `gh`.
+Use `make hub/import ARCHIVE=<path>` for the same admission from offline bytes.
+After changing the reviewed pin, `make hub/bootstrap/update` derives the tracked cold
+files from the authenticated installation; setup does not edit repository source.
 
 The source bundle also owns the shared host workflow helpers, `hub/work.py`
 and `tools/operator.sh`. They use the standard library and Bash without importing
 the provider runtime, so updating this source pin does not require changing a
-provider's runtime SDK or scientific Python environment. Consumers call the
-archived files directly and supply their checkout root explicitly; they do not
-maintain another independent copy.
+provider's runtime SDK or scientific Python environment. Normal Make commands
+authenticate and lease the exact installed release. Operations retain its bytes
+under `inputs/hub` before granting them to an engine; they never mount the live
+host installation.
 
 The host helper owns dated run records, selection from actual completed outputs,
 checkout leases and bounded filesystem cleanup. The provider adapter owns its
@@ -359,8 +364,9 @@ targets include that source in each artifact, and SDK callers import it from
 `packages/provider-core/src/provider_core/bound_http_proxy.py` owns the acquisition
 proxy source; the acquisition builder includes it from the candidate SDK wheel.
 The installed `provider_core` package contains both portable scientific contracts and guarded operational
-modules. The `bootstrap/acquisition/` tree is a pinned release snapshot; its
-internal `tools/` and `acquisition_tool/` paths are deliberately unchanged.
+modules. `hub/bootstrap/` contains only the generated cold-start closure.
+The complete authenticated host release stays outside the checkout, and each
+operation retains its own admitted dependency before engine execution.
 
 Public Make targets remain the supported interface. The separation applies to
 source ownership and execution policy, not to the names of published bundle

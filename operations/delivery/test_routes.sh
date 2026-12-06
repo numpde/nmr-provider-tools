@@ -13,15 +13,15 @@ elif [[ $# != 0 ]]; then
 fi
 uid=$(id -u) gid=$(id -g)
 [[ $uid != 0 && $gid != 0 && ! $root =~ [[:cntrl:],] ]] || exit 2
-source "$root/bootstrap/acquisition/tools/docker_client.sh"
+source "$HUB_RELEASE_ROOT/tools/docker_client.sh"
 [[ -v SHARED_RUNTIME_IMAGE_INPUT_ORIGIN && $SHARED_RUNTIME_IMAGE_INPUT_ORIGIN == 'command line' \
     && -v SHARED_RUNTIME_IMAGE_INPUT ]] && docker_full_image_id "$SHARED_RUNTIME_IMAGE_INPUT" \
     || { printf '%s\n' 'Use tests/deployment/route with explicit SHARED_RUNTIME_IMAGE from delivery/image/build.' >&2; exit 2; }
 image=$SHARED_RUNTIME_IMAGE_INPUT
 python=/usr/local/bin/python
-source "$root/bootstrap/acquisition/tools/docker_context.sh"
+source "$HUB_RELEASE_ROOT/tools/docker_context.sh"
 select_docker_context
-source "$root/bootstrap/acquisition/tools/container_operation.sh"
+source "$HUB_RELEASE_ROOT/tools/container_operation.sh"
 operation_begin "$root" test delivery-routes
 source "$root/operations/delivery/image_identity.sh"
 delivery_admit_release "$image"
