@@ -17,8 +17,8 @@
     },
     "acquisition_tool/adapters/public_release.py": {
       "mode": 420,
-      "sha256": "0dc00d06cd02e9d5200704f908fc7d3fbf1461399f48689555117503371f4c97",
-      "size": 15350
+      "sha256": "8bb9aac8c3c8d454882aaf8314f1fd88a9388d761f68a3d49bf57dc515121e64",
+      "size": 15669
     },
     "acquisition_tool/compose.sh": {
       "mode": 420,
@@ -706,6 +706,6 @@
       "size": 5494
     }
   },
-  "release_version": "0.16.0",
-  "source_revision": "d9b3ab480419109c54b263c94c884d1de9bf465e"
+  "release_version": "0.16.1",
+  "source_revision": "49535bce66764d25c9f6949714b76501c0aed159"
 }

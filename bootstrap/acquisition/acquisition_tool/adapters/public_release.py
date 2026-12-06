@@ -50,6 +50,10 @@ class _HttpsRedirects(urllib.request.HTTPRedirectHandler):
         )
 
         if (redirected_request is not None) and (self.proxy_authority is not None):
+            # Routing mutates Request.host; retain the origin for the TLS HTTP
+            # request, without carrying it across a later cross-origin redirect.
+            redirected_request.add_unredirected_header("Host", redirected_request.host)
+
             redirected_request.set_proxy(self.proxy_authority, "https")
 
         return redirected_request
@@ -92,6 +96,7 @@ def download_asset(
     asset_url = f"https://github.com/{repository}/releases/download/{tag}/{asset_name}"  # machine-string: GitHub public release asset route
     asset_request = urllib.request.Request(asset_url)
 
+    asset_request.add_unredirected_header("Host", asset_request.host)
     asset_request.set_proxy(proxy_authority, "https")
 
     asset_opener = urllib.request.build_opener(

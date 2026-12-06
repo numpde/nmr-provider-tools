@@ -2069,3 +2069,24 @@ file writes as the actual engine. Unknown effects remain unfinished.
 [ ] Resolve and build complete SDK release environments through Tool 0.3.0.
 [ ] Qualify/publish SDK 0.16.0, then replace all candidate source selections by
     ordinary public import and finish provider/profile qualification and rollout.
+
+SDK release execution, 2026-12-06
+-------------------------------
+
+[x] Resolve, acquire and build all five complete release environments.
+[x] Qualify and publish SDK 0.16.0, then SDK 0.16.1 after actual WLAN adoption
+    exposed a proxy-origin Host defect. The latter passed 2 artifact tests,
+    1,427 unit, 352 integration, 18 original contract, 18 rebuilt contract and
+    319 native tests. Maintained record: tmp/20261206-044609-773771_release-prepare.
+[x] Publish 0.16.1 with downloaded-byte comparison of every asset; source archive
+    SHA-256 b47f312ea559392046aefee841c61666411a3bac0138eca8e005f8a04088c8e7.
+[x] Exercise real WLAN retrieval and manifest admission in SDK, Wheelhouse,
+    nmr-input's first installation and the affected API checkout. All four now
+    consume public source revision 49535bce66764d25c9f6949714b76501c0aed159.
+
+Net LOC reduction is still an OPEN completion criterion. Current committed
+counts and projected remaining generated imports show that the earlier source-
+phase reduction is insufficient for the complete distribution. Count generated
+text and binaries separately; do not remove scientific tests to hide that gap.
+The unused Peak snapshot controller is deleted; further ownership consolidation
+must close the aggregate delta before claiming the complete cutover.
