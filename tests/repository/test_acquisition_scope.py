@@ -716,7 +716,7 @@ return 2
                                 continue
 
                             if (
-                                (len(argv) == 9) and
+                                (len(argv) == 10) and
                                 (argv[:5] == [b'python3', b'-I', b'-S', b'-B', b'-c']) and
                                 (argv[-4:] == [b'scope reporter barrier\n', b'', b'', b'']) and
                                 (channel in {'pipe_write', 'anon_pipe_write'}) and
@@ -1348,11 +1348,9 @@ acquisition_worker offline status fixture:mapped grants application || return $?
                 self.assertFalse((root / 'map-images').exists())
                 self.assertFalse((root / 'create-arguments').exists())
 
-    def test_worker_result_names_do_not_collide(self):
+    def test_worker_result_names_do_not_collide(self) -> None:
         callback = r'''
 local status=91 report_status=92
-local -a engine=(false)
-local inference_retirement_confirmed=false inference_cancellation_status=999
 acquisition_worker offline status fixture:first-worker grants application || return $?
 acquisition_worker offline report_status fixture:second-worker grants application || return $?
 printf '%s %s\n' "$status" "$report_status"
@@ -1727,7 +1725,7 @@ return 37
         self.assertEqual(['2 yes'], (root / 'caller-exit').read_text().splitlines())
         self.assertFalse(pathlib.Path((root / 'scratch').read_text().strip()).exists())
 
-    def test_unknown_native_removal_retains_scope_and_blocks_later_workers(self):
+    def test_unknown_native_removal_retains_scope_and_blocks_later_workers(self) -> None:
         # Route removal happens after the callback returns. Worker removal
         # happens inside it, allowing a later admission attempt after the fault.
         for (selected, roles, expected) in (
@@ -1761,15 +1759,34 @@ return "$first"
                 operation = pathlib.Path((root / 'scratch').read_text().strip())
                 client = pathlib.Path((root / 'engine-client').read_text().split()[1]).parent
 
-                self.addCleanup(self.rescue_native_removal, observed, caller_process.pid, operation, client)
-                (stdout, stderr) = caller_process.communicate(timeout=20)
+                # Unknown native retirement can leave pipe writers alive. Prove
+                # caller exit and retained authority before rescuing that exact
+                # test-owned group; only then drain the public streams.
+                self.addCleanup(caller_process.communicate, timeout=5)
 
-                self.assertEqual(2, caller_process.returncode, msg=(stdout, stderr))
+                self.addCleanup(self.rescue_native_removal, observed, caller_process.pid, operation, client)
+                caller_process.wait(timeout=20)
+
+                self.assertEqual(2, caller_process.returncode)
                 self.assertEqual(['2 no'], (root / 'caller-exit').read_text().splitlines())
                 self.assertEqual(expected, (root / 'callback-status').read_text())
                 self.assertFalse((root / 'retired').exists())
                 self.assertFalse((root / 'removal-attempts').exists())
-                self.assertFalse((root / 'absence-probes').exists())
+
+                if selected == 'worker-1':
+                    self.assertFalse((root / 'absence-probes').exists())
+                else:
+                    self.assertEqual(
+                        [
+                            '--all',
+                            '--quiet',
+                            '--no-trunc',
+                            '--filter',
+                            f'label=org.nmr-provider-tools.operation={operation.name}',
+                        ],
+                        (root / 'absence-probes').read_text().splitlines(),
+                    )
+
                 self.assertEqual([], list(root.glob('rm-*')))
                 self.assertEqual(str(len(roles)), (root / 'counter').read_text())
                 self.assertTrue(client.is_dir())
@@ -1778,7 +1795,7 @@ return "$first"
                 self.assertEqual(caller_process.pid, observed['session'])
                 self.assertEqual(['rm', '--force', '--volumes', f'{len(roles):064x}'], observed['command'][-4:])
 
-                for (index, role) in enumerate(roles, 1):
+                for index in range(1, len(roles) + 1):
                     identifier = f'{index:064x}'
                     receipt = operation / f'container-{index}.cid'
 

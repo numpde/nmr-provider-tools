@@ -34,20 +34,31 @@ identifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 case "$1" in
     create)
         shift
-        while [[ $1 != --cidfile ]]; do shift; done
+        # Retain the engine's created label for the owner's removal admission.
+        while [[ $1 != --cidfile ]]; do
+            if [[ $1 == --label ]]; then printf '%s\n' "${2#*=}" > "$PROBE_STATE.owner"; fi
+            shift
+        done
         printf '%s' "$identifier" > "$2"
         touch "$PROBE_STATE"
+        if [[ $PROBE_SCENARIO == uncertain-create ]]; then
+            printf 'b%.0s' {1..64}; printf '\n'; exit 7
+        fi
         printf '%s\n' "$identifier"
-        if [[ $PROBE_SCENARIO == uncertain-create ]]; then exit 7; fi
         ;;
     start)
         if [[ $PROBE_SCENARIO == primary-failure ]]; then exit 23; fi
         if [[ $PROBE_SCENARIO == attachment-timeout ]]; then sleep 5; fi
         ;;
     ps)
+        if [[ $PROBE_SCENARIO == uncertain-create ]]; then exit 0; fi
         if [[ $PROBE_SCENARIO == enumeration-failure ]]; then exit 19; fi
         if [[ $PROBE_SCENARIO == malformed-list ]]; then printf '%s\0\n' "$identifier"; exit; fi
         if [[ -e $PROBE_STATE ]]; then printf '%s\n' "$identifier"; fi
+        ;;
+    inspect)
+        [[ $2 == --format && $3 == *org.nmr-provider-tools.operation* ]]
+        cat "$PROBE_STATE.owner"
         ;;
     rm)
         touch "$PROBE_CLEANUP_READY"
@@ -244,7 +255,7 @@ exit "$status"
         )
 
         self.assertTrue(all(owned_path.is_dir() for owned_path in self.owned_paths()))
-        self.assertIn("acquisition retirement is unconfirmed", probe_process.stderr)
+        self.assertIn("Cannot dispatch after an unresolved operation effect", probe_process.stderr)
 
     def test_missing_identity_receipt_blocks_dispatch_and_retains_inputs(self):
         self.assert_identity_receipt_blocks_dispatch("missing-receipt")
@@ -283,11 +294,16 @@ exit "$status"
 
         self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
 
-    def test_success_removes_owned_containers_before_temporary_inputs(self):
+    def test_success_removes_owned_containers_before_temporary_inputs(self) -> None:
         probe_process = self.run_probe("success")
 
         self.assertEqual(0, probe_process.returncode, msg=probe_process.stderr)
-        self.assertEqual(["create", "start", "ps", "rm", "ps"], (self.directory / "calls").read_text().splitlines())
+
+        self.assertEqual(
+            ["create", "start", "ps", "inspect", "rm", "ps", "ps"],
+            (self.directory / "calls").read_text().splitlines()
+        )
+
         self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
 
     def test_failed_client_preparation_keeps_private_cause_without_false_engine_unknown(self) -> None:
@@ -341,14 +357,15 @@ exit 23
         with checkout_image_lease(consumer_root, exclusive=True):
             pass
 
-    def test_false_success_removal_and_failed_enumeration_retain_inputs(self):
+    def test_false_success_removal_and_failed_enumeration_retain_inputs(self) -> None:
         for scenario in ("residue", "enumeration-failure", "malformed-list"):
             with self.subTest(scenario=scenario):
                 probe_process = self.run_probe(scenario)
+                retained_directories = self.owned_paths()
 
                 self.assertEqual(2, probe_process.returncode, msg=probe_process.stderr)
-                self.assertTrue(all(owned_path.is_dir() for owned_path in self.owned_paths()))
-                self.assertIn("Retained operation", probe_process.stderr)
+                self.assertTrue(all(owned_path.is_dir() for owned_path in retained_directories))
+                self.assertIn(str(retained_directories[0]), probe_process.stderr)
 
     def test_primary_failure_survives_cleanup_failure(self):
         probe_process = self.run_probe("primary-failure")
@@ -529,8 +546,8 @@ docker_client_prepare() {
         (acquisition / "owner.sh").write_text(r'''acquisition_project_ids() {
     [[ $2 == 2 && $3 == unix:///fixture.sock && $4 == sha256:$(printf 'c%.0s' {1..64}) ]]
     printf 'retired\n' > "$5"
-    local -n values=$1
-    values=("$(id -u)" "$(id -g)")
+    local -n fixture_identity=$1
+    fixture_identity=("$(id -u)" "$(id -g)")
 }
 ''')
 
@@ -609,7 +626,10 @@ while a and a[0] in ('--config','--host'):
     if a[0]=='--config':
         with (p/'private-paths').open('a') as output: output.write(str(pathlib.Path(a[1]).parent)+'\n')
     a=a[2:]
-with (p/'calls.jsonl').open('a') as f: f.write(json.dumps(a)+'\n')
+# Metadata commands inherit a per-file write limit. Keep each observed call in
+# its own bounded record instead of growing a shared fixture log past that limit.
+calls=p/'calls';calls.mkdir(exist_ok=True)
+(calls/f'{len(list(calls.iterdir())):04d}.json').write_text(json.dumps(a))
 if a[0]=='compose':
     targets={'provider':{'build':{'context':'.','dockerfile':'Dockerfile'},
         'x-package':{'project':'../pyproject.toml','lock':'../pylock.toml','base':'sha256:'+'c'*64}}}
@@ -637,7 +657,11 @@ elif a[0]=='start':
     if '--requirements' in args: (stage/'scratch/install.txt').write_text('file:///wheels/fixture.whl --hash=sha256:'+result['artifact_entries'][0]['sha256']+'\n')
     print(json.dumps(result))
 elif a[0]=='inspect':
-    print('false 0')
+    if 'org.nmr-provider-tools.operation' in a[a.index('--format')+1]:
+        args=json.loads((state/a[-1]).read_text())
+        print(next(value.split('=',1)[1] for value in args if value.startswith('org.nmr-provider-tools.operation=')))
+    else:
+        print('false 0')
 elif a[0]=='logs':
     args=json.loads((state/a[-1]).read_text())
     wheel=pathlib.Path(os.environ['PROOF_POOL'])/'fixture.whl'
@@ -669,7 +693,9 @@ elif a[:2]==['image','rm']:
     aliases=json.loads((p/'image-aliases').read_text()); del aliases[a[-1]]
     (p/'image-aliases').write_text(json.dumps(aliases))
 elif a[0]=='ps':
-    for f in state.iterdir(): print(f.name)
+    selected_id=next((argument.removeprefix('id=') for argument in a if argument.startswith('id=')),None)
+    for f in state.iterdir():
+        if selected_id is None or f.name==selected_id: print(f.name)
 elif a[0]=='rm':
     if os.environ.get('PROOF_HOLD_RM'):
         (p/'rm.ready').touch()
@@ -734,7 +760,19 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                     deadline = time.monotonic() + 15
 
                     while not (evidence / ready).exists():
-                        self.assertIsNone(process.poll(), stderr.read_text())
+                        if process.poll() is not None:
+                            self.fail(
+                                stderr.read_text()
+                                + '\n'.join(
+                                    call.read_text()
+                                    for call in sorted((evidence / 'calls').glob('*.json'))
+                                )
+                                + ''.join(
+                                    build_log.read_text()
+                                    for build_log in (project / 'tmp').glob('*_build*/logs/build.log')
+                                )
+                            )
+
                         self.assertLess(time.monotonic(), deadline, stderr.read_text())
                         time.sleep(0.01)
 
@@ -775,8 +813,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         self.assertEqual(1, len(runs), stderr.read_text())
         run = runs.pop()
-        calls_path = evidence / "calls.jsonl"
-        calls = [json.loads(line) for line in calls_path.read_text().splitlines()] if calls_path.exists() else []
+        calls = [json.loads(call.read_text()) for call in sorted((evidence / 'calls').glob('*.json'))]
 
         return (status, run, calls, evidence)
 
@@ -798,7 +835,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         self.assertNotEqual(0, rejected.returncode)
         self.assertFalse((project / "tmp").exists())
-        self.assertFalse((busy / "calls.jsonl").exists())
+        self.assertFalse((busy / 'calls').exists())
         (status, run, calls, evidence) = self.transaction_case(fixture, "success", PROOF_GATE_PUBLISH="1")
 
         self.assertEqual(0, status, (evidence / "stderr").read_text())

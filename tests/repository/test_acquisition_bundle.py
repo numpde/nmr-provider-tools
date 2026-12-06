@@ -10,7 +10,6 @@ import http.server
 import json
 import os
 import pathlib
-import re
 import shutil
 import socket
 import socketserver
@@ -281,7 +280,7 @@ class AcquisitionBundleTests(unittest.TestCase):
 
         self.assertFalse((extracted / "relay.ready").exists())
 
-    def test_bundled_host_workflow_uses_the_explicit_consumer_root_without_the_sdk(self):
+    def test_bundled_host_workflow_uses_the_explicit_consumer_root_without_the_sdk(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             (source, wheel, _identity, pin) = self.fixture(root)
@@ -296,28 +295,46 @@ class AcquisitionBundleTests(unittest.TestCase):
                 archive.extractall(extracted, filter="data")
 
             checkpoint_run = root / "checkpoint capture"
+            python_image = "sha256:" + "a" * 64
+            download_image = "sha256:" + "b" * 64
 
             (checkpoint_run / "inputs").mkdir(parents=True)
 
             (checkpoint_run / "inputs/compose.json").write_text(
                 json.dumps(
                     {
-                        "services": {"download": {"image": "fixture", "network_mode": "none", "depends_on": {}}},
+                        "services": {
+                            "download": {"image": download_image, "network_mode": "none", "depends_on": {}},
+                            "volume-init": {"image": python_image, "network_mode": "none"},
+                        },
                         "volumes": {"checkpoints": {"name": "fixture-checkpoints"}},
                     }
                 )
             )
 
-            (checkpoint_run / "inputs/bake.json").write_text(
+            # The extracted phase consumes current declarations and selected
+            # immutable images, without importing an installed SDK or a builder.
+            (checkpoint_run / "inputs/images.json").write_text(
                 json.dumps(
                     {
-                        "target": {"provider": {"args": {"PYTHON_BASE": "python:fixture"}}},
+                        "x-build-targets": {"provider": {"x-package": {"base": python_image}}},
                     }
                 )
             )
 
-            projection = subprocess.run(
-                [sys.executable, "-S", "-B", str(extracted / "tools/weights.py"), str(checkpoint_run)],
+            (checkpoint_run / "inputs/request.json").write_text(json.dumps({"engine": "unix:///fixture.sock"}))
+            (checkpoint_run / "weights.json").write_text("{}")
+
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-S",
+                    "-B",
+                    str(extracted / "tools/weights.py"),
+                    "prepare",
+                    str(checkpoint_run),
+                    "download",
+                ],
                 cwd=extracted,
                 capture_output=True,
                 text=True,
@@ -325,11 +342,15 @@ class AcquisitionBundleTests(unittest.TestCase):
                 timeout=3,
             )
 
-            self.assertEqual("python:fixture\n", projection.stdout)
+            self.assertEqual(python_image + "\n", (checkpoint_run / "inputs/base.txt").read_text())
             worker = json.loads((checkpoint_run / "inputs/worker.json").read_text())
 
-            self.assertEqual({"image": "fixture"}, worker["services"]["worker-online"])
+            self.assertEqual({"image": download_image}, worker["services"]["worker-online"])
             self.assertEqual({"external": True, "name": "fixture-checkpoints"}, worker["volumes"]["checkpoints"])
+            initialization = json.loads((checkpoint_run / "inputs/initialize.json").read_text())
+
+            self.assertEqual({"image": python_image}, initialization["services"]["worker-offline"])
+            self.assertEqual(worker["volumes"], initialization["volumes"])
 
             for shell in (
                 "weights.sh",
@@ -352,12 +373,17 @@ identifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 case "$1" in
     create)
         shift
-        while [[ $1 != --cidfile ]]; do shift; done
+        while [[ $1 != --cidfile ]]; do
+            if [[ $1 == --label ]]; then printf '%s\n' "${2#*=}" > "$PROBE_STATE.owner"; fi
+            shift
+        done
         printf '%s' "$identifier" > "$2"
         touch "$PROBE_STATE"
         printf '%s\n' "$identifier" ;;
     start|logs) printf 'worker output\n'; printf 'worker detail\n' >&2 ;;
-    inspect) printf 'false 0\n' ;;
+    inspect)
+        if [[ $3 == *org.nmr-provider-tools.operation* ]]; then cat "$PROBE_STATE.owner";
+        else printf 'false 0\n'; fi ;;
     ps) if [[ -e $PROBE_STATE ]]; then printf '%s\n' "$identifier"; fi ;;
     rm) rm -- "$PROBE_STATE" ;;
     *) exit 99 ;;
@@ -396,10 +422,11 @@ operation_run untimed --network none fixture-image
                 cwd=consumer,
                 capture_output=True,
                 text=True,
-                check=True,
+                check=False,
                 timeout=20,
             )
 
+            self.assertEqual(0, operation_probe.returncode, msg=operation_probe.stderr)
             operation_runs = list((consumer / "tmp").glob("*_test"))
 
             self.assertEqual(1, len(operation_runs), msg=operation_probe.stderr)
@@ -498,7 +525,8 @@ operation_run untimed --network none fixture-image
             )
 
             self.assertNotEqual(0, probe.returncode)
-            self.assertIn("original operation owner must establish settlement", probe.stderr)
+            self.assertIn(str(run), probe.stderr)
+            self.assertIn("is unfinished", probe.stderr)
             subprocess.run([*command, "fail", str(run), "--exit-status", "23"], cwd=extracted, check=True, timeout=3)
 
     def fixture(self, root):
@@ -814,7 +842,7 @@ operation_run untimed --network none fixture-image
             self.assertFalse(output.exists())
             self.assertEqual([], list(root.glob("*.part")))
 
-    def test_dependency_payload_addition_needs_no_consumer_inventory_edit(self):
+    def test_dependency_payload_addition_needs_no_consumer_inventory_edit(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             (source, wheel, identity, pin) = self.fixture(root)
@@ -822,9 +850,13 @@ operation_run untimed --network none fixture-image
             with zipfile.ZipFile(identity, "a") as dependency:
                 dependency.writestr("linux_idmap/ordinary_new_module.py", b"VALUE = 1\n")
 
-            original_digest = re.search(r'sha256 = "([0-9a-f]{64})"', pin.read_text()).group(1)
+            bootstrap_selection = json.loads(pin.read_text())
+            (identity_artifact,) = bootstrap_selection["artifact_entries"]
 
-            pin.write_text(pin.read_text().replace(original_digest, hashlib.sha256(identity.read_bytes()).hexdigest()))
+            self.assertEqual(identity.name, identity_artifact["filename"])
+            identity_artifact["sha256"] = hashlib.sha256(identity.read_bytes()).hexdigest()
+
+            pin.write_text(json.dumps(bootstrap_selection))
 
             archive_path = root / "bundle.tar.gz"
 

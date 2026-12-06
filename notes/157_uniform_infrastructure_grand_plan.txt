@@ -2043,3 +2043,29 @@ releases absent. Wheelhouse's README download now pins public 0.2.1: its cached
 bytes match GitHub's asset digest; the formerly referenced 0.2.2 release was
 absent. No candidate has been built or published. Qualification and ordinary
 public import remain required.
+
+20. Executed bootstrap checkpoint, 2026-12-06
+============================================
+
+[x] Assemble and explicitly import current candidate source; resolve the first
+    ungrouped Tool environment through issued Tool 0.2.0.
+[x] Qualify and publish Wheelhouse v0.3.0 from 70c637f. Its maintained release
+    lane passed 5 repository, 63 unit and 2 integration tests; public readback
+    matched SHA-256 70755914b0cb8b70926c4e5a0a3719d43491367a17dbe80c6e56207679782bde.
+[x] Acquire that public Tool through the ordinary SDK lane. Generate and commit
+    the checker environment; acquire its dependencies and build the checker.
+[x] Exercise the shared owners: 50 source-import, 12 extracted-bundle,
+    18 operation/build and 56 acquisition-owner tests passed. Their maintained
+    test records are respectively 034936-377235, 040133-101187, 040608-045079
+    and 040501-636681 under tmp/20261206-*. These scopes include cancellation,
+    exact resource admission, unknown retirement and cause retention.
+
+Execution corrected three shared-owner defects: shell output locals shadowed
+the restored caller EXIT receipt, later cleanup metadata could overwrite an
+unknown native-retirement fact, and cleanup failures obscured original worker
+or creation statuses. Fixtures now honor the same label/ID protocol and bounded
+file writes as the actual engine. Unknown effects remain unfinished.
+
+[ ] Resolve and build complete SDK release environments through Tool 0.3.0.
+[ ] Qualify/publish SDK 0.16.0, then replace all candidate source selections by
+    ordinary public import and finish provider/profile qualification and rollout.
