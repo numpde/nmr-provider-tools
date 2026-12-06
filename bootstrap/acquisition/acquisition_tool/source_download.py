@@ -192,6 +192,8 @@ def acquire_images(*, network_interface: str, output_directory: pathlib.Path, im
 
             archive_path = output_directory / f'{image_number}.tar'
 
+            # Retain the pinned repository name in the OCI index. Temporary
+            # build aliases can then retire without deleting this acquired base.
             subprocess.run(
                 [
                     'podman',
@@ -201,7 +203,7 @@ def acquire_images(*, network_interface: str, output_directory: pathlib.Path, im
                     'oci-archive',
                     '--output',
                     str(archive_path),
-                    configuration_identifier,
+                    image_reference,
                 ],
                 env=command_environment,
                 check=True,
