@@ -7,7 +7,7 @@ require_container()
 import json
 import unittest
 
-from host.tools.image_retirement import metadata, select_images
+from hub.image_retirement import metadata, select_images
 
 
 class ImageRetirementTests(unittest.TestCase):

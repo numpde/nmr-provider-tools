@@ -130,7 +130,7 @@ operation_begin() {
         # endpoint, it must not block image retirement after a host-only failure.
         local record_engine=host
         if "$operation_engine_enabled"; then record_engine=$NMR_SELECTED_DOCKER_ENDPOINT; fi
-        operation_record_run=$(python3 -I -S -B "$operation_tools/work.py" --root "$operation_project_root" begin \
+        operation_record_run=$(python3 -I -S -B "$operation_tools/../hub/work.py" --root "$operation_project_root" begin \
             --operation "$record_operation" --profile "$record_profile" --engine "$record_engine" \
             --revision "$revision" --output "$record_output") || return "$?"
         printf '%s: %s\n' "$operation_record_label" "$operation_record_run" >&2
@@ -567,8 +567,8 @@ import pathlib
 import sys
 
 tools, root, run = map(pathlib.Path, sys.argv[1:4])
-sys.path.insert(0, str(tools))
-from work import complete_run, publish_images, read_record
+sys.path.insert(0, str(tools.parent))
+from hub.work import complete_run, publish_images, read_record
 
 status, capture_status = map(int, sys.argv[4:6])
 workers = []

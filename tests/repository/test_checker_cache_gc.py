@@ -146,8 +146,13 @@ class EngineCacheGCTests(unittest.TestCase):
                 "inference_native.sh",
                 "image_lifecycle.sh",
                 "work.py",
+                "__init__.py",
             ):
-                shutil.copyfile(ROOT / "host/tools" / name, common / name)
+                captured_directory = "hub" if name.endswith(".py") else "tools"
+                captured_destination = common.parent / captured_directory / name
+
+                captured_destination.parent.mkdir(exist_ok=True)
+                shutil.copyfile(ROOT / "host" / captured_directory / name, captured_destination)
 
             binary = root / "bin"
 

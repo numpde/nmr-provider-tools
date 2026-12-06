@@ -1,4 +1,4 @@
-"""Build the cold acquisition source closure from committed and pinned bytes."""
+"""Build one released host payload and derive its cold-start source closure."""
 
 from tools.container_guard import require_container
 
@@ -17,6 +17,7 @@ import tempfile
 import tomllib
 import zipfile
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 from typing import Any
 
 from tools.artifacts import fsync_directory, regular_file
@@ -24,42 +25,46 @@ from tools.installer import release as installer_release
 from tools.installer import wheel_bytes
 
 
-# These are the authored entrypoints and existing canonical shell owners.
+# One immutable inventory owns full payload membership and cold-start scope.
+# True means the file is required before an installed runtime is available.
 # repo-check: allow-module-constant
-SOURCE_FILES = (
-    "acquisition_tool/owner.sh",
-    "acquisition_tool/gateway.py",
-    "acquisition_tool/compose.sh",
-    "acquisition_tool/source_update.py",
-    "acquisition_tool/source_download.py",
-    "acquisition_tool/maintain_source.sh",
-    "acquisition_tool/adapters/__init__.py",
-    "acquisition_tool/adapters/public_release.py",
-    "acquisition_tool/__init__.py",
-    "acquisition_tool/identity_main.py",
-    "acquisition_tool/dns.py",
-    "acquisition_tool/context.py",
-    "tools/inference_native.sh",
-    "tools/docker_client.sh",
-    "tools/docker_context.sh",
-    "tools/container_operation.sh",
-    "tools/image_build.sh",
-    "tools/image_build.py",
-    "tools/image_retirement.sh",
-    "tools/image_retirement.py",
-    "tools/test.sh",
-    "tools/test_suite.py",
-    "tools/package.sh",
-    "tools/provider.mk",
-    "images/python.Dockerfile",
-    "tools/image_lifecycle.sh",
-    "tools/work.py",
-    "tools/operator.sh",
-    "tools/acquire.sh",
-    "tools/weights.sh",
-    "tools/weights.py",
-    "tools/deployment.sh",
-    "tools/deployment.py",
+SOURCE_FILES = MappingProxyType(
+    {
+        "acquisition_tool/owner.sh": False,
+        "acquisition_tool/gateway.py": False,
+        "acquisition_tool/compose.sh": False,
+        "acquisition_tool/source_update.py": True,
+        "acquisition_tool/source_download.py": True,
+        "acquisition_tool/maintain_source.sh": True,
+        "acquisition_tool/adapters/__init__.py": True,
+        "acquisition_tool/adapters/public_release.py": True,
+        "acquisition_tool/__init__.py": True,
+        "acquisition_tool/identity_main.py": False,
+        "acquisition_tool/dns.py": True,
+        "acquisition_tool/context.py": True,
+        "tools/inference_native.sh": True,
+        "tools/docker_client.sh": False,
+        "tools/docker_context.sh": False,
+        "tools/container_operation.sh": False,
+        "tools/image_build.sh": False,
+        "hub/__init__.py": True,
+        "hub/image_build.py": False,
+        "tools/image_retirement.sh": False,
+        "hub/image_retirement.py": False,
+        "tools/test.sh": False,
+        "hub/test_suite.py": False,
+        "tools/package.sh": False,
+        "tools/hub.mk": True,
+        "images/python.Dockerfile": False,
+        "tools/image_lifecycle.sh": False,
+        "hub/work.py": True,
+        "tools/operator.sh": True,
+        "tools/acquire.sh": False,
+        "tools/weights.sh": False,
+        "hub/weights.py": False,
+        "tools/deployment.sh": False,
+        "hub/deployment.py": False,
+    }
 )
 
 # The proxy and its logging formatter use the SDK's canonical sources.
@@ -257,6 +262,23 @@ def assemble_contents(
 
     for (member_name, member_bytes) in proxy_members.items():
         _add(archive_members, member_name, member_bytes)
+
+    # Bootstrap membership is a projection of this inventory, not another roster.
+    bootstrap_files = sorted(
+        [
+            member_name
+            for (member_name, is_cold) in SOURCE_FILES.items()
+            if is_cold
+        ]
+        + [
+            member_name
+            for member_name in proxy_members
+            if member_name.startswith('provider_core/')
+        ]
+        + ['type_requirements.py']
+    )
+
+    _add(archive_members, 'bootstrap-files.json', (json.dumps(bootstrap_files, indent=2) + '\n').encode())
 
     payload_inventory = {
         member_name: {

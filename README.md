@@ -137,7 +137,7 @@ as data and checks the selected hash and archive before replacing clean source.
 The selected pin is captured before downloading; editing the pin during a transfer does not
 retarget that update. Bootstrap updating requires neither Git nor `gh`.
 
-The source bundle also owns the shared host workflow helpers, `tools/work.py`
+The source bundle also owns the shared host workflow helpers, `hub/work.py`
 and `tools/operator.sh`. They use the standard library and Bash without importing
 the provider runtime, so updating this source pin does not require changing a
 provider's runtime SDK or scientific Python environment. Consumers call the
@@ -291,12 +291,13 @@ dependency locks; those are reviewed repository changes.
 
 ### Source ownership
 
-`host/tools/` contains the Bash orchestrators and the Python helpers they invoke
-on the operator's host. `packages/acquisition/acquisition_tool/` owns the authored acquisition
+`host/tools/` contains the Bash orchestrators. `host/hub/` contains the Python
+helpers they invoke on the operator's host, under the common `hub` package.
+`packages/acquisition/acquisition_tool/` owns the authored acquisition
 owner and resolver/identity sources. Host Python does not depend on the
 container-only `tools` package.
 
-`host/tools/` owns Docker selection, client setup, capture, execution, image
+The shared host code owns Docker selection, client setup, capture, execution, image
 lifecycle and retained outcomes for every caller. `operations/docker/` retains
 only the engine-cache maintenance policy and its shared-owner entrypoint.
 

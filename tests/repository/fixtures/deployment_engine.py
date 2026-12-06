@@ -31,7 +31,14 @@ if args[:2] == ['context', 'inspect']:
     print('unix:///fixture.sock')
     sys.exit(0)
 
-with (root / 'commands.jsonl').open('a') as stream:
+# Metadata clients inherit a file-size limit. Separate command records prevent
+# this fake Engine's cumulative trace from consuming a later client's budget.
+commands = root / 'commands'
+
+commands.mkdir(exist_ok=True)
+command_path = commands / f'{time.monotonic_ns():020d}-{os.getpid()}.json'
+
+with command_path.open('x') as stream:
     stream.write(json.dumps(args) + '\n')
 
 while args and (args[0] in ('--config', '--host')):
@@ -93,8 +100,13 @@ elif args[0] in ('inspect', 'logs', 'kill', 'wait'):
     record = json.loads(path.read_text())
 
     if args[0] == 'inspect':
-        assert args[1:3] == ['--format', '{{.State.Running}} {{.State.ExitCode}}']
-        print(str(record['running']).lower(), record['exit'])
+        assert args[1] == '--format'
+
+        if args[2] == '{{.State.Running}} {{.State.ExitCode}}':
+            print(str(record['running']).lower(), record['exit'])
+        else:
+            assert args[2] == '{{index .Config.Labels "org.nmr-provider-tools.operation"}}'
+            print(record['label'].removeprefix('org.nmr-provider-tools.operation='))
     elif args[0] == 'kill':
         record.update(running=False, exit=137)
         path.write_text(json.dumps(record))
@@ -105,10 +117,15 @@ elif args[0] in ('inspect', 'logs', 'kill', 'wait'):
 elif args[0] == 'ps':
     selected = args[args.index('--filter') + 1]
 
-    assert selected.startswith('label=org.nmr-provider-tools.operation=')
+    assert selected.startswith(('label=org.nmr-provider-tools.operation=', 'id='))
 
     for path in sorted(workers.glob('*.json')):
-        if json.loads(path.read_text())['label'] == selected.removeprefix('label='):
+        if (
+            (selected == ('id=' + path.stem)) or
+            (
+                json.loads(path.read_text())['label'] == selected.removeprefix('label=')
+            )
+        ):
             print(path.stem)
 
     sys.exit(0)

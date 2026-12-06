@@ -94,7 +94,7 @@ selected runtime as a dependency and record its identity, under the same lease.
 That dependency must enter every applicable capture; no per-provider copying.
 
 Concrete current examples:
-  - host/tools/image_build.py::capture_tests reads test_suite.py from the same
+  - host/hub/image_build.py::capture_tests reads test_suite.py from the same
     retained repository snapshot.
   - Net's provider/checker/geometry/inference Dockerfiles COPY the distributed
     installer container_guard.py from that snapshot.
@@ -248,18 +248,24 @@ Scoped trees and necessity
         hub.mk                 RENAME provider.mk; one shared Make frontdoor
         operator.sh            literal operator selections
         image_lifecycle.sh     existing directory-lease primitive
-        work.py                dated records and their retention
         container_operation.sh joined worker/resource lifetime
         inference_native.sh    native process supervision
         package.sh             fixed package operations
-        image_build.{sh,py}    construction and pure capture/projection
+        image_build.sh         construction lifetime
         test.sh                existing test lifetime
-        test_suite.py          existing suite engine
-        deployment.{sh,py}     deployment lifetime and pure projections
-        image_retirement.*     owned image selection/retirement
+        deployment.sh          deployment lifetime
+        image_retirement.sh    owned image retirement
         acquire.sh             declared acquisition phases
-        weights.{sh,py}        actual common checkpoint recipe
+        weights.sh             actual common checkpoint recipe
         docker_{client,context}.sh
+      hub/
+        __init__.py            real shared Python package, distinct from tools
+        work.py                dated records and their retention
+        image_build.py         source capture and pure construction projections
+        test_suite.py          existing suite engine
+        deployment.py          pure deployment projections
+        image_retirement.py    owned image selection
+        weights.py             pure checkpoint projection
       images/python.Dockerfile common environment/image recipe
     packages/
       acquisition/
@@ -287,10 +293,11 @@ Scoped trees and necessity
         type_requirements.py   its existing stdlib admission helper
         tools/
           hub.mk               same authored frontdoor as host/tools/hub.mk
-          operator.sh          current interface/input selection
-          image_lifecycle.sh   reuse the existing lease primitive
-          work.py              setup owns dated logs/results before runtime exists
+          operator.sh          host inputs and interactive choices
           inference_native.sh  join cold host processes before publishing results
+        hub/
+          __init__.py          same real Python namespace as the installed tools
+          work.py              dated setup logs/results and directory leases
         acquisition-manifest.json
     make/                      actual domain recipes/projections, where present
     compose/                   actual roles, grants and test declarations
@@ -370,7 +377,7 @@ path. A relative/unusable XDG path cannot silently select some other location.
 
   make help
     Works without an installed runtime or network access.
-  make hub/setup NETWORK_INTERFACE=<literal-WLAN>
+  make hub/setup NETWORK_INTERFACE=<host-network-device>
     Capture the pin; download with the existing route owner; admit archive SHA
     before metadata; require its manifest SHA to match the same pin. Stage and
     atomically publish ONLY the admitted source tree without replacement.

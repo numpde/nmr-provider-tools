@@ -384,7 +384,7 @@ class LauncherTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-B",
-                    str(ROOT / "host/tools/test_suite.py"),
+                    str(ROOT / "host/hub/test_suite.py"),
                     directory,
                     "--top-level",
                     directory,

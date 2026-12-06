@@ -7,6 +7,7 @@ endif
 override SHELL := /bin/bash
 override .SHELLFLAGS := -eu -o pipefail -c
 override provider_tools := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+override hub_python := $(abspath $(provider_tools)/../hub)
 override export REPRO_EXPLICIT_INPUTS := $(foreach name,PROFILE WHEELHOUSE DEPLOYMENT STAGE UPGRADE_PACKAGE TEST_SUITE,$(if $(filter command line,$(origin $(name))),$(name)))
 override export REPRO_PROFILE := $(value PROFILE)
 override export REPRO_WHEELHOUSE := $(value WHEELHOUSE)
@@ -24,7 +25,7 @@ unexport PROFILE WHEELHOUSE DEPLOYMENT STAGE UPGRADE_PACKAGE TEST_SUITE TEST_PAT
 
 override provider_inputs := source "$(provider_tools)/operator.sh" "$(REPOSITORY_ROOT)"; source "$(provider_tools)/docker_context.sh"; select_docker_context
 override provider_declaration := env -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES docker --host "$$NMR_SELECTED_DOCKER_ENDPOINT" compose --project-directory "$(REPOSITORY_ROOT)" --env-file /dev/null -f "$(REPOSITORY_ROOT)/compose/images.yaml" config --no-path-resolution --format json
-override provider_profiles := $(provider_declaration) | python3 -I -S -B "$(provider_tools)/image_build.py" profiles
+override provider_profiles := $(provider_declaration) | python3 -I -S -B "$(hub_python)/image_build.py" profiles
 
 # Ordinary operator commands:
 #   Read literal selections from Make's command-line inputs.
@@ -45,7 +46,7 @@ packages/tool packages/prepare packages/lock packages/stage packages/apply packa
 	profiles=$$($(provider_profiles)); \
 	profile=$$(choose PROFILE "$$profiles"); wheel_pool=-; \
 	package_action='$(@F)'; route=none; package_options=(); \
-	if [[ $$package_action != build ]] || $$($(provider_declaration) | python3 -I -S -B "$(provider_tools)/image_build.py" package-required "$$profile"); then wheel_pool=$$(choose WHEELHOUSE); fi; \
+	if [[ $$package_action != build ]] || $$($(provider_declaration) | python3 -I -S -B "$(hub_python)/image_build.py" package-required "$$profile"); then wheel_pool=$$(choose WHEELHOUSE); fi; \
 	if [[ " $$REPRO_EXPLICIT_INPUTS " == *' STAGE '* && $$package_action != apply ]]; then printf '%s\n' 'STAGE belongs only to packages/apply.' >&2; exit 2; fi; \
 	if [[ " $$REPRO_EXPLICIT_INPUTS " == *' UPGRADE_PACKAGE '* && $$package_action != lock && $$package_action != stage ]]; then printf '%s\n' 'UPGRADE_PACKAGE belongs only to packages/lock or packages/stage.' >&2; exit 2; fi; \
 	case $$package_action in tool|prepare|lock|stage|acquire) route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN");; esac; \
@@ -63,7 +64,7 @@ images/acquire: ## Acquire all declared immutable base/context images through th
 
 test: ## Run TEST_SUITE from compose/test.yml against PROFILE's built image; TEST_WORKERS defaults to 4.
 	@$(provider_inputs); profiles=$$($(provider_profiles)); profile=$$(choose PROFILE "$$profiles"); suite=$$(choose TEST_SUITE); \
-	if $$($(provider_declaration) | python3 -I -S -B "$(provider_tools)/image_build.py" test-pool-required "$$profile"); then export REPRO_WHEELHOUSE=$$(choose WHEELHOUSE); fi; \
+	if $$($(provider_declaration) | python3 -I -S -B "$(hub_python)/image_build.py" test-pool-required "$$profile"); then export REPRO_WHEELHOUSE=$$(choose WHEELHOUSE); fi; \
 	exec bash "$(provider_tools)/test.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$profile" "$$suite" "$$REPRO_TEST_PATTERN" "$$REPRO_TEST_WORKERS"
 
 images/retire: ## Remove obsolete owned image IDs after checking active runs, aliases and container borrowers.
@@ -82,7 +83,7 @@ up down config status logs:
 endif
 
 tmp/clean: ## Remove expired completed runs, preserving unfinished runs and borrowed inputs.
-	@python3 -I -S -B "$(provider_tools)/work.py" --root "$(REPOSITORY_ROOT)" clean
+	@python3 -I -S -B "$(hub_python)/work.py" --root "$(REPOSITORY_ROOT)" clean
 
 tmp/timer/install: ## Install the existing daily cleanup owner for this checkout.
-	@python3 -I -S -B "$(provider_tools)/work.py" --root "$(REPOSITORY_ROOT)" timer-install
+	@python3 -I -S -B "$(hub_python)/work.py" --root "$(REPOSITORY_ROOT)" timer-install

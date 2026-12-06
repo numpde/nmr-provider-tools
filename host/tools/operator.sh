@@ -14,7 +14,7 @@ choose() {
         if [[ $name == PROFILE ]]; then
             local recent_profile recent_profiles
             local -a ordered=()
-            recent_profiles=$(python3 -B "$(dirname -- "${BASH_SOURCE[0]}")/work.py" --root "$operator_root" profiles) || return $?
+            recent_profiles=$(python3 -B "$(dirname -- "${BASH_SOURCE[0]}")/../hub/work.py" --root "$operator_root" profiles) || return $?
             while IFS= read -r recent_profile; do
                 for option in "${options[@]}"; do
                     if [[ $option == "$recent_profile" ]]; then ordered+=("$option"); fi
@@ -31,7 +31,7 @@ choose() {
         fi
         if [[ $name == WHEELHOUSE && -z $choices ]]; then
             local recent_wheelhouses
-            recent_wheelhouses=$(python3 -B "$(dirname -- "${BASH_SOURCE[0]}")/work.py" --root "$operator_root" wheelhouses) || return $?
+            recent_wheelhouses=$(python3 -B "$(dirname -- "${BASH_SOURCE[0]}")/../hub/work.py" --root "$operator_root" wheelhouses) || return $?
             options=()
             while IFS= read -r option; do
                 if [[ -n $option ]]; then options+=("$option"); fi

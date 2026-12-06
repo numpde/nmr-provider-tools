@@ -18,13 +18,13 @@ if [[ ${1-} == --images ]]; then
         # Ordinary acquisition selects from the same captured declaration that
         # its record identifies. Standalone recipes may supply explicit sources.
         operation_call 'capture image acquisition declaration' 30 stdio python3 -I -S -B \
-            "$bundle/tools/image_build.py" source "$checkout_root" "$operation_record_run" compose/images.yaml
+            "$bundle/hub/image_build.py" source "$checkout_root" "$operation_record_run" compose/images.yaml
         declared_root=$operation_record_run/inputs/repository
         operation_call 'render acquired image declarations' 30 stdio "${engine[@]}" compose \
             --project-directory "$declared_root" --env-file /dev/null -f "$declared_root/compose/images.yaml" \
             config --no-path-resolution --format json > "$operation_record_run/inputs/images.json"
         operation_call 'select declared immutable images' 30 stdio python3 -I -S -B \
-            "$bundle/tools/image_build.py" image-sources "$operation_record_run/inputs/images.json" \
+            "$bundle/hub/image_build.py" image-sources "$operation_record_run/inputs/images.json" \
             > "$operation_record_run/inputs/image-references"
         mapfile -t image_references < "$operation_record_run/inputs/image-references"
         [[ ${#image_references[@]} != 0 && -n ${image_references[0]} ]] || {

@@ -11,14 +11,14 @@ test_capture() {
     # cancellation; the controller then returns the signal before any test starts.
     operation_call --controller 'capture test source' untimed stdio \
         bash -c 'trap "" HUP INT TERM; umask 022; exec "$@"' bash \
-        python3 -I -S -B "$test_tools/image_build.py" test-source \
+        python3 -I -S -B "$test_tools/../hub/image_build.py" test-source \
         "$repository_root" "$test_run" \
         > "$test_run/logs/source-capture.log" 2>&1
     operation_call 'render test profile declaration' 30 stdio "${engine[@]}" compose --env-file /dev/null \
         --project-directory "$test_run/inputs/repository" -f "$test_run/inputs/repository/compose/images.yaml" \
         config --no-path-resolution --format json > "$test_run/inputs/test-profiles.json"
     operation_call 'select test environment' 30 stdio python3 -I -S -B \
-        "$test_tools/image_build.py" test-selection "$repository_root" "$test_run" "$image_profile" "$endpoint"
+        "$test_tools/../hub/image_build.py" test-selection "$repository_root" "$test_run" "$image_profile" "$endpoint"
     if [[ -f $test_run/inputs/test-environment.profile ]]; then
         source "$test_tools/image_build.sh"
         package_capture check "$test_run/inputs/repository" "$REPRO_WHEELHOUSE" --profile "$image_profile"
@@ -29,7 +29,7 @@ test_capture() {
     operation_metadata "$test_run/inputs/test-image.json" image inspect --format \
         '{"id":{{json .Id}},"user":{{json (index .Config "User")}}}' "$test_image"
     operation_call 'admit observed test image' 30 stdio python3 -I -S -B \
-        "$test_tools/image_build.py" test-image "$test_run"
+        "$test_tools/../hub/image_build.py" test-image "$test_run"
 }
 
 test_worker() {
@@ -48,7 +48,7 @@ test_worker() {
         --project-directory "$TEST_CHECKOUT" -f "$TEST_CHECKOUT/compose/test.yml" config --format json \
         > "$test_run/inputs/test-compose.json" 2> "$test_run/logs/identity-compose.log"
     operation_call 'select test identity bootstrap' 30 stdio python3 -I -S -B \
-        "$test_tools/image_build.py" test-identity "$test_run" "$suite"
+        "$test_tools/../hub/image_build.py" test-identity "$test_run" "$suite"
     mapfile -d '' -t identity < "$test_run/inputs/test.identity"
     [[ ${#identity[@]} == 2 ]] || return 2
     operation_host_identity "$(dirname -- "$test_tools")" "${identity[0]}" "${identity[1]}" "$(id -u)" "$(id -g)"
@@ -57,7 +57,7 @@ test_worker() {
         --project-directory "$TEST_CHECKOUT" -f "$TEST_CHECKOUT/compose/test.yml" config --format json \
         > "$test_run/inputs/test-compose.json" 2> "$test_run/logs/compose.log"
     operation_call 'project test grants' 30 stdio python3 -I -S -B \
-        "$test_tools/image_build.py" test-arguments "$test_run" "$suite"
+        "$test_tools/../hub/image_build.py" test-arguments "$test_run" "$suite"
     mapfile -d '' -t options < "$test_run/inputs/test.options"
     mapfile -d '' -t grants < "$test_run/inputs/test.grants"
     mapfile -d '' -t application < "$test_run/inputs/test.application"
@@ -85,7 +85,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
         operation_begin --host "$repository_root" test "$test_directory" tests.json
         operation_call --controller 'capture host tool tests' untimed stdio \
             bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
-            python3 -I -S -B "$test_tools/image_build.py" test-source "$repository_root" "$operation_record_run"
+            python3 -I -S -B "$test_tools/../hub/image_build.py" test-source "$repository_root" "$operation_record_run"
         source_directory=$operation_record_run/inputs/repository
         operation_call 'host tool suite' untimed stdio bash -c '
             cd -- "$1"; shift

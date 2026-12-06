@@ -5,7 +5,7 @@ package_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
 package_project() {
     operation_call 'package/build projection' untimed stdio \
-        python3 -I -S -B "$package_tools/image_build.py" "$@"
+        python3 -I -S -B "$package_tools/../hub/image_build.py" "$@"
 }
 
 package_begin() {
@@ -148,7 +148,7 @@ package_resolver() {
 package_apply() {
     local apply_status=0 observation_status=0
     operation_call --effect 'apply reviewed package lock' untimed stdio \
-        python3 -I -S -B "$package_tools/image_build.py" apply "$package_root" "$package_run" "$@" || apply_status=$?
+        python3 -I -S -B "$package_tools/../hub/image_build.py" apply "$package_root" "$package_run" "$@" || apply_status=$?
     # Local process retirement permits an observation, never an automatic retry.
     # A missing/failed observation leaves the actual replacement unresolved.
     if "$inference_retirement_confirmed"; then

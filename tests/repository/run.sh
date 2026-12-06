@@ -95,7 +95,7 @@ arguments=(--init --pull=never --network=none --read-only
     --user "$uid:$gid" --tmpfs /tmp:rw,noexec,nosuid,nodev,size=67108864
     --workdir /workspace --env HOME=/tmp --env PYTHONDONTWRITEBYTECODE=1
     --env "PRIVACY_TESTS=$privacy_tests"
-    --env PYTHONPATH=/workspace:/workspace/packages/provider-core:/workspace/packages/acquisition:/workspace/packages/acquisition/build:/workspace/packages/type-requirements/src:/workspace/packages/nmr-diagnostics/src --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1
+    --env PYTHONPATH=/workspace:/workspace/host:/workspace/packages/provider-core:/workspace/packages/acquisition:/workspace/packages/acquisition/build:/workspace/packages/type-requirements/src:/workspace/packages/nmr-diagnostics/src --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1
     --env "NMR_PROVIDER_TOOLS_EXPECTED_UID=$uid" --env "NMR_PROVIDER_TOOLS_EXPECTED_GID=$gid"
     "${mounts[@]}"
     "${selection_mounts[@]}" "${selection_environment[@]}"

@@ -17,11 +17,10 @@ import tomllib
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from work import latest_output, read_image_id, read_record, run_lock, run_snapshot, selected_output, write_record
-
-# The archive root owns the acquisition package beside tools/.
+# Direct isolated scripts and package imports use the same dependency root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from hub.work import latest_output, read_image_id, read_record, run_lock, run_snapshot, selected_output, write_record
 
 from acquisition_tool.context import (
     materialize_git,
@@ -1348,7 +1347,7 @@ def record_test_image(operation_run: Path) -> None:
 
 def test_arguments(operation_run: Path, suite_name: str) -> None:
     """Project the selected offline Compose test service through existing grants."""
-    from deployment import service_probe
+    from hub.deployment import service_probe
 
     captured_inputs = operation_run / 'inputs'
     rendered_test_compose = read_record(captured_inputs / 'test-compose.json')

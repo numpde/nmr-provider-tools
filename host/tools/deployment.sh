@@ -60,7 +60,7 @@ _deployment_client() {
     if [[ ${1-} == --effect ]]; then effect_options=(--effect); shift; fi
     operation_call --controller "${effect_options[@]}" 'deployment client' untimed stdio "${engine[@]}" "$@"
 }
-_deployment_facts() { deployment_plan python3 -B "$deployment_tools/deployment.py" "$@"; }
+_deployment_facts() { deployment_plan python3 -B "$deployment_tools/../hub/deployment.py" "$@"; }
 
 _deployment_snapshot() {
     local phase=$1
@@ -95,8 +95,8 @@ deployment_run() {
     operation=$2 endpoint=$3 deployment=$4
     case "$operation" in up|down|config|status|logs) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
     cd -- "$root"
-    export PYTHONPATH=$root
     bundle=$(dirname -- "$deployment_tools")
+    export PYTHONPATH=$root:$bundle
     export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
     source "$deployment_tools/container_operation.sh"
     case "$operation" in

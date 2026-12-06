@@ -35,9 +35,13 @@ class DeploymentTests(unittest.TestCase):
             'container_operation.sh',
             'image_lifecycle.sh',
             'work.py',
+            '__init__.py',
             'inference_native.sh',
         ):
-            shutil.copyfile(ROOT / 'host/tools' / name, bundle / 'tools' / name)
+            source_directory = 'hub' if name.endswith('.py') else 'tools'
+
+            (bundle / source_directory).mkdir(exist_ok=True)
+            shutil.copyfile(ROOT / 'host' / source_directory / name, bundle / source_directory / name)
 
         shutil.copyfile(ROOT / 'host/tools/docker_client.sh', bundle / 'tools/docker_client.sh')
         verifier = bundle / 'acquisition_tool/source_update.py'
@@ -57,7 +61,7 @@ deployment_admit() {
     for name in projection native config; do
         deployment_plan python3 -B -c '
 import json,sys
-from make.bootstrap.acquisition.tools.deployment import service_probe
+from hub.deployment import service_probe
 rendered = json.load(open(sys.argv[1]))
 image = {"id": "sha256:" + "a" * 64, "user": "65532:65532"}
 service_probe(rendered, "provider", image, sys.argv[2], [sys.argv[3]], [])
@@ -120,7 +124,16 @@ printf 'unreachable\n' > "$root/after-owner"
         )
 
     def commands(self):
-        return [json.loads(line) for line in (self.root / 'commands.jsonl').read_text().splitlines()]
+        return [
+            json.loads(command_path.read_text())
+            for command_path in sorted((self.root / 'commands').glob('*.json'))
+        ]
+
+    def reset_commands(self) -> None:
+        """Remove each fake command record before the next subcase."""
+
+        for command_path in (self.root / 'commands').glob('*.json'):
+            command_path.unlink()
 
     def run_directory(self):
         return next(path for path in (self.root / 'tmp').iterdir() if path.is_dir())
@@ -227,7 +240,7 @@ printf 'unreachable\n' > "$root/after-owner"
     def test_failed_capacity_or_config_never_reaches_inventory_or_mutation(self) -> None:
         for failure in ('projection', 'native', 'config'):
             with self.subTest(failure=failure):
-                (self.root / 'commands.jsonl').unlink(missing_ok=True)
+                self.reset_commands()
                 result = self.execute(TEST_FAILURE=failure)
 
                 self.assertEqual(23, result.returncode, result.stderr)
@@ -283,7 +296,7 @@ printf 'unreachable\n' > "$root/after-owner"
             'second\n'
         ):
             with self.subTest(containers=containers):
-                (self.root / 'commands.jsonl').unlink(missing_ok=True)
+                self.reset_commands()
                 result = self.execute(TEST_CONTAINERS=containers)
 
                 self.assertNotEqual(0, result.returncode)
@@ -311,7 +324,7 @@ printf 'unreachable\n' > "$root/after-owner"
     def test_unconfirmed_provider_exit_blocks_worker_change(self):
         for state in ({'Running': True, 'ExitCode': 0}, {'Running': False, 'ExitCode': 137}):
             with self.subTest(state=state):
-                (self.root / 'commands.jsonl').unlink(missing_ok=True)
+                self.reset_commands()
                 result = self.execute(TEST_STATE=json.dumps(state), TEST_CONTAINERS='provider\n')
 
                 self.assertNotEqual(0, result.returncode)
@@ -423,7 +436,7 @@ printf 'unreachable\n' > "$root/after-owner"
             {'TEST_CONTAINERS': 'provider\n', 'TEST_STATE': '{"Running":false,"ExitCode":1}'},
         ):
             with self.subTest(values=values):
-                (self.root / 'commands.jsonl').unlink(missing_ok=True)
+                self.reset_commands()
                 result = self.execute(**values)
 
                 self.assertNotEqual(0, result.returncode)

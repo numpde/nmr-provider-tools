@@ -19,7 +19,7 @@ retirement_facts() {
         -f "$retirement_root/compose/images.yaml" config --no-path-resolution --format json \
         > "$retirement_run/inputs/declaration.json"
     operation_call 'select owned image outputs' 30 stdio python3 -I -S -B \
-        "$retirement_tools/image_retirement.py" facts "$retirement_run" "$retirement_root" "$NMR_SELECTED_DOCKER_ENDPOINT"
+        "$retirement_tools/../hub/image_retirement.py" facts "$retirement_run" "$retirement_root" "$NMR_SELECTED_DOCKER_ENDPOINT"
 }
 
 retirement_inspect() {
@@ -43,7 +43,7 @@ image_retirement_run() {
     fi
     retirement_root=$operation_project_root retirement_run=$operation_record_run
     operation_call 'admit settled image owners' 30 stdio python3 -I -S -B \
-        "$retirement_tools/image_retirement.py" guard "$retirement_run" "$retirement_root" "$endpoint"
+        "$retirement_tools/../hub/image_retirement.py" guard "$retirement_run" "$retirement_root" "$endpoint"
     retirement_read 'inventory engine images' "${engine[@]}" image ls --all --quiet --no-trunc \
         > "$retirement_run/inputs/image-ids"
     mapfile -t identifiers < "$retirement_run/inputs/image-ids"
@@ -54,7 +54,7 @@ image_retirement_run() {
     done
     retirement_facts > "$retirement_run/inputs/ownership.json"
     operation_call 'select obsolete image IDs' 30 stdio python3 -I -S -B \
-        "$retirement_tools/image_retirement.py" select "$retirement_run" "$retirement_run/inputs/images.jsonl" \
+        "$retirement_tools/../hub/image_retirement.py" select "$retirement_run" "$retirement_run/inputs/images.jsonl" \
         > "$retirement_run/inputs/candidates"
     mapfile -t candidates < "$retirement_run/inputs/candidates"
     for identifier in "${candidates[@]}"; do
@@ -65,14 +65,14 @@ image_retirement_run() {
         retirement_inspect "$identifier" > "$retirement_run/inputs/current-image.jsonl"
         retirement_facts > "$retirement_run/inputs/ownership.json"
         operation_call 'recheck image eligibility' 30 stdio python3 -I -S -B \
-            "$retirement_tools/image_retirement.py" select "$retirement_run" "$retirement_run/inputs/current-image.jsonl" \
+            "$retirement_tools/../hub/image_retirement.py" select "$retirement_run" "$retirement_run/inputs/current-image.jsonl" \
             > "$retirement_run/inputs/eligible"
         [[ $(< "$retirement_run/inputs/eligible") == "$identifier" ]] || continue
         operation_call --effect 'remove exact obsolete image' 30 stdio "${engine[@]}" image rm --no-prune "$identifier" \
             >> "$retirement_run/logs/removals.log" 2>&1
         operation_effect_pending=false
         operation_call 'record removed image' 30 stdio python3 -I -S -B \
-            "$retirement_tools/image_retirement.py" removed "$retirement_run" "$identifier"
+            "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$identifier"
     done
     operation_success='Image retirement completed; current selections, aliases and container borrowers remain protected.'
     exit 0

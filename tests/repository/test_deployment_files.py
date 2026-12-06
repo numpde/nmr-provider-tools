@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from host.tools.deployment import read_service_file, resolve_service_file
+from hub.deployment import read_service_file, resolve_service_file
 
 
 class ServiceFileTests(unittest.TestCase):
@@ -66,7 +66,7 @@ class ServiceFileTests(unittest.TestCase):
         self.bind_directory()
 
         with (
-            patch('host.tools.deployment.os.open', side_effect=AssertionError('Resolver must not open files')),
+            patch('hub.deployment.os.open', side_effect=AssertionError('Resolver must not open files')),
             patch.object(Path, 'resolve', side_effect=AssertionError('Resolver must not follow host links')),
             patch.object(Path, 'stat', side_effect=AssertionError('Resolver must not inspect files')),
         ):
@@ -188,7 +188,7 @@ class ServiceFileTests(unittest.TestCase):
         os.mkfifo(self.source)
 
         program = '''import json,sys
-from host.tools.deployment import read_service_file
+from hub.deployment import read_service_file
 try:
     read_service_file(json.loads(sys.argv[1]), 'provider', '/config/provider.toml', maximum_bytes=65536)
 except ValueError as failure:
@@ -232,7 +232,7 @@ except ValueError as failure:
         (self.directory / 'nested').symlink_to(outside, target_is_directory=True)
 
         program = '''import json,sys
-from host.tools.deployment import read_service_file
+from hub.deployment import read_service_file
 try:
     captured = read_service_file(json.loads(sys.argv[1]), 'provider', '/config/nested/provider.toml', maximum_bytes=65536)
 except ValueError as failure:
@@ -256,7 +256,7 @@ print(captured)
     def test_read_and_close_failures_preserve_original_causes(self):
         denied = PermissionError('Fixture source open refused')
 
-        with patch('host.tools.deployment.os.open', side_effect=denied):
+        with patch('hub.deployment.os.open', side_effect=denied):
             with self.assertRaises(ValueError) as failed:
                 read_service_file(self.rendered, 'provider', '/config/provider.toml', maximum_bytes=65536)
 
@@ -276,7 +276,7 @@ print(captured)
                 self.stream.close()
                 raise close_failure
 
-        with patch('host.tools.deployment.os.fdopen', side_effect=FailedClose):
+        with patch('hub.deployment.os.fdopen', side_effect=FailedClose):
             with self.assertRaises(ValueError) as failed:
                 read_service_file(self.rendered, 'provider', '/config/provider.toml', maximum_bytes=65536)
 

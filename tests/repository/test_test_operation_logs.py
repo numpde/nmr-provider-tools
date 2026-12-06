@@ -16,7 +16,7 @@ import time
 import unittest
 from pathlib import Path
 
-from host.tools.work import allocate_run, latest_output, publish_images
+from hub.work import allocate_run, latest_output, publish_images
 from tests.repository.quality.sources import ROOT
 
 
@@ -35,7 +35,8 @@ class TestOperationLogsTests(unittest.TestCase):
             "host/tools/docker_client.sh",
             "host/tools/image_lifecycle.sh",
             "host/tools/inference_native.sh",
-            "host/tools/work.py",
+            "host/hub/work.py",
+            "host/hub/__init__.py",
         ):
             captured_source = self.bundle_root / Path(source_relative).relative_to("host")
 
@@ -49,6 +50,8 @@ printf '%s\n' "$*" >> "$PROBE_CALLS"
 identifier=${@: -1}
 case "$1" in
     create)
+        [[ $2 == --label && $3 == org.nmr-provider-tools.operation=* ]] || exit 98
+        owner=${3#org.nmr-provider-tools.operation=}
         sequence=1
         if [[ -f $PROBE_CALLS.sequence ]]; then read -r sequence < "$PROBE_CALLS.sequence"; fi
         printf -v identifier '%064x' "$sequence"
@@ -58,6 +61,7 @@ case "$1" in
         printf '%s' "$identifier" > "$2"
         mkdir -p "$PROBE_STATE"
         printf 'true 0\n' > "$PROBE_STATE/$identifier"
+        printf '%s\n' "$owner" > "$PROBE_STATE/$identifier.owner"
         printf '%s\n' "$identifier"
         [[ $PROBE_SCENARIO != uncertain-create && $PROBE_SCENARIO != uncertain-retry ]] || exit 7 ;;
     start)
@@ -71,7 +75,13 @@ case "$1" in
         if [[ $PROBE_SCENARIO == worker-failure || $PROBE_SCENARIO == both-failures || $PROBE_SCENARIO == handled-failure || $PROBE_SCENARIO == swallowed-failure ]]; then status=23; fi
         printf 'false %s\n' "$status" > "$PROBE_STATE/$identifier"
         exit "$status" ;;
-    inspect) cat "$PROBE_STATE/$identifier" ;;
+    inspect)
+        [[ $2 == --format ]] || exit 98
+        case "$3" in
+            '{{.State.Running}} {{.State.ExitCode}}') cat "$PROBE_STATE/$identifier" ;;
+            '{{index .Config.Labels "org.nmr-provider-tools.operation"}}') cat "$PROBE_STATE/$identifier.owner" ;;
+            *) exit 98 ;;
+        esac ;;
     kill) printf 'false 137\n' > "$PROBE_STATE/$identifier" ;;
     wait) printf '137\n' ;;
     logs)
@@ -91,8 +101,20 @@ case "$1" in
         printf '%s stderr\n' "$prefix" >&2
         [[ $PROBE_SCENARIO != log-failure && $PROBE_SCENARIO != both-failures ]] || exit 17 ;;
     ps)
+        [[ ${@: -2:1} == --filter ]] || exit 98
         if [[ -d $PROBE_STATE ]]; then
-            for state in "$PROBE_STATE"/*; do printf '%s\n' "${state##*/}"; done
+            for state in "$PROBE_STATE"/*; do
+                container_id=${state##*/}
+                [[ $container_id =~ ^[0-9a-f]{64}$ ]] || continue
+                case "$identifier" in
+                    id=*) [[ $container_id == "${identifier#id=}" ]] || continue ;;
+                    label=org.nmr-provider-tools.operation=*)
+                        read -r owner < "$state.owner"
+                        [[ $owner == "${identifier#label=org.nmr-provider-tools.operation=}" ]] || continue ;;
+                    *) exit 98 ;;
+                esac
+                printf '%s\n' "$container_id"
+            done
         fi ;;
     rm)
         if [[ $PROBE_SCENARIO == held-cleanup ]]; then
@@ -100,7 +122,7 @@ case "$1" in
             while [[ ! -e $PROBE_CLEANUP_RELEASE ]]; do sleep 0.01; done
         fi
         if [[ $PROBE_SCENARIO != cleanup-failure ]]; then
-            rm "$PROBE_STATE/$identifier"
+            rm "$PROBE_STATE/$identifier" "$PROBE_STATE/$identifier.owner"
             if [[ -z $(ls -A "$PROBE_STATE") ]]; then rmdir "$PROBE_STATE"; fi
         fi ;;
     *) exit 99 ;;
@@ -404,7 +426,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         self.assertFalse((self.fixture_directory / "report-fact.native").exists())
         finalization_log = test_run / "logs/finalization.log"
 
-        self.assertIn("Container cleanup could not release", finalization_log.read_text())
+        self.assertIn("Operation effects or resource retirement could not be confirmed.", finalization_log.read_text())
         self.assertEqual(0o600, finalization_log.stat().st_mode & 0o777)
         self.assertTrue((self.fixture_directory / "state").exists())
 
@@ -516,7 +538,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         test_result = json.loads((test_run / "result.json").read_text())
 
         self.assertFalse(test_result["logs_collected"])
-        self.assertNotIn("create ", (self.fixture_directory / "calls").read_text())
+        self.assertFalse((self.fixture_directory / "calls").exists())
 
     def test_log_directory_refusal_is_known_failed_without_worker_creation(self) -> None:
         (lane_process_result, test_run) = self.run_probe("refused-log-directory")
@@ -524,7 +546,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         self.assertNotEqual(0, lane_process_result.returncode)
         self.assertTrue(test_run.name.endswith(".failed"))
         self.assertEqual([], json.loads((test_run / "result.json").read_text())["workers"])
-        self.assertNotIn("create ", (self.fixture_directory / "calls").read_text())
+        self.assertFalse((self.fixture_directory / "calls").exists())
 
     def test_later_worker_cannot_exceed_the_whole_lane_log_budget(self) -> None:
         (lane_process_result, test_run) = self.run_probe("aggregate-logs")

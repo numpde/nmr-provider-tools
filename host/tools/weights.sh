@@ -89,7 +89,7 @@ operation_begin "$weights_root" "weights-$weights_action" checkpoints weights.js
 weights_run=$operation_record_run
 operation_call --controller 'capture checkpoint source' untimed stdio \
     bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
-    python3 -I -S -B "$weights_tools/weights.py" capture "$weights_root" "$weights_run"
+    python3 -I -S -B "$weights_tools/../hub/weights.py" capture "$weights_root" "$weights_run"
 weights_source=$weights_run/inputs/repository
 operation_call 'render checkpoint grants' 30 stdio "${engine[@]}" compose \
     --project-directory "$weights_source" --env-file /dev/null \
@@ -100,7 +100,7 @@ operation_call 'render checkpoint base' 30 stdio "${engine[@]}" compose \
     -f "$weights_source/compose/images.yaml" config --format json \
     > "$weights_run/inputs/images.json" 2> "$weights_run/logs/images.log"
 operation_call 'project checkpoint phases' 30 stdio python3 -I -S -B \
-    "$weights_tools/weights.py" prepare "$weights_run" "$weights_action"
+    "$weights_tools/../hub/weights.py" prepare "$weights_run" "$weights_action"
 read -r weights_base < "$weights_run/inputs/base.txt"
 read -r weights_volume < "$weights_run/inputs/volume.txt"
 if [[ $weights_action == download ]]; then

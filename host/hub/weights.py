@@ -5,10 +5,10 @@ import hashlib
 import sys
 from pathlib import Path
 
-from image_build import acquired_image, selected_build_image
-from work import read_record, write_record
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from hub.image_build import acquired_image, selected_build_image
+from hub.work import read_record, write_record
 from acquisition_tool.context import materialize_checkout
 
 

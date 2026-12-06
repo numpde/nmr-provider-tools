@@ -330,7 +330,7 @@ class AcquisitionBundleTests(unittest.TestCase):
                     sys.executable,
                     "-S",
                     "-B",
-                    str(extracted / "tools/weights.py"),
+                    str(extracted / "hub/weights.py"),
                     "prepare",
                     str(checkpoint_run),
                     "download",
@@ -461,7 +461,7 @@ operation_run untimed --network none fixture-image
                     "-I",
                     "-S",
                     "-B",
-                    str(extracted / "tools/deployment.py"),
+                    str(extracted / "hub/deployment.py"),
                     "inventory",
                     str(consumer),
                     str(rendered),
@@ -474,7 +474,7 @@ operation_run untimed --network none fixture-image
             )
 
             self.assertEqual(b"selected-provider\0", providers.read_bytes())
-            command = [sys.executable, "-I", "-S", "-B", str(extracted / "tools/work.py"), "--root", str(consumer)]
+            command = [sys.executable, "-I", "-S", "-B", str(extracted / "hub/work.py"), "--root", str(consumer)]
 
             result = subprocess.run(
                 [
@@ -513,7 +513,7 @@ operation_run untimed --network none fixture-image
                     "import runpy,sys; owner=runpy.run_path(sys.argv[1]); "
                     "assert not any(name.startswith('provider_core') for name in sys.modules); "
                     "owner['require_settled_engine_runs'](owner['Path'](sys.argv[2]), sys.argv[3])",
-                    str(extracted / "tools/work.py"),
+                    str(extracted / "hub/work.py"),
                     str(consumer),
                     "unix:///fixture.sock",
                 ],
@@ -621,7 +621,7 @@ operation_run untimed --network none fixture-image
             self.assertEqual(first.read_bytes(), second.read_bytes())
 
             expected = (
-                {"compose/acquisition.yml", "acquisition-manifest.json"}
+                {"compose/acquisition.yml", "acquisition-manifest.json", "bootstrap-files.json"}
                 | set(SOURCE_FILES)
                 | {
                     ("provider_core/" + name)
@@ -813,13 +813,13 @@ operation_run untimed --network none fixture-image
             (source, wheel, identity, pin) = self.fixture(root)
             output = root / "bundle.tar.gz"
 
-            (source / "packages/acquisition" / SOURCE_FILES[0]).unlink()
+            (source / "packages/acquisition" / "acquisition_tool/owner.sh").unlink()
 
             with self.assertRaises(FileNotFoundError):
                 self.build(root, output, source, wheel, pin)
 
             self.assertFalse(output.exists())
-            (source / "packages/acquisition" / SOURCE_FILES[0]).write_text("# restored\n")
+            (source / "packages/acquisition" / "acquisition_tool/owner.sh").write_text("# restored\n")
             identity.write_bytes(b"changed dependency")
 
             with self.assertRaisesRegex(ValueError, r"captured SHA-256 .* differs from locked acquisition SHA-256"):

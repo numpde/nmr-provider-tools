@@ -241,27 +241,27 @@ linux-idmap/python-socks source leaves six times would not add another decision.
 nmr-provider-tools target authored host tree:
 
   host/images/python.Dockerfile            MOVE paired existing assembly stages
-  host/tools/__init__.py
-  host/tools/provider.mk                   MOVE common Make input/front doors
+  host/hub/__init__.py
+  host/tools/hub.mk                   MOVE common Make input/front doors
   host/tools/operator.sh
   host/tools/docker_context.sh
   host/tools/docker_client.sh
   host/tools/image_lifecycle.sh
   host/tools/inference_native.sh
   host/tools/container_operation.sh
-  host/tools/work.py
+  host/hub/work.py
   host/tools/package.sh                    ADD: fixed package transaction
   host/tools/image_build.sh
-  host/tools/image_build.py
+  host/hub/image_build.py
   host/tools/test.sh                       ADD: fixed test transaction
-  host/tools/test_suite.py                 MOVE generic existing suite engine
+  host/hub/test_suite.py                 MOVE generic existing suite engine
   host/tools/deployment.sh
-  host/tools/deployment.py
+  host/hub/deployment.py
   host/tools/image_retirement.sh           MOVE existing retirement owner
-  host/tools/image_retirement.py           MOVE existing pure selection
+  host/hub/image_retirement.py           MOVE existing pure selection
   host/tools/acquire.sh
   host/tools/weights.sh
-  host/tools/weights.py
+  host/hub/weights.py
   packages/acquisition/compose/acquisition.yml
   packages/acquisition/acquisition_tool/__init__.py
   packages/acquisition/acquisition_tool/owner.sh
@@ -288,13 +288,14 @@ ADD host/images/python.Dockerfile: COPY AND EDIT the actual Chef/Mol Dockerfiles
   genuinely different assembly. The selected canonical recipe is captured with
   the released owner, so no provider maintains a second copy.
 
-KEEP host/__init__.py and host/tools/__init__.py: real package boundaries.
-ADD host/tools/provider.mk: move existing repeated literal-input/origin transport
+KEEP host/hub/__init__.py: the real shared Python package. A regular hub package
+  avoids collision with provider-owned tools packages; no import loader or alias.
+ADD host/tools/hub.mk: move existing repeated literal-input/origin transport
   and ordinary package/build/test/up/down/status/cleanup front doors here from
   the donor Makefiles. All six include the same shipped fragment. Local Makefiles
   provide repository root and real domain targets; no per-repo copy of generic
   Make selection/shell recipes and no runtime profile roster remain.
-CHANGE host/tools/operator.sh: one literal CLI/TTY/WLAN/cache selection owner;
+CHANGE host/tools/operator.sh: one literal CLI/TTY/network/cache choice owner;
   absorb wheelhouse_path.sh. No automatic default interface/cache.
 CHANGE host/tools/docker_context.sh: absorb its two tiny context CLI adapters.
 CHANGE host/tools/docker_client.sh: private selected-endpoint client and exact
@@ -305,29 +306,29 @@ KEEP host/tools/inference_native.sh: process/controller join, cancellation,
 CHANGE host/tools/container_operation.sh: sole generic worker/CLI lifetime,
   narrow inspection projections and private cleanup. All fixed transactions,
   including acquisition, delegate actual common effects to it.
-KEEP host/tools/work.py: dated publication, selected outputs, dependencies and
+KEEP host/hub/work.py: dated publication, selected outputs, dependencies and
   cleanup. Filesystem publication is independent of Docker.
 ADD host/tools/package.sh: capture/select/run/publish for the fixed Wheelhouse
   operations, including reviewed stage/apply. No solver or pip-lock parser here.
 CHANGE host/tools/image_build.sh: fixed captured offline build order for every
   declared target; complete lock checks, common context and image publication.
-CHANGE host/tools/image_build.py: pure declaration/selection/export/metadata
+CHANGE host/hub/image_build.py: pure declaration/selection/export/metadata
   transforms; absorb duplicated generic provider capture and admission.
 ADD host/tools/test.sh: test image/suite selection and owned execution/evidence;
   reuse existing unittest/SDK runner behavior, not a new discovery framework.
 MOVE generic discovery/parallel-result/asyncio-error behavior from
-  packages/provider-core/tests/run_suite.py -> host/tools/test_suite.py:
+  packages/provider-core/tests/run_suite.py -> host/hub/test_suite.py:
   one shipped IN-WORKER suite engine used by SDK, providers and maintainer tests.
   Copy/edit the actual donor; no new runner framework. SDK installed-package
   origin admission remains its own domain check. Remove Peak/Magnet copies.
   Runner-owned observer state belongs to the runner instance, not mutable globals.
 CHANGE host/tools/deployment.sh: retain domain preflight callback contract;
   all generic worker/client lifetime calls the same container operation owner.
-KEEP host/tools/deployment.py: pure rendered-service grants, census/admission
+KEEP host/hub/deployment.py: pure rendered-service grants, census/admission
   and actual image facts; science remains in product projections.
 MOVE operations/docker/image_retirement.sh -> host/tools/image_retirement.sh:
   fixed selection/deletion transaction through common operation/lease owner.
-MOVE operations/docker/image_retirement.py -> host/tools/image_retirement.py:
+MOVE operations/docker/image_retirement.py -> host/hub/image_retirement.py:
   pure eligibility/protection calculation; strip raw subprocess effects.
 CHANGE host/tools/acquire.sh: single normal acquisition CLI, including exact
   tool/release artifacts and declared immutable base/frontend images. Reuse
@@ -342,7 +343,7 @@ CHANGE host/tools/weights.sh: ALL actions use the same operation owner, includin
   subshell/trap/publication ownership and unleased downloads. Preserve the fixed
   checkpoint sequence and durable output; this file being shared already does
   not excuse its second lifetime implementation.
-KEEP host/tools/weights.py: its pure writable-volume projection differs from
+KEEP host/hub/weights.py: its pure writable-volume projection differs from
   read-only deployment probes; do not merge unlike authority grants.
 
 DELETE host/tools/adapters/docker_context.sh -> docker_context.sh.
@@ -649,7 +650,7 @@ leave a private fallback compiler alongside the new front door.
 5. Common provider files and distribution rules
 -----------------------------------------------
 
-Every provider CHANGE Makefile: include shipped tools/provider.mk for ordinary
+Every provider CHANGE Makefile: include shipped tools/hub.mk for ordinary
 front doors and literal engine/route/target/deployment/pool/test input transport.
 Inline trivial product variables/includes, remove mirrored profile rosters,
 retain genuine domain targets. Generic Make recipes are not copied six times.
@@ -2116,6 +2117,13 @@ Current public inputs and distribution assessment, 2026-12-06
     The issuer's existing manifest digest joins version/archive SHA in that ONE
     pin; this removes retained archives and a new paired publisher. The host,
     checkout, SDK-authored and captured-input responsibilities are separate.
+[x] Add the three-field pin admission and authenticate the manifest before
+    parsing it. The focused source-update lane passed 53 tests; checked-in
+    consumer pins move with the public distribution cutover below.
+[x] Give shared host Python its own real hub package, distinct from provider
+    tools packages. Derive the cold-file roster from the same immutable release
+    inventory. The affected bundle, work, deployment, log-retention and image-
+    retirement lanes passed 81 tests. SDK self-adoption remains below.
 [ ] Implement that scoped distribution/capture cutover and its ordinary cold
     setup/frontdoor contract across all ten clients. Note 161 is a proposal and
     plan assessment, not installed-source or deployment acceptance.
@@ -2128,6 +2136,6 @@ Before note 161, the committed ten-repository delta was +13,251 text lines,
 with two binary additions counted separately. This remains a failed C9 gate;
 generated copying cannot be excluded from the count or disguised as code loss.
 
-Including the alternatives/workshop notes, this commit's measured snapshot is
+At the end of the alternatives workshop, the measured snapshot was
 135,197 added / 121,328 deleted; net +13,869 text lines, plus two binary
 additions reported separately. C9 is still open; the distribution is not cut over.

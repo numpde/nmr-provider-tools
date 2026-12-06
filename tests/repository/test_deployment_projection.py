@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-from host.tools.deployment import capacity_probe, service_probe
+from hub.deployment import capacity_probe, service_probe
 
 
 class CapacityProbeTests(unittest.TestCase):
@@ -89,7 +89,7 @@ class CapacityProbeTests(unittest.TestCase):
                 sys.executable,
                 '-B',
                 '-c',
-                'import os, sys; from host.tools.deployment import capacity_probe; '
+                'import os, sys; from hub.deployment import capacity_probe; '
                 'os.umask(0); capacity_probe(sys.argv[1], ("image", b"private"), "print(1)")',
                 str(probe_prefix),
             ],

@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 
-from host.tools.work import checkout_image_lease
+from hub.work import checkout_image_lease
 from tests.repository.quality.sources import ROOT
 
 
@@ -443,14 +443,15 @@ exit 23
             "image_lifecycle.sh",
             "inference_native.sh",
             "work.py",
+            "__init__.py",
             "image_build.sh",
             "image_build.py",
             "package.sh",
         ):
-            destination = bundle / "tools" / relative
+            destination = bundle / ("hub" if relative.endswith(".py") else "tools") / relative
 
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / "host/tools" / relative, destination)
+            shutil.copyfile(ROOT / "host" / ("hub" if relative.endswith(".py") else "tools") / relative, destination)
 
         acquisition = bundle / "acquisition_tool"
 
@@ -551,7 +552,7 @@ docker_client_prepare() {
 }
 ''')
 
-        with (bundle / "tools/work.py").open("a") as publication:
+        with (bundle / "hub/work.py").open("a") as publication:
             publication.write(r'''
 _fixture_publish_images = publish_images
 def publish_images(*arguments):

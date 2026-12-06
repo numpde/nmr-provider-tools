@@ -15,8 +15,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from work import read_record, require_settled_engine_runs, run_lock, run_snapshot, write_record
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hub.work import read_record, require_settled_engine_runs, run_lock, run_snapshot, write_record
 
 
 def image_identity(image_reference: object) -> str:
