@@ -2183,3 +2183,35 @@ API execution also exposed missing GNU timeout/flock in its Alpine checker;
 these belong in the existing APK declaration/lock, not compatibility wrappers.
 The other deductions await terminal API-frontdoor evidence. These scores remain
 open pending correction and independent reassessment; they are not acceptance.
+
+Public distribution and committed accounting, 2026-12-06 17:19 UTC
+----------------------------------------------------------------
+
+SDK 0.17.2 is public from c1ca62a4. Ordinary four-worker release preparation
+passed 1,429 unit, 352 integration, 18 original and 18 rebuilt contract, and
+319 native checks. The 156 runtime library files are byte-identical to 0.17.1.
+The archive SHA is 32d85d65aae574c7f632a7693bae47358f19f58af15f79878ea277a62284ee61;
+manifest SHA is 5840d409c023ac87fa27bbf435cb0ddc1c1a3eda516e2e40f8e0f305b78ee69b.
+Nine clients completed ordinary setup, cold regeneration and verification.
+API remains the tenth in-progress caller; its pin update is not acceptance.
+SECS's formerly rejected 71,388-byte declaration now passes the real test lane.
+Net's fresh dependency preparation/build and 10 checker + 28 artifact checks
+passed after actual BuildKit termination and exact owned-resource recovery.
+
+C9 NOW PASSES for the committed snapshot: 112,441 added / 209,518 deleted,
+net -97,077 text lines; binaries 0 added / 7 removed / 0 modified. All tracked
+source, tests, documentation and generated/imported distribution are counted.
+Baselines remain the ten recorded above, including API 9823b810; the snapshot
+uses SDK a1e23b7b and still-unmigrated committed API 877a7e02. The separate API
+working-tree estimate, INCLUDING its intended untracked bootstrap/helpers and
+excluding user note 197, would make the aggregate -109,263 text lines and eight
+binary removals. That estimate is not substituted into the committed total.
+This supersedes the older positive C9 snapshots, not the remaining rollout gates.
+
+Actual normal-Make TERM testing lowered recovery's round-2 score from 10 to 8:
+the API borrower retired, but its outer host run did not consume that proof and
+a completed held anchor retained the checkout lease. Exact native control and
+positive borrower evidence permitted bounded recovery. The owning correction
+must keep API coordinator status separate from SDK native-group/lease/publication
+responsibility. The remaining review scores are not raised by these releases or
+LOC totals; actual corrected entrypoint evidence and reassessment are still due.
