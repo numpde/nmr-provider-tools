@@ -1,7 +1,7 @@
 """Discover suites and report failures, including unowned asyncio errors.
 
-Copied from the installed SDK runner: module fixtures stay together, workers
-have bounded lifetimes, and nested runners observe each asyncio error once.
+Module fixtures stay together, workers have bounded lifetimes, and nested
+runners observe each asyncio error once.
 Containment and installed-package admission belong to the invoking lane.
 """
 
@@ -459,7 +459,7 @@ def run_suite(
         if worker_count > 1:
             return _run_parallel(test_suite, relative_suite, top_level, worker_count)
 
-        print("WARNING: tests are running serially. Use TEST_WORKERS=4 to enable parallel execution.", file=sys.stderr)
+        print("WARNING: tests are running serially.", file=sys.stderr)
 
     started_at = time.monotonic()
 
