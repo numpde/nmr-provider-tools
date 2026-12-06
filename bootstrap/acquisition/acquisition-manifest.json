@@ -87,8 +87,8 @@
     },
     "acquisition_tool/source_download.py": {
       "mode": 420,
-      "sha256": "d4d6ab3896b9d9ce83578dc493fd87a213b9750b552c4e026b87d081ce36c97e",
-      "size": 11976
+      "sha256": "3cf7d5c204cb7426944d8b02acb81e4ae165d9dfcf93cc31c2540b1b7c3fc11b",
+      "size": 12587
     },
     "acquisition_tool/source_update.py": {
       "mode": 420,
@@ -707,5 +707,5 @@
     }
   },
   "release_version": "0.16.0",
-  "source_revision": "5538b07111c21bdeda4d45dc26b424f20a423e0e"
+  "source_revision": "f75daf7a482f2dcbe042fadab3baf6aefc573bba"
 }
