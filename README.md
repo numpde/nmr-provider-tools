@@ -255,6 +255,11 @@ targets and arguments.
 
 Run `make help` to see the available commands. Builds, tests and deployments use Docker on Linux/amd64.
 
+Host commands require Bash, Python, GNU coreutils and util-linux `flock`.
+Minimal checker images need those utilities too: BusyBox `timeout` lacks the
+foreground deadline policy, and BusyBox `flock` lacks the shared lease's wait
+options. Declare the utilities in the image's existing package intent.
+
 Run the reproducible failure-sequence corpus against the installed package with
 `make tests/fuzz/provider-core DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse`.
 It covers local TLS stalls, cooperative and blocked cleanup, interpreter retries

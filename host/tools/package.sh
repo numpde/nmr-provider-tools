@@ -122,9 +122,11 @@ package_acquire_os() {
         --tmpfs /tmp:rw,nosuid,nodev,size=512m --mount "type=bind,src=$os_pool,dst=/archives" --entrypoint /bin/sh)
     os_command=(-eu -c '
         mkdir -p /tmp/apt/lists/partial
-        apt-get -o Dir::State::lists=/tmp/apt/lists -o Dir::Cache::archives=/archives \
+        # APT normally switches root to _apt with setgroups/seteuid. This
+        # no-capability worker must retain its mapped container-root identity.
+        apt-get -o APT::Sandbox::User=root -o Dir::State::lists=/tmp/apt/lists -o Dir::Cache::archives=/archives \
             -o Acquire::http::Proxy="$http_proxy" -o Acquire::https::Proxy="$https_proxy" update
-        apt-get -o Dir::State::lists=/tmp/apt/lists -o Dir::Cache::archives=/archives \
+        apt-get -o APT::Sandbox::User=root -o Dir::State::lists=/tmp/apt/lists -o Dir::Cache::archives=/archives \
             -o Acquire::http::Proxy="$http_proxy" -o Acquire::https::Proxy="$https_proxy" \
             --download-only --reinstall --no-install-recommends --yes install "$@"
     ' apt-packages "${os_packages[@]}")
