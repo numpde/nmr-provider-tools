@@ -4,7 +4,7 @@
 # is part of this lane. The common operation retires its temporary workers.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-shared=$root/bootstrap/acquisition/tools
+shared=${HUB_RELEASE_ROOT:?Run through make}/tools
 source "$shared/docker_context.sh"
 select_docker_context
 source "$shared/operator.sh" "$root"

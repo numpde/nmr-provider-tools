@@ -6,7 +6,7 @@ if [[ $root =~ [[:cntrl:],] ]]; then
     printf '%s\n' 'Cannot mount test inputs: checkout path contains a comma or control character.' >&2
     exit 2
 fi
-shared=$root/bootstrap/acquisition/tools
+shared=${HUB_RELEASE_ROOT:?Run through make}/tools
 source "$shared/docker_context.sh"
 select_docker_context
 source "$shared/container_operation.sh"
@@ -17,7 +17,7 @@ operation_call 'render test base declaration' 30 stdio "${engine[@]}" compose \
 base_reference=$(python3 -I -S -B -c \
     'import json,sys; print(json.load(open(sys.argv[1]))["services"]["acquisition-bootstrap"]["image"])' \
     "$operation_record_run/inputs/images.json")
-base_image=$(python3 -I -S -B "$shared/image_build.py" acquired-image \
+base_image=$(python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" acquired-image \
     "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$base_reference")
 ordered_container_retirement=true
 record_container() {
@@ -29,7 +29,7 @@ read -r resolved_image platform extra < "$operation_directory/base"
 docker_full_image_id "$resolved_image" && [[ $platform == linux/amd64 && -z $extra ]] || {
     printf '%s\n' 'The pinned Python base has invalid selected-engine metadata.' >&2; exit 2;
 }
-operation_host_identity "$root/bootstrap/acquisition" "$base_image" /usr/local/bin/python3 "$(id -u)" "$(id -g)"
+operation_host_identity "$operation_record_run/inputs/hub" "$base_image" /usr/local/bin/python3 "$(id -u)" "$(id -g)"
 uid=$operation_host_uid gid=$operation_host_gid
 mkdir -m 700 "$operation_directory/route" "$operation_directory/relay-ready"
 route=$operation_directory/route

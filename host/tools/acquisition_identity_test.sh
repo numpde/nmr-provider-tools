@@ -2,14 +2,14 @@
 # Exercise the cold identity adapter against its exact released dependency.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-shared=$root/bootstrap/acquisition/tools
+shared=${HUB_RELEASE_ROOT:?Run through make}/tools
 source "$shared/docker_context.sh"
 select_docker_context
 source "$shared/container_operation.sh"
 operation_begin "$root" test acquisition-identity tests.json
 # Use the ordinary build's complete bootstrap environment. This test neither
 # reparses a dependency lock nor creates an unrecorded image of its own.
-bootstrap_image=$(python3 -I -S -B "$shared/image_build.py" selected-image \
+bootstrap_image=$(python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" selected-image \
     "$root" acquisition-bootstrap "$NMR_SELECTED_DOCKER_ENDPOINT")
 operation_run 60 --pull never --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --pids-limit 64 --memory 128m \
