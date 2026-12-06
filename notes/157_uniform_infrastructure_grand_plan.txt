@@ -2026,5 +2026,12 @@ after on all changed Python paths; the API caller's findings fell from 259 to
 passed. Behavioral tests, candidate assembly/import, builds, public releases,
 pushes and rollouts have not run in this source phase.
 
-Adding API baseline 9823b810 to the nine-repository baselines above, the updated
-aggregate is 33,941 added / 108,750 deleted: net -74,809 lines, including this note.
+Adding API baseline 9823b810 to the nine-repository baselines above, the aggregate
+at ab56fdd2 was 33,941 added / 108,750 deleted: net -74,809 lines, including this note.
+
+Release identities are now prepared: Wheelhouse 0.3.0 in note 007 and SDK 0.16.0
+in package metadata and note 158. Read-only GitHub checks found both new tags and
+releases absent. Wheelhouse's README download now pins public 0.2.1: its cached
+bytes match GitHub's asset digest; the formerly referenced 0.2.2 release was
+absent. No candidate has been built or published. Qualification and ordinary
+public import remain required.
