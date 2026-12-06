@@ -2124,6 +2124,9 @@ Current public inputs and distribution assessment, 2026-12-06
     tools packages. Derive the cold-file roster from the same immutable release
     inventory. The affected bundle, work, deployment, log-retention and image-
     retirement lanes passed 81 tests. SDK self-adoption remains below.
+[x] Reuse source admission and payload writing for exact retained dependency
+    copies. All 56 source-update tests passed, including independent retained
+    bytes/modes, rejection before allocation and partial-evidence behavior.
 [ ] Implement that scoped distribution/capture cutover and its ordinary cold
     setup/frontdoor contract across all ten clients. Note 161 is a proposal and
     plan assessment, not installed-source or deployment acceptance.

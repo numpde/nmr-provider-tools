@@ -12,6 +12,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import socket
 import socketserver
 import subprocess
@@ -437,6 +438,96 @@ class SourceUpdateTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, 'actual_sha256'):
             self.source_updates.verify(self.source, expected_manifest_sha256=expected_sha256)
+
+    def test_capture_retains_exact_bytes_and_modes_after_source_removal(self) -> None:
+        """Retained inputs preserve the authenticated release independently."""
+
+        payload = self.old | {
+            'tools/helper.sh': b'#!/bin/sh\n'
+            b'printf "retained\\n"\n'
+        }
+
+        self.write_snapshot(self.source, '1.0.0', payload)
+        manifest = self.manifest('1.0.0', payload)
+        manifest['payload_files']['tools/helper.sh']['mode'] = 0o755
+        manifest_bytes = (json.dumps(manifest, indent=3) + '\n').encode()
+
+        (self.source / 'acquisition-manifest.json').write_bytes(manifest_bytes)
+        (self.source / 'tools/helper.sh').chmod(0o755)
+        expected_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+        destination = self.root / 'captured'
+
+        captured = self.source_updates.capture_source(
+            source_dir=self.source,
+            destination=destination,
+            expected_manifest_sha256=expected_sha256,
+        )
+
+        self.assertEqual(manifest, captured)
+        (self.source / 'acquisition_tool/old.py').write_bytes(b'changed after capture\n')
+        self.assertEqual(manifest, self.source_updates.verify(destination, expected_manifest_sha256=expected_sha256))
+        shutil.rmtree(self.source)
+
+        self.assertEqual(manifest_bytes, (destination / 'acquisition-manifest.json').read_bytes())
+        self.assertEqual(0o644, (destination / 'acquisition-manifest.json').stat().st_mode & 0o777)
+
+        for (member_name, member_bytes) in payload.items():
+            with self.subTest(member=member_name):
+                self.assertEqual(member_bytes, (destination / member_name).read_bytes())
+
+                self.assertEqual(
+                    manifest['payload_files'][member_name]['mode'],
+                    (destination / member_name).stat().st_mode & 0o777
+                )
+
+        self.assertEqual(manifest, self.source_updates.verify(destination, expected_manifest_sha256=expected_sha256))
+
+    def test_capture_rejects_crossed_or_malformed_manifest_hash_before_creation(self) -> None:
+        """An unauthenticated inventory cannot allocate retained payloads."""
+        crossed_sha256 = hashlib.sha256(json.dumps(self.manifest('2.0.0', self.new)).encode()).hexdigest()
+        destination = self.root / 'captured'
+
+        for expected_sha256 in (crossed_sha256, 'bad'):
+            with self.subTest(expected_sha256=expected_sha256):
+                with self.assertRaisesRegex(ValueError, 'Cannot admit tooling manifest.*pinned'):
+                    self.source_updates.capture_source(
+                        source_dir=self.source,
+                        destination=destination,
+                        expected_manifest_sha256=expected_sha256,
+                    )
+
+                self.assertFalse(destination.exists())
+
+        self.assert_old_source()
+
+    def test_capture_member_mismatch_keeps_incomplete_evidence(self) -> None:
+        """A member failure retains the admitted inventory without success."""
+        payload = self.old | {'tools/changed.py': b'expected member\n'}
+
+        self.write_snapshot(self.source, '1.0.0', payload)
+        manifest_bytes = (self.source / 'acquisition-manifest.json').read_bytes()
+        expected_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+
+        (self.source / 'tools/changed.py').write_bytes(b'tampered member\n')
+        destination = self.root / 'captured'
+
+        with self.assertRaisesRegex(ValueError, 'actual_sha256'):
+            self.source_updates.capture_source(
+                source_dir=self.source,
+                destination=destination,
+                expected_manifest_sha256=expected_sha256,
+            )
+
+        self.assertTrue(destination.is_dir())
+        self.assertEqual(manifest_bytes, (destination / 'acquisition-manifest.json').read_bytes())
+        self.assertFalse((destination / 'tools/changed.py').exists())
+
+        for (member_name, member_bytes) in self.old.items():
+            if (destination / member_name).exists():
+                self.assertEqual(member_bytes, (destination / member_name).read_bytes())
+
+        with self.assertRaises(ValueError):
+            self.source_updates.verify(destination, expected_manifest_sha256=expected_sha256)
 
     def test_nonregular_archive_is_rejected_without_waiting_for_input(self):
         fifo = self.root / "archive-fifo"

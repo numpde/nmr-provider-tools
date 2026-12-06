@@ -9,6 +9,7 @@ retire processes that already hold source files open.
 
 import argparse
 from collections import Counter
+from collections.abc import Iterable, Iterator
 import ctypes
 import hashlib
 import io
@@ -275,13 +276,12 @@ def _raise_walk_error(error: OSError) -> None:
     raise error
 
 
-def verify(source_dir, *, expected_manifest_sha256: str | None = None) -> AcquisitionManifest:
-    """Check the complete source inventory, authenticating its manifest when pinned.
-
-    Unselected verification admits the old reviewed tree during replacement.
-    Runtime selection supplies its independently pinned manifest digest.
-    """
-    source = pathlib.Path(source_dir).absolute()
+def _source_manifest(
+    source: pathlib.Path,
+    *,
+    expected_manifest_sha256: str | None,
+) -> tuple[AcquisitionManifest, bytes]:
+    """Authenticate the inventory before its paths or payload can be consumed."""
 
     if (source.resolve() != source) or (source.is_symlink()) or (not source.is_dir()):
         raise ValueError(f"{source=} should be a real directory without symlink parents")
@@ -298,7 +298,14 @@ def verify(source_dir, *, expected_manifest_sha256: str | None = None) -> Acquis
     if manifest_link_count != 1:
         raise ValueError(f"Acquisition {manifest_path=}: {manifest_link_count=} ≠ 1")
 
-    manifest = read_manifest(manifest_bytes, expected_sha256=expected_manifest_sha256)
+    return (read_manifest(manifest_bytes, expected_sha256=expected_manifest_sha256), manifest_bytes)
+
+
+def _source_members(
+    source: pathlib.Path,
+    manifest: AcquisitionManifest,
+) -> Iterator[tuple[str, bytes, int]]:
+    """Yield admitted bytes once, then require the complete declared membership."""
     payload_files = manifest["payload_files"]
 
     expected_dirs = {
@@ -351,11 +358,82 @@ def verify(source_dir, *, expected_manifest_sha256: str | None = None) -> Acquis
                 raise ValueError(f"Acquisition {acquisition_rel_path=}: {actual_execute_bits=:03o} ≠ {release_execute_bits=:03o} (octal)")
 
             actual.add(acquisition_rel_path)
+            yield (acquisition_rel_path, content, payload_files[acquisition_rel_path]["mode"])
 
     unobserved_files = sorted((set(payload_files) | {"acquisition-manifest.json"}) - actual)
 
     if unobserved_files:
         raise ValueError(f"Acquisition source did not contain {unobserved_files=}")
+
+
+def verify(
+    source_dir: pathlib.Path | str,
+    *,
+    expected_manifest_sha256: str | None = None,
+) -> AcquisitionManifest:
+    """Check the complete inventory, authenticating its manifest when pinned.
+
+    Unselected verification admits the reviewed tree during replacement.
+    Runtime callers supply the independently pinned manifest digest.
+    """
+    source = pathlib.Path(source_dir).absolute()
+    (manifest, _manifest_bytes) = _source_manifest(source, expected_manifest_sha256=expected_manifest_sha256)
+
+    for _member in _source_members(source, manifest):
+        pass
+
+    return manifest
+
+
+def _write_payload(
+    destination: pathlib.Path,
+    manifest_bytes: bytes,
+    members: Iterable[tuple[str, bytes, int]],
+) -> None:
+    """Write the already-admitted inventory and member bytes without rereading source."""
+    manifest_path = destination / "acquisition-manifest.json"
+
+    with manifest_path.open("xb") as manifest_stream:
+        manifest_stream.write(manifest_bytes)
+
+    manifest_path.chmod(0o644)
+
+    for (member_name, member_bytes, member_mode) in members:
+        output_file = destination / member_name
+
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+
+        with output_file.open("xb") as output_stream:
+            output_stream.write(member_bytes)
+
+        output_file.chmod(member_mode)
+
+    for (directory, _children, _files) in os.walk(destination):
+        pathlib.Path(directory).chmod(0o755)
+
+
+def capture_source(
+    *,
+    source_dir: pathlib.Path,
+    destination: pathlib.Path,
+    expected_manifest_sha256: str,
+) -> AcquisitionManifest:
+    """Retain a pinned dependency under its operation's inputs.
+
+    Authenticate the manifest, copy each admitted member once, and verify the
+    retained tree. Failure leaves any partial copy with the operation owner;
+    it has not been granted to an engine or published as a complete dependency.
+    """
+    source = pathlib.Path(source_dir).absolute()
+    (manifest, manifest_bytes) = _source_manifest(source, expected_manifest_sha256=expected_manifest_sha256)
+    destination = pathlib.Path(destination).absolute()
+
+    if destination.parent.resolve(strict=True) != destination.parent:
+        raise ValueError(f"Cannot capture shared tools at {destination}: its parent must be a canonical directory.")
+
+    destination.mkdir(mode=0o755)
+    _write_payload(destination, manifest_bytes, _source_members(source, manifest))
+    verify(destination, expected_manifest_sha256=expected_manifest_sha256)
 
     return manifest
 
@@ -510,25 +588,14 @@ def _import_admitted_destination(
     stage = pathlib.Path(tempfile.mkdtemp(prefix=".acquisition-next-", dir=source.parent))
 
     try:
-        manifest_path = stage / "acquisition-manifest.json"
-
-        with manifest_path.open("xb") as stream:
-            stream.write(payload["acquisition-manifest.json"])
-
-        manifest_path.chmod(0o644)
-
-        for (name, entry) in manifest["payload_files"].items():
-            staged_file = stage / name
-
-            staged_file.parent.mkdir(parents=True, exist_ok=True)
-
-            with staged_file.open("xb") as stream:
-                stream.write(payload[name])
-
-            staged_file.chmod(entry["mode"])
-
-        for (root, _directories, _files) in os.walk(stage):
-            pathlib.Path(root).chmod(0o755)
+        _write_payload(
+            stage,
+            payload["acquisition-manifest.json"],
+            (
+                (name, payload[name], entry["mode"])
+                for (name, entry) in manifest["payload_files"].items()
+            ),
+        )
 
         verify(stage, expected_manifest_sha256=pin['manifest_sha256'])
 
