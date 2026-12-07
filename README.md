@@ -210,15 +210,16 @@ release, and the sidecar stays beside its wheel in GitHub Releases. Publishing
 the next release replaces the working-tree listing; consumers retain their
 previous selection until they update their pinned page URL and SDK version.
 
-SDK unit tests can run by module with `TEST_WORKERS=2` (accepted range 1–4,
-default 1) on `tests/unit/provider-core`, `tests/package`, or `publish/prepare`.
-These test containers receive at least two CPUs, rising to one CPU per worker
-for three- or four-worker runs.
+SDK unit tests run by module with four workers by default on
+`tests/unit/provider-core`, `tests/package`, or `publish/prepare`.
+Set `TEST_WORKERS=1` through `4` explicitly to change that allocation;
+serial execution prints a warning. Test containers receive one CPU per worker.
 This ports hello-world's module-level process isolation while retaining this
 SDK's installed-package and asyncio-error checks in every worker. Module fixtures
 stay together; complete module logs and timings are reported on completion.
-Each module has a 300-second budget. Contract, integration and native suites
-remain serial. No additional test dependency or image is required.
+Modules have no automatic deadline; cancellation joins their child processes.
+Contract, integration and native suites remain serial. No additional test
+dependency or image is required.
 
 Normal installed SDK tests and repository checks print their dated `tmp/*_test`
 record on stderr. Live stdout and stderr remain separate. Before removing the
@@ -290,8 +291,10 @@ adoption are tracked in the [cutover checklist](notes/157_uniform_infrastructure
 | During setup | Bootstrap code | Downloads using that host's network settings, checks the archive and manifest hashes, and atomically installs the tools. Verifies and reuses an existing matching installation. Retains the setup result and logs. |
 | Preparing execution | Host operator | Runs ordinary acquisition and build commands using the committed locks. |
 | During those commands | Shared tools | Own leases, captured inputs, transfers, workers, logs, outcomes and cleanup. Provider recipes supply scientific decisions and required resources. |
+| Qualifying a deployment | Provider maintainer or host operator | Runs the existing domain checks on the current immutable images, including real GPU science for GPU roles. Public acquisition and a successful build alone are insufficient. |
 | Starting the service | Host operator | Runs the ordinary deployment command for that host. |
-| During startup | Shared deployment code and provider application | The deployment code checks the configuration and starts the declared services. The application initializes and registers its availability with the API. |
+| During startup | Shared deployment code and provider application | The deployment code selects successful images matching current declared inputs, checks configuration on those exact IDs, and starts the same IDs. The application initializes and registers its availability with the API. |
+| Accepting the rollout | Host operator | Checks normal status and logs, then confirms fresh API acceptance after provider startup. A running process alone does not prove registration or scientific correctness. |
 
 For a shared correction, the SDK maintainer publishes a release. The provider
 maintainer or release coordinator updates the applicable repositories' pins and
