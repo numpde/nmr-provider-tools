@@ -2559,3 +2559,88 @@ ratings do not assert the earlier numerical quality threshold or establish a
 public release, first cold-client delivery, or deployment acceptance.
 Installer/delivery selector automation was investigated and then stopped at
 the user's simplification request; no additional maintenance modes remain.
+
+Public delivery and independent integrated review (2026-12-07)
+-------------------------------------------------------------
+Release 0.17.8 is public, from f2bbb7b9. Its maintained prepare and publish
+records are tmp/20261207-065809-887667_release-prepare and
+tmp/20261207-070829-045731_release-publish. Qualification includes 352
+integration, 18 contract, 18 rebuilt-contract and 319 native checks, plus the
+parallel unit lane. All nine published assets were downloaded and compared by
+the publisher. Archive SHA-256:
+ddff5df221aa5fc8441a7db22f90e1c27df8534a613e6e758c9142df9c652427.
+The 156 runtime SDK Python files are byte-identical to 0.17.7.
+
+The actual public commands completed in this checkout:
+  hub/update: tmp/20261207-071442-880362_update
+  packages/tool/update: tmp/20261207-071447-114552_update
+The later hub command reused the already-selected release; the first source
+selection is recorded by self-adoption commit caf2b4e2. The Tool command selected
+the published 0.3.3 descriptor. Initial delivery to older clients used the
+existing verified maintenance exec command; it added no second updater.
+
+All ten existing local source checkouts now have the same generated bootstrap
+and 0.17.8 pin: this SDK, six providers, API, Wheelhouse and nmr-input.
+All eight applicable existing ProArt checkouts have the same verified source:
+this SDK, six providers and API. ProArt acquired its own public archive through
+its WLAN; no source bundle or cache was transferred. Development checkouts for
+Wheelhouse and nmr-input are not deployment prerequisites. Existing source
+changes and the SECS child checkout were preserved. This source-only adoption
+did not rebuild or restart provider roles or change runtime dependencies.
+
+Caller audit found two real enrollment defects. Commit 904db886 routes generated
+engine-cache GC units through the same cold exec owner rather than a direct
+script missing its release environment. Six focused checks passed in
+tmp/20261207-073041-266277_test. Canonical reinstalls completed for both local
+engines and ProArt science, retaining endpoints, policy and schedules. The six
+missing ProArt provider tmp timers are now enabled, scheduled daily, and bound
+to their own verified checkout entry points. No manual cleanup was run.
+
+Fresh independent readers reviewed the integrated state without prior scores:
+  Ease C1=10; maintainability C4=10.
+  Ownership C2=9; DRY C3=9; small surface C5=9.
+  Truthful recovery C6=9; proportionate tests C7=8.
+The ownership deduction cited private calls between sibling internal modules.
+Follow-up traced one archive admission/install owner and found no independently
+maintained policy or concrete maintenance burden; adding public wrappers would
+increase surface without removing responsibility. That proposed code change
+is rejected. The recovery review identified two useful missing proofs: actual
+Make failure after dispatch and two cooperating update finalizers. Their focused
+regressions are in progress; the numerical acceptance threshold is still open.
+
+After tracing the actual sibling-module call graph, that same ownership reader
+withdrew its unsupported private-call deduction and reassessed C2/C3/C5=10/10.
+The earlier 9s remain above. No wrappers or renames were added for appearance:
+format-specific resolution remains separate from shared byte admission and
+publication. C6/C7 await the additional executable evidence.
+
+Final bounded iteration replaced the two weaker tests rather than adding a
+second suite. The real Make command uses the existing network-isolated lane and
+valid loopback device; the dispatched downloader fails, preserves the old pin,
+retains its actual cause and publishes a failed record with no unfinished run.
+Two cooperating finalizers exercise the actual nonblocking checkout lease;
+the loser is observed refusing while the winner holds it. Another already-
+captured request then proves stale-selector refusal after the winner publishes.
+Synchronization waits for the actual refusal, not a short absence timeout.
+
+The initial lane exposed a test-only wording assumption: an ordinary child
+exception does not necessarily produce the supervisor's failure sentence. The
+assertion now verifies the real downloader traceback. Final maintained result:
+tmp/20261207-075946-349880_test, 14/14 PASS in 9.447 seconds. Production bytes did
+not change. Ruffer checker and formatter ran before and after the edits; final
+formatting/syntax passed and the checker completed with 143 findings versus 141
+before. The two additional advisory findings concern the deliberately executed
+literal Make argv (shell=False) and an annotation-only import, not new dynamic
+shell input or a functional failure. This is not a lint-clean claim.
+
+An independent read-only reviewer inspected the final diff and terminal receipt
+and reassessed C6=10 and C7=10, withdrawing the previous evidence deductions.
+Final slice scores: C1=10, C2=10, C3=10, C4=10, C5=10, C6=10, C7=10.
+These meet the requested per-criterion threshold for release adoption. They do
+not convert the remaining grand-plan items into completed work. The final change
+is tests and this record only; no new release or provider restart is required.
+
+Ten-repository committed accounting at SDK 904db886 and the adoption commits:
+125,035 text lines added, 214,875 deleted, net -89,840. This includes code, tests,
+documentation, locks and generated distribution; eight binary deletions remain.
+It uses the same ten baselines above and excludes untracked local notes.

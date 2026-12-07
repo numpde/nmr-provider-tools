@@ -19,7 +19,8 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
@@ -382,31 +383,51 @@ class HubInstallationTests(unittest.TestCase):
             },
         )
 
-    def test_corrupt_public_archive_fails_without_changing_previous_selector(self) -> None:
-        """Archive admission failure leaves the exact current selector bytes untouched."""
+    def test_make_update_acquisition_failure_retires_before_failing_without_changing_selector(self) -> None:
+        """A dispatched acquisition failure is recorded only after its native worker exits."""
+        self.install(self.checkout)
+        self.owner.refresh_bootstrap(self.checkout)
         pin_path = self.checkout / 'hub/release.json'
+        previous_pin_bytes = pin_path.read_bytes()
 
-        previous_pin_bytes = (
-            b'{ "version": "0.6.0", "archive_sha256": "'
-            + self.release_pin['archive_sha256'].encode()
-            + b'", "manifest_sha256": "'
-            + self.release_pin['manifest_sha256'].encode()
-            + b'" }\n'
+        (self.checkout / 'Makefile').write_text(
+            'override REPOSITORY_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))\n'
+            'include $(REPOSITORY_ROOT)/hub/bootstrap/tools/hub.mk\n'
         )
 
-        pin_path.write_bytes(previous_pin_bytes)
-        run = self.owner.begin_update(self.checkout, self.update_version)
-        corrupted_archive = self.update_archive.read_bytes()[:-1] + b'X'
+        update_result = subprocess.run(
+            [
+                '/usr/bin/make',
+                '--no-print-directory',
+                'hub/update',
+                f'VERSION={self.update_version}',
+                'NETWORK_INTERFACE=lo',
+            ],
+            cwd=self.checkout,
+            env={**os.environ, 'XDG_DATA_HOME': str(self.data_home)},
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
 
-        with self.assertRaises(ValueError):
-            self.update_from_public_release(run, archive_bytes=corrupted_archive)
-
-        terminal = self.owner.finish_update(run, 1)
-
-        self.assertTrue(terminal.name.endswith('.failed'))
+        self.assertNotEqual(0, update_result.returncode, update_result.stdout + update_result.stderr)
         self.assertEqual(previous_pin_bytes, pin_path.read_bytes())
-        self.assertFalse((self.data_home / 'hub/releases' / self.update_pin['archive_sha256']).exists())
-        self.assertEqual(1, json.loads((terminal / 'result.json').read_bytes())['exit_status'])
+
+        failed_records = list((self.checkout / 'tmp').glob('*_update.failed'))
+
+        self.assertEqual(1, len(failed_records))
+        failed_record = failed_records[0]
+        failed_facts = json.loads((failed_record / 'result.json').read_bytes())
+        failed_request = json.loads((failed_record / 'inputs/request.json').read_bytes())
+
+        self.assertEqual('failure', failed_facts['outcome'])
+        self.assertNotEqual(0, failed_facts['exit_status'])
+        self.assertEqual(self.update_version, failed_request['version'])
+        self.assertEqual(previous_pin_bytes, (failed_record / 'inputs/previous-selector.json').read_bytes())
+        self.assertFalse((failed_record / 'inputs/selector.json').exists())
+        self.assertIn('acquisition_tool/source_download.py', (failed_record / 'logs/setup.stderr').read_text())
+        self.assertEqual([], list((self.checkout / 'tmp').glob('*_update.in-progress')))
 
     def test_tool_update_publishes_the_resolved_existing_descriptor(self) -> None:
         """An explicit Tool update uses its resolver and existing build descriptor."""
@@ -446,21 +467,75 @@ class HubInstallationTests(unittest.TestCase):
         self.assertEqual(descriptor, json.loads(selector.read_bytes()))
         self.assertEqual('success', json.loads((terminal / 'result.json').read_bytes())['outcome'])
 
-    def test_concurrent_selector_edit_wins_after_candidate_install(self) -> None:
-        """A later selector edit is never overwritten by a completed download."""
+    def test_cooperating_update_finalizers_serialize_selector_compare_and_swap(self) -> None:
+        """The first finalizer keeps the checkout lease through selector publication."""
+        self.install(self.checkout)
+        self.owner.refresh_bootstrap(self.checkout)
         pin_path = self.checkout / 'hub/release.json'
-        run = self.owner.begin_update(self.checkout, self.update_version)
+        previous_pin_bytes = pin_path.read_bytes()
+        first_run = self.owner.begin_update(self.checkout, self.update_version)
 
-        self.update_from_public_release(run)
-        concurrent_pin = self.release_pin | {'version': '0.6.2'}
-        concurrent_pin_bytes = json.dumps(concurrent_pin, sort_keys=True).encode() + b'\n'
+        self.update_from_public_release(first_run)
+        second_run = self.owner.begin_update(self.checkout, self.release_pin['version'])
 
-        pin_path.write_bytes(concurrent_pin_bytes)
+        self.owner.write_record(second_run / 'inputs/selector.json', self.release_pin)
+        stale_run = self.owner.begin_update(self.checkout, self.release_pin['version'])
 
-        with self.assertRaises(RuntimeError):
-            self.owner.finish_update(run, 0)
+        self.owner.write_record(stale_run / 'inputs/selector.json', self.release_pin)
+        first_checkout_lease_entered = threading.Event()
+        release_first_checkout_lease = threading.Event()
+        original_directory_lease = self.owner.directory_lease
 
-        self.assertEqual(concurrent_pin_bytes, pin_path.read_bytes())
+        @contextmanager
+        def hold_first_checkout_lease(
+            directory: Path,
+            *,
+            exclusive: bool,
+            blocking: bool = False,
+        ) -> Iterator[int]:
+            with original_directory_lease(directory, exclusive=exclusive, blocking=blocking) as descriptor:
+                if (directory == self.checkout) and exclusive:
+                    first_checkout_lease_entered.set()
+
+                    if not release_first_checkout_lease.wait(timeout=10):
+                        raise TimeoutError
+
+                yield descriptor
+
+        with (
+            ThreadPoolExecutor(max_workers=2) as finalizers,
+            patch.object(self.owner, 'directory_lease', side_effect=hold_first_checkout_lease),
+        ):
+            first_finalizer = finalizers.submit(self.owner.finish_update, first_run, 0)
+
+            try:
+                self.assertTrue(first_checkout_lease_entered.wait(timeout=10))
+                second_finalizer = finalizers.submit(self.owner.finish_update, second_run, 0)
+
+                with self.assertRaisesRegex(RuntimeError, 'conflicting lease'):
+                    second_finalizer.result(timeout=10)
+            finally:
+                release_first_checkout_lease.set()
+
+            first_terminal = first_finalizer.result(timeout=10)
+
+        second_failed = second_run.with_name(second_run.name.removesuffix('.in-progress') + '.failed')
+
+        self.assertTrue(second_failed.is_dir())
+        self.assertEqual(previous_pin_bytes, (second_failed / 'inputs/previous-selector.json').read_bytes())
+        self.assertEqual(self.update_pin, json.loads(pin_path.read_bytes()))
+        self.assertEqual('success', json.loads((first_terminal / 'result.json').read_bytes())['outcome'])
+
+        with self.assertRaisesRegex(RuntimeError, 'changed during release acquisition'):
+            self.owner.finish_update(stale_run, 0)
+
+        stale_failed = stale_run.with_name(stale_run.name.removesuffix('.in-progress') + '.failed')
+
+        self.assertTrue(stale_failed.is_dir())
+        self.assertEqual(previous_pin_bytes, (stale_failed / 'inputs/previous-selector.json').read_bytes())
+        self.assertEqual(self.update_pin, json.loads(pin_path.read_bytes()))
+        self.assertEqual('failure', json.loads((second_failed / 'result.json').read_bytes())['outcome'])
+        self.assertEqual('failure', json.loads((stale_failed / 'result.json').read_bytes())['outcome'])
 
         self.assertTrue(
             (self.data_home / 'hub/releases' / self.update_pin['archive_sha256']).is_dir(),
