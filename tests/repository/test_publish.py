@@ -427,10 +427,22 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(11, len(list(pathlib.Path(str(self.trace) + ".uploads").iterdir())))
         self.assertEqual(b"package listing", (self.root / "simple/provider-core.html").read_bytes())
         self.assertIn("--draft=false", calls)
+
+        self.assertIn(
+            "make hub/update VERSION=0.2.0 NETWORK_INTERFACE=<host-network-device>",
+            publisher_process.stdout,
+        )
+
         self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
         self.assertTrue((self.inputs / "artifacts").is_dir())
 
     def test_unknown_native_retirement_stops_before_any_tag_or_draft_effect(self):
+        # This case substitutes the native boundary in the copied controller;
+        # dependency capture still authenticates the independently issued hub.
+        with (self.root / "packages/provider-core/sdk_build/provider_core.sh").open("a") as sdk_recipe:
+            sdk_recipe.write('\n'
+                'sdk_tools=$sdk_root/bootstrap/acquisition/tools\n')
+
         with (self.root / "bootstrap/acquisition/tools/inference_native.sh").open("a") as native_control:
             native_control.write(
                 """

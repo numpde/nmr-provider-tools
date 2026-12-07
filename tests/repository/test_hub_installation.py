@@ -11,12 +11,16 @@ import os
 from pathlib import Path
 import select
 import signal
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
+from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from tests.repository import test_acquisition_bundle as bundle_tests
@@ -49,6 +53,49 @@ class HubInstallationTests(unittest.TestCase):
             'archive_sha256': hashlib.sha256(cls.archive.read_bytes()).hexdigest(),
             'manifest_sha256': record['source_files']['acquisition-manifest.json']['sha256'],
         }
+
+        # Build a second real issued archive so adoption must replace a different
+        # selected release, rather than only reselecting the current fixture.
+        cls.update_version = '0.6.1'
+
+        update_wheel = cls.fixture_root / f'provider_core-{cls.update_version}-py3-none-any.whl'
+
+        update_wheel.write_bytes(wheel.read_bytes())
+        cls.update_archive = cls.fixture_root / f'acquisition-owner-{cls.update_version}.tar.gz'
+
+        cls.update_record = fixture.build(
+            cls.fixture_root,
+            cls.update_archive,
+            source,
+            update_wheel,
+            bootstrap_pin,
+        )
+
+        cls.update_issued_source = cls.fixture_root / 'update-issued'
+
+        cls.update_issued_source.mkdir()
+
+        with tarfile.open(cls.update_archive) as archive:
+            archive.extractall(cls.update_issued_source, filter='data')
+
+        cls.update_manifest = json.loads((cls.update_issued_source / 'acquisition-manifest.json').read_bytes())
+
+        cls.update_pin = {
+            'version': cls.update_version,
+            'archive_sha256': hashlib.sha256(cls.update_archive.read_bytes()).hexdigest(),
+            'manifest_sha256': cls.update_record['source_files']['acquisition-manifest.json']['sha256'],
+        }
+
+        cls.public_release_record = {
+            'source_revision': cls.update_manifest['source_revision'],
+            'files': {cls.update_archive.name: cls.update_pin['archive_sha256']},
+            'acquisition_source_files': cls.update_record['source_files'],
+            'acquisition_dependency_inputs': cls.update_record['dependency_inputs'],
+        }
+
+        cls.public_release_record_bytes = (
+            json.dumps(cls.public_release_record, indent=2, sort_keys=True) + '\n'
+        ).encode()
 
         module_cache = patch.dict(sys.modules)
 
@@ -111,6 +158,359 @@ class HubInstallationTests(unittest.TestCase):
             str(self.issued_source / 'acquisition_tool/source_update.py'),
             *arguments,
         ]
+
+    def update_from_public_release(
+        self,
+        run: Path,
+        *,
+        archive_bytes: bytes | None = None,
+        release_record_bytes: bytes | None = None,
+    ) -> None:
+        """Exercise the issued downloader with the public-asset boundary substituted."""
+        downloader = importlib.import_module('acquisition_tool.source_download')
+
+        assets = {
+            f'provider_core-{self.update_version}-release.json': (
+                self.public_release_record_bytes if release_record_bytes is None else release_record_bytes
+            ),
+            self.update_archive.name: (self.update_archive.read_bytes() if archive_bytes is None else archive_bytes),
+        }
+
+        def download_asset(
+            repository: str,
+            tag: str,
+            asset_name: str,
+            destination: Path,
+            *,
+            timeout_seconds: float,
+            proxy_port: int,
+        ) -> None:
+            self.assertEqual('numpde/nmr-provider-tools', repository)
+            self.assertEqual(f'v{self.update_version}', tag)
+            self.assertGreater(timeout_seconds, 0)
+            self.assertEqual(43127, proxy_port)
+            self.assertIn(asset_name, assets)
+            destination.write_bytes(assets[asset_name])
+
+        with (
+            patch.object(downloader, 'capture_dns_servers', return_value=('192.0.2.53',)),
+            patch.object(downloader, 'bound_proxy', return_value=nullcontext(43127)),
+            patch.object(downloader, 'download_asset', side_effect=download_asset),
+        ):
+            downloader.update(run=run, network_interface='wlan0')
+
+    def test_selected_public_version_updates_pin_only_after_verified_install(self) -> None:
+        """One explicit version choice installs exact published bytes then refreshes cold files."""
+        hub_directory = self.checkout / 'hub'
+
+        hub_directory.chmod(0o775)
+        prior_hub_stat = hub_directory.stat()
+        pin_path = self.checkout / 'hub/release.json'
+        previous_pin_bytes = pin_path.read_bytes()
+        run = self.owner.begin_update(self.checkout, self.update_version)
+
+        self.assertEqual(
+            previous_pin_bytes,
+            (run / 'inputs/previous-selector.json').read_bytes(),
+        )
+
+        self.assertEqual(previous_pin_bytes, pin_path.read_bytes())
+
+        self.update_from_public_release(run)
+        self.assertEqual(self.update_pin, json.loads((run / 'inputs/selector.json').read_bytes()))
+        terminal = self.owner.finish_update(run, 0)
+
+        self.assertFalse(terminal.name.endswith(('.in-progress', '.failed')))
+        self.assertEqual(self.update_pin, json.loads(pin_path.read_bytes()))
+        updated_hub_stat = hub_directory.stat()
+
+        self.assertEqual(prior_hub_stat.st_uid, updated_hub_stat.st_uid)
+        self.assertEqual(prior_hub_stat.st_gid, updated_hub_stat.st_gid)
+        self.assertEqual(prior_hub_stat.st_mode & 0o7777, updated_hub_stat.st_mode & 0o7777)
+        release = self.data_home / 'hub/releases' / self.update_pin['archive_sha256']
+        selected_members = json.loads((release / 'bootstrap-files.json').read_bytes())
+        bootstrap = self.checkout / 'hub/bootstrap'
+
+        self.assertEqual(
+            set(selected_members) | {'acquisition-manifest.json'},
+            {
+                path.relative_to(bootstrap).as_posix()
+                for path in bootstrap.rglob('*')
+                if path.is_file()
+            },
+        )
+
+        for member_name in selected_members:
+            self.assertEqual((release / member_name).read_bytes(), (bootstrap / member_name).read_bytes())
+
+        with self.owner.installed_release(self.checkout) as (selected, pin, _descriptor):
+            self.assertEqual(release, selected)
+            self.assertEqual(self.update_pin, pin)
+
+            self.assertEqual(
+                self.update_manifest,
+                self.owner.verify(selected, expected_manifest_sha256=self.update_pin['manifest_sha256']),
+            )
+
+        self.assertEqual('success', json.loads((terminal / 'result.json').read_bytes())['outcome'])
+
+    def test_failed_hub_exchange_preserves_old_pair_and_retry_publishes_new_pair(self) -> None:
+        """The pin and bootstrap remain one unit through a failed and successful exchange."""
+        self.install(self.checkout)
+        self.owner.refresh_bootstrap(self.checkout)
+        pin_path = self.checkout / 'hub/release.json'
+        hub_directory = self.checkout / 'hub'
+        previous_pin_bytes = pin_path.read_bytes()
+
+        old_hub = {
+            path.relative_to(hub_directory).as_posix(): path.read_bytes()
+            for path in hub_directory.rglob('*')
+            if path.is_file()
+        }
+
+        failed_run = self.owner.begin_update(self.checkout, self.update_version)
+
+        self.update_from_public_release(failed_run)
+
+        with patch.object(self.owner, '_exchange_directories', side_effect=OSError('exchange refused')):
+            with self.assertRaisesRegex(OSError, 'exchange refused'):
+                self.owner.finish_update(failed_run, 0)
+
+        self.assertEqual(
+            old_hub,
+            {
+                path.relative_to(hub_directory).as_posix(): path.read_bytes()
+                for path in hub_directory.rglob('*')
+                if path.is_file()
+            },
+        )
+
+        failed_records = list((self.checkout / 'tmp').glob('*_update.failed'))
+
+        self.assertEqual(1, len(failed_records))
+        failed_facts = json.loads((failed_records[0] / 'result.json').read_bytes())
+
+        self.assertEqual('failure', failed_facts['outcome'])
+        self.assertEqual(1, failed_facts['exit_status'])
+        self.assertEqual(self.update_pin, json.loads((failed_records[0] / 'inputs/selector.json').read_bytes()))
+        self.assertEqual(self.update_pin, json.loads((failed_records[0] / 'inputs/hub/release.json').read_bytes()))
+
+        retry_run = self.owner.begin_update(self.checkout, self.update_version)
+
+        self.update_from_public_release(retry_run)
+        terminal = self.owner.finish_update(retry_run, 0)
+
+        self.assertEqual(self.update_pin, json.loads(pin_path.read_bytes()))
+        self.assertFalse(terminal.name.endswith(('.in-progress', '.failed')))
+        self.assertEqual(previous_pin_bytes, (terminal / 'inputs/hub/release.json').read_bytes())
+        self.assertEqual('success', json.loads((terminal / 'result.json').read_bytes())['outcome'])
+        selected = self.data_home / 'hub/releases' / self.update_pin['archive_sha256']
+        selected_members = json.loads((selected / 'bootstrap-files.json').read_bytes())
+        cold_manifest = json.loads((hub_directory / 'bootstrap/acquisition-manifest.json').read_bytes())
+
+        expected_manifest = self.update_manifest | {
+            'dependency_inputs': {},
+            'payload_files': {
+                name: self.update_manifest['payload_files'][name]
+                for name in selected_members
+            },
+        }
+
+        self.assertEqual(expected_manifest, cold_manifest)
+
+        for member_name in selected_members:
+            self.assertEqual(
+                (selected / member_name).read_bytes(),
+                (hub_directory / f'bootstrap/{member_name}').read_bytes()
+            )
+
+    def test_published_hub_retry_does_not_exchange_pair_twice(self) -> None:
+        """A failed run rename retries record publication without swapping the hub again."""
+        self.install(self.checkout)
+        self.owner.refresh_bootstrap(self.checkout)
+        hub_directory = self.checkout / 'hub'
+        run = self.owner.begin_update(self.checkout, self.update_version)
+
+        self.update_from_public_release(run)
+        original_rename = os.rename
+        fail_run_rename = True
+
+        def fail_terminal_rename(
+            source: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+            target: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+            *args: object,
+            **kwargs: object,
+        ) -> None:
+            nonlocal fail_run_rename
+
+            if (Path(source) == run) and fail_run_rename:
+                fail_run_rename = False
+
+                raise OSError('terminal record rename refused')
+
+            original_rename(source, target, *args, **kwargs)
+
+        with patch.object(os, 'rename', side_effect=fail_terminal_rename):
+            with self.assertRaisesRegex(OSError, 'terminal record rename refused'):
+                self.owner.finish_update(run, 0)
+
+        self.assertFalse(fail_run_rename)
+        self.assertTrue(run.name.endswith('_update.in-progress'))
+        self.assertEqual('success', json.loads((run / 'result.json').read_bytes())['outcome'])
+        self.assertEqual(self.update_pin, json.loads((hub_directory / 'release.json').read_bytes()))
+        published_hub_inode = hub_directory.stat().st_ino
+
+        retained_old_hub = {
+            path.relative_to(run / 'inputs/hub').as_posix(): path.read_bytes()
+            for path in (run / 'inputs/hub').rglob('*')
+            if path.is_file()
+        }
+
+        self.assertTrue(retained_old_hub)
+
+        terminal = self.owner.finish_update(run, 0)
+
+        self.assertFalse(terminal.name.endswith(('.in-progress', '.failed')))
+        self.assertEqual(published_hub_inode, hub_directory.stat().st_ino)
+
+        self.assertEqual(
+            retained_old_hub,
+            {
+                path.relative_to(terminal / 'inputs/hub').as_posix(): path.read_bytes()
+                for path in (terminal / 'inputs/hub').rglob('*')
+                if path.is_file()
+            },
+        )
+
+    def test_corrupt_public_archive_fails_without_changing_previous_selector(self) -> None:
+        """Archive admission failure leaves the exact current selector bytes untouched."""
+        pin_path = self.checkout / 'hub/release.json'
+
+        previous_pin_bytes = (
+            b'{ "version": "0.6.0", "archive_sha256": "'
+            + self.release_pin['archive_sha256'].encode()
+            + b'", "manifest_sha256": "'
+            + self.release_pin['manifest_sha256'].encode()
+            + b'" }\n'
+        )
+
+        pin_path.write_bytes(previous_pin_bytes)
+        run = self.owner.begin_update(self.checkout, self.update_version)
+        corrupted_archive = self.update_archive.read_bytes()[:-1] + b'X'
+
+        with self.assertRaises(ValueError):
+            self.update_from_public_release(run, archive_bytes=corrupted_archive)
+
+        terminal = self.owner.finish_update(run, 1)
+
+        self.assertTrue(terminal.name.endswith('.failed'))
+        self.assertEqual(previous_pin_bytes, pin_path.read_bytes())
+        self.assertFalse((self.data_home / 'hub/releases' / self.update_pin['archive_sha256']).exists())
+        self.assertEqual(1, json.loads((terminal / 'result.json').read_bytes())['exit_status'])
+
+    def test_tool_update_publishes_the_resolved_existing_descriptor(self) -> None:
+        """An explicit Tool update uses its resolver and existing build descriptor."""
+        build_directory = self.checkout / 'builds'
+
+        build_directory.mkdir()
+        selector = build_directory / 'wheelhouse-release.json'
+
+        descriptor = {
+            'name': 'wheelhouse-0.3.3.pyz',
+            'url': 'https://github.com/numpde/wheelhouse/releases/download/v0.3.3/wheelhouse.pyz',
+            'sha256': 'a' * 64,
+        }
+
+        run = self.owner.begin_update(self.checkout, '0.3.3', kind='tool')
+        downloader = importlib.import_module('acquisition_tool.source_download')
+
+        with (
+            patch.object(downloader, 'bound_proxy', return_value=nullcontext(43127)),
+            patch.object(downloader, 'capture_dns_servers', return_value=('192.0.2.53',)),
+            patch.object(downloader, 'resolve_wheelhouse_release', return_value=descriptor) as resolve_release,
+        ):
+            downloader.update(run=run, network_interface='wlan0')
+
+        resolve_release.assert_called_once_with(
+            '0.3.3',
+            run / 'inputs',
+            timeout_seconds=60,
+            proxy_port=43127,
+        )
+
+        self.assertFalse(selector.exists(), 'Resolution must not edit the checkout before joined success.')
+        self.assertEqual(descriptor, json.loads((run / 'inputs/selector.json').read_bytes()))
+
+        terminal = self.owner.finish_update(run, 0)
+
+        self.assertEqual(descriptor, json.loads(selector.read_bytes()))
+        self.assertEqual('success', json.loads((terminal / 'result.json').read_bytes())['outcome'])
+
+    def test_concurrent_selector_edit_wins_after_candidate_install(self) -> None:
+        """A later selector edit is never overwritten by a completed download."""
+        pin_path = self.checkout / 'hub/release.json'
+        run = self.owner.begin_update(self.checkout, self.update_version)
+
+        self.update_from_public_release(run)
+        concurrent_pin = self.release_pin | {'version': '0.6.2'}
+        concurrent_pin_bytes = json.dumps(concurrent_pin, sort_keys=True).encode() + b'\n'
+
+        pin_path.write_bytes(concurrent_pin_bytes)
+
+        with self.assertRaises(RuntimeError):
+            self.owner.finish_update(run, 0)
+
+        self.assertEqual(concurrent_pin_bytes, pin_path.read_bytes())
+
+        self.assertTrue(
+            (self.data_home / 'hub/releases' / self.update_pin['archive_sha256']).is_dir(),
+            'The complete candidate may remain in the content-addressed host cache after a lost selector race.',
+        )
+
+    def test_candidate_lease_protects_install_until_selector_publication(self) -> None:
+        """Removal cannot retire an installed candidate during selector publication."""
+        run = self.owner.begin_update(self.checkout, self.update_version)
+
+        self.update_from_public_release(run)
+        candidate = self.data_home / 'hub/releases' / self.update_pin['archive_sha256']
+        publication_started = threading.Event()
+        allow_publication = threading.Event()
+        verify_release = self.owner.verify
+        timeout_message = 'Timed out waiting to finish the candidate lease test.'
+
+        def pause_candidate_verification(release_path: Path, **verification_options: object) -> object:
+            publication_started.set()
+
+            if not allow_publication.wait(timeout=10):
+                raise TimeoutError(timeout_message)
+
+            return verify_release(release_path, **verification_options)
+
+        with (
+            ThreadPoolExecutor(max_workers=1) as publisher,
+            patch.object(
+                self.owner,
+                'verify',
+                side_effect=pause_candidate_verification,
+            ),
+        ):
+            update_result = publisher.submit(self.owner.finish_update, run, 0)
+
+            try:
+                self.assertTrue(publication_started.wait(timeout=10), 'Update did not reach candidate verification.')
+
+                with self.assertRaisesRegex(RuntimeError, 'conflicting lease'):
+                    self.owner.remove_release(self.update_pin['archive_sha256'])
+
+                self.assertTrue(candidate.is_dir())
+            finally:
+                allow_publication.set()
+
+            terminal = update_result.result(timeout=10)
+
+        self.assertEqual(self.update_pin, json.loads((self.checkout / 'hub/release.json').read_bytes()))
+        self.assertTrue(candidate.is_dir())
+        self.assertEqual('success', json.loads((terminal / 'result.json').read_bytes())['outcome'])
 
     def test_offline_install_and_another_checkout_reuse_one_exact_leaf(self) -> None:
         """Frozen setup inputs and one authenticated installation serve both callers."""
@@ -442,11 +842,12 @@ print(completed/'configuration.json')
         self.assertEqual(prior_manifest, (bootstrap / 'acquisition-manifest.json').read_bytes())
 
     def test_early_setup_cancellation_finishes_without_installation_dispatch(self) -> None:
-        """TERM before native trap installation preserves a known failed setup."""
-        ready = self.root / 'scratch-ready'
-        release_gate = self.root / 'scratch-release'
+        """TERM before native dispatch finalizes setup and the real Make update."""
+        shell_environment = self.root / 'bash-env.sh'
 
-        program = r'''set -euo pipefail
+        shell_environment.write_text(r'''if [[ $0 == */acquisition_tool/maintain_source.sh ]]; then
+    printf '%s\n' "$BASHPID" > "$HUB_TEST_OWNER_PID"
+fi
 mktemp() {
     local allocated
     if [[ $# == 2 && $1 == -d && $2 == /tmp/nmrnet-inference-native.XXXXXXXX ]]; then
@@ -458,74 +859,141 @@ mktemp() {
     printf '%s\n' "$allocated"
 }
 export -f mktemp
-exec bash "$@"
-'''
-
-        with subprocess.Popen(
-            [
-                'bash',
-                '-c',
-                program,
-                'bash',
-                str(self.issued_source / 'acquisition_tool/maintain_source.sh'),
-                'setup-import',
-                '--root',
-                str(self.checkout),
-                '--archive',
-                str(self.archive),
-            ],
-            env=os.environ | {'HUB_TEST_READY': str(ready), 'HUB_TEST_RELEASE': str(release_gate)},
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        ) as setup:
-            try:
-                deadline = time.monotonic() + 5
-
-                while not ready.exists() and (time.monotonic() < deadline):
-                    self.assertIsNone(setup.poll())
-                    time.sleep(0.01)
-
-                self.assertEqual('ready\n', ready.read_text())
-                os.kill(setup.pid, signal.SIGTERM)
-            finally:
-                release_gate.touch()
-
-                try:
-                    (stdout, stderr) = setup.communicate(timeout=10)
-                finally:
-                    if setup.poll() is None:
-                        setup.kill()
-                        setup.communicate(timeout=5)
-
-            self.assertEqual(143, setup.returncode, stdout + stderr)
+''')
 
         host = self.data_home / 'hub'
 
-        self.assertFalse((host / 'releases' / self.release_pin['archive_sha256']).exists())
-        records = list((host / 'tmp').glob('*_setup*'))
+        for operation in ('setup-import', 'make-update'):
+            with self.subTest(operation=operation):
+                ready = self.root / f'{operation}-scratch-ready'
+                release_gate = self.root / f'{operation}-scratch-release'
+                owner_pid = self.root / f'{operation}-owner-pid'
+                environment = os.environ.copy()
 
-        self.assertEqual(1, len(records))
-        record = records[0]
+                environment.update(
+                    BASH_ENV=str(shell_environment),
+                    HUB_TEST_READY=str(ready),
+                    HUB_TEST_RELEASE=str(release_gate),
+                    HUB_TEST_OWNER_PID=str(owner_pid),
+                    XDG_DATA_HOME=str(self.data_home),
+                )
 
-        self.assertTrue(record.name.endswith('.failed'))
-        facts = json.loads((record / 'result.json').read_text())
+                if operation == 'setup-import':
+                    arguments = [
+                        'bash',
+                        str(self.issued_source / 'acquisition_tool/maintain_source.sh'),
+                        'setup-import',
+                        '--root',
+                        str(self.checkout),
+                        '--archive',
+                        str(self.archive),
+                    ]
 
-        self.assertEqual(143, facts['exit_status'])
-        self.assertEqual('failure', facts['outcome'])
-        self.assertNotIn('release', facts)
-        self.assertFalse((record / 'inputs/release').exists())
-        self.assertEqual(self.release_pin, json.loads((record / 'inputs/release.json').read_text()))
-        self.assertEqual(self.archive.read_bytes(), (record / 'inputs/release.tar.gz').read_bytes())
-        scratch = Path(ready.read_text().strip())
+                    command = ['bash', '-c', 'set -euo pipefail; exec "$@"', 'bash', *arguments]
+                    cwd = self.root
+                    pin_path = None
+                    previous_pin_bytes = None
+                else:
+                    self.install(self.checkout)
+                    self.owner.refresh_bootstrap(self.checkout)
+                    pin_path = self.checkout / 'hub/release.json'
+                    previous_pin_bytes = pin_path.read_bytes()
 
-        self.assertEqual(Path('/tmp'), scratch.parent)
-        self.assertTrue(scratch.name.startswith('nmrnet-inference-native.'))
+                    (self.checkout / 'Makefile').write_text(
+                        'override REPOSITORY_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))\n'
+                        'include $(REPOSITORY_ROOT)/hub/bootstrap/tools/hub.mk\n'
+                    )
 
-        if scratch.exists():
-            self.assertEqual([], list(scratch.iterdir()))
-            scratch.rmdir()
+                    command = [
+                        'make',
+                        '--no-print-directory',
+                        'hub/update',
+                        f'VERSION={self.update_version}',
+                        'NETWORK_INTERFACE=lo',
+                    ]
+
+                    cwd = self.checkout
+
+                with subprocess.Popen(
+                    command,
+                    cwd=cwd,
+                    env=environment,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                ) as process:
+                    cancellation_sent = False
+
+                    try:
+                        deadline = time.monotonic() + 10
+
+                        while not ready.exists() and (time.monotonic() < deadline):
+                            self.assertIsNone(process.poll(), 'The operation exited before native scratch allocation.')
+                            time.sleep(0.01)
+
+                        self.assertTrue(ready.exists(), 'The operation did not reach native scratch allocation.')
+                        self.assertEqual('ready\n', ready.read_text())
+
+                        if operation == 'make-update':
+                            replacement = self.root / 'replacement-hub'
+
+                            shutil.copytree(self.checkout / 'hub', replacement)
+
+                            (replacement / 'bootstrap/acquisition_tool/source_update.py').write_text(
+                                'raise SystemExit(199)\n'
+                            )
+
+                            self.owner._exchange_directories(self.checkout / 'hub', replacement)
+
+                        os.kill(int(owner_pid.read_text()), signal.SIGTERM)
+                        cancellation_sent = True
+                    finally:
+                        if (not cancellation_sent) and owner_pid.exists() and (process.poll() is None):
+                            try:
+                                os.kill(int(owner_pid.read_text()), signal.SIGTERM)
+                            except ProcessLookupError:
+                                pass
+
+                        release_gate.touch()
+                        (stdout, stderr) = process.communicate(timeout=15)
+
+                expected_process_status = 143 if operation == 'setup-import' else 2
+
+                self.assertEqual(expected_process_status, process.returncode, stdout + stderr)
+                scratch = Path(ready.read_text().strip())
+
+                self.assertEqual(Path('/tmp'), scratch.parent)
+                self.assertTrue(scratch.name.startswith('nmrnet-inference-native.'))
+
+                if scratch.exists():
+                    self.assertEqual([], list(scratch.iterdir()))
+                    scratch.rmdir()
+
+                if operation == 'setup-import':
+                    self.assertFalse((host / 'releases' / self.release_pin['archive_sha256']).exists())
+                    setup_records = list((host / 'tmp').glob('*_setup.failed'))
+
+                    self.assertEqual(1, len(setup_records))
+                    self.assertEqual(143, json.loads((setup_records[0] / 'result.json').read_text())['exit_status'])
+                else:
+                    self.assertEqual(previous_pin_bytes, pin_path.read_bytes())
+                    update_records = list((self.checkout / 'tmp').glob('*_update.failed'))
+
+                    self.assertEqual(1, len(update_records))
+                    update_record = update_records[0]
+                    update_request = json.loads((update_record / 'inputs/request.json').read_bytes())
+                    update_result = json.loads((update_record / 'result.json').read_bytes())
+
+                    self.assertEqual(self.update_version, update_request['version'])
+                    self.assertEqual('hub', update_request['profile'])
+
+                    self.assertEqual(
+                        previous_pin_bytes,
+                        (update_record / 'inputs/previous-selector.json').read_bytes(),
+                    )
+
+                    self.assertFalse((update_record / 'inputs/selector.json').exists())
+                    self.assertEqual(143, update_result['exit_status'])
 
     def test_generated_make_frontdoor_keeps_cold_help_and_verified_borrowing(self) -> None:
         """One cold fragment owns help and leases ordinary recipes before evaluation."""

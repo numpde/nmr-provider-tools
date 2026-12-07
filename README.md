@@ -138,8 +138,40 @@ its bytes and manifest, and atomically installs it. A matching installation is r
 without networking. The frozen pin prevents an edit during transfer from retargeting
 the operation. Setup retains its own logs and result and needs neither Git nor `gh`.
 Use `make hub/import ARCHIVE=<path>` for the same admission from offline bytes.
-After changing the reviewed pin, `make hub/bootstrap/update` derives the tracked cold
-files from the authenticated installation; setup does not edit repository source.
+Select a different public release with:
+
+```sh
+make hub/update VERSION=0.17.8 NETWORK_INTERFACE=<host-network-device>
+```
+
+The publisher's HTTPS release record supplies the exact archive and manifest
+digests. The existing installer authenticates the complete source before the
+update publishes `hub/release.json` and its generated bootstrap together by
+exchanging the complete `hub/` directory. Review and
+commit those generated source changes. The update checks for selector changes
+before publication and serializes cooperating commands through the checkout
+lease; avoid editing that selector while the update commits. Failed or canceled
+acquisition keeps the previous selection. Ordinary setup
+still uses the committed full pin and never resolves a newer version.
+`make hub/bootstrap/update` uses the same publication owner to regenerate cold
+files for the current pin. The previous complete tree stays under the dated
+checkout run until ordinary retention removes it.
+If run-record publication fails after selection, the owner prints the existing
+`finish-update` command with its run and confirmed acquisition status. Retrying
+that command verifies the published selection and finishes its record without
+exchanging the retained old tree again.
+
+Tool release selection has the same explicit boundary:
+
+```sh
+make packages/tool/update VERSION=0.3.3 NETWORK_INTERFACE=<host-network-device>
+```
+
+This verifies the publisher's `SHA256SUMS` against the downloaded standalone
+Tool before generating `builds/wheelhouse-release.json`. It needs no image
+profile, wheel cache or Docker engine. Ordinary `packages/tool` continues to
+acquire the exact committed descriptor; dependency resolution and its reviewed
+complete locks remain separate commands.
 
 The source bundle also owns the shared host workflow helpers, `hub/work.py`
 and `tools/operator.sh`. They use the standard library and Bash without importing
@@ -209,6 +241,12 @@ Replace `<commit>` with the listing commit. The page describes that one SDK
 release, and the sidecar stays beside its wheel in GitHub Releases. Publishing
 the next release replaces the working-tree listing; consumers retain their
 previous selection until they update their pinned page URL and SDK version.
+
+Publication reports the `hub/update VERSION=...` command. The updater derives
+the pin directly from the published release record, without another seed file.
+As with other cold commands, its first delivery requires the generated
+`hub/bootstrap` changes to reach a checkout through Git; an old bootstrap cannot
+invoke a command it does not contain.
 
 SDK unit tests run by module with four workers by default on
 `tests/unit/provider-core`, `tests/package`, or `publish/prepare`.

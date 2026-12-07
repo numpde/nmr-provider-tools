@@ -2485,3 +2485,77 @@ still run through their declared owners. Whole-context rebuild sensitivity and
 native BuildKit failure reconciliation also remain work; neither is a legacy
 exemption. This checkpoint closes the twelve principal rollouts, not the whole
 completion contract above.
+
+Release adoption: usability and maintenance criteria (2026-12-07)
+----------------------------------------------------------------
+Scope: explicit public hub/Tool version selection, not runtime dependency
+upgrades or a claim that the full infrastructure cutover is complete.
+
+C1 Ease of use: one command takes version and host interface; no transcription
+   of hashes, filenames or generated selector files during ordinary adoption.
+C2 Clear ownership: publisher facts, adoption, byte admission and terminal
+   operation publication each have one owner.
+C3 DRY implementation: reuse transfer, cancellation, installer and selector
+   publication; keep only the actual release-format differences local.
+C4 Maintainability: another release needs no code edit; another compatible
+   repository needs no copied updater or repository-specific controller.
+C5 Small surface: no registry, workflow language, service or compatibility
+   layer; every addition must implement a demonstrated responsibility.
+C6 Truthful failure/recovery: acquisition failure preserves selection; existing
+   selector changes are checked before commit; partial publication is explicit
+   and uses the existing bootstrap repair command. The checkout lease
+   coordinates cooperating commands, not arbitrary external editors.
+C7 Proportionate verification: shared outcome/failure boundaries are exercised
+   once; consumer checks prove wiring rather than reproduce shared machinery.
+
+Independent Luna-low panel, first round, before corrective edits:
+   C1=9, C2=7, C3=8, C4=9, C5=7, C6=7, C7=7.
+The ownership reader initially rated C2/C3/C5=5/6/5, then withdrew factual
+claims of a second Tool resolver/descriptor authority and revised to 7/8/7.
+The usability reader revised C4=8 to 9 after distinguishing another repository
+from an unrelated future release format. Neither correction establishes the
+required quality threshold by itself.
+
+Accepted findings: remove the unused publisher seed/projection; remove the
+duplicate candidate verification; make advisory-lock scope explicit; repair
+the actual Make cancellation proof. Reuse the existing native pre-dispatch
+test instead of growing a fake interpreter controller. Add one real partial
+bootstrap-publication/repair case. Do not re-finalize a run after its existing
+owner has published success and subsequently reports retention failure.
+
+Second ownership review after projection/check removal: C2=8, C3=9, C5=8.
+No remaining duplicate selector projection was identified. Its real retention
+failure finding was accepted; domain-specific hub/Tool branches were retained
+because their metadata and commit responsibilities actually differ.
+Final reassessment and executable release/adoption acceptance remain open.
+
+Further panel iterations replaced the two-step pin/bootstrap commit with one
+atomic exchange of the existing hub/ directory. All ten current hub/ trees
+contain only release.json and bootstrap. The shared publisher refuses unrelated
+entries and preserves directory ownership, mode and ACL metadata. Both explicit
+version adoption and bootstrap regeneration use that same publisher. The old
+complete tree stays in its ordinary dated run, not a new backup namespace.
+
+Accepted late findings: preserve 0775 under the driver's private umask; make
+finalization idempotent after the source exchange succeeds but run-directory
+publication fails; anchor the running updater to its opened source-directory
+inode so self-update cannot replace the code used to finish or recover the run.
+The retry instruction resolves that same inode's retained physical location.
+No version registry, phase ledger, compatibility chooser or extra controller
+was added. The abandoned fake-Python test harness was removed.
+
+Final focused proof: 14 installation/Make/publication-retry tests PASS in
+tmp/20261207-065024-692839_test. This includes a real Make update whose current
+bootstrap is exchanged for a source_update.py that exits 199: cancellation
+still finalizes through the held original source. A fault at run-directory
+rename retries without exchanging the hub again or changing its inode/old pair.
+Publisher 19 PASS in tmp/20261207-062916-691660_test, including its new command
+handoff assertion. Ruffer checker and formatter ran before/after Python edits;
+formatting and syntax passed, while unrelated repository findings remain.
+
+Latest source assessments: C1=9, C2=9, C3=9, C4=8, C5=9, C6=9, C7=9.
+No remaining concrete defect was identified after the final repairs. These
+ratings do not assert the earlier numerical quality threshold or establish a
+public release, first cold-client delivery, or deployment acceptance.
+Installer/delivery selector automation was investigated and then stopped at
+the user's simplification request; no additional maintenance modes remain.
