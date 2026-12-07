@@ -1200,6 +1200,100 @@ class PinnedSourceRouteTests(unittest.TestCase):
                     )
 
 
+class WheelhouseReleaseTests(unittest.TestCase):
+    """Explicit Tool updates derive their pin only from retained public bytes."""
+
+    def test_release_uses_owned_proxy_and_retains_both_verified_downloads(self):
+        bundle = b"published Tool bundle\n"
+        checksum = hashlib.sha256(bundle).hexdigest()
+
+        assets = {
+            "SHA256SUMS": f"{checksum}  wheelhouse.pyz\n".encode(),
+            "wheelhouse.pyz": bundle,
+        }
+
+        with tempfile.TemporaryDirectory() as temporary:
+            retained = pathlib.Path(temporary)
+
+            with patch.object(public_release.urllib.request, "build_opener") as opener:
+                opener.return_value.open.side_effect = [io.BytesIO(assets[name]) for name in assets]
+
+                descriptor = public_release.resolve_wheelhouse_release(
+                    "0.3.3",
+                    retained,
+                    timeout_seconds=23,
+                    proxy_port=27123,
+                )
+
+            self.assertEqual(
+                {
+                    "name": "wheelhouse-0.3.3.pyz",
+                    "url": "https://github.com/numpde/wheelhouse/releases/download/v0.3.3/wheelhouse.pyz",
+                    "sha256": checksum,
+                },
+                descriptor,
+            )
+
+            self.assertEqual(2, opener.call_count)
+
+            for (transfer, (name, contents)) in zip(opener.return_value.open.call_args_list, assets.items(), strict=True):
+                request = transfer.args[0]
+
+                self.assertEqual("127.0.0.1:27123", request.host)
+                self.assertEqual("github.com", request.get_header("Host"))
+                self.assertTrue(request.full_url.endswith("/v0.3.3/" + name))
+                self.assertEqual({"timeout": 23}, transfer.kwargs)
+                self.assertEqual(contents, (retained / name).read_bytes())
+
+    def test_refused_release_retains_cause_bytes_and_never_returns_a_pin(self):
+        bundle = b"published Tool bundle\n"
+        checksum = hashlib.sha256(bundle).hexdigest()
+
+        for (scenario, metadata, expected_downloads) in (
+            ("mismatch", f"{'0' * 64}  wheelhouse.pyz\n".encode(), 2),
+            (
+                "duplicate",
+                f"{checksum}  wheelhouse.pyz\n"
+                f"{checksum}  wheelhouse.pyz\n".encode(),
+                1
+            ),
+            ("missing", f"{checksum}  other.pyz\n".encode(), 1),
+            ("malformed", b"not-a-digest  wheelhouse.pyz\n", 1),
+        ):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temporary:
+                retained = pathlib.Path(temporary)
+
+                with patch.object(public_release.urllib.request, "build_opener") as opener:
+                    opener.return_value.open.side_effect = [io.BytesIO(metadata), io.BytesIO(bundle)]
+
+                    with self.assertRaises(ValueError):
+                        public_release.resolve_wheelhouse_release(
+                            "0.3.3",
+                            retained,
+                            timeout_seconds=23,
+                            proxy_port=27123,
+                        )
+
+                self.assertEqual(expected_downloads, opener.return_value.open.call_count)
+                self.assertEqual(metadata, (retained / "SHA256SUMS").read_bytes())
+                self.assertEqual(expected_downloads == 2, (retained / "wheelhouse.pyz").exists())
+
+    def test_noncanonical_version_refuses_before_network_or_files(self):
+        for version in ("v0.3.3", "00.3.3", "0.3", "0.3.3/other", "0.3.3\n"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
+                with patch.object(public_release, "download_asset") as transfer:
+                    with self.assertRaises(ValueError):
+                        public_release.resolve_wheelhouse_release(
+                            version,
+                            pathlib.Path(temporary),
+                            timeout_seconds=23,
+                            proxy_port=27123,
+                        )
+
+                transfer.assert_not_called()
+                self.assertEqual([], list(pathlib.Path(temporary).iterdir()))
+
+
 class VerifiedPublicArtifactTests(unittest.TestCase):
     """Build-tool bytes are accepted once, before an atomic pool publication."""
 
