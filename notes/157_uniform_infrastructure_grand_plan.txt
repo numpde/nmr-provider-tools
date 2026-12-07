@@ -2329,7 +2329,7 @@ commit or failed attempt does not invalidate an unchanged successful image.
 Scientific checks remain in their existing domain lanes; no second qualification
 registry, checklist hash or universal scientific policy is added to `up`.
 
-[ ] Finish and prove the shared current-input selection and exact-ID deployment
+[x] Finish and prove the shared current-input selection and exact-ID deployment
     path, including cancellation and a tag change between preflight and startup.
 [ ] Complete all six consumer dependency/build/test/scientific front doors;
     remove their duplicate historical image-selection authority.
@@ -2342,3 +2342,23 @@ registry, checklist hash or universal scientific policy is added to `up`.
 
 This checkpoint is open. Earlier source reviews and historical runtime results
 are evidence for their own revisions, not acceptance of this complete cutover.
+
+Executed shared-path correction, 2026-12-07
+------------------------------------------
+
+Wheelhouse 0.3.2 is public from 450a6b0: five repository checks, the same
+67-case artifact suite on uv 0.10.0 and 0.13.6, and online/offline integration
+passed in wheelhouse/tmp/20261207-001634-008061_qualification. Providers acquire
+that exact release normally; their runtime dependency intent remains separate.
+
+SDK 0.17.4 is public from b6add328. Focused source proofs passed 25 build
+selection, 17 deployment and 49 acquisition-scope checks. Full preparation
+tmp/20261207-002615-475347_release-prepare passed unit, 352 integration,
+18 original and 18 rebuilt contract, and 319 native checks. Publication and
+downloaded-byte verification: tmp/20261207-003255-947504_release-publish.
+All 156 runtime library files are identical to 0.17.3. The earlier failed
+preparation exposed a test searching for 999 inside random occurrence UUIDs;
+the corrected test checks typed exported values, with production unchanged.
+
+These are shared-owner and dependency-tool results. Complete consumer builds,
+actual scientific qualification and both-host activation remain open above.
