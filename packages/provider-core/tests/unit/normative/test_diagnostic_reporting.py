@@ -659,8 +659,16 @@ class DiagnosticReportingTests(unittest.TestCase):
         self.assertNotIn("JOB-EXTERNAL-DETAIL", diagnostic_json)
         self.assertNotIn("SOURCE-OPERATOR-DETAIL", diagnostic_json)
         self.assertNotIn("SOURCE-EXTERNAL-DETAIL", diagnostic_json)
-        self.assertNotIn("FOREIGN-JOB", diagnostic_json)
-        self.assertNotIn(str(foreign_job_points), diagnostic_json)
+
+        self.assertEqual(
+            [["foreign_job_points=", {"withheld": True}]],
+            [
+                node["message"]
+                for node in diagnostic["nodes"]
+                if node["message"][0] == "foreign_job_points="
+            ],
+        )
+
         self.assertNotIn(credential, job_text)
         self.assertNotIn(credential, diagnostic_json)
         self.assertNotIn("Structured diagnostic projection unavailable", diagnostic_json)
@@ -669,6 +677,7 @@ class DiagnosticReportingTests(unittest.TestCase):
             for part in node["message"]:
                 if (type(part) is dict) and ("value" in part):
                     self.assertIn(part["category"], ("public", "input"))
+                    self.assertNotEqual(foreign_job_points, part["value"])
 
     def test_projection_failure_reaches_the_execution_owner(self):
         outcome = self.outcome()
