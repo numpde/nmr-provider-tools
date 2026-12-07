@@ -2644,3 +2644,99 @@ Ten-repository committed accounting at SDK 904db886 and the adoption commits:
 125,035 text lines added, 214,875 deleted, net -89,840. This includes code, tests,
 documentation, locks and generated distribution; eight binary deletions remain.
 It uses the same ten baselines above and excludes untracked local notes.
+
+
+Runtime SDK 0.17.8 rollout acceptance, 2026-12-07
+------------------------------------------------
+
+All six principal providers now run provider-core 0.17.8 on both fw and ProArt.
+Each host acquired public artifacts through its own declared WLAN route and
+built its own image graph. No direct file or artifact-bundle transfers were made
+between fw and ProArt. The shared host tools remain 0.17.8; this upgrades the Python
+SDK installed inside provider and scientific-worker images.
+
+Twenty-three complete environment locks were resolved through the shared
+stage/apply lanes. Independent audits compared each result with its captured
+previous lock: only provider-core changed, from 0.15.10 to 0.17.8. All other
+package versions, wheel selections, scientific inputs and numerical tolerances
+were preserved. The SDK wheel SHA-256 is
+1fdf86b6242f02afe310c1e092c9a480c60f594efeddf76c0f527eaa88e33e1d.
+Issued API/native constraints and release records were updated together where
+consumers retain them. Maintained CUDA selections were refreshed too; principal
+Magnet, Mol, Peak and Net deployments continue to use CPU. Chef and SECS use
+actual GPU graphs on ProArt.
+
+Committed and pushed source:
+  Chef   4536ba6   provider, CPU worker and CUDA worker SDK adoption.
+  Mol    0631f0a   provider, CPU worker and maintained CUDA worker adoption.
+  SECS   7e86a85   provider, CPU/GPU packages and input-test group adoption.
+  Magnet 7d15daa2  provider and E01/E02/G01 CPU/CUDA selections and issued facts.
+  Peak   6378d20   provider, HF/CHF shared environment and issued constraints.
+  Net    8851bec   provider, geometry, inference and checker environments;
+         7b24035   installed consumer-test identity, input paths and fixture wiring.
+
+The existing scientific lanes qualified the selected immutable images before
+ordinary up. Chef passed cold/warm inference and ordered batches; Mol passed
+real S10 predictions, expiry and mixed batches; SECS passed real CPU end-to-end
+and ProArt full-index GPU ranking/GA; Magnet passed E01/E02 locally and
+E01/E02/G01 on ProArt; Peak passed its scientific-service campaign. Net passed
+288 installed SDK consumer checks on each host, then 28 tensor-parity checks and
+five installed model/state checks on each host. Mol's maintained CUDA worker
+also passed its three real-model/expiry cases on ProArt (195432-383291_test).
+All scientific oracles, checkpoint selections and tolerances stayed unchanged.
+
+Final ordinary deployment records (each under that host's repository tmp/):
+Provider  Local                            ProArt
+Chef      194636-228296_deployment          194431-594287_deployment
+Mol       193709-000579_deployment          193825-511940_deployment
+SECS      195101-090198_deployment          200031-484383_deployment
+Magnet    200218-767722_deployment          200146-818266_deployment
+Peak      194640-393974_deployment          194943-979020_deployment
+Net       201203-164477_deployment          201207-431338_deployment
+All record names have the prefix 20261207-. Their own inputs retain the exact
+image selection; status and direct installed-version reads confirmed SDK
+0.17.8 throughout all 17 local and 18 ProArt provider/worker containers. All were
+running with zero restarts and no observed OOM kills at acceptance readback.
+Net's three scientific services also reported healthy on each host.
+
+API directory acceptance after the new provider starts (UTC, 2026-12-07):
+Provider  Local                       ProArt
+Chef      19:46:57.776508              19:44:57.265798
+Mol       19:37:34.423492              19:39:18.932903
+SECS      19:51:31.376870              20:01:13.421088
+Magnet    20:02:47.107240              20:02:19.269927
+Peak      19:47:18.024976              19:50:14.403752
+Net       20:12:21.092393              20:12:23.463479
+These were read through the existing read-only local/production database routes.
+
+Qualification and recovery limits retained explicitly:
+- Net's additional provider-runtime probe remains unqualified. Local record
+  200805-206183_test.failed shows its API-client test imports nmr_api, which is
+  absent from the provider environment, and its exact distribution assertion
+  rejects the Python base image's pip. Neither was hidden by changing runtime
+  dependencies, deleting assertions or claiming that probe passed. The 288-case
+  installed SDK suite and actual numerical gates above passed separately.
+- Net's interrupted local 194333-930041_build.in-progress remains unfinalized.
+  Both original BuildKit refs completed; the orphan local lease holder was
+  retired only after verifying its exact PID/start time/group, absent parent,
+  byte-exact native completion receipts and terminal engine records. Subsequent
+  ordinary cached builds supplied successful current-source build records.
+  The old operation was never relabelled as success; later retention/retirement
+  reconciliation of that retained record remains work.
+- A transient Mol reader-retirement timeout passed isolated and on the full
+  unchanged repeat. Peak used two test workers for its two-CPU lane; SECS input
+  and numerical suites used one worker after parallel native-library imports
+  exhausted their declared PID grant. Test assertions and runtime budgets were
+  preserved. Failed attempts remain in their ordinary records.
+- ProArt WLAN DNS failures were retried through the same acquisition owners;
+  Net checker preparation resumed its retired partial run. No route fallback or
+  verification bypass was used.
+- SECS's old ProArt provider exited 1 during retirement. Its remaining worker
+  was stopped cooperatively and exited 0; only stopped old provider/worker and
+  two obsolete successful initializers were removed, preserving all volumes.
+  Normal up then activated the qualified graph. The earlier failed deployment
+  records remain failures. The pre-existing ProArt secs submodule modification
+  was preserved.
+
+This accepts the twelve principal runtime updates. Other maintained-profile and
+shared-infrastructure obligations elsewhere in this plan keep their own status.
