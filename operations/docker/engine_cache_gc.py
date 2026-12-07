@@ -102,6 +102,14 @@ def unit_files(root, context, endpoint, config):
     command = " ".join(
         argument(command_argument)
         for command_argument in (
+            "/usr/bin/env",
+            "XDG_DATA_HOME=" + (os.environ.get("XDG_DATA_HOME") or str(pathlib.Path.home() / ".local/share")),
+            "/bin/bash",
+            str(root / "hub/bootstrap/acquisition_tool/maintain_source.sh"),
+            "exec",
+            "--root",
+            str(root),
+            "--",
             "/bin/bash",
             str(root / "operations/docker/engine_cache_gc.sh"),
             "run",
@@ -200,7 +208,10 @@ def install(root, context, endpoint, daemon_config_path):
         unit_directory = pathlib.Path(configuration_directory) / "systemd/user"
 
         unit_directory.mkdir(parents=True, exist_ok=True)
-        timer_unit = f"{unit_name}.timer"  # machine-string: systemctl selects the installed timer by its exact unit filename
+
+        timer_unit = (
+            f"{unit_name}.timer"  # machine-string: systemctl selects the installed timer by its exact unit filename
+        )
 
         (unit_directory / (unit_name + ".service")).write_text(service_document)
         (unit_directory / timer_unit).write_text(timer_document)
@@ -253,7 +264,10 @@ def main():
         return 2
     # silent-defaults: allow-exception-outcome -- Host command/config failure exits unsuccessfully; proof=tests/repository/test_checker_cache_gc.py::EngineCacheGCTests.test_invalid_dockerd_candidate_never_replaces_native_json_or_installs_timer
     except (OSError, subprocess.SubprocessError, AttributeError, KeyError):
-        print("Cannot configure/run engine cache GC: a required file or command failed; inspect the native config and user timer. No engine restart was requested.", file=sys.stderr)
+        print(
+            "Cannot configure/run engine cache GC: a required file or command failed; inspect the native config and user timer. No engine restart was requested.",
+            file=sys.stderr,
+        )
 
         return 2
 

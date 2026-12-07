@@ -7,6 +7,7 @@ require_container()
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -132,7 +133,7 @@ class EngineCacheGCTests(unittest.TestCase):
 
             self.assertEqual(["10GB", "32GB", "20GB"], limits(json.loads(config.read_text())))
 
-    def test_periodic_command_uses_native_limits_and_isolated_selected_engine(self):
+    def test_periodic_unit_selects_its_hub_and_preserves_native_engine_limits(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             hub_environment = issued_hub(self, root)
@@ -166,30 +167,41 @@ class EngineCacheGCTests(unittest.TestCase):
             config.write_text(json.dumps(daemon_policy))
             probe = root / "probe.json"
 
+            with patch.dict(os.environ, {"XDG_DATA_HOME": hub_environment["XDG_DATA_HOME"]}):
+                (_, service_document, _) = unit_files(root, "science", "unix:///tmp/selected-engine.sock", config)
+
+            command_line = next(
+                unit_directive.removeprefix("ExecStart=:")
+                for unit_directive in service_document.splitlines()
+                if unit_directive.startswith("ExecStart=:")
+            )
+
+            command_environment = os.environ | {
+                "PATH": str(binary)
+                + os.pathsep
+                + str(ROOT / "tests/repository/fixtures/cache-gc")
+                + os.pathsep
+                + os.environ["PATH"],
+                "GC_PROBE": str(probe),
+                "TEST_ROOT": str(root),
+                "DOCKER_HOST": "unix:///tmp/wrong.sock",
+                "HTTP_PROXY": "http://unselected.invalid",
+            }
+
+            for inherited_name in (
+                "HUB_RELEASE_ROOT",
+                "HUB_RELEASE_PIN",
+                "HUB_CHECKOUT_ROOT",
+                "PYTHONPATH",
+                "XDG_DATA_HOME",
+            ):
+                command_environment.pop(inherited_name, None)
+
             completed_process = subprocess.run(
-                [
-                    "bash",
-                    str(root / "operations/docker/engine_cache_gc.sh"),
-                    "run",
-                    "science",
-                    "unix:///tmp/selected-engine.sock",
-                    str(config),
-                ],
+                shlex.split(command_line),
                 capture_output=True,
                 text=True,
-                env=os.environ
-                | hub_environment
-                | {
-                    "PATH": str(binary)
-                    + os.pathsep
-                    + str(ROOT / "tests/repository/fixtures/cache-gc")
-                    + os.pathsep
-                    + os.environ["PATH"],
-                    "GC_PROBE": str(probe),
-                    "TEST_ROOT": str(root),
-                    "DOCKER_HOST": "unix:///tmp/wrong.sock",
-                    "HTTP_PROXY": "http://unselected.invalid",
-                },
+                env=command_environment,
                 timeout=15,
                 check=False,
             )
