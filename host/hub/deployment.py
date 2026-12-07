@@ -289,20 +289,19 @@ def service_probe(
 
     grants = []
 
-    if 'deploy' in service:
-        # Scientific suites explicitly retain device reservations. Configuration
-        # probes do not silently acquire GPUs merely because a live role uses one.
-        deployment_resources = service['deploy']
+    # Swarm scheduling has no one-off container effect. Resource requests are
+    # separate: a probe must explicitly admit every device it borrows.
+    declared_resources = service.get('deploy', {}).get('resources', {})
 
+    if declared_resources:
         if not (
             (include_devices) and
-            (set(deployment_resources) == {'resources'}) and
-            (set(deployment_resources['resources']) == {'reservations'}) and
-            (set(deployment_resources['resources']['reservations']) == {'devices'})
+            (set(declared_resources) == {'reservations'}) and
+            (set(declared_resources['reservations']) == {'devices'})
         ):
             raise ValueError(f'Cannot project {role}: deployment resources require explicit scientific device admission')
 
-        for device_request in deployment_resources['resources']['reservations']['devices']:
+        for device_request in declared_resources['reservations']['devices']:
             if not (
                 (set(device_request) == {'driver', 'device_ids', 'capabilities'}) and
                 (device_request['driver'] == 'nvidia') and

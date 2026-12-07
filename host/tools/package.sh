@@ -124,9 +124,9 @@ package_acquire_os() {
         mkdir -p /tmp/apt/lists/partial
         # APT normally switches root to _apt with setgroups/seteuid. This
         # no-capability worker must retain its mapped container-root identity.
-        apt-get -o APT::Sandbox::User=root -o Dir::State::lists=/tmp/apt/lists -o Dir::Cache::archives=/archives \
+        apt-get -o Acquire::Retries=3 -o APT::Sandbox::User=root -o Dir::State::lists=/tmp/apt/lists -o Dir::Cache::archives=/archives \
             -o Acquire::http::Proxy="$http_proxy" -o Acquire::https::Proxy="$https_proxy" update
-        apt-get -o APT::Sandbox::User=root -o Dir::State::lists=/tmp/apt/lists -o Dir::Cache::archives=/archives \
+        apt-get -o Acquire::Retries=3 -o APT::Sandbox::User=root -o Dir::State::lists=/tmp/apt/lists -o Dir::Cache::archives=/archives \
             -o Acquire::http::Proxy="$http_proxy" -o Acquire::https::Proxy="$https_proxy" \
             --download-only --reinstall --no-install-recommends --yes install "$@"
     ' apt-packages "${os_packages[@]}")

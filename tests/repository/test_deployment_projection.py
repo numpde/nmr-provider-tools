@@ -366,6 +366,7 @@ class ServiceProbeTests(unittest.TestCase):
         for fields in (
             {'devices': ['/dev/gpu']},
             {'deploy': {'resources': {'reservations': {'devices': [{'driver': 'nvidia', 'capabilities': ['gpu']}]}}}},
+            {'deploy': {'placement': {}, 'resources': {'limits': {'memory': 268435456}}}},
             {'privileged': True},
             {'user': 'named-user'},
             {'environment': {'UNRESOLVED': None}},
@@ -381,6 +382,38 @@ class ServiceProbeTests(unittest.TestCase):
                 self.assertFalse(self.prefix.with_suffix('.image').exists())
                 self.service.clear()
                 self.service.update(original)
+
+    def test_gpu_grant_preserves_devices_without_swarm_scheduling(self) -> None:
+        for (case_index, swarm_scheduling) in enumerate(
+            ({'placement': {}}, {'placement': {'constraints': ['node.role==worker']}, 'replicas': 3})
+        ):
+            with self.subTest(scheduling=swarm_scheduling):
+                self.prefix = Path(self.temporary.name) / f'gpu-{case_index}'
+
+                self.service['deploy'] = swarm_scheduling | {
+                    'resources': {
+                        'reservations': {
+                            'devices': [
+                                {'driver': 'nvidia', 'device_ids': ['GPU-selected'], 'capabilities': ['gpu']},
+                            ]
+                        }
+                    },
+                }
+
+                self.capture(include_devices=True)
+                projected_grants = self.arguments('.grants')
+                device_option_index = projected_grants.index('--gpus')
+
+                self.assertEqual('"device=GPU-selected"', projected_grants[device_option_index + 1])
+                self.assertNotIn('--constraint', projected_grants)
+                self.assertNotIn('--replicas', projected_grants)
+
+        self.prefix = Path(self.temporary.name) / 'placement-only'
+
+        self.service['deploy'] = {'placement': {}}
+
+        self.capture()
+        self.assertNotIn('--gpus', self.arguments('.grants'))
 
     def test_mounts_must_belong_to_role_and_be_read_only(self):
         for selected in (

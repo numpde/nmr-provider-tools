@@ -74,6 +74,84 @@ class SourceUpdateTests(unittest.TestCase):
             if not pathlib.Path(owner.__file__).resolve().is_relative_to(extracted_source):
                 raise AssertionError("Source maintenance must execute from the captured acquisition archive")
 
+    def test_digest_pinned_images_reuse_native_cache_without_hiding_lookup_or_integrity_failure(self) -> None:
+        expected_digest = "sha256:" + "a" * 64
+        image_reference = "registry.example/image@" + expected_digest
+
+        for (scenario, lookup_status, observed_digest, expected_error) in (
+            ("cached", 0, expected_digest, None),
+            ("missing", 1, expected_digest, None),
+            ("lookup failure", 125, expected_digest, subprocess.CalledProcessError),
+            ("wrong cached digest", 0, "sha256:" + "b" * 64, ValueError),
+        ):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temporary:
+                output_directory = pathlib.Path(temporary) / "images"
+                native_commands: list[list[str]] = []
+
+                def invoke_podman(command_arguments: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
+                    native_commands.append(command_arguments)
+
+                    if command_arguments[2:4] == ["image", "exists"]:
+                        return subprocess.CompletedProcess(command_arguments, lookup_status)
+
+                    if command_arguments[2:4] == ["image", "inspect"]:
+                        image_metadata = {
+                            "Digest": observed_digest,
+                            "Id": "c" * 64,
+                            "Os": "linux",
+                            "Architecture": "amd64",
+                        }
+
+                        return subprocess.CompletedProcess(command_arguments, 0, stdout=json.dumps([image_metadata]))
+
+                    if command_arguments[2] == "save":
+                        archive_index = json.dumps({"manifests": [{"digest": expected_digest}]}).encode()
+                        archive_member = tarfile.TarInfo("index.json")
+                        archive_member.size = len(archive_index)
+
+                        with tarfile.open(command_arguments[command_arguments.index("--output") + 1], "w") as archive:
+                            archive.addfile(archive_member, io.BytesIO(archive_index))
+
+                    return subprocess.CompletedProcess(command_arguments, 0)
+
+                with (
+                    patch.object(self.downloader, "bound_proxy") as proxy,
+                    patch.object(self.downloader, "capture_dns_servers", return_value=("192.0.2.1",)),
+                    patch.object(self.downloader.subprocess, "run", side_effect=invoke_podman),
+                ):
+                    proxy.return_value.__enter__.return_value = 32123
+
+                    if expected_error is None:
+                        self.downloader.acquire_images(
+                            network_interface="selected-wlan",
+                            output_directory=output_directory,
+                            image_references=[image_reference],
+                        )
+                    else:
+                        with self.assertRaises(expected_error):
+                            self.downloader.acquire_images(
+                                network_interface="selected-wlan",
+                                output_directory=output_directory,
+                                image_references=[image_reference],
+                            )
+
+                    proxy.assert_called_once_with("selected-wlan", dns_servers=("192.0.2.1",))
+
+                pulls = [command_arguments for command_arguments in native_commands if command_arguments[2] == "pull"]
+
+                self.assertEqual(1 if lookup_status == 1 else 0, len(pulls))
+                self.assertEqual(image_reference, native_commands[0][-1])
+
+                if expected_error is None:
+                    selection = json.loads((output_directory / "selection.json").read_text())
+
+                    self.assertEqual(image_reference, selection[0]["reference"])
+                    self.assertEqual(expected_digest, selection[0]["id"])
+                    self.assertTrue((output_directory / selection[0]["archive"]).is_file())
+                else:
+                    self.assertFalse((output_directory / "selection.json").exists())
+                    self.assertFalse((output_directory / "0.tar").exists())
+
     def test_manifest_distinguishes_record_types_from_unsupported_values(self):
         manifest = self.manifest("1.0.0", self.old)
 
