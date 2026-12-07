@@ -2362,3 +2362,43 @@ the corrected test checks typed exported values, with production unchanged.
 
 These are shared-owner and dependency-tool results. Complete consumer builds,
 actual scientific qualification and both-host activation remain open above.
+
+Connected qualification checkpoint, 2026-12-07
+---------------------------------------------
+
+Wheelhouse 0.3.3 is public from fb6f6a7. The normal publication lane passed five
+repository checks, 71 unit tests on each declared uv, and online/offline
+integration: wheelhouse/tmp/20261207-013240-252667_qualification. Only transient
+CONNECT response-open failures retry; partial transfers and verification do not.
+
+SDK 0.17.5 is public from 37100431. Its focused owner checks passed 51 acquisition
+scope, 23 operation-log, 25 build-selection and 15 service-projection cases.
+Full preparation tmp/20261207-014615-344225_release-prepare passed 1429 unit
+tests with four workers, 352 integration, 18 original and 18 rebuilt contract,
+and 319 native checks. Publication/downloaded-byte verification completed in
+tmp/20261207-015232-700809_release-publish. All 156 runtime Python files are
+byte-identical to 0.17.4. Retained nested logs, Compose escape projection and the
+installed-image contained marker now have shared owners, rather than provider
+patches. Consumer acquisition and current-image rebuilds are underway.
+
+Chef and Mol completed their real CPU scientific gates and ordinary local up
+on their qualified 0.17.4 image graphs. Fresh accepted Hellos followed startup:
+Chef 01:21:30.284996Z and Mol 01:28:10.843286Z, with zero restarts across their
+five roles at readback. Deployment records are chefnmr2-repro/tmp/
+20261207-012109-609447_deployment and moldetr-repro/tmp/
+20261207-012749-226685_deployment. This is not acceptance of the subsequent
+0.17.5 rebuilt images or either ProArt graph.
+
+Net's ordinary preparation passed 31 tests and actual preparation; tensor parity
+passed 28 tests and installed model parity passed five, with unchanged oracle
+and tolerances. Final model record: nmrnet-repro/tmp/
+20261207-015008-654061_baseline-model-parity. SECS passed its
+95 provider tests and real CPU end-to-end gate, including exact selected-image
+evidence; input/native suites await the newly public shared projection fix.
+Peak and Magnet continue their complete graph/scientific qualification.
+
+Two remaining infrastructure obligations are explicit work, not exemptions:
+current source comparison includes whole declared contexts, so ignored caller
+edits can force cached rebuilds; failed BuildKit solves need ordinary recovery
+using Buildx's existing complete native group/ref set and terminal engine facts.
+No failed solve was marked complete from a local exit or an empty census.
