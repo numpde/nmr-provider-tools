@@ -243,3 +243,11 @@ if ! update_listing; then
     exit 2
 fi
 printf 'Generated simple/%s.html from the published wheel. Commit and push this file, then pin that commit in the raw package-page URL.\n' "$package"
+if [[ $package == provider-core ]]; then
+    # Consumer pins use the manifest embedded in the archive, not the separate
+    # artifact listing. Print the exact fields from the qualified release record.
+    printf 'Published hub pin for hub/release.json:\n'
+    jq --arg version "$version" --arg archive "$acquisition" \
+        '{version: $version, archive_sha256: .files[$archive], manifest_sha256: .acquisition_source_files["acquisition-manifest.json"].sha256}' \
+        "$scratch/assets/$record"
+fi

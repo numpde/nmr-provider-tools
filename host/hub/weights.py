@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hub.image_build import acquired_image, selected_build_image
+from hub.image_build import acquired_image, current_build_image
 from hub.work import read_record, write_record
 from acquisition_tool.context import materialize_checkout
 
@@ -66,7 +66,12 @@ def prepare(operation_run: Path, checkpoint_action: str) -> None:
     if checkpoint_action == 'download':
         checkpoint_service['image'] = acquired_image(repository_root, engine_endpoint, checkpoint_service['image'])
     else:
-        checkpoint_service['image'] = selected_build_image(repository_root, 'weights-sanitize', engine_endpoint)
+        checkpoint_service['image'] = current_build_image(
+            repository_root,
+            'weights-sanitize',
+            engine_endpoint,
+            selection_run=operation_run
+        )
 
     worker_role = 'worker-online' if checkpoint_action == 'download' else 'worker-offline'
     worker_declaration = {'services': {worker_role: checkpoint_service}, 'volumes': volume_declaration}

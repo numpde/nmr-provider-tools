@@ -14,7 +14,10 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
+from hub.image_build import capture_target
+from hub.work import allocate_run, publish_images, read_record, write_record
 from tests.repository.fixtures.hub import issued_hub
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,7 +49,7 @@ deployment_admit() {
 import json,sys
 from hub.deployment import service_probe
 rendered = json.load(open(sys.argv[1]))
-image = {"id": "sha256:" + "a" * 64, "user": "65532:65532"}
+image = {"id": rendered["services"]["provider"]["image"], "user": "65532:65532"}
 service_probe(rendered, "provider", image, sys.argv[2], [sys.argv[3]], [])
 ' "$2" "$3/inputs/$name" "$name"
     done
@@ -76,7 +79,7 @@ printf 'unreachable\n' > "$root/after-owner"
                     'read_only': True,
                 },
                 'input-worker': {
-                    'image': 'worker:fixture',
+                    'image': 'sha256:' + 'c' * 64,
                     'command': ['--source-cache', '--scratch', '/scratch', '--', 'worker'],
                 },
             },
@@ -93,6 +96,62 @@ printf 'unreachable\n' > "$root/after-owner"
             TEST_ROOT=str(self.root),
             PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'],
         )
+
+        self.published_image = 'sha256:' + 'b' * 64
+        self.bake_target = {'context': 'provider', 'dockerfile': 'Dockerfile', 'tags': ['provider:fixture']}
+
+        declaration = {'image': 'provider:fixture', 'build': {'context': 'provider', 'dockerfile': 'Dockerfile'}}
+        declarations = {'x-build-targets': {'provider': declaration}, 'services': {'provider': declaration}}
+
+        (self.root / 'compose').mkdir()
+        write_record(self.root / 'compose/images.yaml', declarations)
+
+        sources = {
+            'provider/Dockerfile': 'FROM scratch\n'
+            'COPY app.py /app.py\n',
+            'provider/app.py': 'VALUE = 1\n'
+        }
+
+        for (name, content) in sources.items():
+            path = self.root / name
+
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(content)
+
+        self.environment.update(TEST_SOURCES=json.dumps(sources), TEST_BUILD_TARGET=json.dumps(self.bake_target))
+
+        build_run = allocate_run(
+            self.root,
+            'build',
+            {
+                'profile': 'provider',
+                'engine': 'unix:///fixture.sock',
+                'revision': '0' * 40,
+                'dependencies': [],
+                'hub': read_record(self.root / 'hub/release.json'),
+            },
+            'images.json',
+        )
+
+        with patch.dict(os.environ, self.environment):
+            (captured_target, inventory) = capture_target(
+                repository_root=self.root,
+                source_revision='0' * 40,
+                bake_target=self.bake_target,
+                capture_directory=build_run / 'inputs/source-capture',
+            )
+
+        for (name, record) in {
+            'compose.json': declarations,
+            'target.json': {'target': {'provider': self.bake_target}},
+            'bake.json': {'target': {'provider': captured_target}},
+            'sources.json': {'contexts': inventory},
+            'package.json': None,
+        }.items():
+            write_record(build_run / 'inputs' / name, record)
+
+        (build_run / 'inputs/image.id').write_text(self.published_image + '\n')
+        publish_images(self.root, build_run, build_run / 'inputs/image.id', ['provider:fixture'])
 
         self.command = ['bash', str(self.root / 'make/deploy.sh'), 'up', 'unix:///fixture.sock', 'local']
 
@@ -118,8 +177,11 @@ printf 'unreachable\n' > "$root/after-owner"
         for command_path in (self.root / 'commands').glob('*.json'):
             command_path.unlink()
 
+    def deployment_runs(self):
+        return sorted((self.root / 'tmp').glob('*_deployment*'))
+
     def run_directory(self):
-        return next(path for path in (self.root / 'tmp').iterdir() if path.is_dir())
+        return self.deployment_runs()[-1]
 
     def container_snapshot(self, observation_phase: str) -> list[dict[str, object]]:
         """Read the complete snapshot published by the actual shell owner."""
@@ -128,7 +190,7 @@ printf 'unreachable\n' > "$root/after-owner"
         return [json.loads(container_json) for container_json in snapshot_path.read_text().splitlines()]
 
     def test_up_preserves_exact_start_options_and_terminal_receipt(self) -> None:
-        result = self.execute(TEST_CONTAINERS='provider\n')
+        result = self.execute(TEST_CONTAINERS='provider\n', TEST_MOVE_ALIAS='1')
 
         self.assertEqual(0, result.returncode, result.stderr)
         commands = self.commands()
@@ -149,8 +211,18 @@ printf 'unreachable\n' > "$root/after-owner"
         creates = [command for command in commands if 'create' in command]
 
         self.assertEqual(3, len(creates))
+        self.assertTrue((self.root / 'alias-moved').exists())
+        up = next(command for command in commands if 'up' in command)
+        run = self.run_directory()
+        override = run / 'inputs/images.override.json'
+        invocation_override = run.with_name(run.name + '.in-progress') / 'inputs/images.override.json'
+
+        self.assertEqual(str(invocation_override), up[up.index('-f') + 1])
+
+        self.assertEqual(self.published_image, read_record(override)['services']['provider']['image'])
 
         for command in creates:
+            self.assertIn(self.published_image, command)
             self.assertEqual('none', command[command.index('--network') + 1])
             self.assertEqual('65532:65532', command[command.index('--user') + 1])
             self.assertIn('--read-only', command)
@@ -241,10 +313,10 @@ printf 'unreachable\n' > "$root/after-owner"
                     )
                 )
 
-        for run in (self.root / 'tmp').iterdir():
+        for run in self.deployment_runs():
             self.assertFalse((run / 'logs/containers.after.jsonl').exists())
 
-        self.assertTrue(all(path.name.endswith('.failed') for path in (self.root / 'tmp').iterdir() if path.is_dir()))
+        self.assertTrue(all(path.name.endswith('.failed') for path in self.deployment_runs()))
 
     def test_unretired_or_malformed_preflight_stays_unfinished(self) -> None:
         for failure in ('unknown', 'malformed'):
@@ -261,15 +333,9 @@ printf 'unreachable\n' > "$root/after-owner"
                     )
                 )
 
-        self.assertTrue(
-            all(
-                path.name.endswith('.in-progress')
-                for path in (self.root / 'tmp').iterdir()
-                if path.is_dir()
-            )
-        )
+        self.assertTrue(all(path.name.endswith('.in-progress') for path in self.deployment_runs()))
 
-        for run in (self.root / 'tmp').iterdir():
+        for run in self.deployment_runs():
             self.assertFalse((run / 'logs/containers.after.jsonl').exists())
 
     def test_worker_without_provider_and_multiple_providers_are_refused(self):
@@ -292,15 +358,9 @@ printf 'unreachable\n' > "$root/after-owner"
 
                 self.assertEqual(7, result.returncode, result.stderr)
 
-        self.assertTrue(
-            all(
-                path.name.endswith('.in-progress')
-                for path in (self.root / 'tmp').iterdir()
-                if path.is_dir()
-            )
-        )
+        self.assertTrue(all(path.name.endswith('.in-progress') for path in self.deployment_runs()))
 
-        for run in (self.root / 'tmp').iterdir():
+        for run in self.deployment_runs():
             self.assertFalse((run / 'logs/containers.after.jsonl').exists())
             self.assertFalse((run / 'logs/up.exit-status').exists())
 
@@ -314,6 +374,7 @@ printf 'unreachable\n' > "$root/after-owner"
                 self.assertFalse(any(('up' in command) for command in self.commands()))
 
     def test_busy_checkout_refuses_before_allocating_a_run(self):
+        retained_before = set((self.root / 'tmp').iterdir())
         descriptor = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
 
         try:
@@ -321,7 +382,8 @@ printf 'unreachable\n' > "$root/after-owner"
             result = self.execute()
 
             self.assertEqual(75, result.returncode, result.stderr)
-            self.assertFalse((self.root / 'tmp').exists())
+            self.assertEqual(retained_before, set((self.root / 'tmp').iterdir()))
+            self.assertEqual([], self.commands())
         finally:
             os.close(descriptor)
 

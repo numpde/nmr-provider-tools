@@ -486,7 +486,9 @@ operation_compose_finish() {
     [[ $operation_compose_state == pending ]] || return 2
     local status=0
     operation_compose_state=uncertain
-    operation_call 'isolated Compose teardown' 30 discard "${operation_compose_command[@]}" down --remove-orphans --timeout 10 || status=$?
+    # Project-local volumes are disposable session state. Compose preserves
+    # explicitly external assets while retiring this operation's own volumes.
+    operation_call 'isolated Compose teardown' 30 discard "${operation_compose_command[@]}" down --remove-orphans --volumes --timeout 10 || status=$?
     "$inference_retirement_confirmed" || { retain_operation=true; return 2; }
     operation_metadata "$operation_directory/compose-remaining" ps --all --quiet --no-trunc \
         --filter "label=com.docker.compose.project=$operation_compose_project" || { retain_operation=true; return 2; }

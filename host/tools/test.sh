@@ -17,10 +17,11 @@ test_capture() {
     operation_call 'render test profile declaration' 30 stdio "${engine[@]}" compose --env-file /dev/null \
         --project-directory "$test_run/inputs/repository" -f "$test_run/inputs/repository/compose/images.yaml" \
         config --no-path-resolution --format json > "$test_run/inputs/test-profiles.json"
+    source "$test_tools/image_build.sh"
+    image_current_inputs "$image_profile"
     operation_call 'select test environment' 30 stdio python3 -I -S -B \
         "$test_tools/../hub/image_build.py" test-selection "$repository_root" "$test_run" "$image_profile" "$endpoint"
     if [[ -f $test_run/inputs/test-environment.profile ]]; then
-        source "$test_tools/image_build.sh"
         package_capture check "$test_run/inputs/repository" "$REPRO_WHEELHOUSE" --profile "$image_profile"
         image_environment "$image_profile"
         cp -- "$test_run/inputs/image.id" "$test_run/inputs/test-image.id"
@@ -51,7 +52,7 @@ test_worker() {
         "$test_tools/../hub/image_build.py" test-identity "$test_run" "$suite"
     mapfile -d '' -t identity < "$test_run/inputs/test.identity"
     [[ ${#identity[@]} == 2 ]] || return 2
-    operation_host_identity "$(dirname -- "$test_tools")" "${identity[0]}" "${identity[1]}" "$(id -u)" "$(id -g)"
+    operation_host_identity "$test_run/inputs/hub" "${identity[0]}" "${identity[1]}" "$(id -u)" "$(id -g)"
     export TEST_UID=$operation_host_uid TEST_GID=$operation_host_gid
     operation_call 'render test service' 30 stdio "${engine[@]}" compose --env-file /dev/null \
         --project-directory "$TEST_CHECKOUT" -f "$TEST_CHECKOUT/compose/test.yml" config --format json \

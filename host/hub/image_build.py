@@ -24,6 +24,7 @@ from hub.work import latest_output, read_image_id, read_record, run_lock, run_sn
 
 from acquisition_tool.context import (
     materialize_git,
+    materialize_gitlink,
     materialize_checkout,
     open_regular_file,
     read_regular_file,
@@ -878,11 +879,10 @@ def _capture_gitlinks(
         if captured_submodule.exists():
             captured_submodule.rmdir()  # Parent snapshot Gitlink is an empty directory.
 
-        submodule_inventory = materialize_git(
+        submodule_inventory = materialize_gitlink(
             repository_root=repository_root / relative_path,
             source_revision=submodule_revision,
             capture_directory=captured_submodule,
-            source_selectors=['.'],
         )
 
         submodule_files.extend(
@@ -918,6 +918,16 @@ def capture_target(
     captured_target['contexts'] = dict(bake_target.get('contexts', {}))
     source_directory = capture_directory / 'source'
     context_paths = {}
+    dockerfile_relative_path = bake_target.get('dockerfile', 'Dockerfile')
+
+    shared_python_recipe = (
+        (release_root is not None) and
+        (
+            Path(dockerfile_relative_path) == (release_root / 'images/python.Dockerfile')
+        )
+    )
+
+    runner_uses_named_contexts = shared_python_recipe and (bake_target.get('target') == 'runner')
 
     for (context_name, context_value) in declared_contexts.items():
         if context_name == 'contexts.hub':
@@ -940,6 +950,12 @@ def capture_target(
 
         relative_path = resolve_context_path(repository_root, context_value)
 
+        if (context_name == 'context') and runner_uses_named_contexts:
+            # The shared runner reads model/upstream, never its primary context.
+            context_paths[context_name] = relative_path
+
+            continue
+
         git_entry = (
             source_git(repository_root, 'ls-tree', source_revision, '--', relative_path).split(b'\t', 1)[0].split()
         )
@@ -949,11 +965,6 @@ def capture_target(
                 # Only an explicitly authored context crosses this parent Gitlink.
                 submodule_revision = revision_bytes.decode('ascii')
 
-                submodule_directory = repository_root / relative_path
-
-                if not (source_git(submodule_directory, 'rev-parse', 'HEAD').decode().strip() == submodule_revision):
-                    raise ValueError(f'Context {relative_path} HEAD differs from parent Gitlink')
-
                 gitlink_revisions[relative_path] = submodule_revision
             case _:
                 source_selectors.append(relative_path)
@@ -961,9 +972,8 @@ def capture_target(
         context_paths[context_name] = relative_path
 
     primary_context = context_paths['context']
-    dockerfile_relative_path = bake_target.get('dockerfile', 'Dockerfile')
 
-    if (release_root is not None) and (Path(dockerfile_relative_path) == (release_root / 'images/python.Dockerfile')):
+    if shared_python_recipe:
         if hub_inputs is None:
             raise ValueError('Cannot capture the shared Python recipe without the operation\'s retained hub inputs.')
 
@@ -996,7 +1006,14 @@ def capture_target(
         )
     )
 
-    captured_target['context'] = str(source_directory / primary_context)
+    if runner_uses_named_contexts:
+        empty_context = capture_directory / 'empty'
+
+        empty_context.mkdir()
+        captured_target['context'] = str(empty_context)
+    else:
+        captured_target['context'] = str(source_directory / primary_context)
+
     captured_target['dockerfile'] = str(captured_dockerfile)
 
     for (context_name, relative_path) in context_paths.items():
@@ -1348,10 +1365,11 @@ def select_test_image(*, repository_root: Path, operation_run: Path, profile_nam
 
     if 'build' in selected_service:
         (captured_inputs / 'test-image.id').write_text(
-            selected_build_image(
+            current_build_image(
                 repository_root,
                 profile_name,
                 engine_endpoint,
+                selection_run=operation_run,
                 provenance_path=captured_inputs / 'test-image.source.json',
             )
             + '\n'
@@ -1393,6 +1411,365 @@ def selected_build_image(
             )
 
         return next(iter(selected_ids))
+
+
+def _build_target_inputs(
+    target: dict[str, Any],
+    captured_target: dict[str, Any],
+    source_capture: Path,
+    hub_inputs: Path
+) -> dict[str, Any]:
+    """Compare recipe inputs without output tags or retained-directory names."""
+
+    def captured_path(value: str) -> list[str]:
+        path = Path(value)
+
+        if path.is_relative_to(source_capture):
+            return ['source', path.relative_to(source_capture).as_posix()]
+
+        if path.is_relative_to(hub_inputs):
+            return ['hub', path.relative_to(hub_inputs).as_posix()]
+
+        raise ValueError(f'Cannot compare build input {value}: it is outside its retained source and hub')
+
+    semantic_target = dict(target)
+
+    semantic_target.pop('tags', None)
+    semantic_target['context'] = captured_path(captured_target['context'])
+    semantic_target['dockerfile'] = captured_path(captured_target['dockerfile'])
+
+    semantic_target['contexts'] = {
+        name: (
+            reference if reference.startswith('docker-image://') else captured_path(captured_target['contexts'][name])
+        )
+        for (name, reference) in target.get('contexts', {}).items()
+    }
+
+    return semantic_target
+
+
+def _borrowed_build_files(directory: Path) -> dict[str, tuple[str, bool]]:
+    """Compare the borrowed producer bytes, rather than its dated run name."""
+    inventory = {}
+
+    for (parent, directories, filenames) in os.walk(directory, followlinks=False):
+        for name in directories:
+            if (Path(parent) / name).is_symlink():
+                raise ValueError(f'Cannot compare borrowed build input: directory link {Path(parent) / name}')
+
+        for name in filenames:
+            path = Path(parent) / name
+
+            with open_regular_file(path) as stream:
+                inventory[path.relative_to(directory).as_posix()] = (
+                    hashlib.file_digest(stream, 'sha256').hexdigest(),
+                    bool(os.fstat(stream.fileno()).st_mode & 0o111),
+                )
+
+    return inventory
+
+
+def _package_image_inputs(repository_root: Path, service: dict[str, Any]) -> dict[str, Any] | None:
+    """Use package producer defaults; resolution tools do not enter images."""
+
+    if 'x-package' not in service:
+        return None
+
+    package = dict(service['x-package'])
+
+    package.pop('resolver', None)
+    package.setdefault('groups', [])
+
+    if not package.get('lock'):
+        package['lock'] = str(Path(package['project']).with_name('wheelhouse.lock'))
+
+    for field in ('constraints', 'os-packages'):
+        if not package.get(field):
+            package.pop(field, None)
+
+    for field in ('project', 'lock', 'constraints', 'os-packages'):
+        if field in package:
+            package[field] = resolve_context_path(repository_root, str(repository_root / 'compose' / package[field]))
+
+    return package
+
+
+def current_build_image(
+    repository_root: Path,
+    profile_name: str,
+    engine_endpoint: str,
+    *,
+    selection_run: Path,
+    provenance_path: Path | None = None,
+) -> str:
+    """Select a published image whose actual role inputs still match this call.
+
+    The shell owner renders current Compose/Bake declarations under its lease.
+    Failed attempts do not invalidate an unchanged successful image; changed
+    source, recipe or dependencies cannot fall back to an unrelated success.
+    """
+
+    if not (profile_name and (Path(profile_name).name == profile_name) and (profile_name not in ('.', '..'))):
+        raise ValueError(f'Cannot select build profile {profile_name!r}: expected one local profile name')
+
+    selection_inputs = selection_run / 'inputs'
+    current_directory = selection_inputs / 'image-selection' / profile_name
+    current_target = read_record(current_directory / 'target.json')['target'][profile_name]
+    current_service = read_record(current_directory / 'compose.json')['x-build-targets'][profile_name]
+    current_request = read_record(selection_inputs / 'request.json')
+    current_hub = read_pin(repository_root / 'hub/release.json')
+
+    if current_request['hub'] != current_hub:
+        raise ValueError('Cannot select a current build: this operation captured a different hub release')
+
+    current_capture = current_directory / 'source-capture'
+
+    (captured_target, current_inventory) = capture_target(
+        repository_root=repository_root,
+        source_revision=current_request['revision'],
+        bake_target=current_target,
+        capture_directory=current_capture,
+        release_root=Path(os.environ['HUB_RELEASE_ROOT']),
+        hub_inputs=selection_inputs / 'hub',
+    )
+
+    current_recipe = _build_target_inputs(current_target, captured_target, current_capture, selection_inputs / 'hub')
+
+    with run_lock(repository_root) as retained_parent:
+        (entries, _protected) = run_snapshot(retained_parent)
+
+        candidates = sorted(
+            (
+                entry
+                for entry in entries.values()
+                if
+                (entry[2] is not None) and
+                (entry[2]['outcome'] == 'success') and
+                (
+                    (entry[1]['operation'], entry[1]['engine'], entry[1]['profile'])
+                    == ('build', engine_endpoint, profile_name)
+                )
+            ),
+            key=lambda entry: (entry[3], entry[0].name),
+            reverse=True,
+        )
+
+        for (build_directory, build_request, build_facts, _completed) in candidates:
+            build_inputs = build_directory / 'inputs'
+            prior_service = read_record(build_inputs / 'compose.json')['x-build-targets'][profile_name]
+
+            if (
+                (
+                    _package_image_inputs(repository_root, current_service)
+                    != _package_image_inputs(repository_root, prior_service)
+                ) or
+                (current_service.get('x-build-inputs', {}) != prior_service.get('x-build-inputs', {}))
+            ):
+                continue
+
+            prior_sources = read_record(build_inputs / 'sources.json')
+
+            if (build_request['hub'] != current_hub) or (prior_sources['contexts'] != current_inventory):
+                continue
+
+            prior_target = read_record(build_inputs / 'target.json')['target'][profile_name]
+            prior_captured = read_record(build_inputs / 'bake.json')['target'][profile_name]
+            recorded_inputs = build_directory.with_name(build_directory.name + '.in-progress') / 'inputs'
+
+            prior_recipe = _build_target_inputs(
+                prior_target,
+                prior_captured,
+                recorded_inputs / 'source-capture',
+                recorded_inputs / 'hub'
+            )
+
+            if prior_recipe != current_recipe:
+                continue
+
+            package_inputs = read_record(build_inputs / 'package.json')
+
+            if package_inputs is not None:
+                if any(
+                    (digest(repository_root / name) != expected)
+                    for (name, expected) in package_inputs['input_hashes'].items()
+                ):
+                    continue
+
+                if digest(repository_root / package_inputs['lock']) != package_inputs['previous_lock_sha256']:
+                    continue
+
+                if (
+                    ('os-packages' in package_inputs) and
+                    (
+                        digest(repository_root / package_inputs['os-packages']) != digest(build_inputs / 'os-packages.lock')
+                    )
+                ):
+                    continue
+
+            borrowed_matches = True
+
+            for (name, producer) in current_service.get('x-build-inputs', {}).items():
+                producers = [
+                    entry
+                    for entry in entries.values()
+                    if
+                    (entry[2] is not None) and
+                    (entry[2]['outcome'] == 'success') and
+                    (
+                        (entry[1]['operation'], entry[1]['engine'], entry[1]['profile'])
+                        == (producer['operation'], engine_endpoint, producer['profile'])
+                    )
+                ]
+
+                if not producers:
+                    borrowed_matches = False
+
+                    break
+
+                selected_producer = max(producers, key=lambda entry: (entry[3], entry[0].name))
+                producer_path = PurePosixPath(producer['path'])
+
+                if producer_path.is_absolute() or ('..' in producer_path.parts):
+                    raise ValueError(f'Cannot select borrowed build context {name}: its path escapes the producing run')
+
+                current_borrowed = selected_producer[0] / producer_path
+                prior_borrowed = Path(prior_captured['contexts'][name])
+
+                if not (current_borrowed.is_dir() and prior_borrowed.is_dir()):
+                    raise ValueError(f'Cannot select borrowed build context {name}: its retained producer directory is absent')
+
+                if _borrowed_build_files(current_borrowed) != _borrowed_build_files(prior_borrowed):
+                    borrowed_matches = False
+
+                    break
+
+                if any(
+                    (prior_captured.get('args', {}).get(argument) != str(selected_producer[2][fact]))
+                    for (argument, fact) in producer.get('args', {}).items()
+                ):
+                    borrowed_matches = False
+
+                    break
+
+            if not borrowed_matches:
+                continue
+
+            selected_ids = {image_id(output['id']) for output in build_facts['images']}
+
+            if len(selected_ids) != 1:
+                raise ValueError(f'Cannot select {profile_name}: its build output must name exactly one image')
+
+            selected_id = next(iter(selected_ids))
+
+            if provenance_path is not None:
+                write_record(
+                    provenance_path,
+                    {'run': build_directory.name, 'revision': build_request['revision'], 'image': selected_id},
+                )
+
+            return selected_id
+
+    raise ValueError(f'Cannot select {profile_name}: no successful retained image matches its current source, recipe and dependency inputs')
+
+
+def deployment_build_profiles(rendered: dict[str, Any], declarations: dict[str, Any]) -> dict[str, str]:
+    """Join actual deployment images to unique authored build profiles."""
+    profiles = {}
+
+    for (service_name, service) in rendered['services'].items():
+        matches = [
+            name
+            for (name, declaration) in declarations['x-build-targets'].items()
+            if ('build' in declaration) and (declaration['image'] == service['image'])
+        ]
+
+        if len(matches) > 1:
+            raise ValueError(f'Cannot select deployment service {service_name}: its image names multiple built profiles')
+
+        if matches:
+            profiles[service_name] = matches[0]
+        else:
+            immutable_image(service['image'])
+
+    return profiles
+
+
+def deployment_image_override(service_profiles: dict[str, str], profile_images: dict[str, str]) -> dict[str, Any]:
+    """Bind the selected immutable build outputs without authoring another roster."""
+
+    return {
+        'services': {
+            service: {'image': image_id(profile_images[profile]), 'pull_policy': 'never'}
+            for (service, profile) in service_profiles.items()
+        }
+    }
+
+
+def _deployment_selection_profiles(operation_run: Path) -> None:
+    """Project the rendered service graph for the shell's current-image selection."""
+    inputs = operation_run / 'inputs'
+    selection = inputs / 'image-selection'
+
+    profiles = deployment_build_profiles(
+        read_record(inputs / 'rendered.json'),
+        read_record(inputs / 'build-profiles.json')
+    )
+
+    selection.mkdir(exist_ok=True)
+    write_record(selection / 'services.json', profiles)
+    write_arguments(selection / 'profiles.argv', list(dict.fromkeys(profiles.values())))
+
+
+def _deployment_selection_override(operation_run: Path) -> None:
+    """Use the same selected IDs for preflight inspection and Compose mutation."""
+    inputs = operation_run / 'inputs'
+    selection = inputs / 'image-selection'
+    services = read_record(selection / 'services.json')
+
+    profile_images = {
+        profile: read_image_id(selection / profile / 'image.id')
+        for profile in dict.fromkeys(services.values())
+    }
+
+    rendered = read_record(inputs / 'rendered.json')
+    override = deployment_image_override(services, profile_images)
+
+    write_record(inputs / 'images.override.json', override)
+
+    write_record(
+        selection / 'deployment.json',
+        {
+            'services': {
+                service: {
+                    'reference': rendered['services'][service]['image'],
+                    'profile': profile,
+                    'image': profile_images[profile],
+                }
+                for (service, profile) in services.items()
+            }
+        },
+    )
+
+
+def _deployment_inspection_images(operation_run: Path, output: Path, references: list[str]) -> None:
+    """Translate an adapter's original references to the already admitted IDs."""
+    selected_services = read_record(operation_run / 'inputs/image-selection/deployment.json')['services']
+    admitted = {service['reference']: service['image'] for service in selected_services.values()}
+    rendered = read_record(operation_run / 'inputs/rendered.json')
+    graph_images = {service['image'] for service in rendered['services'].values()}
+    selected_images = []
+
+    for reference in references:
+        if reference in admitted:
+            selected_images.append(admitted[reference])
+        elif reference in admitted.values():
+            selected_images.append(reference)
+        elif reference in graph_images:
+            selected_images.append(immutable_image(reference))
+        else:
+            raise ValueError(f'Cannot inspect deployment image {reference!r}: it is outside this run\'s selected service graph')
+
+    write_arguments(output, selected_images)
 
 
 def record_test_image(operation_run: Path) -> None:
@@ -1604,6 +1981,21 @@ def main(phase_arguments: list[str]) -> None:
             print(acquired_image(Path(repository_directory), engine_endpoint, image_reference))
         case ['selected-image', repository_directory, profile_name, engine_endpoint]:
             print(selected_build_image(Path(repository_directory), profile_name, engine_endpoint))
+        case ['current-image', repository_directory, operation_directory, profile_name, engine_endpoint]:
+            print(
+                current_build_image(
+                    Path(repository_directory),
+                    profile_name,
+                    engine_endpoint,
+                    selection_run=Path(operation_directory),
+                )
+            )
+        case ['deployment-profiles', operation_directory]:
+            _deployment_selection_profiles(Path(operation_directory))
+        case ['deployment-image-override', operation_directory]:
+            _deployment_selection_override(Path(operation_directory))
+        case ['deployment-inspection-images', operation_directory, output_path, *references]:
+            _deployment_inspection_images(Path(operation_directory), Path(output_path), references)
         case ['build-aliases', operation_directory, plan_filename]:
             prepare_build_aliases(Path(operation_directory), plan_filename)
         case ['select', repository_directory, operation_directory, *selection_arguments]:

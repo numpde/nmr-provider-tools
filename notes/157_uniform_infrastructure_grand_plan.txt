@@ -2312,3 +2312,33 @@ integrations are fast-forwards; API and nmr-input were already on main. Existing
 feature branches and all history remain. No new test run is needed for an
 unchanged-content fast-forward. Scientific/profile qualification and activation
 above remain the next completion gate.
+
+Whole-path readiness correction, 2026-12-07
+-----------------------------------------
+
+Source adoption and passing shared-owner tests did not prove that every consumer
+could resolve its dependencies, build its complete graph and execute its real
+scientific checks. Normal execution exposed disconnected caller assumptions.
+Live rollout is held while those connected omissions are corrected together.
+
+The shared build record owns immutable image identity. Tests and deployment must
+select successful outputs matching the role's current source, recipe and complete
+environment, rather than mutable tags or an unrelated latest success. A retained
+image override binds preflight and Compose startup to those same IDs. An unrelated
+commit or failed attempt does not invalidate an unchanged successful image.
+Scientific checks remain in their existing domain lanes; no second qualification
+registry, checklist hash or universal scientific policy is added to `up`.
+
+[ ] Finish and prove the shared current-input selection and exact-ID deployment
+    path, including cancellation and a tag change between preflight and startup.
+[ ] Complete all six consumer dependency/build/test/scientific front doors;
+    remove their duplicate historical image-selection authority.
+[ ] Publish the corrected dependency tool and hub through their normal qualified
+    release lanes, then acquire them normally in all applicable repositories.
+[ ] Execute complete local image graphs and existing scientific gates, retaining
+    their actual image IDs; start those images and verify fresh accepted Hellos.
+[ ] Repeat normal acquisition, build, science and startup on ProArt for every
+    maintained profile, including actual GPU execution where declared.
+
+This checkpoint is open. Earlier source reviews and historical runtime results
+are evidence for their own revisions, not acceptance of this complete cutover.

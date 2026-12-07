@@ -89,6 +89,7 @@ case "$operation" in
         while [[ $1 != --name ]]; do shift; done
         worker=$2
         printf '%s\n' "$project" > "$ENGINE_STATE/compose-project"
+        touch "$ENGINE_STATE/$project.volume"
         printf '%s\n' "$worker" > "$ENGINE_STATE/compose-worker"
         printf 'package-output\n'
         if [[ ${HOLD_COMPOSE_WORKER} == 1 ]]; then
@@ -100,6 +101,7 @@ case "$operation" in
       down)
         if [[ ${FAIL_COMPOSE_DOWN} == 1 ]]; then exit 41; fi
         /bin/rm -f "$ENGINE_STATE/compose-project" "$ENGINE_STATE/compose-worker"
+        if [[ " $* " == *' --volumes '* ]]; then /bin/rm -f "$ENGINE_STATE/$project.volume"; fi
         ;;
       *) exit 97 ;;
     esac

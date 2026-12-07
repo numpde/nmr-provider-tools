@@ -525,6 +525,7 @@ done
 
         self.assertEqual(['run', 'down', 'run', 'down'], [line.split()[1] for line in calls])
         self.assertNotEqual(calls[0].split()[0], calls[2].split()[0])
+        self.assertEqual([], list(root.glob('*.volume')))
 
     def test_compose_cleanup_failure_blocks_result_and_retirement(self):
         (caller_process, root) = self.launch(
@@ -551,6 +552,7 @@ return "$status"
 
         self.assertEqual(['2 no'], (root / 'caller-exit').read_text().splitlines())
         self.assertEqual(1, sum(line.endswith(' down') for line in (root / 'compose-calls').read_text().splitlines()))
+        self.assertEqual(1, len(list(root.glob('*.volume'))))
 
     def test_compose_cancellation_runs_scope_teardown(self):
         (caller_process, root) = self.launch(

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """External command outcomes for the deployment lifecycle tests."""
 
+import hashlib
 import json
 import os
 import pathlib
@@ -11,11 +12,39 @@ root = pathlib.Path(os.environ['TEST_ROOT'])
 port = pathlib.Path(sys.argv[0]).name
 
 if port == 'git':
-    if any(name.startswith('GIT_') for name in os.environ):
-        sys.exit(88)
+    arguments = sys.argv[1:]
 
-    assert sys.argv[1:] == ['-C', str(root), 'rev-parse', '--verify', 'HEAD']
-    print('0' * 40)
+    if arguments == ['-C', str(root), 'rev-parse', '--verify', 'HEAD']:
+        assert not any(name.startswith('GIT_') for name in os.environ)
+        print('0' * 40)
+        sys.exit(0)
+
+    prefix = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', str(root)]
+
+    assert arguments[:6] == prefix
+    assert not any((name in os.environ) for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_CONFIG_COUNT'))
+    arguments = arguments[6:]
+    sources = json.loads(os.environ['TEST_SOURCES'])
+
+    blobs = {
+        hashlib.sha1(b'blob ' + str(len(content.encode())).encode() + b'\0' + content.encode()).hexdigest(): (
+            name,
+            content,
+        )
+        for (name, content) in sources.items()
+    }
+
+    if arguments == ['ls-tree', '0' * 40, '--', 'provider']:
+        print('040000 tree ' + 'd' * 40 + '\tprovider')
+    elif arguments == ['ls-tree', '0' * 40, '--', 'provider/Dockerfile.dockerignore']:
+        pass
+    elif arguments == ['ls-tree', '-r', '-z', '0' * 40, '--', 'provider', 'provider/Dockerfile']:
+        for (identity, (name, content)) in sorted(blobs.items(), key=lambda item: item[1][0]):
+            sys.stdout.buffer.write(f'100644 blob {identity}\t{name}\0'.encode())
+    else:
+        assert arguments[:2] == ['cat-file', 'blob']
+        sys.stdout.write(blobs[arguments[2]][1])
+
     sys.exit(0)
 
 if port == 'rm':
@@ -94,6 +123,9 @@ elif args[0] == 'start':
     elif name == 'native':
         print('true')
 
+    if (name == 'config') and os.environ.get('TEST_MOVE_ALIAS'):
+        (root / 'alias-moved').touch()
+
     sys.exit(record['exit'])
 elif args[0] in ('inspect', 'logs', 'kill', 'wait'):
     path = workers / (args[-1] + '.json')
@@ -147,7 +179,9 @@ if (args[:2] == ['volume', 'inspect']) and (failure == 'volume'):
 
 if args[0] == 'compose':
     if 'config' in args:
-        print((root / 'rendered.json').read_text())
+        declarations = root / 'compose/images.yaml'
+
+        print((declarations if str(declarations) in args else root / 'rendered.json').read_text())
     elif 'ps' in args:
         if (root / 'compose.completed').exists():
             if (root / 'compose.completed').read_text() != 'down':
@@ -158,10 +192,25 @@ if args[0] == 'compose':
         if failure == 'compose':
             sys.exit(7)
 
+        if 'up' in args:
+            override = json.loads(pathlib.Path(args[args.index('-f') + 1]).read_text())
+
+            assert override['services']['provider']['image'] == ('sha256:' + 'b' * 64)
+
+            if os.environ.get('TEST_MOVE_ALIAS'):
+                assert (root / 'alias-moved').exists()
+
         (root / 'compose.completed').write_text('up' if 'up' in args else 'down')
+elif args[:2] == ['buildx', 'bake']:
+    assert ('--print' in args) and (args[-1] == 'provider')
+    print(json.dumps({'target': {'provider': json.loads(os.environ['TEST_BUILD_TARGET'])}}))
 elif args[:2] == ['image', 'inspect']:
     for ref in args[4:]:
-        print(json.dumps({'id': 'sha256:' + 'a' * 64, 'user': '65532:65532'}))
+        identity = (
+            ref if ref.startswith('sha256:') else 'sha256:' + ('d' if (root / 'alias-moved').exists() else 'b') * 64
+        )
+
+        print(json.dumps({'id': identity, 'user': '65532:65532'}))
 elif args[0] == 'stop':
     if failure == 'stop':
         sys.exit(7)

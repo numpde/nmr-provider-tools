@@ -61,7 +61,7 @@ package_capture() {
     operation_metadata "$package_stage/base-observed" image inspect --format \
         '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}}}' "$package_base"
     # Use the existing identity owner rather than guessing rootless UID 0.
-    operation_host_identity "$(dirname -- "$package_tools")" "$package_base" /usr/local/bin/python "$(id -u)" "$(id -g)"
+    operation_host_identity "$package_stage/hub" "$package_base" /usr/local/bin/python "$(id -u)" "$(id -g)"
     package_user=$operation_host_uid:$operation_host_gid
 }
 

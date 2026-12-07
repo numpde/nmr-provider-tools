@@ -15,8 +15,11 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
-from hub.work import directory_lease
+from acquisition_tool import context
+from hub import image_build
+from hub.work import allocate_run, complete_run, directory_lease, publish_images, read_record, write_record
 from tests.repository.fixtures.hub import issued_hub
 from tests.repository.quality.sources import ROOT
 
@@ -548,13 +551,19 @@ docker_client_prepare() {
 
         # Identity projection is an already qualified external port. The real
         # source verifier still admits the complete captured fixture inventory.
-        (acquisition / "owner.sh").write_text(r'''acquisition_project_ids() {
-    [[ $2 == 2 && $3 == unix:///fixture.sock && $4 == sha256:$(printf 'c%.0s' {1..64}) ]]
-    printf 'retired\n' > "$5"
-    local -n fixture_identity=$1
-    fixture_identity=("$(id -u)" "$(id -g)")
+        operation_source = (bundle / 'tools/container_operation.sh').read_text()
+
+        self.assertEqual(1, operation_source.count('operation_host_identity() {'))
+
+        (bundle / 'tools/container_operation.sh').write_text(
+            operation_source.replace('operation_host_identity() {', 'fixture_host_identity() {', 1)
+            + r'''operation_host_identity() {
+    [[ $1 == "$operation_record_run/inputs/hub" && $2 == sha256:$(printf 'c%.0s' {1..64}) ]]
+    [[ $3 == /usr/local/bin/python && $4 == "$(id -u)" && $5 == "$(id -g)" ]]
+    operation_host_uid=$4 operation_host_gid=$5
 }
-''')
+'''
+        )
 
         with (bundle / "hub/work.py").open("a") as publication:
             publication.write(r'''
@@ -599,18 +608,19 @@ if sys.argv[1:2] == ['--git']:
     if arguments[:6] != expected:
         raise SystemExit('Unexpected source Git command prefix')
     arguments = arguments[6:]
+    source_revision = os.environ.get('PROOF_SOURCE_REVISION', 'a' * 40)
     sources = {name: contents.encode() for name, contents in json.loads(os.environ['PROOF_COMMITTED_SOURCE']).items()}
     blobs = {hashlib.sha1(b'blob ' + str(len(contents)).encode() + b'\0' + contents).hexdigest(): (name, contents) for name, contents in sources.items()}
     if arguments[0] == 'show':
         revision, name = arguments[1].split(':', 1)
-        if revision != 'a' * 40: raise SystemExit('Unexpected dependency revision')
+        if revision != source_revision: raise SystemExit('Unexpected dependency revision')
         sys.stdout.buffer.write(sources[name])
     elif arguments[:2] == ['cat-file', 'blob'] and len(arguments) == 3:
         sys.stdout.buffer.write(blobs[arguments[2]][1])
     elif arguments[0] == 'ls-tree':
         recursive, terminated = '-r' in arguments, '-z' in arguments
         position = arguments.index('--')
-        if arguments[position - 1] != 'a' * 40:
+        if arguments[position - 1] != source_revision:
             raise SystemExit('Unexpected source revision')
         selectors = arguments[position + 1:] or ['.']
         entries = {}
@@ -754,6 +764,471 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         return (project, pool, environment, command)
 
+    def context_capture_fixture(self):
+        (project, _pool, environment, _command) = self.transaction_fixture()
+        committed_sources = json.loads(environment["PROOF_COMMITTED_SOURCE"])
+
+        for source_name in ("model/binding.py", "upstream/model.py"):
+            source_file = project / source_name
+
+            source_file.parent.mkdir(parents=True, exist_ok=True)
+            source_file.write_text("MODEL = " + repr(source_name) + "\n")
+            committed_sources[source_name] = source_file.read_text()
+
+        environment["PROOF_COMMITTED_SOURCE"] = json.dumps(committed_sources)
+        self.capture_source_environment = environment
+
+        def source_git(repository_root, *arguments):
+            return subprocess.check_output(
+                [
+                    sys.executable,
+                    str(self.engine),
+                    "--git",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-C",
+                    str(repository_root),
+                    *arguments,
+                ],
+                env=environment,
+                timeout=10,
+            )
+
+        self.enterContext(patch.object(image_build, "source_git", source_git))
+        self.enterContext(patch.object(context, "source_git", source_git))
+        release_root = pathlib.Path(environment["HUB_RELEASE_ROOT"])
+
+        bake_target = {
+            "context": "containers/worker",
+            "dockerfile": str(release_root / "images/python.Dockerfile"),
+            "target": "runner",
+            "contexts": {"model": "model", "upstream": "upstream"},
+        }
+
+        return (project, release_root, bake_target)
+
+    def test_shared_runner_captures_empty_primary_without_borrowing_named_source(self):
+        (project, release_root, bake_target) = self.context_capture_fixture()
+
+        for primary_context in ("containers/worker", "model"):
+            with self.subTest(primary_context=primary_context):
+                capture_directory = self.directory / primary_context.replace("/", "-")
+
+                (captured_target, inventory) = image_build.capture_target(
+                    repository_root=project,
+                    source_revision="a" * 40,
+                    bake_target=bake_target | {"context": primary_context},
+                    capture_directory=capture_directory,
+                    release_root=release_root,
+                    hub_inputs=release_root,
+                )
+
+                self.assertEqual(capture_directory / "empty", pathlib.Path(captured_target["context"]))
+                self.assertEqual([], list(pathlib.Path(captured_target["context"]).iterdir()))
+                self.assertEqual({"model/binding.py", "upstream/model.py"}, {member["path"] for member in inventory})
+
+                for (context_name, source_name) in (("model", "binding.py"), ("upstream", "model.py")):
+                    captured_file = pathlib.Path(captured_target["contexts"][context_name]) / source_name
+
+                    self.assertEqual((project / context_name / source_name).read_bytes(), captured_file.read_bytes())
+
+    def test_empty_runner_primary_does_not_excuse_required_contexts_or_domain_sources(self):
+        (project, release_root, bake_target) = self.context_capture_fixture()
+
+        rejected_targets = [
+            (bake_target | {"contexts": bake_target["contexts"] | {context_name: "missing-" + context_name}})
+            for context_name in ("model", "upstream")
+        ]
+
+        rejected_targets.extend(
+            (
+                bake_target | {"target": "provider"},
+                bake_target | {"dockerfile": "Dockerfile"},
+            )
+        )
+
+        for (target_index, rejected_target) in enumerate(rejected_targets):
+            with (
+                self.subTest(bake_target=rejected_target),
+                self.assertRaisesRegex(ValueError, "Source selector matches no blobs"),
+            ):
+                image_build.capture_target(
+                    repository_root=project,
+                    source_revision="a" * 40,
+                    bake_target=rejected_target,
+                    capture_directory=self.directory / ("rejected-" + str(target_index)),
+                    release_root=release_root,
+                    hub_inputs=release_root,
+                )
+
+    def test_parent_gitlink_exports_pinned_bytes_without_changing_child_checkout(self):
+        (project, release_root, target) = self.context_capture_fixture()
+        child = project / 'upstream'
+        current_file = child / 'model.py'
+        current_bytes = current_file.read_bytes()
+        head = child / '.git/HEAD'
+
+        head.parent.mkdir()
+        head.write_text('e' * 40 + '\n')
+        pinned_revision = 'd' * 40
+        pinned_bytes = b'PINNED_MODEL = True\n'
+        pinned_blob = hashlib.sha1(b'blob ' + str(len(pinned_bytes)).encode() + b'\0' + pinned_bytes).hexdigest()
+        parent_git = image_build.source_git
+        initialized = True
+
+        def source_git(repository_root, *arguments):
+            if (repository_root == project) and (arguments == ('ls-tree', 'a' * 40, '--', 'upstream')):
+                return f'160000 commit {pinned_revision}\tupstream\n'.encode()
+
+            if repository_root == child:
+                if arguments == ('rev-parse', '--show-toplevel'):
+                    return str(child if initialized else project).encode() + b'\n'
+
+                if arguments == ('rev-parse', 'HEAD'):
+                    return head.read_bytes()
+
+                if arguments == ('ls-tree', '-r', '-z', pinned_revision, '--', '.'):
+                    return f'100644 blob {pinned_blob}\tmodel.py\0'.encode()
+
+                if arguments == ('cat-file', 'blob', pinned_blob):
+                    return pinned_bytes
+
+                raise AssertionError(f'Unexpected child Git command: {arguments}')
+
+            return parent_git(repository_root, *arguments)
+
+        with patch.object(image_build, 'source_git', source_git), patch.object(context, 'source_git', source_git):
+            (captured, inventory) = image_build.capture_target(
+                repository_root=project,
+                source_revision='a' * 40,
+                bake_target=target,
+                capture_directory=self.directory / 'pinned-capture',
+                release_root=release_root,
+                hub_inputs=release_root,
+            )
+
+            self.assertEqual(pinned_bytes, (pathlib.Path(captured['contexts']['upstream']) / 'model.py').read_bytes())
+
+            self.assertIn(
+                {'path': 'upstream/model.py', 'mode': '100644', 'sha256': hashlib.sha256(pinned_bytes).hexdigest()},
+                inventory,
+            )
+
+            self.assertEqual(current_bytes, current_file.read_bytes())
+            self.assertEqual('e' * 40 + '\n', head.read_text())
+            initialized = False
+
+            with self.assertRaisesRegex(ValueError, 'Git selected checkout'):
+                image_build.capture_target(
+                    repository_root=project,
+                    source_revision='a' * 40,
+                    bake_target=target,
+                    capture_directory=self.directory / 'uninitialized-capture',
+                    release_root=release_root,
+                    hub_inputs=release_root,
+                )
+
+    def current_image_fixture(self):
+        (project, release_root, bake_target) = self.context_capture_fixture()
+        hub_pin = read_record(project / 'hub/release.json')
+        engine = 'unix:///fixture.sock'
+        request = {'profile': 'worker', 'engine': engine, 'revision': 'a' * 40, 'hub': hub_pin, 'dependencies': []}
+        build_run = allocate_run(project, 'build', request, 'images.json')
+
+        (captured_target, source_inventory) = image_build.capture_target(
+            repository_root=project,
+            source_revision=request['revision'],
+            bake_target=bake_target,
+            capture_directory=build_run / 'inputs/source-capture',
+            release_root=release_root,
+            hub_inputs=build_run / 'inputs/hub',
+        )
+
+        service = {
+            'image': 'fixture:worker',
+            'build': {'context': 'containers/worker'},
+            'x-package': {'project': '../pyproject.toml', 'lock': '../pylock.toml', 'base': 'sha256:' + 'c' * 64},
+        }
+
+        write_record(build_run / 'inputs/compose.json', {'x-build-targets': {'worker': service}})
+        write_record(build_run / 'inputs/target.json', {'target': {'worker': bake_target}})
+        write_record(build_run / 'inputs/bake.json', {'target': {'worker': captured_target}})
+        write_record(build_run / 'inputs/sources.json', {'contexts': source_inventory})
+        os_lock = project / 'os-packages.lock'
+
+        os_lock.write_text('libexample=1\n')
+        (build_run / 'inputs/os-packages.lock').write_bytes(os_lock.read_bytes())
+
+        write_record(
+            build_run / 'inputs/package.json',
+            {
+                'input_hashes': {'pyproject.toml': image_build.digest(project / 'pyproject.toml')},
+                'lock': 'pylock.toml',
+                'previous_lock_sha256': image_build.digest(project / 'pylock.toml'),
+                'os-packages': 'os-packages.lock',
+            },
+        )
+
+        published_id = 'sha256:' + 'b' * 64
+
+        (build_run / 'inputs/image.id').write_text(published_id + '\n')
+        publish_images(project, build_run, build_run / 'inputs/image.id', ['fixture:worker'])
+        published_run = build_run.with_name(build_run.name.removesuffix('.in-progress'))
+
+        self.enterContext(patch.dict(os.environ, {'HUB_RELEASE_ROOT': str(release_root)}))
+
+        def selection(revision='a' * 40):
+            selection_run = allocate_run(project, 'deployment', request | {'revision': revision}, 'deployment.json')
+            inputs = selection_run / 'inputs/image-selection/worker'
+
+            inputs.mkdir(parents=True)
+            write_record(inputs / 'target.json', {'target': {'worker': bake_target}})
+            write_record(inputs / 'compose.json', {'x-build-targets': {'worker': service}})
+
+            return selection_run
+
+        return (project, engine, published_id, published_run, selection)
+
+    def test_current_image_survives_unrelated_changes_and_later_failed_attempt(self):
+        (project, engine, expected, published_run, selection) = self.current_image_fixture()
+
+        (project / 'unrelated.md').write_text('This does not enter either named context.\n')
+        committed_sources = json.loads(self.capture_source_environment['PROOF_COMMITTED_SOURCE'])
+        committed_sources['unrelated.md'] = (project / 'unrelated.md').read_text()
+        self.capture_source_environment['PROOF_COMMITTED_SOURCE'] = json.dumps(committed_sources)
+        self.capture_source_environment['PROOF_SOURCE_REVISION'] = 'e' * 40
+
+        failed_run = allocate_run(
+            project,
+            'build',
+            {'profile': 'worker', 'engine': engine, 'revision': 'a' * 40, 'dependencies': []},
+            'images.json',
+        )
+
+        complete_run(project, failed_run, {'exit_status': 17}, 'failure')
+        selection_run = selection('e' * 40)
+        declaration_path = selection_run / 'inputs/image-selection/worker/compose.json'
+        declaration = read_record(declaration_path)
+
+        declaration['x-build-targets']['worker']['x-package'].update(
+            {
+                'groups': [],
+                'resolver': 'sha256:' + 'd' * 64,
+                'project': '.././pyproject.toml',
+            }
+        )
+
+        declaration_path.write_text(json.dumps(declaration))
+        tool_path = project / 'builds/wheelhouse-release.json'
+        tool = read_record(tool_path)
+        tool['sha256'] = 'd' * 64
+
+        tool_path.write_text(json.dumps(tool))
+        provenance = selection_run / 'inputs/image.source.json'
+
+        self.assertEqual(
+            expected,
+            image_build.current_build_image(
+                project,
+                'worker',
+                engine,
+                selection_run=selection_run,
+                provenance_path=provenance,
+            ),
+        )
+
+        self.assertEqual(published_run.name, read_record(provenance)['run'])
+
+    def test_current_image_refuses_changed_source_dependency_recipe_and_hub(self):
+        (project, engine, _expected, _published_run, selection) = self.current_image_fixture()
+
+        for relative_name in ('model/binding.py', 'pyproject.toml', 'pylock.toml', 'os-packages.lock'):
+            with self.subTest(changed_input=relative_name):
+                source = project / relative_name
+                original = source.read_bytes()
+
+                source.write_bytes(original + b'\n')
+
+                try:
+                    with self.assertRaises(ValueError):
+                        image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+                finally:
+                    source.write_bytes(original)
+
+        selection_run = selection()
+        target_path = selection_run / 'inputs/image-selection/worker/target.json'
+        target_record = read_record(target_path)
+        target_record['target']['worker']['args'] = {'SCIENTIFIC_MODE': 'changed'}
+
+        target_path.unlink()
+        write_record(target_path, target_record)
+
+        with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection_run)
+
+        selection_run = selection()
+        pin_path = project / 'hub/release.json'
+        pin = read_record(pin_path)
+        pin['archive_sha256'] = 'd' * 64
+
+        pin_path.write_text(json.dumps(pin))
+
+        with self.assertRaisesRegex(ValueError, 'different hub release'):
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection_run)
+
+    def test_current_image_compares_borrowed_bytes_and_consumed_facts_without_run_names(self):
+        (project, engine, expected, build_run, selection) = self.current_image_fixture()
+
+        def producer(payload, identity):
+            run = allocate_run(
+                project,
+                'prepare',
+                {
+                    'profile': 'artifact',
+                    'engine': engine,
+                    'revision': 'a' * 40,
+                    'dependencies': [],
+                },
+                'prepared.json',
+            )
+
+            directory = run / 'outputs/source'
+
+            directory.mkdir(parents=True)
+            (directory / 'generated.py').write_text(payload)
+
+            return complete_run(project, run, {'identity': identity}, 'success') / 'outputs/source'
+
+        original = producer('GENERATED = 1\n', 'same')
+
+        declaration = {
+            'artifact': {
+                'operation': 'prepare',
+                'profile': 'artifact',
+                'path': 'outputs/source',
+                'args': {'ARTIFACT_ID': 'identity'},
+            }
+        }
+
+        compose_path = build_run / 'inputs/compose.json'
+        composition = read_record(compose_path)
+        composition['x-build-targets']['worker']['x-build-inputs'] = declaration
+
+        compose_path.write_text(json.dumps(composition))
+        bake_path = build_run / 'inputs/bake.json'
+        bake = read_record(bake_path)
+        bake['target']['worker']['contexts']['artifact'] = str(original)
+        bake['target']['worker']['args'] = {'ARTIFACT_ID': 'same'}
+
+        bake_path.write_text(json.dumps(bake))
+
+        def selected():
+            run = selection()
+            path = run / 'inputs/image-selection/worker/compose.json'
+            current = read_record(path)
+            current['x-build-targets']['worker']['x-build-inputs'] = declaration
+
+            path.write_text(json.dumps(current))
+
+            return image_build.current_build_image(project, 'worker', engine, selection_run=run)
+
+        producer('GENERATED = 1\n', 'same')
+        self.assertEqual(expected, selected())
+        producer('GENERATED = 2\n', 'same')
+
+        with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
+            selected()
+
+        producer('GENERATED = 1\n', 'different')
+
+        with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
+            selected()
+
+    def test_deployment_profiles_and_override_derive_the_actual_unique_role_mapping(self):
+        auxiliary = 'sha256:' + 'c' * 64
+
+        declarations = {
+            'x-build-targets': {
+                'provider': {'image': 'fixture:provider', 'build': {'context': 'provider'}},
+                'worker-cpu': {'image': 'fixture:worker', 'build': {'context': 'worker'}},
+            }
+        }
+
+        rendered = {
+            'services': {
+                'provider': {'image': 'fixture:provider'},
+                'analysis': {'image': 'fixture:worker'},
+                'second-analysis': {'image': 'fixture:worker'},
+                'proxy': {'image': auxiliary},
+            }
+        }
+
+        expected_ids = {'provider': 'sha256:' + 'a' * 64, 'worker-cpu': 'sha256:' + 'b' * 64}
+        selection_run = self.directory / 'deployment'
+
+        (selection_run / 'inputs').mkdir(parents=True)
+        write_record(selection_run / 'inputs/rendered.json', rendered)
+        write_record(selection_run / 'inputs/build-profiles.json', declarations)
+        image_build.main(['deployment-profiles', str(selection_run)])
+
+        self.assertEqual(
+            ['provider', 'worker-cpu'],
+            sorted((selection_run / 'inputs/image-selection/profiles.argv').read_bytes().decode().split('\0')[:-1]),
+        )
+
+        for (profile, image) in expected_ids.items():
+            profile_directory = selection_run / 'inputs/image-selection' / profile
+
+            profile_directory.mkdir()
+            (profile_directory / 'image.id').write_text(image + '\n')
+
+        image_build.main(['deployment-image-override', str(selection_run)])
+
+        self.assertEqual(
+            {
+                'services': {
+                    role: {
+                        'image': expected_ids['provider' if role == 'provider' else 'worker-cpu'],
+                        'pull_policy': 'never',
+                    }
+                    for role in ('provider', 'analysis', 'second-analysis')
+                }
+            },
+            read_record(selection_run / 'inputs/images.override.json'),
+        )
+
+        inspection_arguments = selection_run / 'inputs/inspect.argv'
+
+        image_build.main(
+            [
+                'deployment-inspection-images',
+                str(selection_run),
+                str(inspection_arguments),
+                'fixture:worker',
+                auxiliary,
+                'fixture:provider',
+                expected_ids['worker-cpu'],
+            ]
+        )
+
+        self.assertEqual(
+            [expected_ids['worker-cpu'], auxiliary, expected_ids['provider'], expected_ids['worker-cpu']],
+            inspection_arguments.read_bytes().decode().split('\0')[:-1],
+        )
+
+        for unadmitted in ('unadmitted:local', 'sha256:' + 'd' * 64):
+            with self.subTest(reference=unadmitted), self.assertRaisesRegex(ValueError, 'outside this run'):
+                image_build.main(
+                    ['deployment-inspection-images', str(selection_run), str(inspection_arguments), unadmitted]
+                )
+
+        declarations['x-build-targets']['ambiguous'] = declarations['x-build-targets']['worker-cpu']
+
+        with self.assertRaisesRegex(ValueError, 'multiple built profiles'):
+            image_build.deployment_build_profiles(rendered, declarations)
+
     def transaction_case(self, fixture, name, **overrides):
         (project, pool, environment, command) = fixture
         evidence = self.directory / name
@@ -838,6 +1313,11 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
     def test_fixed_build_keeps_one_lease_selected_bytes_and_original_image_tags(self):
         fixture = self.transaction_fixture()
         (project, pool, environment, command) = fixture
+
+        # The real cold updater has already retained its successful bootstrap.
+        retained_before = set((project / "tmp").iterdir())
+
+        self.assertFalse(list((project / "tmp").glob("*_build*")))
         busy = self.directory / "busy"
 
         busy.mkdir()
@@ -852,7 +1332,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             )
 
         self.assertNotEqual(0, rejected.returncode)
-        self.assertFalse((project / "tmp").exists())
+        self.assertEqual(retained_before, set((project / "tmp").iterdir()))
         self.assertFalse((busy / 'calls').exists())
         (status, run, calls, evidence) = self.transaction_case(fixture, "success", PROOF_GATE_PUBLISH="1")
 

@@ -13,9 +13,13 @@ deployment_plan() {
 deployment_images() {
     local output=$1
     shift
+    local -a admitted_images=()
+    deployment_plan python3 -I -S -B "$deployment_tools/../hub/image_build.py" \
+        deployment-inspection-images "$run" "$output.argv" "$@"
+    mapfile -d '' -t admitted_images < "$output.argv"
     _deployment_client image inspect --format \
         '{"id":{{json .Id}},"user":{{json (index .Config "User")}},"labels":{{json (index .Config "Labels")}},"os":{{json .Os}},"architecture":{{json .Architecture}}}' \
-        "$@" > "$output"
+        "${admitted_images[@]}" > "$output"
 }
 
 deployment_volumes() {
@@ -34,10 +38,13 @@ deployment_probe() {
     mapfile -d '' -t application < "$prefix.application"
     mapfile -d '' -t volumes < "$prefix.volumes"
     [[ ${#images[@]} == 1 && -n ${images[0]} ]] || return 2
+    deployment_plan python3 -I -S -B "$deployment_tools/../hub/image_build.py" \
+        deployment-inspection-images "$run" "$prefix.admitted-image" "${images[@]}"
+    mapfile -d '' -t images < "$prefix.admitted-image"
     if [[ ${#options[@]} == 0 ]]; then
         # Private capacity request files must be readable as their host owner.
         # The common identity operation owns mapping and its exact scope receipt.
-        operation_host_identity "$bundle" "${images[0]}" /usr/local/bin/python "$(id -u)" "$(id -g)" || return "$?"
+        operation_host_identity "$run/inputs/hub" "${images[0]}" /usr/local/bin/python "$(id -u)" "$(id -g)" || return "$?"
         user=$operation_host_uid:$operation_host_gid
     elif [[ ${#options[@]} == 2 && ${options[0]} == --container-user && ${options[1]} =~ ^[0-9]+:[0-9]+$ ]]; then
         user=${options[1]}
@@ -129,7 +136,12 @@ deployment_run() {
         > "$run/inputs/rendered.json" 2> "$run/logs/config.log"
 
     if [[ $operation == up ]]; then
+        # Resolve one current image set before domain probes. Probes inspect
+        # these IDs, and the derived override gives Compose the same images.
+        source "$deployment_tools/image_build.sh"
+        image_select_deployment
         deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
+        compose+=(-f "$run/inputs/images.override.json")
     fi
 
     _deployment_snapshot before
