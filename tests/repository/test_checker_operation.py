@@ -525,7 +525,7 @@ def source_git(root, *arguments):
             + r'''
 docker_client_prepare() {
     fixture_client_prepare "$@" || return "$?"
-    engine=("$PROOF_REAL_PYTHON" "$PROOF_ENGINE")
+    engine=(env -u BUILDX_CONFIG "$PROOF_REAL_PYTHON" "$PROOF_ENGINE")
     printf '%s\n' "$docker_client_directory" >> "$PROOF_DIR/private-paths"
 }
 '''
@@ -694,11 +694,34 @@ elif a[:2]==['buildx','bake']:
     if '--print' in a:
         print(json.dumps({'target':{a[-1]:{'args':{'PYTHON_BASE':'sha256:'+'c'*64},'tags':['fixture:original'],'context':'.','dockerfile':'Dockerfile'}}}))
     else:
+        native=pathlib.Path(os.environ['BUILDX_CONFIG'])/'refs'
+        group='sgesyv32l92ikfkhjnq4f7n4l'
+        refs=['720wodzsp8a2k7umklomtwj52','9j2yk387ivfk5ziaj07brfrqp']
+        plan=json.loads(pathlib.Path(a[a.index('-f')+1]).read_text())['target']
+        (native/'__group__').mkdir(parents=True,exist_ok=True)
+        (native/'default/default').mkdir(parents=True,exist_ok=True)
+        group_state={'Targets':['provider'],'Refs':refs}
+        group_state.update(json.loads(os.environ.get('PROOF_BUILD_GROUP','{}')))
+        (native/'__group__'/group).write_text(json.dumps(group_state))
+        for uid,(target,definition) in zip(refs,plan.items(),strict=True):
+            local=pathlib.Path(definition['context']).resolve()
+            dockerfile=(local/definition['dockerfile']).resolve()
+            (native/'default/default'/uid).write_text(json.dumps({
+                'Target':target,'LocalPath':str(local),'DockerfilePath':str(dockerfile),'GroupRef':group}))
         (p/'bake.ready').touch()
         while not (p/'bake.release').exists(): time.sleep(.01)
         status=int(os.environ.get('PROOF_BAKE_STATUS','0'))
         if not status: pathlib.Path(a[a.index('--metadata-file')+1]).write_text(json.dumps({'provider':{'containerimage.digest':os.environ.get('PROOF_IDENTITY','sha256:'+'a'*64)}}))
+        if status: print('original Bake solve failure',file=sys.stderr)
         sys.exit(status)
+elif a[:2]==['buildx','inspect']:
+    print('Name: default\nDriver: '+os.environ.get('PROOF_BUILD_DRIVER','docker')+'\n\nNodes:\nName: default')
+elif a[:3]==['buildx','history','inspect']:
+    uid=a[a.index('--builder')+2]
+    history=json.loads(os.environ.get('PROOF_BUILD_HISTORY','{}'))
+    if uid not in history: sys.exit(1)
+    print(json.dumps(history[uid]))
+    sys.exit(int(os.environ.get('PROOF_HISTORY_STATUS','0')))
 elif a[0]=='info': print('["name=rootless"]')
 elif a[:2]==['image','inspect']:
     aliases=json.loads((p/'image-aliases').read_text()) if (p/'image-aliases').exists() else {}
@@ -1268,7 +1291,12 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             )
 
             try:
-                for ready in ["bake.ready", "publish.ready"] if overrides.get("PROOF_GATE_PUBLISH") else []:
+                readiness = ["bake.ready", "publish.ready"] if overrides.get("PROOF_GATE_PUBLISH") else []
+
+                if overrides.get("PROOF_CANCEL_BUILD"):
+                    readiness = ["bake.ready"]
+
+                for ready in readiness:
                     deadline = time.monotonic() + 15
 
                     while not (evidence / ready).exists():
@@ -1292,9 +1320,12 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                         with directory_lease(project, exclusive=False):
                             self.fail("The transaction released its publication lease")
 
-                    (evidence / ready.replace(".ready", ".release")).touch()
+                    if overrides.get("PROOF_CANCEL_BUILD"):
+                        process.send_signal(signal.SIGTERM)
+                    else:
+                        (evidence / ready.replace(".ready", ".release")).touch()
 
-                if not overrides.get("PROOF_GATE_PUBLISH"):
+                if not overrides.get("PROOF_GATE_PUBLISH") and not overrides.get("PROOF_CANCEL_BUILD"):
                     (evidence / "bake.release").touch()
 
                 status = process.wait(timeout=20)
@@ -1431,6 +1462,95 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                         (project / "pyproject.toml").read_bytes(),
                         (run / "inputs/intent/pyproject.toml").read_bytes(),
                     )
+
+    def test_joined_failed_build_requires_every_exact_native_dependency_to_finish(self):
+        fixture = self.transaction_fixture()
+        app_ref = '720wodzsp8a2k7umklomtwj52'
+        environment_ref = '9j2yk387ivfk5ziaj07brfrqp'
+
+        terminal_history = {
+            app_ref: {'Ref': app_ref, 'CompletedAt': 1796607252219547187, 'Status': 'failed'},
+            environment_ref: {'Ref': environment_ref, 'CompletedAt': 1796607252242721938, 'Status': 'canceled'},
+        }
+
+        for (scenario_name, engine_history, scenario_overrides, settled) in (
+            ('failed-and-canceled', terminal_history, {}, True),
+            (
+                'completed-and-failed',
+                terminal_history | {environment_ref: terminal_history[environment_ref] | {'Status': 'completed'}},
+                {},
+                True,
+            ),
+            (
+                'active-ref',
+                terminal_history
+                | {environment_ref: terminal_history[environment_ref] | {'Status': 'running', 'CompletedAt': None}},
+                {},
+                False,
+            ),
+            (
+                'error-without-completion',
+                terminal_history | {app_ref: terminal_history[app_ref] | {'CompletedAt': None}},
+                {},
+                False,
+            ),
+            ('missing-ref', {app_ref: terminal_history[app_ref]}, {}, False),
+            ('failed-history-command', terminal_history, {'PROOF_HISTORY_STATUS': '13'}, False),
+            ('wrong-ref', terminal_history | {app_ref: terminal_history[app_ref] | {'Ref': 'other'}}, {}, False),
+            ('wrong-driver', terminal_history, {'PROOF_BUILD_DRIVER': 'docker-container'}, False),
+            ('wrong-request', terminal_history, {'PROOF_BUILD_GROUP': json.dumps({'Targets': ['other']})}, False),
+            ('missing-dependency', terminal_history, {'PROOF_BUILD_GROUP': json.dumps({'Refs': [app_ref]})}, False),
+        ):
+            with self.subTest(name=scenario_name):
+                (status, run, calls, evidence) = self.transaction_case(
+                    fixture,
+                    scenario_name,
+                    PROOF_BAKE_STATUS='7',
+                    PROOF_BUILD_HISTORY=json.dumps(engine_history),
+                    BUILDX_CONFIG=str(self.directory / 'ambient-buildx'),
+                    **scenario_overrides,
+                )
+
+                self.assertEqual(7, status, (evidence / 'stderr').read_text())
+                self.assertIn('original Bake solve failure', (run / 'logs/build.log').read_text())
+                native_refs_directory = run / 'logs/native-buildx/refs'
+
+                self.assertTrue((native_refs_directory / '__group__/sgesyv32l92ikfkhjnq4f7n4l').is_file())
+                self.assertTrue((native_refs_directory / 'default/default' / app_ref).is_file())
+                self.assertTrue((native_refs_directory / 'default/default' / environment_ref).is_file())
+                self.assertFalse((self.directory / 'ambient-buildx').exists())
+
+                if settled:
+                    self.assertTrue(run.name.endswith('.failed'), (evidence / 'stderr').read_text())
+                    self.assertEqual(7, json.loads((run / 'images.json').read_text())['exit_status'])
+                    self.assertFalse(list((evidence / 'containers').iterdir()))
+                    self.assertTrue(any((call[:2] == ['image', 'rm']) for call in calls))
+                else:
+                    self.assertTrue(run.name.endswith('.in-progress'), (evidence / 'stderr').read_text())
+                    self.assertFalse((run / 'images.json').exists())
+                    self.assertFalse(any((call[:2] == ['image', 'rm']) for call in calls))
+
+    def test_canceled_join_uses_terminal_engine_refs_without_weakening_native_retirement(self):
+        fixture = self.transaction_fixture()
+
+        terminal_history = {
+            reference: {'Ref': reference, 'CompletedAt': 1796607252242721938, 'Status': 'canceled'}
+            for reference in ('720wodzsp8a2k7umklomtwj52', '9j2yk387ivfk5ziaj07brfrqp')
+        }
+
+        (status, run, calls, evidence) = self.transaction_case(
+            fixture,
+            'canceled-join',
+            PROOF_CANCEL_BUILD='1',
+            PROOF_BUILD_HISTORY=json.dumps(terminal_history),
+        )
+
+        self.assertEqual(143, status, (evidence / 'stderr').read_text())
+        self.assertTrue(run.name.endswith('.failed'), (evidence / 'stderr').read_text())
+        self.assertEqual(143, json.loads((run / 'images.json').read_text())['exit_status'])
+        self.assertTrue((run / 'logs/native-buildx/refs/__group__/sgesyv32l92ikfkhjnq4f7n4l').is_file())
+        self.assertTrue(any((call[:3] == ['buildx', 'history', 'inspect']) for call in calls))
+        self.assertFalse(list((evidence / 'containers').iterdir()))
 
     def test_fixed_build_uncertain_bake_or_unadmitted_image_keeps_inputs_unpublished(self):
         fixture = self.transaction_fixture()

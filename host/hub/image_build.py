@@ -1290,6 +1290,156 @@ def prepare_build_aliases(operation_run: Path, plan_filename: str) -> None:
     write_record(captured_inputs / 'build-execution.json', build_plan)
 
 
+def failed_build_refs(operation_run: Path, profile_name: str, prior_native_groups: list[str]) -> tuple[str, list[str]]:
+    """Bind one native Bake group to every target in the captured dependency graph."""
+    native_refs_directory = operation_run / 'logs/native-buildx/refs'
+
+    new_native_groups: list[Path] = [
+        native_group_path
+        for native_group_path in (native_refs_directory / '__group__').iterdir()
+        if native_group_path.name not in prior_native_groups
+    ]
+
+    if (len(new_native_groups) != 1) or (re.fullmatch(r'[a-z0-9]+', new_native_groups[0].name) is None):
+        reconciliation_error = (
+            f'Cannot settle failed image build for {profile_name!r}: observed {len(new_native_groups)} new native Bake groups; '
+            f'expected one group with an exact identifier'
+        )
+
+        raise ValueError(reconciliation_error)
+
+    native_group_path = new_native_groups[0]
+    native_group = read_record(native_group_path)
+    native_ref_ids = native_group['Refs']
+
+    if (native_group['Targets'] != [profile_name]) or not isinstance(native_ref_ids, list) or (not native_ref_ids):
+        reconciliation_error = (
+            f'Cannot settle failed image build for {profile_name!r}: native group {native_group_path.name!r} '
+            f'has targets {native_group["Targets"]!r} and refs {native_ref_ids!r}; expected the requested target and nonempty refs'
+        )
+
+        raise ValueError(reconciliation_error)
+
+    if (
+        any(
+            (not isinstance(native_ref, str) or (re.fullmatch(r'[a-z0-9]+', native_ref) is None))
+            for native_ref in native_ref_ids
+        ) or
+        (len(set(native_ref_ids)) != len(native_ref_ids))
+    ):
+        reconciliation_error = (
+            f'Cannot settle failed image build for {profile_name!r}: '
+            f'{len(native_ref_ids)} native refs contain invalid or duplicate identifiers'
+        )
+
+        raise ValueError(reconciliation_error)
+
+    captured_targets: dict[str, dict[str, Any]] = read_record(operation_run / 'inputs/build-execution.json')['target']
+    expected_targets: set[str] = set()
+    pending_targets: list[str] = [profile_name]
+
+    while pending_targets:
+        target_name = pending_targets.pop()
+
+        if target_name in expected_targets:
+            continue
+
+        expected_targets.add(target_name)
+
+        for context_reference in captured_targets[target_name].get('contexts', {}).values():
+            if context_reference.startswith('target:'):
+                pending_targets.append(context_reference.removeprefix('target:'))
+
+    observed_targets: set[str] = set()
+
+    for native_ref in native_ref_ids:
+        ref_state = read_record(native_refs_directory / 'default/default' / native_ref)
+        target_name = ref_state['Target']
+
+        if (
+            (ref_state['GroupRef'] != native_group_path.name) or
+            (target_name not in expected_targets) or
+            (target_name in observed_targets)
+        ):
+            reconciliation_error = (
+                f'Cannot settle failed image build for {profile_name!r}: ref {native_ref!r} names '
+                f'group {ref_state["GroupRef"]!r}, target {target_name!r}; '
+                f'expected group {native_group_path.name!r} and one ref per target {sorted(expected_targets)!r}'
+            )
+
+            raise ValueError(reconciliation_error)
+
+        captured_target = captured_targets[target_name]
+        context_path = Path(captured_target['context']).resolve(strict=True)
+        dockerfile_path = (context_path / captured_target['dockerfile']).resolve(strict=True)
+
+        if (ref_state['LocalPath'] != str(context_path)) or (ref_state['DockerfilePath'] != str(dockerfile_path)):
+            reconciliation_error = (
+                f'Cannot settle failed image build for {profile_name!r}: ref {native_ref!r} '
+                f'context or Dockerfile differs from captured target {target_name!r}'
+            )
+
+            raise ValueError(reconciliation_error)
+
+        observed_targets.add(target_name)
+
+    if observed_targets != expected_targets:
+        reconciliation_error = (
+            f'Cannot settle failed image build for {profile_name!r}: native refs cover targets {sorted(observed_targets)!r}; '
+            f'expected all captured dependencies {sorted(expected_targets)!r}'
+        )
+
+        raise ValueError(reconciliation_error)
+
+    return (native_group_path.name, native_ref_ids)
+
+
+def settle_failed_build(operation_run: Path, profile_name: str, prior_native_groups: list[str]) -> None:
+    """Admit terminal Moby solves without publishing a successful image result."""
+    (native_group_ref, native_ref_ids) = failed_build_refs(operation_run, profile_name, prior_native_groups)
+    history_observations = operation_run / 'logs/buildx-observed' / native_group_ref
+    builder_inspection = read_regular_file(history_observations / 'driver.txt')[0].decode()
+
+    (builder_header, nodes_separator, node_inspections) = builder_inspection.partition('\n'
+        'Nodes:\n')
+
+    builder_names: list[str] = re.findall(r'^Name:[ \t]+([^\s]+)[ \t]*$', builder_header, re.MULTILINE)
+    builder_drivers: list[str] = re.findall(r'^Driver:[ \t]+([^\s]+)[ \t]*$', builder_header, re.MULTILINE)
+    node_names: list[str] = re.findall(r'^Name:[ \t]+([^\s]+)[ \t]*$', node_inspections, re.MULTILINE)
+
+    # Moby loads inside the engine solve. Other drivers may load into Docker
+    # afterward, so their terminal solve history cannot retire that borrower.
+    if (
+        (not nodes_separator) or
+        (builder_names != ['default']) or
+        (builder_drivers != ['docker']) or
+        (node_names != ['default'])
+    ):
+        reconciliation_error = (
+            f'Cannot settle failed image build for {profile_name!r}: observed builders {builder_names!r}, '
+            f'drivers {builder_drivers!r}, nodes {node_names!r}; expected single-node default Docker driver'
+        )
+
+        raise ValueError(reconciliation_error)
+
+    for native_ref in native_ref_ids:
+        engine_outcome = read_record(history_observations / (native_ref + '.json'))
+
+        if (
+            (engine_outcome['Ref'] != native_ref) or
+            (type(engine_outcome['CompletedAt']) is not int) or
+            (engine_outcome['CompletedAt'] <= 0) or
+            (engine_outcome['Status'] not in {'completed', 'failed', 'canceled'})
+        ):
+            reconciliation_error = (
+                f'Cannot settle failed image build for {profile_name!r}: expected terminal ref {native_ref!r}; '
+                f'observed ref {engine_outcome["Ref"]!r}, status {engine_outcome["Status"]!r}, '
+                f'completion {engine_outcome["CompletedAt"]!r}'
+            )
+
+            raise ValueError(reconciliation_error)
+
+
 def installed_arguments(operation_run: Path) -> None:
     """Keep the complete selection while relocating verified wheels into BuildKit."""
 
@@ -2061,6 +2211,16 @@ def main(phase_arguments: list[str]) -> None:
             retain_os_packages(Path(operation_directory), publish=False)
         case ['os-publish', operation_directory]:
             retain_os_packages(Path(operation_directory), publish=True)
+        case ['failed-build-refs', operation_directory, profile_name, *prior_native_groups]:
+            (native_group_ref, native_ref_ids) = failed_build_refs(
+                Path(operation_directory),
+                profile_name,
+                prior_native_groups
+            )
+
+            sys.stdout.buffer.write(b''.join((value.encode() + b'\0') for value in (native_group_ref, *native_ref_ids)))
+        case ['settle-failed-build', operation_directory, profile_name, *prior_native_groups]:
+            settle_failed_build(Path(operation_directory), profile_name, prior_native_groups)
         case ['identity', operation_directory, bake_target_name, metadata_filename]:
             captured_inputs = Path(operation_directory) / 'inputs'
             build_metadata = json.loads(read_regular_file(captured_inputs / 'scratch' / metadata_filename)[0])
