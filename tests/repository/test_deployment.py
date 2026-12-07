@@ -293,12 +293,12 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertFalse(any(('stop' in command) for command in self.commands()))
 
     def test_failed_capacity_or_config_never_reaches_inventory_or_mutation(self) -> None:
-        for failure in ('projection', 'native', 'config'):
-            with self.subTest(failure=failure):
+        for failure_phase in ('create', 'projection', 'native', 'config'):
+            with self.subTest(failure_phase=failure_phase):
                 self.reset_commands()
-                result = self.execute(TEST_FAILURE=failure)
+                command_result = self.execute(TEST_FAILURE=failure_phase)
 
-                self.assertEqual(23, result.returncode, result.stderr)
+                self.assertEqual(23, command_result.returncode, command_result.stderr)
 
                 self.assertFalse(
                     any(
@@ -318,25 +318,16 @@ printf 'unreachable\n' > "$root/after-owner"
 
         self.assertTrue(all(path.name.endswith('.failed') for path in self.deployment_runs()))
 
-    def test_unretired_or_malformed_preflight_stays_unfinished(self) -> None:
-        for failure in ('unknown', 'malformed'):
-            with self.subTest(failure=failure):
-                result = self.execute(TEST_FAILURE=failure)
+    def test_unadmitted_preflight_container_stays_unfinished(self) -> None:
+        """A mismatched private CID cannot establish container ownership."""
+        command_result = self.execute(TEST_FAILURE='malformed')
 
-                self.assertNotEqual(0, result.returncode)
+        self.assertNotEqual(0, command_result.returncode)
+        self.assertFalse(any((word in command) for command in self.commands() for word in ('start', 'stop', 'up')))
+        unfinished_run = self.run_directory()
 
-                self.assertFalse(
-                    any(
-                        (word in command)
-                        for command in self.commands()
-                        for word in ('start', 'stop', 'up')
-                    )
-                )
-
-        self.assertTrue(all(path.name.endswith('.in-progress') for path in self.deployment_runs()))
-
-        for run in self.deployment_runs():
-            self.assertFalse((run / 'logs/containers.after.jsonl').exists())
+        self.assertTrue(unfinished_run.name.endswith('.in-progress'))
+        self.assertFalse((unfinished_run / 'logs/containers.after.jsonl').exists())
 
     def test_worker_without_provider_and_multiple_providers_are_refused(self):
         for containers in (
@@ -352,11 +343,11 @@ printf 'unreachable\n' > "$root/after-owner"
                 self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
 
     def test_failed_retirement_or_mutation_is_not_declared_settled(self) -> None:
-        for failure in ('stop', 'state-inspect', 'compose'):
-            with self.subTest(failure=failure):
-                result = self.execute(TEST_FAILURE=failure, TEST_CONTAINERS='provider\n')
+        for failure_phase in ('stop', 'compose'):
+            with self.subTest(failure_phase=failure_phase):
+                command_result = self.execute(TEST_FAILURE=failure_phase, TEST_CONTAINERS='provider\n')
 
-                self.assertEqual(7, result.returncode, result.stderr)
+                self.assertEqual(7, command_result.returncode, command_result.stderr)
 
         self.assertTrue(all(path.name.endswith('.in-progress') for path in self.deployment_runs()))
 
@@ -364,14 +355,29 @@ printf 'unreachable\n' > "$root/after-owner"
             self.assertFalse((run / 'logs/containers.after.jsonl').exists())
             self.assertFalse((run / 'logs/up.exit-status').exists())
 
-    def test_unconfirmed_provider_exit_blocks_worker_change(self):
-        for state in ({'Running': True, 'ExitCode': 0}, {'Running': False, 'ExitCode': 137}):
-            with self.subTest(state=state):
-                self.reset_commands()
-                result = self.execute(TEST_STATE=json.dumps(state), TEST_CONTAINERS='provider\n')
+    def test_confirmed_stop_with_rejected_exit_stays_failed_without_changing_workers(self) -> None:
+        """A completed stop does not admit an unclean SDK exit for deployment."""
 
-                self.assertNotEqual(0, result.returncode)
+        for refusal_inputs in (
+            {'TEST_FAILURE': 'state-inspect'},
+            {'TEST_STATE': json.dumps({'Running': True, 'ExitCode': 0})},
+            {'TEST_STATE': json.dumps({'Running': False, 'ExitCode': 137})},
+        ):
+            with self.subTest(refusal_inputs=refusal_inputs):
+                self.reset_commands()
+                command_result = self.execute(TEST_CONTAINERS='provider\n', **refusal_inputs)
+
+                self.assertNotEqual(0, command_result.returncode)
+                self.assertTrue(any(('stop' in command) for command in self.commands()))
                 self.assertFalse(any(('up' in command) for command in self.commands()))
+                failed_run = self.run_directory()
+
+                self.assertTrue(failed_run.name.endswith('.failed'), failed_run)
+                failure_record = read_record(failed_run / 'deployment.json')
+
+                self.assertEqual('failure', failure_record['outcome'])
+                self.assertEqual(command_result.returncode, failure_record['exit_status'])
+                self.assertFalse((failed_run / 'logs/up.exit-status').exists())
 
     def test_busy_checkout_refuses_before_allocating_a_run(self):
         retained_before = set((self.root / 'tmp').iterdir())

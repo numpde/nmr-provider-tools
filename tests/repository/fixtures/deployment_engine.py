@@ -94,7 +94,7 @@ if args[0] == 'create':
 
     cid.write_text(identifier if failure != 'malformed' else 'unadmitted-id')
     print(identifier)
-    sys.exit(23 if failure == 'unknown' else 0)
+    sys.exit(23 if failure == 'create' else 0)
 elif args[0] == 'start':
     path = workers / (args[-1] + '.json')
     record = json.loads(path.read_text())

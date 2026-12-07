@@ -149,10 +149,12 @@ deployment_run() {
     mapfile -d '' -t providers < "$run/inputs/provider.argv"
     for provider in "${providers[@]}"; do
         _deployment_client --effect stop --signal SIGTERM --timeout -1 "$provider" > "$run/logs/stop.log" 2>&1
+        # Docker acknowledged the stop. Admitting a clean SDK exit below is a
+        # separate decision; its refusal must not make this mutation uncertain.
+        operation_effect_pending=false
         _deployment_client container inspect --format '{"Running":{{json .State.Running}},"ExitCode":{{json .State.ExitCode}}}' \
             "$provider" > "$run/inputs/provider-state.json" 2> "$run/logs/state.log"
         _deployment_facts require-stopped "$run/inputs/provider-state.json"
-        operation_effect_pending=false
     done
     if [[ $operation == up ]]; then
         _deployment_client --effect "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 150 > "$run/logs/up.log" 2>&1
