@@ -2319,7 +2319,7 @@ Whole-path readiness correction, 2026-12-07
 Source adoption and passing shared-owner tests did not prove that every consumer
 could resolve its dependencies, build its complete graph and execute its real
 scientific checks. Normal execution exposed disconnected caller assumptions.
-Live rollout is held while those connected omissions are corrected together.
+Those graphs were held until their connected omissions were corrected together.
 
 The shared build record owns immutable image identity. Tests and deployment must
 select successful outputs matching the role's current source, recipe and complete
@@ -2333,7 +2333,7 @@ registry, checklist hash or universal scientific policy is added to `up`.
     path, including cancellation and a tag change between preflight and startup.
 [ ] Complete all six consumer dependency/build/test/scientific front doors;
     remove their duplicate historical image-selection authority.
-[ ] Publish the corrected dependency tool and hub through their normal qualified
+[x] Publish the corrected dependency tool and hub through their normal qualified
     release lanes, then acquire them normally in all applicable repositories.
 [ ] Execute complete local image graphs and existing scientific gates, retaining
     their actual image IDs; start those images and verify fresh accepted Hellos.
@@ -2402,3 +2402,86 @@ current source comparison includes whole declared contexts, so ignored caller
 edits can force cached rebuilds; failed BuildKit solves need ordinary recovery
 using Buildx's existing complete native group/ref set and terminal engine facts.
 No failed solve was marked complete from a local exit or an empty census.
+
+Qualified deployment boundary, 2026-12-07
+----------------------------------------
+
+The implemented sequence is public acquisition -> complete environment and image
+graph -> existing scientific gate on the selected immutable IDs -> ordinary up
+using those SAME IDs -> status and fresh API Hello acceptance. The shared image
+selector rejects unrelated successful builds and binds preflight and Compose to
+one image set. Tests do not qualify a mutable tag; deployment does not select a
+different tag after checking it. Domain gates remain in their existing lanes.
+There is no second qualification registry or provider-specific deployment owner.
+
+Public host release 0.17.6 is 68e19560; preparation
+tmp/20261207-025302-064311_release-prepare and publication
+tmp/20261207-030015-693486_release-publish both completed successfully. The
+156 runtime library files are identical to 0.17.5. Shared corrections admit
+Swarm placement metadata without dropping actual GPU grants, reuse verified
+digest-pinned Podman content without needless registry contact, and delegate
+bounded OS transfer retries to APT. All ten repositories acquired and verified
+the same public release through the ordinary bootstrap; Tool remains 0.3.3.
+
+Mol's parallel unit lane now grants one CPU per module worker, rather than
+placing four processes under one CPU while testing a 0.2-second cleanup grace.
+The grace, cleanup ordering and single-threaded native kernels are unchanged.
+Local and ProArt complete 36+46-case unit suites passed. Both final 0.17.6 CPU
+image graphs passed the three real model/expiry/batch/retirement cases. Local
+deployment 032041-508357 and ProArt deployment 032052-981918 completed normally;
+accepted Hellos were 03:21:06.892490Z and 03:21:11.480958Z, after their new
+providers started. Source a641943 is pushed; evidence lives under the ordinary
+moldetr-repro/tmp/20261207-* operation records, without authored result files.
+
+ProArt Chef's fully qualified CUDA graph initially met a nine-day-dead old
+provider with exit 1. Recovery cooperatively retired its exact old scientific
+worker with exit 0, then removed only the stopped old provider, worker and
+obsolete dedicated proxy. No volumes were removed and no completion record was
+fabricated. Normal deployment 031938-178742 then succeeded; production Hello
+03:19:55.247045Z followed startup. The earlier uncertain operation remains
+retained; ordinary reconciliation of such operations is still required below.
+
+All six principal deployments are accepted on BOTH hosts. The exact image sets
+passed their domain gates; all selected provider/native roles had zero restarts
+at final readback. These are accepted API timestamps after the new provider
+starts, not a claim that every container defines a Docker healthcheck:
+
+Provider    Source       Local Hello (UTC)        ProArt Hello (UTC)
+Chef        0583ed0      03:23:49.800728          03:19:55.247045
+Mol         a641943      03:21:06.892490          03:21:11.480958
+SECS        b95b399      03:07:59.015211          03:15:59.034082
+Magnet      cc7e5c48     03:22:03.763948          03:22:57.416130
+Peak        b57c99f      03:13:22.469974          03:15:43.072612
+Net         049163c      03:14:51.172491          03:15:06.473035
+
+Chef and SECS use their actual CUDA/full-index graphs on ProArt; Mol, Magnet,
+Peak and Net use CPU graphs. Chef's expected candidates/checkpoints and SDK
+batching, Mol's predictions/batches/expiry, SECS's 20 ranking cases and real GA,
+Magnet's E01/E02/G01 products, Peak's six scientific-service cases and Net's
+28 tensor plus five installed model/state cases passed. Unchanged runtime
+platform/config manifests on local Magnet justified retaining its prior science
+proof when only BuildKit attestations changed; its installed contract still ran.
+
+Deployment records under each repo's tmp/20261207-* retain their own snapshots,
+worker logs and final results. Final principal up record prefixes:
+  Chef: local 032333-891010; ProArt 031938-178742.
+  Mol: local 032041-508357; ProArt 032052-981918.
+  SECS: local 030730-071667; ProArt 031517-637264.
+  Magnet: local 032128-825674; ProArt 032226-578416.
+  Peak: local 031249; ProArt 031515.
+  Net: local 031434; ProArt 031451.
+API acceptance above was independently queried through the existing read-only
+database route. The timestamps are observations, not hand-written lane results.
+
+Fresh committed ten-repository accounting at SDK 971fe1cf (before this note
+update): 115,723 text lines added, 214,364 deleted, net -98,641; zero binary
+additions/modifications and eight binary deletions. Counts include production,
+tests, docs, complete locks and tracked generated distribution, using the ten
+baselines recorded above. The decrease is not obtained by excluding copies.
+
+Principal deployment acceptance is distinct from complete maintained-profile
+acceptance. The separate Peak GPU benchmark and remaining utility/profile gates
+still run through their declared owners. Whole-context rebuild sensitivity and
+native BuildKit failure reconciliation also remain work; neither is a legacy
+exemption. This checkpoint closes the twelve principal rollouts, not the whole
+completion contract above.
