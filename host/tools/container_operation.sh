@@ -74,6 +74,7 @@ _operation_initialize() {
     operation_compose_command=()
     declare -gA operation_removal_state=()
     operation_record_run=
+    operation_log_root=
     operation_source_revision=
     operation_worker_container=
     operation_log_status=0
@@ -133,6 +134,7 @@ operation_begin() {
         operation_record_run=$(python3 -I -S -B "$operation_tools/../hub/work.py" --root "$operation_project_root" begin \
             --operation "$record_operation" --profile "$record_profile" --engine "$record_engine" \
             --revision "$revision" --output "$record_output") || return "$?"
+        operation_log_root=$operation_record_run/logs
         printf '%s: %s\n' "$operation_record_label" "$operation_record_run" >&2
         operation_call --controller 'capture shared tools' untimed stdio \
             bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
@@ -144,9 +146,13 @@ operation_begin() {
 
 operation_begin_scope() {
     [[ $# == 2 && ${operation_active-false} == false && -n $1 ]] || return 2
-    [[ -z $2 || ( ! -e $2 && ! -L $2 ) ]] || return 2
+    [[ -z $2 || ( ! -e $2 && ! -L $2 && ! -e $2.logs && ! -L $2.logs ) ]] || return 2
     local NMR_SELECTED_DOCKER_ENDPOINT=$1
-    _operation_initialize true true "$2" false
+    _operation_initialize true true "$2" false || return "$?"
+    if [[ -n $2 ]]; then
+        mkdir -m 700 -- "$2.logs" || return "$?"
+        operation_log_root=$2.logs
+    fi
 }
 
 operation_restore_traps() {
@@ -158,7 +164,7 @@ operation_restore_traps() {
 }
 
 operation_reserve_acquisition_receipt() {
-    operation_acquisition_receipt=${1:-$operation_directory/acquisition-${#operation_acquisition_receipts[@]}.retired}
+    operation_acquisition_receipt=${1:-${operation_log_root:-$operation_directory}/acquisition-${#operation_acquisition_receipts[@]}.retired}
     operation_acquisition_receipts+=("$operation_acquisition_receipt")
 }
 
@@ -360,7 +366,7 @@ operation_run() {
         [[ $input_descriptor =~ ^[0-9]+$ ]] || return 2
         set -- --interactive "$@"
     fi
-    if [[ -n $operation_record_run ]]; then
+    if [[ -n $operation_log_root ]]; then
         [[ $operation_worker_status == 0 ]] || return "$operation_worker_status"
         # At most 64 worker results and 32 MiB of private logs bound the lane,
         # independently of the number of declared sequential suites.
@@ -369,7 +375,7 @@ operation_run() {
             operation_worker_status=2
             return 2
         }
-        operation_log_directory=$operation_record_run/logs/worker-$(( ${#operation_worker_results[@]} + 1 ))
+        operation_log_directory=$operation_log_root/worker-$(( ${#operation_worker_results[@]} + 1 ))
         if mkdir -m 700 -- "$operation_log_directory"; then :; else
             operation_worker_status=$?
             return "$operation_worker_status"
@@ -422,7 +428,7 @@ operation_run() {
     else
         operation_call 'container attachment' "$budget" stdio "${engine[@]}" start --attach "$operation_container" || status=$?
     fi
-    if [[ -n $operation_record_run ]] && "$inference_retirement_confirmed" && ! "$retain_operation"; then
+    if [[ -n $operation_log_root ]] && "$inference_retirement_confirmed" && ! "$retain_operation"; then
         if operation_capture_worker "$status"; then :; else capture_status=$?; fi
         if [[ $status == 0 ]]; then status=$capture_status; fi
         operation_worker_status=$status
@@ -431,7 +437,7 @@ operation_run() {
 }
 
 operation_remove() {
-    local identifier=$1 observed_owner status=0 created_index cid_receipt=
+    local identifier=$1 observed_owner status=0 capture_status=0 created_index cid_receipt=
     docker_full_container_id "$identifier" || return 2
     case ${operation_removal_state[$identifier]-} in
         removed) return 0 ;;
@@ -460,7 +466,12 @@ operation_remove() {
         retain_operation=true
         return 2
     }
-    operation_retain_container "$identifier" || return "$?"
+    operation_retain_container "$identifier" || capture_status=$?
+    if [[ $capture_status != 0 && $operation_log_status == 0 ]]; then
+        operation_log_status=$capture_status
+        operation_diagnostic+=$'Operation log collection did not complete; retained output may be partial.\n'
+    fi
+    "$inference_retirement_confirmed" && ! "$retain_operation" || { retain_operation=true; return 2; }
     operation_removal_state[$identifier]=uncertain
     operation_call 'container removal' 30 discard "${engine[@]}" rm --force --volumes "$identifier" || status=$?
     "$inference_retirement_confirmed" || { retain_operation=true; return 2; }
@@ -470,6 +481,7 @@ operation_remove() {
     if [[ $status != 0 ]]; then
         printf -v operation_diagnostic '%sRemoval of container %s returned status %s; absence confirmed.\n' "$operation_diagnostic" "$identifier" "$status"
     fi
+    if [[ $status == 0 ]]; then status=$capture_status; fi
     return "$status"
 }
 
@@ -557,12 +569,11 @@ operation_retain_container() {
     # Background fixture roles share the ordinary log budget and receipt owner.
     # They have no foreground client exit status; do not invent one from removal.
     local identifier=$1
-    [[ -n $operation_record_run && -z ${operation_captured_containers[$identifier]-} ]] || return 0
+    [[ -n $operation_log_root && -z ${operation_captured_containers[$identifier]-} ]] || return 0
     if [[ ${#operation_worker_results[@]} -ge 64 || $operation_log_bytes_remaining -lt 2048 ]]; then
-        operation_log_status=2
         return 2
     fi
-    operation_log_directory=$operation_record_run/logs/worker-$(( ${#operation_worker_results[@]} + 1 ))
+    operation_log_directory=$operation_log_root/worker-$(( ${#operation_worker_results[@]} + 1 ))
     mkdir -m 700 -- "$operation_log_directory" || return "$?"
     operation_worker_container=$identifier
     operation_capture_worker unknown
@@ -688,7 +699,7 @@ operation_cleanup_client() {
 
 operation_report() {
     local diagnostic_directory=$operation_directory cause_path= report_path= report_status=0
-    if [[ -n $operation_record_run ]]; then diagnostic_directory=$operation_record_run/logs; fi
+    if [[ -n $operation_log_root ]]; then diagnostic_directory=$operation_log_root; fi
     if ! "$inference_retirement_confirmed"; then
         { umask 077; LC_ALL=C printf '%.65536s' "$1" > "$diagnostic_directory/finalization.log"; } 2>/dev/null || :
         return 2
@@ -929,6 +940,7 @@ operation_finish() {
             local published
             if published=$(operation_publish_record "$status" 2>&1); then
                 operation_record_run=$published
+                operation_log_root=$published/logs
             else
                 printf -v operation_diagnostic '%sCannot publish the operation record: %s\n' "$operation_diagnostic" "$published"
                 if [[ $status == 0 ]]; then status=2; fi
@@ -940,6 +952,9 @@ operation_finish() {
         fi
     else
         public_error=
+        if [[ -n $operation_log_root ]]; then
+            printf -v public_error 'Operation logs: %s (32 MiB total worker-log limit; engine logs rotate at 8 MiB and older output may be omitted).\n' "$operation_log_root"
+        fi
     fi
     # Publication belongs to the same lease as capture and execution. A new
     # build/deployment must not race the final image record or retained inputs.

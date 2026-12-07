@@ -1008,6 +1008,25 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         )
 
         complete_run(project, failed_run, {'exit_status': 17}, 'failure')
+
+        # A previous hub's successful record need not have this hub's capture
+        # layout. It cannot replace the still-current image or break selection.
+        previous_hub = read_record(project / 'hub/release.json')
+
+        previous_hub['archive_sha256'] = 'd' * 64
+
+        previous_build = allocate_run(
+            project,
+            'build',
+            {'profile': 'worker', 'engine': engine, 'revision': 'a' * 40, 'hub': previous_hub, 'dependencies': []},
+            'images.json',
+        )
+
+        previous_id = previous_build / 'inputs/image.id'
+
+        previous_id.write_text('sha256:' + 'c' * 64 + '\n')
+        publish_images(project, previous_build, previous_id, ['fixture:worker'])
+
         selection_run = selection('e' * 40)
         declaration_path = selection_run / 'inputs/image-selection/worker/compose.json'
         declaration = read_record(declaration_path)

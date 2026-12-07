@@ -46,7 +46,7 @@ if [[ ${0##*/} == rm ]]; then
   fi
   exec /bin/rm "$@"
 fi
-if [[ ! -v READINESS_ROLE ]]; then exec 2>>"$ENGINE_STATE/engine-error"; fi
+if [[ ! -v READINESS_ROLE && " $* " != *" logs "* ]]; then exec 2>>"$ENGINE_STATE/engine-error"; fi
 if [[ ${0##*/} == stat ]]; then
   if [[ $# == 4 && $1 == -c && $2 == '%s' && $3 == -- && $4 == */create-1 ]]; then
     printf '%s\n' "${ACQUISITION_STDOUT_STAT_FAULT:?}" > "$ENGINE_STATE/stat-fault-reached"
@@ -228,11 +228,20 @@ case "$operation" in
   logs)
     identifier=${!#}
     role=$(<"$ENGINE_STATE/role-$identifier")
-    printf '%s\n' "$role" >> "$ENGINE_STATE/readiness-logs"
+    if [[ $* == *--tail* ]]; then
+      printf '%s\n' "$role" >> "$ENGINE_STATE/readiness-logs"
+    else
+      printf '%s\n' "$role" >> "$ENGINE_STATE/captured-logs"
+    fi
     [[ ! -f "$ENGINE_STATE/rm-$identifier" ]] || exit 98
-    printf 'private container stdout\n'
-    printf 'private container stderr\n' >&2
-    exit "${READINESS_LOG_STATUS:?}"
+    if [[ $* == *--tail* ]]; then
+      printf 'private container stdout\n'
+      printf 'private container stderr\n' >&2
+      exit "${READINESS_LOG_STATUS:-0}"
+    fi
+    printf 'private %s stdout\n' "$role"
+    printf 'private %s stderr\n' "$role" >&2
+    exit "${CAPTURE_LOG_STATUS:-0}"
     ;;
   rm)
     identifier=${!#}

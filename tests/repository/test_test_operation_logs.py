@@ -51,8 +51,11 @@ case "$1" in
         mkdir -p "$PROBE_STATE"
         printf 'true 0\n' > "$PROBE_STATE/$identifier"
         printf '%s\n' "$owner" > "$PROBE_STATE/$identifier.owner"
-        printf '%s\n' "$identifier"
-        [[ $PROBE_SCENARIO != uncertain-create && $PROBE_SCENARIO != uncertain-retry ]] || exit 7 ;;
+        if [[ $PROBE_SCENARIO == uncertain-create || $PROBE_SCENARIO == uncertain-retry ]]; then
+            printf 'b%.0s' {1..64}; printf '\n'
+            exit 7
+        fi
+        printf '%s\n' "$identifier" ;;
     start)
         prefix=worker
         if [[ $identifier == *2 ]]; then prefix='second worker'; fi
@@ -163,6 +166,7 @@ observed_finish() {
     local status=$1
     if operation_finish "$status"; then status=0; else status=$?; fi
     printf '%s\n' "$inference_retirement_confirmed" > "$PROBE_REPORT_FACT"
+    printf '%s\n' "$operation_log_root" > "$PROBE_REPORT_FACT.logs"
     exit "$status"
 }
 if [[ $PROBE_SCENARIO == reporter-unknown ]]; then
@@ -183,6 +187,16 @@ if [[ -n ${PROBE_BLOCK_REPORT-} ]]; then
     touch "$PROBE_REPORT_READY"
     while [[ ! -e $PROBE_REPORT_RELEASE ]]; do sleep 0.01; done
     exit "$primary_status"
+fi
+if [[ $PROBE_SCENARIO == nested-worker ]]; then
+    operation_reserve_acquisition_receipt
+    controller_native 'nested worker' untimed stdio bash -eu -c '
+        source "$1/tools/container_operation.sh"
+        operation_begin_scope "$NMR_SELECTED_DOCKER_ENDPOINT" "$2"
+        engine=(bash "$PROBE_ENGINE")
+        operation_run untimed --network none fixture-image
+    ' bash "$bundle" "$operation_acquisition_receipt"
+    exit "$?"
 fi
 if [[ $PROBE_SCENARIO == pre-dispatch ]]; then exit 19; fi
 if [[ $PROBE_SCENARIO == refused-log-directory || $PROBE_SCENARIO == swallowed-refusal ]]; then printf 'occupied\n' > "$operation_record_run/logs/worker-1"; fi
@@ -431,6 +445,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         self.assertEqual("success", json.loads((test_run / "result.json").read_text())["outcome"])
         self.assertFalse(test_run.name.endswith((".failed", ".in-progress")))
         self.assertEqual("false\n", (self.fixture_directory / "report-fact").read_text())
+        self.assertEqual(str(test_run / "logs") + "\n", (self.fixture_directory / "report-fact.logs").read_text())
         self.assertFalse((self.fixture_directory / "state").exists())
 
         engine_calls = [
@@ -443,6 +458,22 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
 
         for private_path in (self.fixture_directory / "operation").read_text().splitlines():
             self.assertFalse(Path(private_path).exists())
+
+    def test_nested_scope_logs_survive_parent_publication(self) -> None:
+        (lane_process_result, test_run) = self.run_probe("nested-worker")
+
+        self.assertEqual(0, lane_process_result.returncode, lane_process_result.stderr)
+        self.assertEqual("retired\n", (test_run / "logs/acquisition-0.retired").read_text())
+        nested_logs = test_run / "logs/acquisition-0.retired.logs/worker-1"
+
+        for channel in ("stdout", "stderr"):
+            self.assertEqual(f"worker {channel}\n", (nested_logs / f"{channel}.log").read_text())
+
+        test_result = json.loads((test_run / "result.json").read_text())
+
+        self.assertEqual([], test_result["workers"])
+        self.assertFalse(test_result["logs_collected"])
+        self.assertFalse((self.fixture_directory / "state").exists())
 
     def test_success_retains_separate_private_logs_and_keeps_live_output(self) -> None:
         (lane_process_result, test_run) = self.run_probe("success")

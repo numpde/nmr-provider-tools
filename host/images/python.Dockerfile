@@ -11,7 +11,9 @@ RUN --network=none --mount=from=wheels,target=/wheels \
 # Scientific libraries use getpwuid even with numeric container users.
 RUN getent group 65532 >/dev/null || groupadd --gid 65532 scientific
 RUN getent passwd 65532 >/dev/null || useradd --uid 65532 --gid 65532 --no-create-home --home-dir /tmp scientific
-ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Installed SDK entrypoints run inside this image; deployments need not repeat
+# the SDK's contained-execution marker for every application and test service.
+ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PROVIDER_CORE_IN_CONTAINER=1
 
 FROM ${PYTHON_BASE} AS resolver
 COPY --from=uv /uv /usr/local/bin/uv

@@ -220,7 +220,7 @@ class ServiceProbeTests(unittest.TestCase):
             'provider',
             self.image,
             self.prefix,
-            ['--check-config', 'literal $() \'quote\''],
+            ['--check-config', 'literal $$ $() \'quote\''],
             [self.binding],
             **overrides,
         )
@@ -229,7 +229,7 @@ class ServiceProbeTests(unittest.TestCase):
         self.capture()
         self.assertEqual(['--container-user', '65532:65532'], self.arguments('.options'))
         self.assertEqual([self.image['id']], self.arguments('.image'))
-        self.assertEqual(['--check-config', 'literal $() \'quote\''], self.arguments('.application'))
+        self.assertEqual(['--check-config', 'literal $$ $() \'quote\''], self.arguments('.application'))
 
         self.assertEqual(
             [
@@ -280,11 +280,13 @@ class ServiceProbeTests(unittest.TestCase):
         self.service['entrypoint'] = ['python', '-m', 'provider_core.runner']
         self.service['user'] = '1000:1000'
 
-        self.capture(entrypoint='python', environment_overrides={'SECS_MOCK_INDEX': '1'})
+        self.capture(entrypoint='python$$', environment_overrides={'SECS_MOCK_INDEX': '1', 'PAIR': '$$$$'})
         self.assertEqual(['--container-user', '1000:1000'], self.arguments('.options'))
-        self.assertEqual(['--entrypoint', 'python'], self.arguments('.grants')[-2:])
+        self.assertEqual(['--entrypoint', 'python$$'], self.arguments('.grants')[-2:])
         self.assertIn('SECS_MOCK_INDEX=1', self.arguments('.grants'))
         self.assertNotIn('SECS_MOCK_INDEX=0', self.arguments('.grants'))
+        self.assertIn('PAIR=$$$$', self.arguments('.grants'))
+        self.assertIn('python$$', self.arguments('.grants'))
         self.assertNotIn('provider_core.runner', self.arguments('.application'))
 
     def test_selected_entrypoint_tail_is_preserved(self):
@@ -293,9 +295,47 @@ class ServiceProbeTests(unittest.TestCase):
         self.capture()
 
         self.assertEqual(
-            ['-m', 'provider_main', '--check-config', 'literal $() \'quote\''],
+            ['-m', 'provider_main', '--check-config', 'literal $$ $() \'quote\''],
             self.arguments('.application')
         )
+
+    def test_inherited_compose_command_and_environment_decode_dollars_once(self) -> None:
+        self.service['entrypoint'] = ['/bin/sh', '-c']
+        self.service['command'] = ['printf "%s\\n" "$${VALUE}" "$${PAIR}"; echo $$(printf command)']
+        self.service['environment'] = {'VALUE': '$${LITERAL}', 'PAIR': '$$$$', 'KEY$$': '$$$$'}
+
+        service_probe(self.rendered, 'provider', self.image, self.prefix, None, [])
+
+        grants = self.arguments('.grants')
+
+        environment = dict(
+            grants[index + 1].split('=', 1)
+            for (index, argument) in enumerate(grants)
+            if argument == '--env'
+        )
+
+        self.assertEqual({'VALUE': '${LITERAL}', 'PAIR': '$$', 'KEY$$': '$$'}, environment)
+
+        completed = subprocess.run(
+            ['/bin/sh', *self.arguments('.application')],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        self.assertEqual('${LITERAL}\n'
+            '$$\n'
+            'command\n',
+            completed.stdout)
+
+        self.prefix = self.prefix.with_name('entrypoint')
+
+        self.service['entrypoint'] = ['/literal$$', 'argument$$$$']
+
+        self.capture()
+        self.assertIn('/literal$', self.arguments('.grants'))
+        self.assertEqual('argument$$', self.arguments('.application')[0])
 
     def test_external_checkpoint_is_read_only_without_volume_population(self):
         binding = {'type': 'volume', 'source': 'checkpoint', 'target': '/checkpoint', 'read_only': True}

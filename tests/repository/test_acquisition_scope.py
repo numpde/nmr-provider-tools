@@ -720,7 +720,9 @@ return 2
                             if (
                                 (len(argv) == 10) and
                                 (argv[:5] == [b'python3', b'-I', b'-S', b'-B', b'-c']) and
-                                (argv[-4:] == [b'scope reporter barrier\n', b'', b'', b'']) and
+                                (argv[-3:] == [b'', b'', b'']) and
+                                argv[-4].endswith(b'scope reporter barrier\n') and
+                                (str(root / 'retired.logs').encode() in argv[-4]) and
                                 (channel in {'pipe_write', 'anon_pipe_write'}) and
                                 (session == caller_process.pid)
                             ):
@@ -1092,6 +1094,7 @@ return 2
         caller_process.send_signal(signal.SIGTERM)
         self.assert_exit(caller_process, root, 143)
         self.assertTrue((root / 'removed-worker').exists())
+        self.assertEqual(b'private worker-1 stderr\n', (root / 'retired.logs/worker-1/stderr.log').read_bytes())
 
     def test_cancelled_create_uses_only_admissible_identity_for_cleanup(self):
         roles = ('gateway', 'relay', 'worker-1')
@@ -1445,6 +1448,57 @@ printf '%s %s\n' "$first" "$second"
             ['worker-1', 'worker-2', 'relay', 'gateway'],
             (root / 'removal-attempts').read_text().splitlines()
         )
+
+    def test_scope_retains_private_worker_and_route_logs_after_retirement(self) -> None:
+        for (worker_status, capture_status, expected_status) in (('0', '0', 0), ('7', '0', 7), ('0', '37', 2)):
+            with self.subTest(worker_status=worker_status, capture_status=capture_status):
+                (caller, root) = self.launch(
+                    'acquisition_set_route system; '
+                    'acquisition_worker online status fixture:local grants application || return $?; return "$status"',
+                    env={'WORKER_STATUS': worker_status, 'CAPTURE_LOG_STATUS': capture_status},
+                )
+
+                (stdout, stderr) = caller.communicate(timeout=20)
+
+                self.assertEqual(expected_status, caller.returncode, msg=(stdout, stderr))
+                self.assertEqual(b'retired\n', (root / 'retired').read_bytes())
+                self.assertEqual([], list(root.glob('live-*')))
+                self.assertFalse(pathlib.Path((root / 'scratch').read_text().strip()).exists())
+                log_root = root / 'retired.logs'
+
+                self.assertIn(str(log_root).encode(), stderr)
+                self.assertNotIn(b'private gateway stderr', stderr)
+                self.assertEqual(0o700, log_root.stat().st_mode & 0o777)
+                roles = (root / 'captured-logs').read_text().splitlines()
+
+                self.assertEqual(['worker-1', 'relay', 'gateway'], roles)
+
+                for (index, role) in enumerate(roles, 1):
+                    worker_logs = log_root / f'worker-{index}'
+
+                    self.assertEqual(0o700, worker_logs.stat().st_mode & 0o777)
+
+                    for channel in ('stdout', 'stderr'):
+                        log = worker_logs / f'{channel}.log'
+
+                        self.assertEqual(f'private {role} {channel}\n'.encode(), log.read_bytes())
+                        self.assertEqual(0o600, log.stat().st_mode & 0o777)
+
+    def test_scope_log_directory_failure_does_not_prevent_retirement(self) -> None:
+        (caller, root) = self.launch(
+            'printf "block capture" > "$receipt.logs/worker-1"; '
+            'acquisition_worker offline status fixture:local grants application',
+            env={'WORKER_STATUS': '0'},
+        )
+
+        (stdout, stderr) = caller.communicate(timeout=20)
+
+        self.assertEqual(2, caller.returncode, msg=(stdout, stderr))
+        self.assertEqual(b'retired\n', (root / 'retired').read_bytes())
+        self.assertEqual([], list(root.glob('live-*')))
+        self.assertEqual('block capture', (root / 'retired.logs/worker-1').read_text())
+        self.assertIn(b'log collection did not complete', stderr)
+        self.assertFalse(pathlib.Path((root / 'scratch').read_text().strip()).exists())
 
     def test_worker_stdout_is_streamed_before_worker_finishes(self):
         (caller_process, root) = self.launch(

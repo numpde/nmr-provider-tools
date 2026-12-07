@@ -212,7 +212,7 @@ def service_probe(
     role: str,
     image: dict[str, Any],
     prefix: str | Path,
-    application: list[str] | tuple[str, ...],
+    application: list[str] | tuple[str, ...] | None,
     mounts: list[dict[str, Any]],
     *,
     entrypoint: str | None = None,
@@ -229,6 +229,9 @@ def service_probe(
     the shell owner and mounted without image-to-volume population.
     Scientific suites opt into their declared writable mounts/device requests;
     these grants are never inferred for configuration-only preflight.
+    A None application inherits the rendered Compose command. Compose dollar
+    escapes are decoded once in inherited command, entrypoint and environment
+    values; explicit command, entrypoint and environment overrides are literal.
     """
     service = rendered['services'][role]
 
@@ -276,7 +279,7 @@ def service_probe(
     if unsupported:
         raise ValueError(f'Cannot project {role=} configuration probe: unrepresented settings {sorted(unsupported)=}')
 
-    if not isinstance(application, (list, tuple)):
+    if (application is not None) and (not isinstance(application, (list, tuple))):
         raise TypeError('Configuration probe application must be a literal argument list')
 
     user = service.get('user') or image['user']
@@ -351,6 +354,9 @@ def service_probe(
         if not isinstance(name, str) or not isinstance(value, str):
             raise ValueError(f'Cannot project {role=} configuration probe: environment entries must be resolved strings')
 
+        if name not in (environment_overrides or {}):
+            value = value.replace('$$', '$')
+
         grants.extend(['--env', f'{name}={value}'])
 
     volumes = []
@@ -409,7 +415,15 @@ def service_probe(
 
             grants.extend(_probe_mount('bind', definition['file'], binding['target']))
 
-    application_arguments = list(application)
+    if application is None:
+        selected_command = service.get('command') or []
+
+        if not isinstance(selected_command, list):
+            raise ValueError(f'Cannot project {role=} configuration probe: command must be a literal list')
+
+        application_arguments = [argument.replace('$$', '$') for argument in selected_command]
+    else:
+        application_arguments = list(application)
 
     if entrypoint is not None:
         if not isinstance(entrypoint, str) or (not entrypoint):
@@ -421,6 +435,8 @@ def service_probe(
 
         if not isinstance(selected_entrypoint, list):
             raise ValueError(f'Cannot project {role=} configuration probe: entrypoint must be a literal list')
+
+        selected_entrypoint = [argument.replace('$$', '$') for argument in selected_entrypoint]
 
         if selected_entrypoint:
             grants.extend(['--entrypoint', selected_entrypoint[0]])

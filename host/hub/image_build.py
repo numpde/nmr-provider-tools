@@ -20,7 +20,7 @@ from typing import Any
 # Direct isolated scripts and package imports use the same dependency root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hub.work import latest_output, read_image_id, read_record, run_lock, run_snapshot, selected_output, write_record
+from hub.work import read_image_id, read_record, run_lock, run_snapshot, selected_output, write_record
 
 from acquisition_tool.context import (
     materialize_git,
@@ -1555,6 +1555,11 @@ def current_build_image(
         )
 
         for (build_directory, build_request, build_facts, _completed) in candidates:
+            # A different hub cannot match this invocation; do not interpret
+            # its captured evidence using the current build-record layout.
+            if build_request.get('hub') != current_hub:
+                continue
+
             build_inputs = build_directory / 'inputs'
             prior_service = read_record(build_inputs / 'compose.json')['x-build-targets'][profile_name]
 
@@ -1569,7 +1574,7 @@ def current_build_image(
 
             prior_sources = read_record(build_inputs / 'sources.json')
 
-            if (build_request['hub'] != current_hub) or (prior_sources['contexts'] != current_inventory):
+            if prior_sources['contexts'] != current_inventory:
                 continue
 
             prior_target = read_record(build_inputs / 'target.json')['target'][profile_name]
@@ -1812,7 +1817,7 @@ def test_arguments(operation_run: Path, suite_name: str) -> None:
         suite_name,
         observed_image,
         captured_inputs / 'test',
-        test_service['command'],
+        None,
         test_service.get('volumes', []),
         include_devices=True,
         readonly_mounts=False,
