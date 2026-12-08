@@ -302,3 +302,61 @@ Each checkout was pulled with fast-forward-only before adoption. All adoption
 commits were pushed; final remote heads and clean worktrees were checked.
 Temporary task proposals, duplicate transcripts and generated scratch bytecode
 were removed. Qualified artifacts and native operation evidence remain retained.
+
+ProArt activation, 2026-12-08
+----------------------------
+The user explicitly authorized the ProArt SSH/Git/native-command rollout.
+All eight existing checkouts fast-forwarded to the published source and verified
+the same authenticated host-tools 0.17.10 bundle. ProArt acquired that public
+bundle through its own wlp10s0 route; setup record:
+/home/ra/.local/share/hub/tmp/20261208-174144-500032_setup. No direct file,
+source-bundle, wheelhouse or model transfers occurred between hosts.
+
+Built the selected production graphs from committed source and the exact
+0.17.9 runtime locks, using ProArt's existing pool and native acquisition/build
+owners. Chef and SECS retain their selected CUDA GPU; Mol, Magnet, Peak and Net
+retain their CPU graphs. External checkpoint, model/cache and shared transport
+volumes were preserved. Existing SECS submodule modifications were untouched.
+All deployments use DEPLOYMENT=nmr-dapp32-com and DOCKER_CONTEXT=science.
+
+Successful native deployment records, each under its ProArt repository tmp/:
+Chef:    20261208-174856-771422_deployment
+MolDeTr: 20261208-175159-244677_deployment
+SECS:    20261208-175150-356677_deployment
+Magnet:  20261208-175555-157576_deployment
+Peak:    20261208-175555-792087_deployment
+Net:     20261208-175549-168884_deployment
+
+Live readback confirmed provider-core 0.17.9 in all 18 provider/worker
+containers: running, zero restarts and no OOM kills. Net's three declared
+worker healthchecks are healthy. The existing shared delivery and proxy
+services remain running and healthy, with zero restarts and no OOM kills.
+
+The user separately authorized read-only API-host acceptance inspection.
+A PostgreSQL BEGIN READ ONLY / ROLLBACK query on nmr-vps confirmed fresh accepted
+Hellos after every replacement provider start (UTC, 2026-12-08):
+Chef:    17:49:18.241647
+MolDeTr: 17:52:24.600266
+SECS:    17:52:50.002546
+Magnet:  17:56:27.863101
+Peak:    17:56:29.417353
+Net:     18:05:08.739200
+No API deployment/data changes or new scientific Jobs were performed.
+
+Deployment admission preserved incumbents during refused attempts. Git's
+group-writable checkout modes made the bound SECS/Magnet/Peak/Net configuration
+files 0664; removed group/other write permission from those exact public policy
+files (0644) and retried unchanged validation. Future checkout refreshes should
+use umask 022 to preserve the startup-file policy. Peak's online OS-package
+refresh failed twice on Debian mirror HTTP 502 responses; ordinary offline
+check/build validated and reused its existing complete cache. No repository
+signature check, source pin or network route was weakened. Magnet's initial
+default-provider build was corrected to the deployment's provider-proart target.
+Failed native attempts remain failures with their original evidence.
+
+Native guarded image retirement removed four obsolete Magnet images; SECS,
+Peak and Net selected none. Chef cleanup remains held by historical unfinished
+20261207-031125-687237_deployment.in-progress; MolDeTr by
+20261204-100447-760203_build.in-progress. Their original outcomes were not
+inferred or rewritten. These holds affect cleanup, not the completed rollout.
+Seven ProArt worktrees are clean; SECS retains only its pre-existing dirty child.
