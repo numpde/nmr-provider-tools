@@ -242,13 +242,13 @@ existing shared owners. Include legacy Ruffer findings across touched modules.
 [x] Replace the unused retained_run fixture path with real image publication.
 [x] Finish whole-module Ruffer cleanup; retain only explained exceptions.
 [x] Independently audit each coherent change and commit it locally.
-[ ] Prepare and qualify the exact host-tools release candidate.
-[ ] Obtain publication approval, then adopt its host-tools pin in six providers.
+[x] Prepare and qualify the exact host-tools release candidate.
+[x] Obtain publication approval, then adopt its host-tools pin in six providers.
 
-No new recovery registry or background reaper is planned. Runtime model locks
-and scientific behavior are outside this operator-tools follow-up.
+The existing owners handle recovery. Runtime model locks and scientific
+behavior retain their prior selections.
 
-Local source commits: 024cb224 (image retirement), 61827226 (record recovery).
+Source commits: 024cb224 (image retirement), 61827226 (record recovery).
 Focused container checks: 36 workflow cases in 1.856 seconds and eight native
 retirement/selection cases in 8.990 seconds. Final native records are SDK tmp/
 20261208-155650-104786_test and 20261208-155458-824020_test. The host CLI help
@@ -266,3 +266,39 @@ Two independent audits found no remaining behavioral blocker. The review
 correction preserves referenced directory names across repeated snapshots;
 its focused case also checks established results and transitive retained inputs.
 No recovery registry, historical dependency rewrite or background reaper exists.
+
+Published host-tools adoption
+-----------------------------
+The user approved commit/push/pull. SDK 0.17.10 is public from source
+2b59c5a5a94a10ef5b560d323cd4e8def174a11f. The maintained release owner
+qualified the exact artifacts, uploaded a draft, downloaded and compared its
+bytes, then published it. Preparation record: SDK tmp/
+20261208-155900-389670_release-prepare; publication record:
+20261208-162456-949134_release-publish. Generated package listing e506f6e5
+is pushed; the existing runtime selections retain their prior listing pins.
+
+All eight existing host-tool consumers now select 0.17.10, archive SHA-256
+acff5c4c07b1e69551982941aa973a04e3158124d3469ac2955ad9000d63fee7,
+manifest SHA-256
+6b238d8d65af8e31b7698ed4a9d2a4e7c8522837968a114488456b1a382f574f.
+Native hub/update and hub/verify passed in each checkout. Independent review
+confirmed identical generated bootstrap bytes and the exact three-file scope:
+hub/release.json, hub/bootstrap/acquisition-manifest.json, and
+hub/bootstrap/hub/work.py. Application/runtime locks and scientific images
+remain unchanged. The SDK and API were included because their own build/test
+wrappers otherwise retained the older recovery owner.
+
+Adoption commits:
+Chef:    df923079f8c4b9db58410c335bc8e96d05599880
+MolDeTr: eb8c34912d6a8ff04485d427f17582f27a6a1e8c
+SECS:    06e19ec2118301f9ed38c5d59ac4e2c0cdca6e99
+Magnet:  0e8342e9850a9e152f992cf252d74f22492f72eb
+Peak:    5b45c47f4463e7b840cb9940c68c10d7a9ab6d20
+Net:     46bbd2acc0e8967e7ef13b3a08f11a1b73361166
+SDK:     ab7d045b
+API:     eb7ecd30
+
+Each checkout was pulled with fast-forward-only before adoption. All adoption
+commits were pushed; final remote heads and clean worktrees were checked.
+Temporary task proposals, duplicate transcripts and generated scratch bytecode
+were removed. Qualified artifacts and native operation evidence remain retained.
