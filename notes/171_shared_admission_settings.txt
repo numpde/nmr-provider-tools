@@ -192,8 +192,40 @@ Six focused container checks passed, including both invocation forms and
 refusal to prune when a timer's context changes engine. Final SDK receipts:
 tmp/20261208-140408-741335_test and tmp/20261208-140320-053386_cache-gc.
 
-Older unfinished operation records still protect images in other providers.
-Retain their evidence and inputs until their native effects can be reconciled;
-do not fabricate success or force image retirement past that guard. API caches
+Initial retirement in other providers was blocked by older unfinished records.
+Those blockers were reconciled in the authorized continuation below. API caches
 without a selected native GC policy, shared caches, all volumes and deployed
 services remain preserved. No global prune or ProArt action occurred.
+
+Authorized cleanup completion
+-----------------------------
+GC consolidation c2688dc0 is pushed and its remote head was verified. Closed
+31 abandoned operations through the native work owner: Chef 2, MolDeTr 2,
+SECS 1, Peak 3 and Net 23. Failure status 2 records an incomplete command, not
+its missing original return code or an inferred scientific/engineering result.
+Original logs, stages and evidence remain retained. No old lock write was
+rolled back and no successful image receipt was invented for a partial export.
+
+Used existing failure/retirement evidence, quiescent Docker/build clients,
+exclusive checkout lifecycle leases and the existing dependency registry.
+The registry showed no borrowers of the abandoned MolDeTr/Net inputs. No broad
+host descriptor scan was needed. All six providers have zero unfinished
+operation records after cleanup. The failed-build producer gap in the older
+SDK was already fixed by e8e535e3. Current provider-local production Python has
+no direct retained_run/allocate_run callers; ordinary commands use the shared
+operation owner. No new reaper was added.
+
+All normal image-retirement lanes completed: 16 obsolete images removed in
+total (Magnet 7, SECS 7, Net 2; other owners selected none). The eight exited
+check containers and their four settled scratch directories are removed.
+Final science image inventory: 896 images / 150.1 GB, versus 912 / 156.1 GB
+initially. Native cache GC ran again and reported 0 B. All 25 science volumes
+and the running provider/API/delivery services remain intact.
+
+Additional native image-retirement receipts, under each provider's tmp:
+Chef:    20261208-142733-693526_retire
+MolDeTr: 20261208-143039-623468_retire
+SECS:    20261208-142419-091900_retire
+Peak:    20261208-142522-562429_retire
+Net:     20261208-143235-670439_retire
+Final native cache receipt: SDK tmp/20261208-143502-458918_cache-gc.
