@@ -30,7 +30,7 @@ retirement_inspect() {
 image_retirement_run() {
     set -euo pipefail
     umask 077
-    local retirement_root=$1 endpoint=$2 automatic=${3-false} begin_status identifier
+    local retirement_root=$1 endpoint=$2 automatic=${3-false} begin_status identifier removal_status
     local retirement_run
     local -a identifiers=() candidates=()
     export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
@@ -44,21 +44,22 @@ image_retirement_run() {
     retirement_root=$operation_project_root retirement_run=$operation_record_run
     operation_call 'admit settled image owners' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" guard "$retirement_run" "$retirement_root" "$endpoint"
+    retirement_facts > "$retirement_run/inputs/ownership.json"
     retirement_read 'inventory engine images' "${engine[@]}" image ls --all --quiet --no-trunc \
         > "$retirement_run/inputs/image-ids"
-    mapfile -t identifiers < "$retirement_run/inputs/image-ids"
+    operation_call 'select owned engine images' 30 stdio python3 -I -S -B \
+        "$retirement_tools/../hub/image_retirement.py" inventory "$retirement_run" \
+        > "$retirement_run/inputs/owned-image-ids"
+    mapfile -t identifiers < "$retirement_run/inputs/owned-image-ids"
     : > "$retirement_run/inputs/images.jsonl"
     for identifier in "${identifiers[@]}"; do
-        [[ $identifier =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
         retirement_inspect "$identifier" >> "$retirement_run/inputs/images.jsonl"
     done
-    retirement_facts > "$retirement_run/inputs/ownership.json"
     operation_call 'select obsolete image IDs' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" select "$retirement_run" "$retirement_run/inputs/images.jsonl" \
         > "$retirement_run/inputs/candidates"
     mapfile -t candidates < "$retirement_run/inputs/candidates"
     for identifier in "${candidates[@]}"; do
-        [[ -n $identifier ]] || continue
         retirement_read 'inspect image borrowers' "${engine[@]}" ps --all --quiet --no-trunc \
             --filter "ancestor=$identifier" > "$retirement_run/inputs/borrowers"
         [[ ! -s $retirement_run/inputs/borrowers ]] || continue
@@ -68,8 +69,23 @@ image_retirement_run() {
             "$retirement_tools/../hub/image_retirement.py" select "$retirement_run" "$retirement_run/inputs/current-image.jsonl" \
             > "$retirement_run/inputs/eligible"
         [[ $(< "$retirement_run/inputs/eligible") == "$identifier" ]] || continue
+        removal_status=0
         operation_call --effect 'remove exact obsolete image' 30 stdio "${engine[@]}" image rm --no-prune "$identifier" \
-            >> "$retirement_run/logs/removals.log" 2>&1
+            >> "$retirement_run/logs/removals.log" 2>&1 || removal_status=$?
+        if [[ $removal_status != 0 ]]; then
+            # A failed client can still have removed the exact image. Admit
+            # only observed absence; preserve the failure and any uncertainty.
+            if "$inference_retirement_confirmed" && ! "$retain_operation" \
+                && retirement_read 'observe failed image removal' "${engine[@]}" image ls --all --quiet --no-trunc \
+                    > "$retirement_run/inputs/removal-image-ids" \
+                && operation_call 'confirm image absence' 30 stdio python3 -I -S -B \
+                    "$retirement_tools/../hub/image_retirement.py" absent "$retirement_run" "$identifier" \
+                && operation_call 'record removed image' 30 stdio python3 -I -S -B \
+                    "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$identifier"; then
+                operation_effect_pending=false
+            fi
+            exit "$removal_status"
+        fi
         operation_effect_pending=false
         operation_call 'record removed image' 30 stdio python3 -I -S -B \
             "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$identifier"

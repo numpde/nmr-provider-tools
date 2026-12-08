@@ -1,0 +1,4 @@
+[profile.rules.ruff.lint]
+# Operation boundaries own contextual failure messages. Extra message variables
+# or one-off exception classes would separate those diagnostics from their cause.
+extend-ignore = ["EM101", "EM102", "TRY003"]

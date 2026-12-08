@@ -1,17 +1,30 @@
 """Shared retirement preserves selected outputs and unowned image aliases."""
 
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
 from tools.container_guard import require_container
 
 require_container()
 
-import json
-import unittest
-
-from hub.image_retirement import metadata, select_images
+from hub import image_retirement, work  # ruffer: ignore[ruff-E402] -- Container admission.
+from tests.repository.fixtures.hub import issued_hub  # ruffer: ignore[ruff-E402] -- Container admission.
+from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
 
 class ImageRetirementTests(unittest.TestCase):
+    """Keep deletion eligibility tied to recorded ownership and live metadata."""
+
     def setUp(self) -> None:
+        """Seed one owned image that is no longer a current selection."""
         self.image_id = 'sha256:' + 'd' * 64
         self.owned_tag = 'nmr-provider-tools/checker:local'
 
@@ -25,16 +38,41 @@ class ImageRetirementTests(unittest.TestCase):
         self.ownership = {'owned': {self.image_id: [self.owned_tag]}, 'protected': []}
 
     def test_obsolete_image_is_eligible_without_age_grace(self) -> None:
+        """An obsolete owned output needs no age delay before retirement."""
         newly_created = self.image | {'Created': '2099-01-01T00:00:00Z'}
-        inspected_images = metadata(json.dumps(newly_created))
+        inspected_images = image_retirement.metadata(json.dumps(newly_created))
 
-        self.assertEqual([self.image_id], select_images(inspected_images, self.ownership))
+        self.assertEqual([self.image_id], image_retirement.select_images(inspected_images, self.ownership))
+
+    def test_engine_inventory_omits_foreign_and_missing_images_and_deduplicates_aliases(self) -> None:
+        """Inspect each present owned ID once, regardless of foreign images or aliases."""
+        foreign_image_id = 'sha256:' + 'e' * 64
+        missing_image_id = 'sha256:' + 'f' * 64
+        ownership = self.ownership | {'owned': self.ownership['owned'] | {missing_image_id: []}}
+
+        image_listing = (
+            f'{foreign_image_id}\n'
+            f'{self.image_id}\n'
+            f'{self.image_id}\n'
+        )
+
+        self.assertEqual([self.image_id], image_retirement.owned_image_ids(image_listing, ownership))
+        self.assertEqual([], image_retirement.owned_image_ids('', ownership))
+
+    def test_inventory_rejects_malformed_ids_even_when_unowned(self) -> None:
+        """A malformed listing cannot prove which images exist or are absent."""
+
+        with self.assertRaisesRegex(ValueError, 'full immutable image ID'):
+            image_retirement.owned_image_ids(self.image_id + '\n'
+                'truncated-id\n',
+                self.ownership)
 
     def test_current_inputs_and_unknown_aliases_remain(self) -> None:
-        inspected_images = metadata(json.dumps(self.image))
+        """Current, externally tagged and published images stay protected."""
+        inspected_images = image_retirement.metadata(json.dumps(self.image))
         current_output = self.ownership | {'protected': [self.image_id]}
 
-        self.assertEqual([], select_images(inspected_images, current_output))
+        self.assertEqual([], image_retirement.select_images(inspected_images, current_output))
 
         for foreign_reference in (
             {'RepoTags': ['foreign/retained:latest']},
@@ -42,6 +80,287 @@ class ImageRetirementTests(unittest.TestCase):
             {'RepoDigests': ['foreign/retained@sha256:' + 'f' * 64]},
         ):
             with self.subTest(reference=foreign_reference):
-                inspected_images = metadata(json.dumps(self.image | foreign_reference))
+                inspected_images = image_retirement.metadata(json.dumps(self.image | foreign_reference))
 
-                self.assertEqual([], select_images(inspected_images, self.ownership))
+                self.assertEqual([], image_retirement.select_images(inspected_images, self.ownership))
+
+
+class ImageRetirementOwnerTests(unittest.TestCase):
+    """Exercise the real retirement owner through a small fake engine port."""
+
+    def test_successful_removal_publishes_the_removed_id(self) -> None:
+        """A successful exact-ID removal publishes a successful terminal record."""
+        self._assert_retirement_scenario('normal')
+
+    def test_lost_ack_records_confirmed_absence_and_preserves_failure(self) -> None:
+        """A deleted image is recorded even when its client exits unsuccessfully."""
+        self._assert_retirement_scenario('lost-ack')
+
+    def test_present_image_keeps_the_effect_unresolved(self) -> None:
+        """A failed rm with a still-present ID retains the unfinished operation."""
+        self._assert_retirement_scenario('fail-present')
+
+    def test_failed_followup_inventory_keeps_the_effect_unresolved(self) -> None:
+        """A failed absence query cannot manufacture a removal receipt."""
+        self._assert_retirement_scenario('query-fail')
+
+    def _seed_checkout(self, checkout_root: pathlib.Path, engine_endpoint: str) -> dict[str, str]:
+        """Issue the actual host bundle and record two successful provider builds."""
+        checkout_root.mkdir()
+        hub_environment = issued_hub(self, checkout_root)
+
+        (checkout_root / 'compose').mkdir()
+
+        (checkout_root / 'compose/images.yaml').write_text('services:\n'
+            '  provider: {}\n')
+
+        for (image_id, image_tag) in (
+            ('sha256:' + 'a' * 64, 'provider:old'),
+            ('sha256:' + 'b' * 64, 'provider:current'),
+        ):
+            build_run = work.allocate_run(
+                checkout_root,
+                'build',
+                {'profile': 'provider', 'engine': engine_endpoint, 'dependencies': []},
+                'images.json',
+            )
+
+            receipt = build_run / 'inputs/image.id'
+
+            receipt.write_text(image_id + '\n')
+            work.publish_images(checkout_root, build_run, receipt, [image_tag])
+
+        return hub_environment
+
+    def _prepare_owner_tools(self, fixture_root: pathlib.Path) -> pathlib.Path:
+        """Copy exact owners and replace only the Docker client process seam."""
+        owner_root = fixture_root / 'host'
+        tools_directory = owner_root / 'tools'
+        hub_directory = owner_root / 'hub'
+
+        tools_directory.mkdir(parents=True)
+        hub_directory.mkdir()
+
+        for source_filename in (
+            'image_retirement.sh',
+            'container_operation.sh',
+            'docker_client.sh',
+            'inference_native.sh',
+            'image_lifecycle.sh',
+        ):
+            shutil.copyfile(ROOT / 'host/tools' / source_filename, tools_directory / source_filename)
+
+        for source_filename in ('__init__.py', 'image_retirement.py', 'work.py'):
+            shutil.copyfile(ROOT / 'host/hub' / source_filename, hub_directory / source_filename)
+
+        client_path = tools_directory / 'docker_client.sh'
+        client_source = client_path.read_text()
+
+        self.assertEqual(1, client_source.count('docker_client_prepare() {'))
+        client_source = client_source.replace('docker_client_prepare() {', 'fixture_client_prepare() {', 1)
+
+        client_source += (
+            '\n'
+            'docker_client_prepare() {\n'
+            '    fixture_client_prepare "$@" || return "$?"\n'
+            '    engine=(env -u BUILDX_CONFIG "$PROOF_REAL_PYTHON" "$PROOF_ENGINE")\n'
+            '}\n'
+        )
+
+        client_path.write_text(client_source)
+
+        return tools_directory
+
+    def _write_fake_engine(self, fixture_root: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+        """Write a stable CLI fixture that models only retirement's Docker calls."""
+        engine_script = fixture_root / 'engine.py'
+
+        engine_script.write_text(
+            textwrap.dedent("""\
+            import json
+            import os
+            import pathlib
+            import sys
+
+            arguments = sys.argv[1:]
+            call_path = pathlib.Path(os.environ['RETIREMENT_CALLS'])
+            with call_path.open('a', encoding='utf-8') as calls:
+                calls.write(json.dumps(arguments) + '\\n')
+            state_path = pathlib.Path(os.environ['RETIREMENT_STATE'])
+            state = json.loads(state_path.read_text())
+            mode = os.environ['RETIREMENT_MODE']
+
+            if arguments[:1] == ['compose']:
+                print(json.dumps({'services': {'provider': {}}}))
+            elif arguments[:2] == ['image', 'ls']:
+                state['list_calls'] += 1
+                state_path.write_text(json.dumps(state))
+                if mode == 'query-fail' and state['list_calls'] == 2:
+                    print('injected inventory failure', file=sys.stderr)
+                    raise SystemExit(19)
+                print('\\n'.join(state['images']))
+            elif arguments[:2] == ['image', 'inspect']:
+                image_id = arguments[-1]
+                if image_id == os.environ['RETIREMENT_FOREIGN_ID']:
+                    print('foreign metadata must not be inspected', file=sys.stderr)
+                    raise SystemExit(91)
+                tags = {
+                    os.environ['RETIREMENT_OLD_ID']: 'provider:old',
+                    os.environ['RETIREMENT_CURRENT_ID']: 'provider:current',
+                }
+                print(json.dumps({
+                    'Id': image_id,
+                    'Labels': {},
+                    'RepoTags': [tags[image_id]],
+                    'RepoDigests': [],
+                }))
+            elif arguments[:1] == ['ps']:
+                pass
+            elif arguments[:2] == ['image', 'rm']:
+                image_id = arguments[-1]
+                if image_id != os.environ['RETIREMENT_OLD_ID']:
+                    raise SystemExit('owner attempted to remove a noncandidate image')
+                if mode != 'fail-present':
+                    state['images'].remove(image_id)
+                    state_path.write_text(json.dumps(state))
+                if mode in ('lost-ack', 'fail-present', 'query-fail'):
+                    raise SystemExit(7)
+            else:
+                raise SystemExit('unsupported fake engine call: ' + repr(arguments))
+        """)
+        )
+
+        state_path = fixture_root / 'engine.json'
+
+        state_path.write_text(
+            json.dumps(
+                {
+                    'images': [
+                        'sha256:' + 'a' * 64,
+                        'sha256:' + 'b' * 64,
+                        'sha256:' + 'c' * 64,
+                    ],
+                    'list_calls': 0,
+                }
+            )
+        )
+
+        return (engine_script, state_path)
+
+    def _assert_retirement_scenario(self, scenario_name: str) -> None:
+        """Run one native scenario and verify its exact retained result."""
+        engine_endpoint = 'unix:///fixture.sock'
+        old_id = 'sha256:' + 'a' * 64
+        current_id = 'sha256:' + 'b' * 64
+        foreign_id = 'sha256:' + 'c' * 64
+
+        expected_results = {
+            'normal': (0, 'success', False),
+            'lost-ack': (7, 'failure', False),
+            'fail-present': (7, None, True),
+            'query-fail': (7, None, False),
+        }
+
+        (expected_exit_status, expected_outcome, old_remains) = expected_results[scenario_name]
+
+        with tempfile.TemporaryDirectory() as temporary_name:
+            fixture_root = pathlib.Path(temporary_name)
+            checkout_root = fixture_root / 'project'
+            hub_environment = self._seed_checkout(checkout_root, engine_endpoint)
+            tools_directory = self._prepare_owner_tools(fixture_root)
+            (engine_script, state_path) = self._write_fake_engine(fixture_root)
+            call_path = fixture_root / 'calls.jsonl'
+
+            process_environment = (
+                os.environ
+                | hub_environment
+                | {
+                    'PROOF_REAL_PYTHON': sys.executable,
+                    'PROOF_ENGINE': str(engine_script),
+                    'RETIREMENT_CALLS': str(call_path),
+                    'RETIREMENT_STATE': str(state_path),
+                    'RETIREMENT_MODE': scenario_name,
+                    'RETIREMENT_OLD_ID': old_id,
+                    'RETIREMENT_CURRENT_ID': current_id,
+                    'RETIREMENT_FOREIGN_ID': foreign_id,
+                    'RETIREMENT_PROJECT': str(checkout_root),
+                }
+            )
+
+            retirement_process = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed Bash recipe and paths belong to this private fixture.
+                [
+                    '/bin/bash',
+                    '-c',
+                    '''set -euo pipefail
+git() {
+    [[ $# == 5 && $1 == -C && $2 == "$RETIREMENT_PROJECT" && $3 == rev-parse && $4 == --verify && $5 == HEAD ]]
+    printf 'a%.0s' {1..40}; printf '\\n'
+}
+export -f git
+exec bash "$@"
+''',
+                    'bash',
+                    str(tools_directory / 'image_retirement.sh'),
+                    str(checkout_root),
+                    engine_endpoint,
+                ],
+                env=process_environment,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+
+            retained_paths = re.search(r'Kept operation (/\S+) and client (/\S+);', retirement_process.stderr)
+
+            if retained_paths is not None:
+                for retained_path in retained_paths.groups():
+                    self.addCleanup(shutil.rmtree, retained_path, ignore_errors=True)
+
+            self.assertEqual(expected_exit_status, retirement_process.returncode, msg=retirement_process.stderr)
+            engine_calls = [json.loads(call_line) for call_line in call_path.read_text().splitlines()]
+
+            inspected_ids = [
+                engine_arguments[-1]
+                for engine_arguments in engine_calls
+                if engine_arguments[:2] == ['image', 'inspect']
+            ]
+
+            removed_ids = [
+                engine_arguments[-1]
+                for engine_arguments in engine_calls
+                if engine_arguments[:2] == ['image', 'rm']
+            ]
+
+            self.assertEqual([old_id, current_id, old_id], inspected_ids)
+            self.assertEqual([old_id], removed_ids)
+            engine_state = json.loads(state_path.read_text())
+
+            self.assertIn(current_id, engine_state['images'])
+            self.assertIn(foreign_id, engine_state['images'])
+            self.assertEqual(old_remains, old_id in engine_state['images'])
+
+            retirement_runs = list((checkout_root / 'tmp').glob('*_retire*'))
+
+            self.assertEqual(1, len(retirement_runs))
+            retirement_run = retirement_runs[0]
+
+            if expected_outcome is None:
+                self.assertTrue(retirement_run.name.endswith('.in-progress'))
+                receipt_path = retirement_run / 'retirement.json'
+
+                if receipt_path.exists():
+                    self.assertNotIn('removed', work.read_record(receipt_path))
+
+                self.assertIsNotNone(retained_paths, msg=retirement_process.stderr)
+            else:
+                if expected_outcome == 'failure':
+                    self.assertTrue(retirement_run.name.endswith('.failed'))
+                else:
+                    self.assertFalse(retirement_run.name.endswith(('.failed', '.in-progress')))
+
+                retirement_facts = work.read_record(retirement_run / 'retirement.json')
+
+                self.assertEqual(expected_outcome, retirement_facts['outcome'])
+                self.assertEqual(expected_exit_status, retirement_facts['exit_status'])
+                self.assertEqual([old_id], retirement_facts['removed'])

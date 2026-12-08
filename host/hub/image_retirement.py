@@ -10,10 +10,13 @@ commands there lets the existing shell owner handle interruption and cleanup.
 import argparse
 import json
 import re
+import reprlib
 import sys
-from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hub.work import read_record, require_settled_engine_runs, run_lock, run_snapshot, write_record
@@ -22,8 +25,8 @@ from hub.work import read_record, require_settled_engine_runs, run_lock, run_sna
 def image_identity(image_reference: object) -> str:
     """Admit an immutable image identifier from a persisted or engine boundary."""
 
-    if not isinstance(image_reference, str) or (re.fullmatch(r'sha256:[0-9a-f]{64}', image_reference) is None):
-        raise ValueError(f'Cannot retire images: expected a full immutable image ID, received {image_reference!r}')
+    if not (isinstance(image_reference, str) and (re.fullmatch(r'sha256:[0-9a-f]{64}', image_reference) is not None)):
+        raise ValueError(f'Cannot retire images: expected a full immutable image ID, received {reprlib.repr(image_reference)}')
 
     return image_reference
 
@@ -43,11 +46,11 @@ def metadata(inspection_output: str) -> list[dict[str, Any]]:
         for alias_field in ('RepoTags', 'RepoDigests'):
             image_aliases = inspected_image[alias_field]
 
-            if (
-                (image_aliases is not None) and
+            if not (
+                (image_aliases is None) or
                 (
-                    not isinstance(image_aliases, list) or
-                    not all(
+                    isinstance(image_aliases, list) and
+                    all(
                         isinstance(image_alias, str)
                         for image_alias in image_aliases
                     )
@@ -57,11 +60,11 @@ def metadata(inspection_output: str) -> list[dict[str, Any]]:
 
         image_labels = inspected_image['Labels']
 
-        if (
-            (image_labels is not None) and
+        if not (
+            (image_labels is None) or
             (
-                not isinstance(image_labels, dict) or
-                not all(
+                isinstance(image_labels, dict) and
+                all(
                     (isinstance(label_name, str) and isinstance(label_text, str))
                     for (label_name, label_text) in image_labels.items()
                 )
@@ -144,6 +147,18 @@ def owned_outputs(
     return {'owned': image_ownership, 'protected': sorted(protected_images)}
 
 
+def engine_image_ids(image_listing: str) -> list[str]:
+    """Admit and deduplicate the engine's complete immutable-ID listing."""
+
+    return list(dict.fromkeys(image_identity(image_id) for image_id in image_listing.splitlines()))
+
+
+def owned_image_ids(image_listing: str, image_ownership: dict[str, Any]) -> list[str]:
+    """Inspect only recorded outputs that are still present on this engine."""
+
+    return [image_id for image_id in engine_image_ids(image_listing) if image_id in image_ownership['owned']]
+
+
 def select_images(inspected_images: list[dict[str, Any]], image_ownership: dict[str, Any]) -> list[str]:
     """Retire only exact owned outputs whose remaining aliases are also owned."""
     protected_images = {image_identity(image_id) for image_id in image_ownership['protected']}
@@ -166,7 +181,7 @@ def select_images(inspected_images: list[dict[str, Any]], image_ownership: dict[
 
         known_tags = image_ownership['owned'][image_id]
 
-        if not isinstance(known_tags, list) or not all(isinstance(image_tag, str) for image_tag in known_tags):
+        if not (isinstance(known_tags, list) and all(isinstance(image_tag, str) for image_tag in known_tags)):
             raise ValueError('Cannot retire images: ownership must declare its exact original tags')
 
         if all((image_tag in known_tags) for image_tag in (inspected_image['RepoTags'] or [])):
@@ -176,44 +191,65 @@ def select_images(inspected_images: list[dict[str, Any]], image_ownership: dict[
 
 
 def main() -> None:
+    """Project owned images and admit observed removals for the shell owner."""
     argument_parser = argparse.ArgumentParser(description=__doc__)
 
-    argument_parser.add_argument('phase', choices=('guard', 'facts', 'select', 'removed'))
+    argument_parser.add_argument('phase')
     argument_parser.add_argument('run', type=Path)
     argument_parser.add_argument('arguments', nargs='*')
     command_options = argument_parser.parse_args()
     captured_inputs = command_options.run / 'inputs'
 
-    if command_options.phase == 'guard':
-        (repository_directory, engine_endpoint) = command_options.arguments
+    match command_options.phase:
+        case 'guard':
+            (repository_directory, engine_endpoint) = command_options.arguments
 
-        require_settled_engine_runs(Path(repository_directory), engine_endpoint, retirement_run=command_options.run)
-    elif command_options.phase == 'facts':
-        (repository_root, engine_endpoint) = command_options.arguments
-        image_declaration = read_record(captured_inputs / 'declaration.json')
+            require_settled_engine_runs(Path(repository_directory), engine_endpoint, retirement_run=command_options.run)
+        case 'facts':
+            (repository_root, engine_endpoint) = command_options.arguments
+            image_declaration = read_record(captured_inputs / 'declaration.json')
 
-        print(
-            json.dumps(
-                owned_outputs(
-                    repository_root=Path(repository_root),
-                    engine_endpoint=engine_endpoint,
-                    retirement_run=command_options.run,
-                    declared_profiles=set(image_declaration['services']),
-                )
+            image_ownership = owned_outputs(
+                repository_root=Path(repository_root),
+                engine_endpoint=engine_endpoint,
+                retirement_run=command_options.run,
+                declared_profiles=set(image_declaration['services']),
             )
-        )
-    elif command_options.phase == 'select':
-        (inspection_path,) = command_options.arguments
-        inspected_images = metadata(Path(inspection_path).read_text())
 
-        print(*select_images(inspected_images, read_record(captured_inputs / 'ownership.json')), sep='\n')
-    else:
-        (image_id,) = command_options.arguments
-        result_path = command_options.run / 'retirement.json'
-        output_facts = read_record(result_path) if result_path.exists() else {'removed': []}
+            sys.stdout.write(json.dumps(image_ownership) + '\n')
+        case 'inventory':
+            present_owned_images = owned_image_ids(
+                (captured_inputs / 'image-ids').read_text(),
+                read_record(captured_inputs / 'ownership.json'),
+            )
 
-        output_facts['removed'].append(image_identity(image_id))
-        write_record(result_path, output_facts)
+            sys.stdout.writelines((image_id + '\n') for image_id in present_owned_images)
+        case 'select':
+            (inspection_path,) = command_options.arguments
+            inspected_images = metadata(Path(inspection_path).read_text())
+
+            sys.stdout.writelines(
+                (image_id + '\n')
+                for image_id in select_images(inspected_images, read_record(captured_inputs / 'ownership.json'))
+            )
+        case 'absent':
+            (image_id,) = command_options.arguments
+            image_id = image_identity(image_id)
+            image_is_absent = (image_id not in engine_image_ids((captured_inputs / 'removal-image-ids').read_text()))
+
+            if not image_is_absent:
+                raise ValueError(f'Cannot confirm removal of {image_id}: the engine still lists the image')
+        case 'removed':
+            (image_id,) = command_options.arguments
+            result_path = command_options.run / 'retirement.json'
+            output_facts = read_record(result_path) if result_path.exists() else {'removed': []}
+
+            output_facts['removed'].append(image_identity(image_id))
+            write_record(result_path, output_facts)
+        case _:
+            argument_parser.error(
+                f'Unknown image-retirement phase {reprlib.repr(command_options.phase)}; use its owning Make command'
+            )
 
 
 if __name__ == '__main__':
