@@ -133,7 +133,7 @@ class EngineCacheGCTests(unittest.TestCase):
 
             self.assertEqual(["10GB", "32GB", "20GB"], limits(json.loads(config.read_text())))
 
-    def test_periodic_unit_selects_its_hub_and_preserves_native_engine_limits(self):
+    def test_manual_and_periodic_runs_share_engine_selection_and_native_limits(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             hub_environment = issued_hub(self, root)
@@ -197,24 +197,54 @@ class EngineCacheGCTests(unittest.TestCase):
             ):
                 command_environment.pop(inherited_name, None)
 
-            completed_process = subprocess.run(
-                shlex.split(command_line),
+            periodic_command = shlex.split(command_line)
+            manual_environment = command_environment | {
+                "DOCKER_CONTEXT_INPUT_ORIGIN": "command line",
+                "DOCKER_CONTEXT_INPUT": "science",
+                "ENGINE_CONFIG_INPUT_ORIGIN": "command line",
+                "ENGINE_CONFIG_INPUT": str(config),
+                "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/unselected.sock",
+            }
+
+            for mode, command, environment in (
+                ("periodic", periodic_command, command_environment),
+                ("manual", periodic_command[:-3], manual_environment),
+            ):
+                with self.subTest(mode=mode):
+                    probe.unlink(missing_ok=True)
+                    completed_process = subprocess.run(
+                        command,
+                        capture_output=True,
+                        text=True,
+                        env=environment,
+                        timeout=15,
+                        check=False,
+                    )
+
+                    self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
+                    observed = json.loads(probe.read_text())
+                    argv = observed["argv"]
+
+                    self.assertEqual("unix:///tmp/selected-engine.sock", argv[argv.index("--host") + 1])
+                    self.assertEqual("default", argv[argv.index("--builder") + 1])
+                    self.assertEqual("10GB", argv[argv.index("--reserved-space") + 1])
+                    self.assertEqual("24GB", argv[argv.index("--max-used-space") + 1])
+                    self.assertEqual("20GB", argv[argv.index("--min-free-space") + 1])
+                    self.assertNotIn("DOCKER_HOST", observed["env"])
+                    self.assertNotIn("HTTP_PROXY", observed["env"])
+                    self.assertFalse(pathlib.Path(argv[argv.index("--config") + 1]).exists())
+
+            probe.unlink()
+            rebound_command = periodic_command.copy()
+            rebound_command[-2] = "unix:///tmp/previous-engine.sock"
+            refused = subprocess.run(
+                rebound_command,
                 capture_output=True,
                 text=True,
                 env=command_environment,
                 timeout=15,
                 check=False,
             )
-
-            self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
-            observed = json.loads(probe.read_text())
-            argv = observed["argv"]
-
-            self.assertEqual("unix:///tmp/selected-engine.sock", argv[argv.index("--host") + 1])
-            self.assertEqual("default", argv[argv.index("--builder") + 1])
-            self.assertEqual("10GB", argv[argv.index("--reserved-space") + 1])
-            self.assertEqual("24GB", argv[argv.index("--max-used-space") + 1])
-            self.assertEqual("20GB", argv[argv.index("--min-free-space") + 1])
-            self.assertNotIn("DOCKER_HOST", observed["env"])
-            self.assertNotIn("HTTP_PROXY", observed["env"])
-            self.assertFalse(pathlib.Path(argv[argv.index("--config") + 1]).exists())
+            self.assertEqual(2, refused.returncode, msg=refused.stderr)
+            self.assertIn("selects another engine", refused.stderr)
+            self.assertFalse(probe.exists(), "A timer must not prune after its context changes engine")

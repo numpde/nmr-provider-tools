@@ -117,8 +117,9 @@ family runner source constraint, which remains an active Compose input.
 Removed the empty failed-release bundle, 135 duplicate settled wrapper logs and
 the exact retired Magnet probe/client scratch. Keep the successful SDK release
 bundle and native timestamped records. Reconciliation evidence remains under
-tmp/20261208-101428-115890_build.in-progress/logs in Magnet; its historical
-uncertain classification was not rewritten as a successful run. Shared caches,
+tmp/20261208-101428-115890_build.failed/logs in Magnet; its retirement was later
+reconciled and its interrupted build closed as failed through the native owner.
+It was not rewritten as a successful run. Shared caches,
 scientific outputs and unrelated work were preserved.
 
 Published state and local activation
@@ -166,3 +167,33 @@ This activates the reviewed cleanup series and TOML settings on the existing
 local deployments. No ProArt action or production-target rollout occurred.
 The settings consolidation preserves its source baseline's concurrency limits
 and worker topology; no additional scheduler or database-backend work was added.
+
+Docker housekeeping follow-up
+-----------------------------
+Removed eight exited, successful Wheelhouse-check containers after inspecting
+their exact IDs, operation labels, commands and absent host owners. Kept the
+deployment initialization containers and older unattributed diagnostics.
+
+After reconciling the interrupted Magnet probe, its native images/retire owner
+removed seven obsolete images. SDK image retirement completed with no eligible
+images; API runtime cleanup selected none because its images are protected as
+published/shared. Native receipts: Magnet tmp/20261208-135648-768238_retire and
+SDK tmp/20261208-135654-177688_retire. Docker reported science image usage
+156.1 GB before, 150.2 GB after; concurrent images mean this is an inventory
+observation, not a measurement of exclusive disk bytes reclaimed.
+
+Consolidated manual GC, timer invocation and installation in the existing
+engine_cache_gc.sh owner. Make only dispatches; the helper selects the context
+once, preserves installed timers' endpoint binding, reads native policy once
+and retains the existing command/cancellation owner. No timer or native daemon
+configuration was changed. Science's existing 10 GB reserve / 32 GB maximum /
+20 GB free-space policy ran successfully and reported 0 B reclaimed.
+Six focused container checks passed, including both invocation forms and
+refusal to prune when a timer's context changes engine. Final SDK receipts:
+tmp/20261208-140408-741335_test and tmp/20261208-140320-053386_cache-gc.
+
+Older unfinished operation records still protect images in other providers.
+Retain their evidence and inputs until their native effects can be reconciled;
+do not fabricate success or force image retirement past that guard. API caches
+without a selected native GC policy, shared caches, all volumes and deployed
+services remain preserved. No global prune or ProArt action occurred.

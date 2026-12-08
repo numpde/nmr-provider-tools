@@ -526,8 +526,7 @@ engine/cache/gc/install:
 	bash operations/docker/engine_cache_gc.sh install
 
 engine/cache/gc:
-	[[ $$DOCKER_CONTEXT_INPUT_ORIGIN == 'command line' && $$ENGINE_CONFIG_INPUT_ORIGIN == 'command line' && -v ENGINE_CONFIG_INPUT && -n $$ENGINE_CONFIG_INPUT ]] || { printf '%s\n' 'Supply DOCKER_CONTEXT=<context> and ENGINE_CONFIG=/absolute/daemon.json on the Make command line.' >&2; exit 2; }
-	bash operations/docker/engine_cache_gc.sh run "$$DOCKER_CONTEXT_INPUT" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$ENGINE_CONFIG_INPUT"
+	bash operations/docker/engine_cache_gc.sh run
 
 .PHONY: tests/acquisition/compose
 tests/acquisition/compose:
