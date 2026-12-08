@@ -24,31 +24,31 @@ Checklist
 [x] Obtain independent critique of ownership and source replacement.
 [x] Include API default Project quotas where their existing owner permits a
     small change; preserve database-backed per-Project overrides.
-[ ] Add one shared configuration capture and immutable admission settings.
-[ ] Keep pure decoding available for preflight/fixtures without another read.
-[ ] Prove one source capture and substitutable acquisition with a focused check.
-[ ] Chef: use shared capture/admission; keep 4 jobs, 2 preparations and byte caps.
-[ ] MolDeTr: use shared capture/admission; keep 3 jobs, 1 preparation and the
+[x] Add one shared configuration capture and immutable admission settings.
+[x] Keep pure decoding available for preflight/fixtures without another read.
+[x] Prove one source capture and substitutable acquisition with a focused check.
+[x] Chef: use shared capture/admission; keep 4 jobs, 2 preparations and byte caps.
+[x] MolDeTr: use shared capture/admission; keep 3 jobs, 1 preparation and the
     serial-input constraint; preserve source-capacity projection and batches.
-[ ] SECS: move hardcoded admission into TOML; keep 1 job, 1 preparation,
+[x] SECS: move hardcoded admission into TOML; keep 1 job, 1 preparation,
     131072 control bytes, 2097152 terminal bytes and 16777216 input bytes.
     Hello-only deployments must acquire no execution admission/resources.
-[ ] Magnet: complete existing service tables; keep 1 job, 1 preparation and
+[x] Magnet: complete existing service tables; keep 1 job, 1 preparation and
     1048576-byte control, terminal and input caps.
-[ ] NMRPeak: move admission into TOML; keep 2 jobs, 1 preparation, 262144-byte
+[x] NMRPeak: move admission into TOML; keep 2 jobs, 1 preparation, 262144-byte
     control/terminal caps and 65536 input bytes; preserve per-model claim gate.
-[ ] NMRNet: move admission out of lifecycle identity; keep 1 job, 1 preparation,
+[x] NMRNet: move admission out of lifecycle identity; keep 1 job, 1 preparation,
     262144 control bytes, 4194304 terminal bytes and 16777216 input bytes.
-[ ] Update every active deployment/example and maintained fixture affected by
+[x] Update every active deployment/example and maintained fixture affected by
     the schema; remove displaced constants/readers, not archived records.
-[ ] API: move default Project quotas to its deployment configuration; keep
+[x] API: move default Project quotas to its deployment configuration; keep
     256 Jobs, 4096 receipts, 1024 memberships and 256 entitlements by default.
-[ ] Independently audit each coherent diff before its explanatory local commit.
-[ ] Run focused configuration/composition checks; do not repeat unchanged
+[x] Independently audit each coherent diff before its explanatory local commit.
+[x] Run focused configuration/composition checks; do not repeat unchanged
     scientific campaigns or add tests that merely mirror assignments.
-[ ] Prepare the exact SDK release through the maintained owner; follow its
+[x] Prepare the exact SDK release through the maintained owner; follow its
     required artifact qualification, then adopt exact wheel/hash pins in all six.
-[ ] Complete supported local acquisition/build checks and record deployment
+[x] Complete supported local acquisition/build checks and record deployment
     status and any remaining publication/activation boundary precisely.
 
 Critical review record
@@ -65,9 +65,73 @@ SDK slice: ownership 8/10, replacement seam 7/10. No material SDK defect remains
 the scores reserve credit for actual six-provider integration and a future
 database adapter. The file source's revision bytes remain exact file bytes.
 
-Scope discipline
-----------------
-Coordinator owns edits; parallel workers investigate and audit read-only.
-Preserve existing provider cleanup commits and the unrelated API note.
-No ProArt file transfers. No scheduler rewrite or concurrency-limit increase.
-Report the goal and exact remaining roadmap at least every ten minutes.
+API slice: consolidation and database-override preservation 9/10 each. The
+existing typed policies still validate values, and nullable ProjectQuota
+database overrides keep their precedence. The explicit external TOML selector
+was source-reviewed; its separate environment-path branch was not exercised.
+
+Final integration review: ownership and simplicity 8/10 each, no blocker.
+An initial claim that NMRPeak omitted the shared limits argument was withdrawn
+after checking the actual call; the argument was already present. No code was
+changed to satisfy that mistaken finding.
+
+Verification and delivery
+-------------------------
+SDK 0.17.9 is published; its generated package listing is pushed in 31d64396.
+Release source: d73c9763b5338136bd60ecdcb1a4be1fdef3a01f.
+Wheel SHA-256: b0dcad5548c581d03a91fee474f5357aa9326b4984edb9a0cf0dbd0a66609c36.
+The exact release's normal artifact qualification and four focused shared
+settings checks passed. Native SDK receipts: tmp/20261208-093459-982623_release-prepare
+and tmp/20261208-094313-580105_release-publish.
+
+Provider configuration/composition checks passed in each maintained container
+lane: Chef interpreter/provider, MolDeTr interpreter/provider/application,
+SECS worker admission/source capacity/interpreter/dependency pins, Magnet SDK
+composition, NMRPeak composition/installed SDK, and NMRNet configuration.
+API installed-package Python unit lane: 2083 tests passed. API upload profile
+defaults moved with Project defaults; existing development/run values remain.
+No unchanged scientific campaign, GPU inference or live production Job was
+repeated.
+
+All active SDK package profiles completed prepare/lock/acquire/check, including
+SECS's distinct input-test group and all three Magnet CUDA13 locks. Independent
+semantic lock review found no other dependency upgrades. Local builds passed
+for Chef/MolDeTr provider and CPU/CUDA workers; SECS provider, CPU/GPU packages
+and input-test; Magnet's three providers and three CPU runners; Peak provider,
+test and HF/CHF runners; Net provider/checker/geometry/CPU worker. Magnet CUDA13
+images were not rebuilt; their exact package locks were acquired and checked.
+
+The API owns nmr_api/settings/admission.toml and optionally selects an external
+file with NMR_API_ADMISSION_CONFIG_FILE. Providers own their deployment TOMLs.
+Policies are captured for the service lifetime; edits require service restart.
+Future database acquisition replaces the existing capture/bootstrap boundary;
+no database backend or schema migration was added in this change.
+
+Housekeeping
+-------------
+NMRPeak d9a5475 removes two orphan SDK release-lock copies. Its existing installed
+SDK check now reads the actual runtime Wheelhouse lock and passes. Preserve the
+family runner source constraint, which remains an active Compose input.
+
+Removed the empty failed-release bundle, 135 duplicate settled wrapper logs and
+the exact retired Magnet probe/client scratch. Keep the successful SDK release
+bundle and native timestamped records. Reconciliation evidence remains under
+tmp/20261208-101428-115890_build.in-progress/logs in Magnet; its historical
+uncertain classification was not rewritten as a successful run. Shared caches,
+scientific outputs and unrelated work were preserved.
+
+Committed state and activation boundary
+---------------------------------------
+Chef:    6d3e6e3
+MolDeTr: 423e562
+SECS:    18cd1d5
+Magnet:  970f83e3
+Peak:    3207201, followed by housekeeping d9a5475
+Net:     7ca709f
+API:     91f936e2
+
+Earlier provider cleanup commits remain intact. SDK release/listing publication
+is complete. Provider/API commits and this checklist closure remain local;
+no provider/API push, runtime activation or ProArt action occurred. Provider/API
+push and runtime rollout remain; source implementation and local qualification
+are complete. Existing concurrency limits and worker topology are unchanged.
