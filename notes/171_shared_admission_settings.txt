@@ -50,6 +50,7 @@ Checklist
     required artifact qualification, then adopt exact wheel/hash pins in all six.
 [x] Complete supported local acquisition/build checks and record deployment
     status and any remaining publication/activation boundary precisely.
+[x] Publish the reviewed branches and update the existing local deployments.
 
 Critical review record
 ----------------------
@@ -120,8 +121,8 @@ tmp/20261208-101428-115890_build.in-progress/logs in Magnet; its historical
 uncertain classification was not rewritten as a successful run. Shared caches,
 scientific outputs and unrelated work were preserved.
 
-Committed state and activation boundary
----------------------------------------
+Published state and local activation
+-------------------------------------
 Chef:    6d3e6e3
 MolDeTr: 423e562
 SECS:    18cd1d5
@@ -130,8 +131,38 @@ Peak:    3207201, followed by housekeeping d9a5475
 Net:     7ca709f
 API:     91f936e2
 
-Earlier provider cleanup commits remain intact. SDK release/listing publication
-is complete. Provider/API commits and this checklist closure remain local;
-no provider/API push, runtime activation or ProArt action occurred. Provider/API
-push and runtime rollout remain; source implementation and local qualification
-are complete. Existing concurrency limits and worker topology are unchanged.
+All eight main branches were pushed after approval and verified against their
+actual remote heads. Earlier provider cleanup commits remain intact. The SDK
+checklist closure was published in ae3d92e3; this final rollout record follows it.
+
+The existing API dev-local deployment on nmr-app completed its maintained
+integration/dev-local/up and status checks. Health, routing aliases and migration
+state passed; live typed Project and Upload policies match the reviewed TOML.
+Existing credentials, PostgreSQL data and Upload storage were preserved.
+
+All six local provider replacements on science completed cooperative retirement
+and startup. Existing SECS localhost-mock-index mode was confirmed from its live
+Compose labels before selection. Native deployment receipts (under each repo's
+tmp directory) retain selected images, preflights and before/after observations:
+
+Chef / localhost:             20261208-104401-732914_deployment
+MolDeTr / localhost:          20261208-104439-366386_deployment
+SECS / localhost-mock-index:  20261208-104617-500056_deployment
+Magnet / localhost:           20261208-104725-950032_deployment
+Peak / localhost:             20261208-104812-699062_deployment
+Net / nmr-localhost:          20261208-104722-809814_deployment
+
+The current-input image gate rejected stale SECS, Magnet and Peak images before
+stopping their incumbents. Rebuilt their affected local runtime images from the
+final inputs and retried through the same owner; no gate was bypassed.
+
+At 10:49 UTC all six live provider containers report SDK 0.17.9. All 17 provider
+and worker containers are running, with zero restarts and no OOMs; the shared
+delivery/proxy services and NMRNet's declared worker healthchecks are healthy.
+Read-only API directory queries confirm a fresh accepted Hello from every
+provider after its replacement start. No new scientific Job was submitted.
+
+This activates the reviewed cleanup series and TOML settings on the existing
+local deployments. No ProArt action or production-target rollout occurred.
+The settings consolidation preserves its source baseline's concurrency limits
+and worker topology; no additional scheduler or database-backend work was added.
