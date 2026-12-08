@@ -129,13 +129,13 @@ def owned_outputs(
         borrowed_runs = {
             dependency_name
             for run_name in protected_runs
-            for dependency_name in retained_runs[run_name][1]['dependencies']
+            for dependency_name in retained_runs[run_name].request_facts['dependencies']
         }
 
         borrowed_images = {
             image_identity(image_output['id'])
             for dependency_name in borrowed_runs
-            for image_output in (retained_runs[dependency_name][2] or {}).get('images', [])
+            for image_output in (retained_runs[dependency_name].output_facts or {}).get('images', [])
         }
 
     protected_images = borrowed_images | {

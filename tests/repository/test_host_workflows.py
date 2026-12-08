@@ -1,261 +1,286 @@
 """Completed build outputs inform menus; retained dependencies survive cleanup."""
 
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
 import os
-import shutil
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 from hub import work
 
-from hub.work import (
-    NoRetainedOutput,
-    allocate_run,
-    clean_runs,
-    complete_run,
-    install_timer,
-    latest_output,
-    publish_images,
-    read_record,
-    recent_profiles,
-    recent_wheelhouses,
-    require_settled_engine_runs,
-    retained_run,
-    timer_units,
-    write_record,
-)
 
+class RunLifecycleTests(unittest.TestCase):
+    """Exercise durable operation records, output selection, and retention."""
 
-class RetainedRunTests(unittest.TestCase):
-    def test_unfinished_engine_operation_refuses_image_cleanup_regardless_of_iid(self):
-        engine = 'unix:///selected.sock'
+    def test_unfinished_engine_operation_refuses_image_cleanup_regardless_of_iid(self) -> None:
+        """An unfinished operation blocks image retirement even when its IID receipt is absent or readable."""
+        engine_endpoint = 'unix:///selected.sock'
 
-        for (operation, state) in (('build', 'missing'), ('build', 'complete'), ('acquire', 'partial'), ('lock', 'fifo')):
-            with self.subTest(operation=operation, receipt=state):
-                run = allocate_run(
+        for (operation_name, receipt_state) in (
+            ('build', 'missing'),
+            ('build', 'complete'),
+            ('acquire', 'partial'),
+            ('lock', 'fifo'),
+        ):
+            with self.subTest(operation_name=operation_name, receipt=receipt_state):
+                unfinished_run = work.allocate_run(
                     self.root,
-                    operation,
-                    {'profile': 'provider', 'engine': engine, 'dependencies': []},
-                    'output.json'
+                    operation_name,
+                    {'profile': 'provider', 'engine': engine_endpoint, 'dependencies': []},
+                    'output.json',
                 )
 
-                receipt = run / 'inputs/image-id'
+                receipt = unfinished_run / 'inputs/image.id'
 
-                if state == 'complete':
-                    receipt.write_text('sha256:' + 'a' * 64 + '\n')
-                elif state == 'partial':
-                    receipt.write_text('sha256:')
-                elif state == 'fifo':
-                    os.mkfifo(receipt, 0o600)
+                match receipt_state:
+                    case 'complete':
+                        receipt.write_text('sha256:' + 'a' * 64 + '\n')
+                    case 'partial':
+                        receipt.write_text('sha256:')
+                    case 'fifo':
+                        os.mkfifo(receipt, 0o600)
 
-                with self.assertRaises(RuntimeError) as refusal:
-                    require_settled_engine_runs(self.root, engine)
+                with self.assertRaises(RuntimeError) as retirement_refusal:
+                    work.require_settled_engine_runs(self.root, engine_endpoint)
 
-                self.assertEqual(f'Cannot retire images on {engine!r}: {run} is unfinished', str(refusal.exception))
-                self.assertTrue(run.is_dir())
-                complete_run(self.root, run, {'exit_status': 23}, 'failure')
-                require_settled_engine_runs(self.root, engine)
+                self.assertEqual(
+                    f'Cannot retire images on {engine_endpoint!r}: {unfinished_run} is unfinished',
+                    str(retirement_refusal.exception),
+                )
+
+                self.assertTrue(unfinished_run.is_dir())
+                work.complete_run(self.root, unfinished_run, {'exit_status': 23}, 'failure')
+                work.require_settled_engine_runs(self.root, engine_endpoint)
                 self.now += timedelta(seconds=1)
 
-    def test_foreign_engine_does_not_block_but_unknown_legacy_engine_does(self):
-        selected = 'unix:///selected.sock'
+    def test_foreign_engine_does_not_block_but_unknown_legacy_engine_does(self) -> None:
+        """A different engine endpoint does not block retirement, while unknown legacy ownership does."""
+        selected_engine = 'unix:///selected.sock'
 
-        allocate_run(
+        work.allocate_run(
             self.root,
             'build',
             {'profile': 'provider', 'engine': 'unix:///other.sock', 'dependencies': []},
             'images.json',
         )
 
-        require_settled_engine_runs(self.root, selected)
+        work.require_settled_engine_runs(self.root, selected_engine)
         self.now += timedelta(seconds=1)
 
-        unknown = allocate_run(
+        unknown_engine_run = work.allocate_run(
             self.root,
             'build',
             {'profile': 'provider', 'engine': None, 'dependencies': []},
             'images.json'
         )
 
-        with self.assertRaisesRegex(RuntimeError, str(unknown)):
-            require_settled_engine_runs(self.root, selected)
+        with self.assertRaisesRegex(RuntimeError, str(unknown_engine_run)):
+            work.require_settled_engine_runs(self.root, selected_engine)
 
-    def test_lost_request_refuses_retirement_without_reinterpreting_the_run(self):
-        engine = 'unix:///selected.sock'
+    def test_lost_request_refuses_retirement_without_reinterpreting_the_run(self) -> None:
+        """A missing request prevents retirement from guessing which engine owns the run."""
+        engine_endpoint = 'unix:///selected.sock'
 
-        run = allocate_run(
+        unfinished_run = work.allocate_run(
             self.root,
             'build',
-            {'profile': 'provider', 'engine': engine, 'dependencies': []},
+            {'profile': 'provider', 'engine': engine_endpoint, 'dependencies': []},
             'images.json'
         )
 
-        (run / 'inputs/request.json').unlink()
+        (unfinished_run / 'inputs/request.json').unlink()
 
         with self.assertRaises(FileNotFoundError):
-            require_settled_engine_runs(self.root, engine)
+            work.require_settled_engine_runs(self.root, engine_endpoint)
 
-        self.assertTrue(run.is_dir())
+        self.assertTrue(unfinished_run.is_dir())
 
-    def setUp(self):
-        temporary = self.enterContext(tempfile.TemporaryDirectory())
-        self.root = Path(temporary)
+    def setUp(self) -> None:
+        """Create a temporary run root and deterministic UTC clock."""
+        run_root_name = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(run_root_name)
         self.now = datetime(2026, 12, 2, tzinfo=UTC)
 
         clock = self.enterContext(patch('hub.work.datetime', wraps=datetime))
         clock.now.side_effect = lambda _zone: self.now
 
-    def publish(self, profile='provider', dependencies=()):
-        request = {'profile': profile, 'engine': 'unix:///fixture.sock', 'dependencies': list(dependencies)}
+    def publish(self, profile_name: str = 'provider', dependency_names: tuple[str, ...] = ()) -> Path:
+        """Create and publish one build using a validated builder receipt."""
 
-        with retained_run(self.root, 'build', request, 'images.json') as run:
-            (run / 'inputs/payload').write_text('captured build input')
-            (run / 'logs/build.log').write_text('build output')
-            write_record(run / 'images.json', {'images': [{'tag': profile, 'id': 'sha256:fixture'}]})
+        build_request = {
+            'profile': profile_name,
+            'engine': 'unix:///fixture.sock',
+            'dependencies': list(dependency_names),
+        }
 
+        build_run = work.allocate_run(self.root, 'build', build_request, 'images.json')
+
+        (build_run / 'inputs/payload').write_text('captured build input')
+        (build_run / 'logs/build.log').write_text('build output')
+        receipt = build_run / 'inputs/image.id'
+
+        receipt.write_text('sha256:' + 'a' * 64 + '\n')
+        work.publish_images(self.root, build_run, receipt, [profile_name + ':fixture'])
         self.now += timedelta(seconds=1)
 
-        return run.with_name(run.name.removesuffix('.in-progress'))
+        return build_run.with_name(build_run.name.removesuffix('.in-progress'))
 
-    def test_date_ordered_successes_supply_actual_output_suggestions(self):
-        first = self.publish()
-        second = self.publish('worker-cpu')
+    def test_date_ordered_successes_supply_actual_output_suggestions(self) -> None:
+        """Successful builds supply menu suggestions in most-recent completion order."""
+        first_build = self.publish()
+        second_build = self.publish('worker-cpu')
 
-        self.assertRegex(first.name, r'^20261202-000000-000000_build$')
-        self.assertLess(first.name, second.name)
-        self.assertEqual(read_record(second / 'images.json')['outcome'], 'success')
-        self.assertEqual(recent_profiles(self.root), ['worker-cpu', 'provider'])
+        self.assertRegex(first_build.name, r'^20261202-000000-000000_build$')
+        self.assertLess(first_build.name, second_build.name)
+        self.assertEqual('success', work.read_record(second_build / 'images.json')['outcome'])
+        self.assertEqual(['worker-cpu', 'provider'], work.recent_profiles(self.root))
 
-    def test_lost_client_keeps_inputs_unpublished_and_protected(self):
-        selected = self.publish()
+    def test_lost_client_keeps_inputs_unpublished_and_protected(self) -> None:
+        """A lost client leaves its captured inputs unfinished and protected from cleanup."""
+        selected_build = self.publish()
 
-        with self.assertRaisesRegex(RuntimeError, 'lost engine client'):
-            with retained_run(
-                self.root,
-                'build',
-                {'profile': 'worker-cpu', 'engine': 'unix:///fixture.sock', 'dependencies': []},
-                'images.json',
-            ) as unfinished:
-                (unfinished / 'inputs/payload').write_text('engine may still read this')
-                raise RuntimeError('lost engine client')
+        unfinished_run = work.allocate_run(
+            self.root,
+            'build',
+            {'profile': 'worker-cpu', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'images.json',
+        )
 
-        clean_runs(self.root, now=self.now + timedelta(days=100))
-        self.assertTrue(unfinished.exists())
-        self.assertTrue(selected.exists())
-        self.assertEqual(recent_profiles(self.root), ['provider'])
+        (unfinished_run / 'inputs/payload').write_text('engine may still read this')
 
-    def test_completion_order_controls_suggestions_and_selected_run_protection(self):
-        request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
+        work.clean_runs(self.root, now=self.now + timedelta(days=100))
+        self.assertTrue(unfinished_run.exists())
+        self.assertTrue(selected_build.exists())
+        self.assertEqual(['provider'], work.recent_profiles(self.root))
 
-        with retained_run(self.root, 'build', request, 'images.json') as slow:
-            self.now += timedelta(seconds=1)
-            fast = self.publish()
-            worker = self.publish('worker-cpu')
+    def test_completion_order_controls_suggestions_and_selected_run_protection(self) -> None:
+        """The latest completion selects output, and retention preserves its dependency chain."""
+        build_request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
 
-            write_record(slow / 'images.json', {'images': [{'tag': 'provider', 'id': 'sha256:slow'}]})
+        slow = work.allocate_run(self.root, 'build', build_request, 'images.json')
 
+        (slow / 'inputs/payload').write_text('slow build input')
+        self.now += timedelta(seconds=1)
+        fast = self.publish()
+        worker_build = self.publish('worker-cpu')
+        receipt = slow / 'inputs/image.id'
+
+        receipt.write_text('sha256:' + 'b' * 64 + '\n')
+        work.publish_images(self.root, slow, receipt, ['provider:slow'])
         slow = slow.with_name(slow.name.removesuffix('.in-progress'))
 
         self.assertLess(slow.name, fast.name)
-        self.assertEqual(recent_profiles(self.root), ['provider', 'worker-cpu'])
-        (path, facts) = latest_output(self.root, 'build', 'unix:///fixture.sock', 'provider')
+        self.assertEqual(['provider', 'worker-cpu'], work.recent_profiles(self.root))
 
-        self.assertEqual(path, slow / 'images.json')
-        self.assertEqual(facts['images'][0]['id'], 'sha256:slow')
-        clean_runs(self.root, now=self.now + timedelta(days=31))
+        (latest_output_path, latest_output_facts) = work.latest_output(
+            self.root,
+            'build',
+            'unix:///fixture.sock',
+            'provider'
+        )
+
+        self.assertEqual(slow / 'images.json', latest_output_path)
+        self.assertEqual('sha256:' + 'b' * 64, latest_output_facts['images'][0]['id'])
+        work.clean_runs(self.root, now=self.now + timedelta(days=31))
         self.assertTrue(slow.exists())
-        self.assertTrue(worker.exists())
+        self.assertTrue(worker_build.exists())
         self.assertFalse(fast.exists())
 
-    def test_obsolete_payload_expires_then_whole_run_is_removed(self):
-        old = self.publish()
+    def test_obsolete_payload_expires_then_whole_run_is_removed(self) -> None:
+        """Retention first removes stale payload and later removes the whole unprotected record."""
+        expired_build = self.publish()
         self.now += timedelta(days=8)
 
         with patch('hub.work.clean_runs'):
-            current = self.publish()
+            newer_build = self.publish()
 
-        self.assertTrue((old / 'inputs/payload').exists())
-        clean_runs(self.root, now=self.now - timedelta(microseconds=1))
-        self.assertTrue((current / 'inputs/payload').exists())
+        self.assertTrue((expired_build / 'inputs/payload').exists())
+        work.clean_runs(self.root, now=self.now - timedelta(microseconds=1))
+        self.assertTrue((newer_build / 'inputs/payload').exists())
 
-        self.assertFalse((old / 'inputs/payload').exists())
-        self.assertTrue((old / 'inputs/request.json').exists())
-        self.assertTrue((old / 'logs/build.log').exists())
-        legacy = self.root / 'tmp/older-layout'
+        self.assertFalse((expired_build / 'inputs/payload').exists())
+        self.assertTrue((expired_build / 'inputs/request.json').exists())
+        self.assertTrue((expired_build / 'logs/build.log').exists())
+        legacy_layout = self.root / 'tmp/older-layout'
 
-        legacy.mkdir()
-        clean_runs(self.root, now=self.now + timedelta(days=31))
-        self.assertFalse(old.exists())
-        self.assertTrue(current.exists())
-        self.assertTrue(legacy.exists())
+        legacy_layout.mkdir()
+        work.clean_runs(self.root, now=self.now + timedelta(days=31))
+        self.assertFalse(expired_build.exists())
+        self.assertTrue(newer_build.exists())
+        self.assertTrue(legacy_layout.exists())
 
-    def test_selected_output_protects_dependencies_transitively(self):
-        first = self.publish()
+    def test_selected_output_protects_dependencies_transitively(self) -> None:
+        """A selected output keeps all referenced dependency runs."""
+        first_build = self.publish()
         self.now += timedelta(days=20)
-        second = self.publish(dependencies=[first.name])
+        second_build = self.publish(dependency_names=[first_build.name])
         self.now += timedelta(days=20)
-        third = self.publish(dependencies=[second.name])
+        third_build = self.publish(dependency_names=[second_build.name])
 
-        clean_runs(self.root, now=self.now + timedelta(days=100))
+        work.clean_runs(self.root, now=self.now + timedelta(days=100))
 
-        for run in (first, second, third):
-            self.assertTrue((run / 'inputs/payload').exists())
+        for dependency_build in (first_build, second_build, third_build):
+            self.assertTrue((dependency_build / 'inputs/payload').exists())
 
-    def test_linked_inputs_block_cleanup_without_touching_external_data(self):
-        old = self.publish()
-        current = self.publish()
-        external = self.root / 'external-inputs'
+    def test_linked_inputs_block_cleanup_without_touching_external_data(self) -> None:
+        """A linked input directory aborts cleanup before external files are changed."""
+        expired_build = self.publish()
+        newer_build = self.publish()
+        external_inputs = self.root / 'external-inputs'
 
-        (current / 'inputs').rename(external)
-        (current / 'inputs').symlink_to(external, target_is_directory=True)
+        (newer_build / 'inputs').rename(external_inputs)
+        (newer_build / 'inputs').symlink_to(external_inputs, target_is_directory=True)
 
         with self.assertRaisesRegex(ValueError, 'real operator-owned directory'):
-            clean_runs(self.root, now=self.now + timedelta(days=40))
+            work.clean_runs(self.root, now=self.now + timedelta(days=40))
 
-        self.assertTrue(old.exists())
-        self.assertEqual((external / 'payload').read_text(), 'captured build input')
+        self.assertTrue(expired_build.exists())
+        self.assertEqual('captured build input', (external_inputs / 'payload').read_text())
 
-    def test_missing_dependency_blocks_the_entire_sweep(self):
-        old = self.publish()
-        current = self.publish()
-        path = current / 'inputs/request.json'
+    def test_missing_dependency_blocks_the_entire_sweep(self) -> None:
+        """A missing dependency prevents the retention sweep from partially deleting records."""
+        expired_build = self.publish()
+        newer_build = self.publish()
+        request_record = newer_build / 'inputs/request.json'
 
-        write_record(path, read_record(path) | {'dependencies': ['missing-run']})
+        work.write_record(request_record, work.read_record(request_record) | {'dependencies': ['missing-run']})
 
         with self.assertRaisesRegex(ValueError, 'requires missing run'):
-            clean_runs(self.root, now=self.now + timedelta(days=40))
+            work.clean_runs(self.root, now=self.now + timedelta(days=40))
 
-        self.assertTrue(old.exists())
+        self.assertTrue(expired_build.exists())
 
-    def test_profile_prompt_uses_success_recency_with_static_allowed_choices(self):
+    def test_profile_prompt_uses_success_recency_with_static_allowed_choices(self) -> None:
+        """Recent successful profiles are suggested within the static allowed choices."""
         self.publish('worker-cpu')
         self.publish('not-an-allowed-profile')
-        result = self.prompt('PROFILE', 'provider worker-cpu worker-cuda')
+        menu_result = self.prompt(menu_variable='PROFILE', allowed_choices='provider worker-cpu worker-cuda')
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / 'selected').read_text().strip(), 'worker-cpu')
-        self.assertNotIn('not-an-allowed-profile', result.stdout)
+        self.assertEqual(0, menu_result.returncode, menu_result.stderr)
+        self.assertEqual('worker-cpu', (self.root / 'selected').read_text().strip())
+        self.assertNotIn('not-an-allowed-profile', menu_result.stdout)
 
-    def prompt(self, name, choices):
+    def prompt(self, *, menu_variable: str, allowed_choices: str) -> subprocess.CompletedProcess[str]:
+        """Run the operator menu against a temporary copy of this checkout."""
         make = self.root / 'make'
 
         make.mkdir()
-        source = Path(work.__file__).resolve().parents[1]
+        repository_source = Path(work.__file__).resolve().parents[1]
 
         (make / 'tools').mkdir()
         (make / 'hub').mkdir()
-        shutil.copyfile(source / 'tools/operator.sh', make / 'tools/operator.sh')
-        shutil.copyfile(source / 'hub/work.py', make / 'hub/work.py')
-        shutil.copyfile(source / 'hub/__init__.py', make / 'hub/__init__.py')
+        shutil.copyfile(repository_source / 'tools/operator.sh', make / 'tools/operator.sh')
+        shutil.copyfile(repository_source / 'hub/work.py', make / 'hub/work.py')
+        shutil.copyfile(repository_source / 'hub/__init__.py', make / 'hub/__init__.py')
 
-        result = subprocess.run(
+        return subprocess.run(  # ruffer: ignore[ruff-S603] -- Invoke the copied operator menu.
             [
-                'script',
+                '/usr/bin/script',
                 '--quiet',
                 '--return',
                 '--command',
@@ -268,8 +293,8 @@ class RetainedRunTests(unittest.TestCase):
                         'bash',
                         str(make / 'tools/operator.sh'),
                         str(self.root),
-                        name,
-                        choices,
+                        menu_variable,
+                        allowed_choices,
                         str(self.root / 'selected'),
                     ]
                 ),
@@ -280,46 +305,65 @@ class RetainedRunTests(unittest.TestCase):
             capture_output=True,
             env={'PATH': str(Path(sys.executable).parent) + os.pathsep + '/usr/bin:/bin', 'REPRO_EXPLICIT_INPUTS': ''},
             timeout=10,
+            check=True,
         )
 
-        return result
+    def test_cache_suggestions_are_bounded_actual_successes_and_never_write_history(self) -> None:
+        """The cache menu lists a bounded set of successful paths and leaves history untouched."""
+        engine_endpoint = 'unix:///fixture.sock'
 
-    def test_cache_suggestions_are_bounded_actual_successes_and_never_write_history(self):
-        engine = 'unix:///fixture.sock'
+        for cache_index in range(7):
+            wheelhouse = f'/cache {cache_index}'  # machine-string: Each cache-path fixture includes a literal space to exercise menu forwarding.
 
-        for number in range(7):
-            wheelhouse = f'/cache {number}'  # machine-string: Each cache-path fixture includes a literal space to exercise menu forwarding.
-            request = {'profile': 'provider', 'engine': engine, 'dependencies': [], 'wheelhouse': wheelhouse}
-            run = allocate_run(self.root, 'acquire', request, 'wheelhouse.json')
+            cache_request = {
+                'profile': 'provider',
+                'engine': engine_endpoint,
+                'dependencies': [],
+                'wheelhouse': wheelhouse,
+            }
 
-            complete_run(self.root, run, {'artifacts': ['fixture.whl']}, 'success')
+            cache_run = work.allocate_run(self.root, 'acquire', cache_request, 'wheelhouse.json')
+
+            work.complete_run(self.root, cache_run, {'artifacts': ['fixture.whl']}, 'success')
             self.now += timedelta(seconds=1)
 
-        unfinished = allocate_run(self.root, 'acquire', request | {'wheelhouse': '/unconfirmed'}, 'wheelhouse.json')
+        unfinished = work.allocate_run(
+            self.root,
+            'acquire',
+            cache_request | {'wheelhouse': '/unconfirmed'},
+            'wheelhouse.json'
+        )
 
         self.assertTrue(unfinished.is_dir())
-        self.assertEqual(['/cache 6', '/cache 5', '/cache 4', '/cache 3', '/cache 2'], recent_wheelhouses(self.root))
-        outside = self.root / 'outside-history'
 
-        outside.mkdir()
-        sentinel = outside / 'WHEELHOUSE'
+        self.assertEqual(
+            ['/cache 6', '/cache 5', '/cache 4', '/cache 3', '/cache 2'],
+            work.recent_wheelhouses(self.root)
+        )
+
+        outside_directory = self.root / 'outside-history'
+
+        outside_directory.mkdir()
+        sentinel = outside_directory / 'WHEELHOUSE'
 
         sentinel.write_text('operator-owned history\n')
-        (self.root / 'tmp/inputs').symlink_to(outside, target_is_directory=True)
-        result = self.prompt('WHEELHOUSE', '')
+        (self.root / 'tmp/inputs').symlink_to(outside_directory, target_is_directory=True)
+        selection_process = self.prompt(menu_variable='WHEELHOUSE', allowed_choices='')
 
-        self.assertEqual(0, result.returncode, msg=result.stderr)
+        self.assertEqual(0, selection_process.returncode, msg=selection_process.stderr)
         self.assertEqual('/cache 6', (self.root / 'selected').read_text().strip())
-        self.assertNotIn('/unconfirmed', result.stdout)
+        self.assertNotIn('/unconfirmed', selection_process.stdout)
         self.assertEqual('operator-owned history\n', sentinel.read_text())
 
-    def test_daily_timer_uses_this_checkout_and_preserves_other_definitions(self):
+    def test_daily_timer_uses_this_checkout_and_preserves_other_definitions(self) -> None:
+        """Timer installation targets this checkout and refuses to overwrite an existing service."""
+
         with (
             patch('hub.work.Path.home', return_value=self.root),
-            patch('hub.work.subprocess.run') as execute,
+            patch('hub.work.subprocess.run') as timer_enable_process,
         ):
-            install_timer(self.root)
-            install_timer(self.root)
+            work.install_timer(self.root)
+            work.install_timer(self.root)
 
         units = self.root / '.config/systemd/user'
         timer = next(units.glob('*.timer'))
@@ -328,64 +372,86 @@ class RetainedRunTests(unittest.TestCase):
             'Persistent=true',
             timer.read_text())
 
-        service = next(units.glob('*.service'))
+        service_file = next(units.glob('*.service'))
 
-        self.assertIn(str(self.root / 'hub/bootstrap/acquisition_tool/maintain_source.sh'), service.read_text())
-        self.assertIn('"exec" "--root"', service.read_text())
-        self.assertIn('"XDG_DATA_HOME=', service.read_text())
-        self.assertEqual(execute.call_args_list[-1].args[0], ['systemctl', '--user', 'enable', '--now', timer.name])
-        service.write_text('operator-owned replacement')
+        self.assertIn(str(self.root / 'hub/bootstrap/acquisition_tool/maintain_source.sh'), service_file.read_text())
+        self.assertIn('"exec" "--root"', service_file.read_text())
+        self.assertIn('"XDG_DATA_HOME=', service_file.read_text())
+
+        self.assertEqual(
+            ['systemctl', '--user', 'enable', '--now', timer.name],
+            timer_enable_process.call_args_list[-1].args[0]
+        )
+
+        service_file.write_text('operator-owned replacement')
 
         with (
             patch('hub.work.Path.home', return_value=self.root),
-            patch('hub.work.subprocess.run') as execute,
+            patch('hub.work.subprocess.run') as timer_enable_process,
+            self.assertRaises(FileExistsError),
         ):
-            with self.assertRaises(FileExistsError):
-                install_timer(self.root)
+            work.install_timer(self.root)
 
-        execute.assert_not_called()
-        self.assertEqual(service.read_text(), 'operator-owned replacement')
+        timer_enable_process.assert_not_called()
+        self.assertEqual('operator-owned replacement', service_file.read_text())
 
-    def test_other_writers_cannot_replace_trusted_run_directories(self):
+    def test_other_writers_cannot_replace_trusted_run_directories(self) -> None:
+        """Cleanup refuses to coordinate through a run root writable by other users."""
         self.publish()
         (self.root / 'tmp').chmod(0o777)
 
         with self.assertRaisesRegex(ValueError, 'only the operator'):
-            clean_runs(self.root)
+            work.clean_runs(self.root)
 
-    def test_timer_arguments_preserve_literal_systemd_special_characters(self):
+    def test_timer_arguments_preserve_literal_systemd_special_characters(self) -> None:
+        """Unit generation escapes literal systemd-special characters in arguments."""
         unusual = self.root / 'repo $literal%"\\path'
-        service = next(value for (name, value) in timer_units(unusual).items() if name.endswith('.service'))
 
-        self.assertIn('$$literal%%\\"\\\\path', service)
+        service_contents = next(
+            unit_contents
+            for (unit_name, unit_contents) in work.timer_units(unusual).items()
+            if unit_name.endswith('.service')
+        )
 
-    def cli_repository(self):
-        repository = self.root / 'consumer'
+        self.assertIn('$$literal%%\\"\\\\path', service_contents)
 
-        (repository / 'make').mkdir(parents=True)
-        script = repository / 'make/work.py'
+    def cli_repository(self) -> tuple[Path, Path, dict[str, str]]:
+        """Create an isolated consumer tree for the CLI entrypoint."""
+        consumer_repository = self.root / 'consumer'
 
-        shutil.copyfile(Path(work.__file__).resolve(), script)
-        environment = {'PATH': str(Path(sys.executable).parent) + os.pathsep + '/usr/bin:/bin'}
+        (consumer_repository / 'make').mkdir(parents=True)
+        cli_script = consumer_repository / 'make/work.py'
 
-        return (repository, script, environment)
+        shutil.copyfile(Path(work.__file__).resolve(), cli_script)
+        cli_environment = {'PATH': str(Path(sys.executable).parent) + os.pathsep + '/usr/bin:/bin'}
 
-    def run_cli(self, script, environment, *arguments, check=True):
-        return subprocess.run(
-            [sys.executable, '-B', str(script), '--root', str(self.root / 'consumer'), *arguments],
+        return (consumer_repository, cli_script, cli_environment)
+
+    def run_cli(
+        self,
+        cli_script: Path,
+        cli_environment: dict[str, str],
+        *cli_arguments: str,
+        require_success: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        """Invoke the copied CLI with the test-owned arguments."""
+
+        return subprocess.run(  # ruffer: ignore[ruff-S603] -- Test-owned interpreter and copied CLI receive fixture arguments.
+            [sys.executable, '-B', str(cli_script), '--root', str(self.root / 'consumer'), *cli_arguments],
             capture_output=True,
             text=True,
-            check=check,
-            env=environment,
+            check=require_success,
+            env=cli_environment,
             timeout=3,
         )
 
-    def test_bash_binding_publishes_exact_iid_without_changing_stdout_contract(self):
-        (repository, script, environment) = self.cli_repository()
+    def test_bash_binding_publishes_exact_iid_without_changing_stdout_contract(self) -> None:
+        """The CLI publishes the builder IID and keeps its stdout contract empty."""
+        (consumer_repository, cli_script, cli_environment) = self.cli_repository()
 
         begin = self.run_cli(
-            script,
-            environment,
+            cli_script,
+            cli_environment,
             'begin',
             '--operation',
             'build',
@@ -399,20 +465,20 @@ class RetainedRunTests(unittest.TestCase):
             'a' * 40,
         )
 
-        run = Path(begin.stdout.strip())
+        build_run = Path(begin.stdout.strip())
 
-        self.assertEqual(read_record(run / 'inputs/request.json')['revision'], 'a' * 40)
-        (run / 'inputs/build').mkdir()
-        receipt = run / 'inputs/build/image-id'
-        identity = 'sha256:' + 'a' * 64
+        self.assertEqual('a' * 40, work.read_record(build_run / 'inputs/request.json')['revision'])
+        (build_run / 'inputs/build').mkdir()
+        receipt = build_run / 'inputs/build/image-id'
+        image_identity = 'sha256:' + 'a' * 64
 
-        receipt.write_text(identity + '\n')
+        receipt.write_text(image_identity + '\n')
 
-        result = self.run_cli(
-            script,
-            environment,
+        publication_result = self.run_cli(
+            cli_script,
+            cli_environment,
             'publish',
-            str(run),
+            str(build_run),
             '--image-id-file',
             str(receipt),
             '--tag',
@@ -421,20 +487,23 @@ class RetainedRunTests(unittest.TestCase):
             'provider:local',
         )
 
-        self.assertEqual(result.stdout, '')
-        self.assertFalse(run.exists())
-        completed = run.with_name(run.name.removesuffix('.in-progress'))
+        self.assertEqual('', publication_result.stdout)
+        self.assertFalse(build_run.exists())
+        completed_build = build_run.with_name(build_run.name.removesuffix('.in-progress'))
 
         self.assertEqual(
-            read_record(completed / 'images.json')['images'],
-            [{'id': identity, 'tag': 'provider:inputs-original'}, {'id': identity, 'tag': 'provider:local'}],
+            [
+                {'id': image_identity, 'tag': 'provider:inputs-original'},
+                {'id': image_identity, 'tag': 'provider:local'},
+            ],
+            work.read_record(completed_build / 'images.json')['images'],
         )
 
-        self.assertEqual(recent_profiles(repository), ['provider'])
+        self.assertEqual(['provider'], work.recent_profiles(consumer_repository))
 
-        result = self.run_cli(
-            script,
-            environment,
+        publication_result = self.run_cli(
+            cli_script,
+            cli_environment,
             'output',
             '--operation',
             'build',
@@ -444,35 +513,39 @@ class RetainedRunTests(unittest.TestCase):
             'unix:///fixture.sock',
         )
 
-        self.assertEqual(result.stdout, str(completed / 'images.json') + '\n')
+        self.assertEqual(str(completed_build / 'images.json') + '\n', publication_result.stdout)
 
-    def test_output_selection_never_borrows_another_scope_or_unfinished_run(self):
+    def test_output_selection_never_borrows_another_scope_or_unfinished_run(self) -> None:
+        """Output lookup rejects a different operation, endpoint, profile, or unfinished run."""
         self.publish()
 
-        for (operation, engine, profile) in (
+        for (operation_name, engine_endpoint, profile_name) in (
             ('prepare', 'unix:///fixture.sock', 'provider'),
             ('build', 'unix:///other.sock', 'provider'),
             ('build', 'unix:///fixture.sock', 'worker-cpu'),
         ):
-            with self.subTest(operation=operation, engine=engine, profile=profile):
-                with self.assertRaisesRegex(NoRetainedOutput, 'no successful retained run'):
-                    latest_output(self.root, operation, engine, profile)
+            with (
+                self.subTest(operation_name=operation_name, engine_endpoint=engine_endpoint, profile_name=profile_name),
+                self.assertRaisesRegex(work.NoRetainedOutput, 'no successful retained run'),
+            ):
+                work.latest_output(self.root, operation_name, engine_endpoint, profile_name)
 
-        request = {'profile': 'worker-cpu', 'engine': 'unix:///fixture.sock', 'dependencies': []}
-        run = allocate_run(self.root, 'build', request, 'images.json')
+        scope_request = {'profile': 'worker-cpu', 'engine': 'unix:///fixture.sock', 'dependencies': []}
+        unfinished_run = work.allocate_run(self.root, 'build', scope_request, 'images.json')
 
-        with self.assertRaises(NoRetainedOutput):
-            latest_output(self.root, 'build', request['engine'], request['profile'])
+        with self.assertRaises(work.NoRetainedOutput):
+            work.latest_output(self.root, 'build', scope_request['engine'], scope_request['profile'])
 
-        complete_run(self.root, run, {'exit_status': 23}, 'failure')
+        work.complete_run(self.root, unfinished_run, {'exit_status': 23}, 'failure')
 
-        with self.assertRaises(NoRetainedOutput):
-            latest_output(self.root, 'build', request['engine'], request['profile'])
+        with self.assertRaises(work.NoRetainedOutput):
+            work.latest_output(self.root, 'build', scope_request['engine'], scope_request['profile'])
 
-    def test_bash_begin_requires_the_owners_captured_revision_before_effects(self):
-        (repository, script, environment) = self.cli_repository()
+    def test_bash_begin_requires_the_owners_captured_revision_before_effects(self) -> None:
+        """The CLI requires a captured source revision before allocating work."""
+        (consumer_repository, cli_script, cli_environment) = self.cli_repository()
 
-        arguments = [
+        begin_arguments = [
             'begin',
             '--operation',
             'build',
@@ -484,27 +557,35 @@ class RetainedRunTests(unittest.TestCase):
             'images.json',
         ]
 
-        for revision in ([], ['--revision', 'not-a-commit']):
-            result = self.run_cli(script, environment, *arguments, *revision, check=False)
+        for source_revision in ([], ['--revision', 'not-a-commit']):
+            begin_result = self.run_cli(
+                cli_script,
+                cli_environment,
+                *begin_arguments,
+                *source_revision,
+                require_success=False
+            )
 
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('revision', result.stderr)
-            self.assertFalse((repository / 'tmp').exists())
+            self.assertNotEqual(begin_result.returncode, 0)
+            self.assertIn('revision', begin_result.stderr)
+            self.assertFalse((consumer_repository / 'tmp').exists())
 
-    def test_missing_retained_record_is_not_an_absent_output_scope(self):
-        completed = self.publish()
+    def test_missing_retained_record_is_not_an_absent_output_scope(self) -> None:
+        """A missing record in a retained success is surfaced as corruption."""
+        completed_build = self.publish()
 
-        (completed / 'images.json').unlink()
+        (completed_build / 'images.json').unlink()
 
         with self.assertRaises(FileNotFoundError):
-            latest_output(self.root, 'build', 'unix:///fixture.sock', 'provider')
+            work.latest_output(self.root, 'build', 'unix:///fixture.sock', 'provider')
 
-    def test_bash_nonimage_owner_completes_its_declared_actual_output(self):
-        (repository, script, environment) = self.cli_repository()
+    def test_bash_nonimage_owner_completes_its_declared_actual_output(self) -> None:
+        """A non-image operation publishes its declared output through the CLI."""
+        (consumer_repository, cli_script, cli_environment) = self.cli_repository()
 
         begun = self.run_cli(
-            script,
-            environment,
+            cli_script,
+            cli_environment,
             'begin',
             '--operation',
             'acquire',
@@ -518,27 +599,34 @@ class RetainedRunTests(unittest.TestCase):
             'a' * 40,
         )
 
-        run = Path(begun.stdout.strip())
-        facts = {'artifact_entries': [{'filename': 'fixture.whl', 'sha256': 'a' * 64}]}
+        acquisition_run = Path(begun.stdout.strip())
+        artifact_facts = {'artifact_entries': [{'filename': 'fixture.whl', 'sha256': 'a' * 64}]}
 
-        write_record(run / 'wheelhouse.json', facts)
-        result = self.run_cli(script, environment, 'complete', str(run))
+        work.write_record(acquisition_run / 'wheelhouse.json', artifact_facts)
+        completion_result = self.run_cli(cli_script, cli_environment, 'complete', str(acquisition_run))
 
-        self.assertEqual(result.stdout, '')
-        (path, published) = latest_output(repository, 'acquire', 'unix:///fixture.sock', 'provider')
+        self.assertEqual('', completion_result.stdout)
 
-        self.assertEqual(path.name, 'wheelhouse.json')
-        self.assertEqual(published['artifact_entries'], facts['artifact_entries'])
-        self.assertEqual(recent_profiles(repository), ['provider'])
+        (output_path, published_facts) = work.latest_output(
+            consumer_repository,
+            'acquire',
+            'unix:///fixture.sock',
+            'provider'
+        )
 
-    def test_nonimage_completion_refuses_missing_malformed_or_fifo_outputs(self):
-        (_repository, script, environment) = self.cli_repository()
+        self.assertEqual('wheelhouse.json', output_path.name)
+        self.assertEqual(artifact_facts['artifact_entries'], published_facts['artifact_entries'])
+        self.assertEqual(['provider'], work.recent_profiles(consumer_repository))
 
-        for state in ('missing', 'malformed', 'fifo'):
-            with self.subTest(state=state):
+    def test_nonimage_completion_refuses_missing_malformed_or_fifo_outputs(self) -> None:
+        """Missing, malformed, and FIFO outputs cannot complete a non-image operation."""
+        (_repository, cli_script, cli_environment) = self.cli_repository()
+
+        for output_state in ('missing', 'malformed', 'fifo'):
+            with self.subTest(output_state=output_state):
                 begun = self.run_cli(
-                    script,
-                    environment,
+                    cli_script,
+                    cli_environment,
                     'begin',
                     '--operation',
                     'check',
@@ -552,24 +640,31 @@ class RetainedRunTests(unittest.TestCase):
                     'a' * 40,
                 )
 
-                run = Path(begun.stdout.strip())
+                unfinished_run = Path(begun.stdout.strip())
 
-                if state == 'malformed':
-                    (run / 'wheelhouse.json').write_text('not JSON')
-                elif state == 'fifo':
-                    os.mkfifo(run / 'wheelhouse.json', 0o600)
+                if output_state == 'malformed':
+                    (unfinished_run / 'wheelhouse.json').write_text('not JSON')
+                elif output_state == 'fifo':
+                    os.mkfifo(unfinished_run / 'wheelhouse.json', 0o600)
 
-                result = self.run_cli(script, environment, 'complete', str(run), check=False)
+                completion_result = self.run_cli(
+                    cli_script,
+                    cli_environment,
+                    'complete',
+                    str(unfinished_run),
+                    require_success=False
+                )
 
-                self.assertNotEqual(result.returncode, 0)
-                self.assertTrue(run.is_dir())
+                self.assertNotEqual(completion_result.returncode, 0)
+                self.assertTrue(unfinished_run.is_dir())
 
-    def test_image_build_requires_iid_publication_and_explicit_untagged_choice(self):
-        (_repository, script, environment) = self.cli_repository()
+    def test_image_build_requires_iid_publication_and_explicit_untagged_choice(self) -> None:
+        """Image publication requires a valid IID and an explicit choice for untagged output."""
+        (_repository, cli_script, cli_environment) = self.cli_repository()
 
         begun = self.run_cli(
-            script,
-            environment,
+            cli_script,
+            cli_environment,
             'begin',
             '--operation',
             'build',
@@ -583,29 +678,49 @@ class RetainedRunTests(unittest.TestCase):
             'a' * 40,
         )
 
-        run = Path(begun.stdout.strip())
+        build_run = Path(begun.stdout.strip())
 
-        write_record(run / 'images.json', {'images': []})
-        rejected = self.run_cli(script, environment, 'complete', str(run), check=False)
+        work.write_record(build_run / 'images.json', {'images': []})
 
-        self.assertNotEqual(rejected.returncode, 0)
-        self.assertIn('builder IID receipt', rejected.stderr)
-        receipt = run / 'inputs/image-id'
+        rejected_publication = self.run_cli(
+            cli_script,
+            cli_environment,
+            'complete',
+            str(build_run),
+            require_success=False
+        )
+
+        self.assertNotEqual(rejected_publication.returncode, 0)
+        self.assertIn('builder IID receipt', rejected_publication.stderr)
+        receipt = build_run / 'inputs/image.id'
 
         receipt.write_text('sha256:' + 'a' * 64)
-        result = self.run_cli(script, environment, 'publish', str(run), '--image-id-file', str(receipt), '--untagged')
 
-        self.assertEqual(result.stdout, '')
-        completed = run.with_name(run.name.removesuffix('.in-progress'))
+        publication_result = self.run_cli(
+            cli_script,
+            cli_environment,
+            'publish',
+            str(build_run),
+            '--image-id-file',
+            str(receipt),
+            '--untagged'
+        )
 
-        self.assertEqual(read_record(completed / 'images.json')['images'], [{'id': 'sha256:' + 'a' * 64, 'tag': None}])
+        self.assertEqual('', publication_result.stdout)
+        completed_build = build_run.with_name(build_run.name.removesuffix('.in-progress'))
 
-    def test_invalid_iid_stays_unfinished_until_existing_owner_confirms_failure(self):
-        (repository, script, environment) = self.cli_repository()
+        self.assertEqual(
+            [{'id': 'sha256:' + 'a' * 64, 'tag': None}],
+            work.read_record(completed_build / 'images.json')['images']
+        )
+
+    def test_invalid_iid_stays_unfinished_until_existing_owner_confirms_failure(self) -> None:
+        """An invalid IID keeps the build unfinished until the owner confirms failure."""
+        (consumer_repository, cli_script, cli_environment) = self.cli_repository()
 
         begin = self.run_cli(
-            script,
-            environment,
+            cli_script,
+            cli_environment,
             'begin',
             '--operation',
             'build',
@@ -619,88 +734,92 @@ class RetainedRunTests(unittest.TestCase):
             'a' * 40,
         )
 
-        run = Path(begin.stdout.strip())
-        receipt = run / 'inputs/image-id'
+        build_run = Path(begin.stdout.strip())
+        receipt = build_run / 'inputs/image.id'
 
         receipt.write_text('invalid identity\n')
 
-        result = self.run_cli(
-            script,
-            environment,
+        publication_result = self.run_cli(
+            cli_script,
+            cli_environment,
             'publish',
-            str(run),
+            str(build_run),
             '--image-id-file',
             str(receipt),
             '--tag',
             'provider:local',
-            check=False,
+            require_success=False,
         )
 
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('must contain one image ID', result.stderr)
-        self.assertTrue(run.exists())
-        self.assertEqual(recent_profiles(repository), [])
-        result = self.run_cli(script, environment, 'fail', str(run), '--exit-status', '23')
+        self.assertNotEqual(publication_result.returncode, 0)
+        self.assertIn('must contain one image ID', publication_result.stderr)
+        self.assertTrue(build_run.exists())
+        self.assertEqual([], work.recent_profiles(consumer_repository))
+        publication_result = self.run_cli(cli_script, cli_environment, 'fail', str(build_run), '--exit-status', '23')
 
-        self.assertEqual(result.stdout, '')
-        failed = run.with_name(run.name.removesuffix('.in-progress') + '.failed')
-        record = read_record(failed / 'images.json')
+        self.assertEqual('', publication_result.stdout)
+        failed_build = build_run.with_name(build_run.name.removesuffix('.in-progress') + '.failed')
+        failure_record = work.read_record(failed_build / 'images.json')
 
-        self.assertEqual((record['outcome'], record['exit_status']), ('failure', 23))
+        self.assertEqual(('failure', 23), (failure_record['outcome'], failure_record['exit_status']))
 
-    def test_another_operations_iid_cannot_be_claimed_as_this_output(self):
-        request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
-        run = allocate_run(self.root, 'build', request, 'images.json')
-        foreign = self.root / 'other-image-id'
+    def test_another_operations_iid_cannot_be_claimed_as_this_output(self) -> None:
+        """A receipt outside this run cannot establish its image identity."""
+        build_request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
+        build_run = work.allocate_run(self.root, 'build', build_request, 'images.json')
+        foreign_receipt = self.root / 'other-image-id'
 
-        foreign.write_text('sha256:' + 'a' * 64)
+        foreign_receipt.write_text('sha256:' + 'a' * 64)
 
         with self.assertRaisesRegex(ValueError, 'must belong to'):
-            publish_images(self.root, run, foreign, ['provider:local'])
+            work.publish_images(self.root, build_run, foreign_receipt, ['provider:local'])
 
-        self.assertTrue(run.exists())
-        self.assertEqual(recent_profiles(self.root), [])
+        self.assertTrue(build_run.exists())
+        self.assertEqual([], work.recent_profiles(self.root))
 
-    def test_iid_whitespace_is_not_silently_normalized(self):
-        request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
-        run = allocate_run(self.root, 'build', request, 'images.json')
-        receipt = run / 'inputs/image-id'
+    def test_iid_whitespace_is_not_silently_normalized(self) -> None:
+        """IID receipt validation rejects whitespace outside the accepted format."""
+        build_request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
+        build_run = work.allocate_run(self.root, 'build', build_request, 'images.json')
+        receipt = build_run / 'inputs/image.id'
 
-        for raw in (
+        for raw_receipt in (
             ' sha256:' + 'a' * 64,
             'sha256:' + 'a' * 64 + '\n'
                 '\n',
             'sha256:' + 'a' * 64 + '\t',
             'sha256:' + 'a' * 64 + '\r\n',
         ):
-            with self.subTest(raw=raw):
-                receipt.write_text(raw)
+            with self.subTest(raw_receipt=raw_receipt):
+                receipt.write_text(raw_receipt)
 
                 with self.assertRaisesRegex(ValueError, 'one image ID'):
-                    publish_images(self.root, run, receipt, ['provider:local'])
+                    work.publish_images(self.root, build_run, receipt, ['provider:local'])
 
-        self.assertTrue(run.exists())
+        self.assertTrue(build_run.exists())
 
-    def test_image_publication_cannot_replace_another_operation_output(self):
-        request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
-        run = allocate_run(self.root, 'lock', request, 'lock.json')
-        receipt = run / 'inputs/image-id'
+    def test_image_publication_cannot_replace_another_operation_output(self) -> None:
+        """Only a build declaring images.json can publish an image receipt."""
+        lock_request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
+        lock_run = work.allocate_run(self.root, 'lock', lock_request, 'lock.json')
+        receipt = lock_run / 'inputs/image.id'
 
         receipt.write_text('sha256:' + 'a' * 64)
 
         with self.assertRaisesRegex(ValueError, 'build run declaring images.json'):
-            publish_images(self.root, run, receipt, ['provider:local'])
+            work.publish_images(self.root, lock_run, receipt, ['provider:local'])
 
-        self.assertTrue(run.exists())
+        self.assertTrue(lock_run.exists())
 
-    def test_fifo_records_and_iid_receipts_are_refused_without_blocking(self):
-        (_repository, script, environment) = self.cli_repository()
+    def test_fifo_records_and_iid_receipts_are_refused_without_blocking(self) -> None:
+        """FIFO request and IID records are rejected without blocking reads."""
+        (_repository, cli_script, cli_environment) = self.cli_repository()
 
-        for kind in ('record', 'iid'):
-            with self.subTest(kind=kind):
+        for record_kind in ('record', 'iid'):
+            with self.subTest(record_kind=record_kind):
                 begin = self.run_cli(
-                    script,
-                    environment,
+                    cli_script,
+                    cli_environment,
                     'begin',
                     '--operation',
                     'build',
@@ -714,38 +833,280 @@ class RetainedRunTests(unittest.TestCase):
                     'a' * 40,
                 )
 
-                run = Path(begin.stdout.strip())
+                unfinished_run = Path(begin.stdout.strip())
 
-                if kind == 'record':
-                    path = run / 'inputs/request.json'
+                if record_kind == 'record':
+                    record_path = unfinished_run / 'inputs/request.json'
 
-                    path.unlink()
-                    arguments = ['profiles']
-                    expected = 'operator-owned regular file'
+                    record_path.unlink()
+                    cli_arguments = ['profiles']
+                    expected_message = 'operator-owned regular file'
                 else:
-                    path = run / 'inputs/image-id'
-                    arguments = ['publish', str(run), '--image-id-file', str(path), '--tag', 'provider:local']
-                    expected = 'bounded operator-owned IID receipt'
+                    record_path = unfinished_run / 'inputs/image.id'
 
-                os.mkfifo(path, 0o600)
-                result = self.run_cli(script, environment, *arguments, check=False)
+                    cli_arguments = [
+                        'publish',
+                        str(unfinished_run),
+                        '--image-id-file',
+                        str(record_path),
+                        '--tag',
+                        'provider:local',
+                    ]
 
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(expected, result.stderr)
-                self.assertIn(str(path), result.stderr)
+                    expected_message = 'bounded operator-owned IID receipt'
 
-    def test_terminal_timestamp_cannot_be_reallocated_before_effects(self):
-        for outcome in ('success', 'failure'):
-            with self.subTest(outcome=outcome):
-                root = self.root / outcome
+                os.mkfifo(record_path, 0o600)
+                cli_result = self.run_cli(cli_script, cli_environment, *cli_arguments, require_success=False)
 
-                root.mkdir()
-                request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
-                run = allocate_run(root, 'build', request, 'images.json')
+                self.assertNotEqual(cli_result.returncode, 0)
+                self.assertIn(expected_message, cli_result.stderr)
+                self.assertIn(str(record_path), cli_result.stderr)
 
-                complete_run(root, run, {'images': []}, outcome)
+    def test_snapshot_recovers_a_success_after_terminal_rename_failure(self) -> None:
+        """A durable success output lets the next scan finish its interrupted rename."""
+
+        unfinished = work.allocate_run(
+            self.root,
+            'build',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'images.json',
+        )
+
+        receipt = unfinished / 'inputs/image.id'
+
+        receipt.write_text('sha256:' + 'a' * 64 + '\n')
+
+        with (
+            patch.object(Path, 'rename', side_effect=OSError('rename interrupted')),
+            self.assertRaisesRegex(OSError, 'rename interrupted'),
+        ):
+            work.publish_images(self.root, unfinished, receipt, ['provider:local'])
+
+        recovered_directory = unfinished.with_name(unfinished.name.removesuffix('.in-progress'))
+
+        self.assertTrue(unfinished.is_dir())
+        self.assertEqual('success', work.read_record(unfinished / 'images.json')['outcome'])
+        work.clean_runs(self.root, now=self.now)
+        self.assertTrue(recovered_directory.is_dir())
+        self.assertEqual('success', work.read_record(recovered_directory / 'images.json')['outcome'])
+        work.require_settled_engine_runs(self.root, 'unix:///fixture.sock')
+
+    def test_snapshot_recovers_a_failure_after_terminal_rename_failure(self) -> None:
+        """A durable failure output lets the next scan finish its interrupted rename."""
+
+        unfinished = work.allocate_run(
+            self.root,
+            'acquire',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'wheelhouse.json',
+        )
+
+        with (
+            patch.object(Path, 'rename', side_effect=OSError('rename interrupted')),
+            self.assertRaisesRegex(OSError, 'rename interrupted'),
+        ):
+            work.complete_run(self.root, unfinished, {'exit_status': 23}, 'failure')
+
+        recovered_directory = unfinished.with_name(unfinished.name.removesuffix('.in-progress') + '.failed')
+
+        self.assertTrue(unfinished.is_dir())
+        self.assertEqual('failure', work.read_record(unfinished / 'wheelhouse.json')['outcome'])
+        work.clean_runs(self.root, now=self.now)
+        self.assertTrue(recovered_directory.is_dir())
+        self.assertEqual('failure', work.read_record(recovered_directory / 'wheelhouse.json')['outcome'])
+        self.assertEqual([], work.recent_profiles(self.root))
+        work.require_settled_engine_runs(self.root, 'unix:///fixture.sock')
+
+    def test_snapshot_keeps_malformed_and_domain_only_outputs_unfinished(self) -> None:
+        """Malformed or domain-only output does not establish a terminal result."""
+
+        invalid_completion_run = work.allocate_run(
+            self.root,
+            'acquire',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'wheelhouse.json',
+        )
+
+        domain_only = work.allocate_run(
+            self.root,
+            'check',
+            {'profile': 'worker-cpu', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'check.json',
+        )
+
+        work.write_record(
+            invalid_completion_run / 'wheelhouse.json',
+            {'artifacts': ['fixture.whl'], 'outcome': 'success', 'completed_at': 'not-a-time'},
+        )
+
+        work.write_record(domain_only / 'check.json', {'checks': ['passed']})
+
+        work.clean_runs(self.root, now=self.now)
+
+        self.assertTrue(invalid_completion_run.is_dir())
+        self.assertTrue(domain_only.is_dir())
+        self.assertEqual([], work.recent_profiles(self.root))
+
+    def test_snapshot_refuses_terminal_name_collision_without_replacing_either_record(self) -> None:
+        """Recovery leaves a valid existing terminal record and pending record intact."""
+
+        unfinished = work.allocate_run(
+            self.root,
+            'acquire',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'wheelhouse.json',
+        )
+
+        self.now += timedelta(seconds=1)
+
+        existing_run = work.allocate_run(
+            self.root,
+            'acquire',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'wheelhouse.json',
+        )
+
+        valid_terminal = work.complete_run(self.root, existing_run, {'artifacts': ['existing.whl']}, 'success')
+        collision = unfinished.with_name(unfinished.name.removesuffix('.in-progress'))
+
+        valid_terminal.rename(collision)
+
+        work.write_record(
+            unfinished / 'wheelhouse.json',
+            {'artifacts': ['pending.whl'], 'outcome': 'success', 'completed_at': self.now.isoformat()},
+        )
+
+        with self.assertRaises(FileExistsError):
+            work.clean_runs(self.root, now=self.now)
+
+        self.assertTrue(unfinished.is_dir())
+        self.assertEqual(['pending.whl'], work.read_record(unfinished / 'wheelhouse.json')['artifacts'])
+        self.assertEqual(['existing.whl'], work.read_record(collision / 'wheelhouse.json')['artifacts'])
+
+    def test_referenced_in_progress_run_remains_protected_and_unfinished(self) -> None:
+        """A dependency reference protects its source without settling its unfinished run."""
+
+        dependency_run = work.allocate_run(
+            self.root,
+            'acquire',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'wheelhouse.json',
+        )
+
+        (dependency_run / 'inputs/payload').write_text('retained dependency input')
+
+        dependent = work.allocate_run(
+            self.root,
+            'check',
+            {'profile': 'worker-cpu', 'engine': 'unix:///fixture.sock', 'dependencies': [dependency_run.name]},
+            'check.json',
+        )
+
+        referenced_run_name = dependency_run.name
+        completed_dependent = work.complete_run(self.root, dependent, {'checks': ['passed']}, 'success')
+
+        self.assertTrue(completed_dependent.is_dir())
+
+        self.assertEqual(
+            [referenced_run_name],
+            work.read_record(completed_dependent / 'inputs/request.json')['dependencies']
+        )
+
+        work.clean_runs(self.root, now=self.now + timedelta(days=100))
+
+        self.assertTrue(dependency_run.is_dir())
+        self.assertTrue(dependency_run.name.endswith('.in-progress'))
+        self.assertEqual('retained dependency input', (dependency_run / 'inputs/payload').read_text())
+
+    def test_completed_dependency_keeps_its_referenced_name_across_snapshots(self) -> None:
+        """A saved dependency name survives repeated recovery and retention scans."""
+        dependency_build = self.publish()
+
+        self.publish()
+
+        completed_source = work.allocate_run(
+            self.root,
+            'acquire',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': [dependency_build.name]},
+            'wheelhouse.json',
+        )
+
+        (completed_source / 'inputs/payload').write_text('borrowed input')
+
+        dependent_run = work.allocate_run(
+            self.root,
+            'check',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': [completed_source.name]},
+            'check.json',
+        )
+
+        with (
+            patch.object(Path, 'rename', side_effect=OSError('rename interrupted')),
+            self.assertRaisesRegex(OSError, 'rename interrupted'),
+        ):
+            work.complete_run(self.root, completed_source, {'artifacts': ['fixture.whl']}, 'success')
+
+        published_facts = work.read_record(completed_source / 'wheelhouse.json')
+
+        work.complete_run(self.root, dependent_run, {'checks': ['passed']}, 'success')
+
+        for _snapshot_number in range(2):
+            work.clean_runs(self.root, now=self.now + timedelta(days=100))
+            work.require_settled_engine_runs(self.root, 'unix:///fixture.sock')
+
+        self.assertEqual('borrowed input', (completed_source / 'inputs/payload').read_text())
+        self.assertTrue((dependency_build / 'inputs/payload').is_file())
+
+        self.assertEqual(
+            (completed_source / 'wheelhouse.json', published_facts),
+            work.latest_output(self.root, 'acquire', 'unix:///fixture.sock', 'provider'),
+        )
+
+    def test_write_record_removes_only_its_own_pending_file_after_failure(self) -> None:
+        """A failed serialization removes only the temporary file created by that write."""
+        record_path = self.root / 'record.json'
+
+        with (
+            patch('hub.work.json.dump', side_effect=OSError('disk full')),
+            self.assertRaisesRegex(OSError, 'disk full'),
+        ):
+            work.write_record(record_path, {'value': 1})
+
+        self.assertFalse(record_path.with_suffix('.json.pending').exists())
+
+    def test_write_record_preserves_a_preexisting_pending_file(self) -> None:
+        """An existing pending path remains operator-owned and blocks publication."""
+        record_path = self.root / 'record.json'
+        existing_pending_path = record_path.with_suffix('.json.pending')
+
+        existing_pending_path.write_text('operator-owned')
+
+        with self.assertRaises(FileExistsError):
+            work.write_record(record_path, {'value': 1})
+
+        self.assertEqual('operator-owned', existing_pending_path.read_text())
+        self.assertFalse(record_path.exists())
+
+    def test_terminal_timestamp_cannot_be_reallocated_before_effects(self) -> None:
+        """Both success and failure outcomes reserve their allocated timestamp."""
+
+        for terminal_outcome in ('success', 'failure'):
+            with self.subTest(terminal_outcome=terminal_outcome):
+                scenario_root = self.root / terminal_outcome
+
+                scenario_root.mkdir()
+                run_request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
+                terminal_run = work.allocate_run(scenario_root, 'build', run_request, 'images.json')
+
+                if terminal_outcome == 'success':
+                    image_receipt = terminal_run / 'inputs/image.id'
+
+                    image_receipt.write_text('sha256:' + 'c' * 64 + '\n')
+                    work.publish_images(scenario_root, terminal_run, image_receipt, ['provider:fixture'])
+                else:
+                    work.complete_run(scenario_root, terminal_run, {'exit_status': 23}, terminal_outcome)
 
                 with self.assertRaisesRegex(FileExistsError, 'already allocated'):
-                    allocate_run(root, 'build', request, 'images.json')
+                    work.allocate_run(scenario_root, 'build', run_request, 'images.json')
 
-                self.assertFalse(run.exists())
+                self.assertFalse(terminal_run.exists())
