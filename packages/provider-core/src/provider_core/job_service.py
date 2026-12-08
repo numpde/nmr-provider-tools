@@ -41,6 +41,7 @@ from provider_core.failure_collection import FailureCollector
 from provider_core.hello_publisher import HelloPublisher
 from provider_core.lifetime import ProviderLifetime
 from provider_core.ownership import AttemptClaims, LiveAttemptLimits, LiveCapacityFull
+from provider_core.service_admission import require_maximum_preparations
 from provider_core.process_host import ProcessExecutionHost
 from provider_core.process_signals import termination_signals
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
@@ -287,10 +288,7 @@ class JobService:
         self.observation_recovery = observation_recovery
         self.condition_recovery = condition_recovery
 
-        require_type(maximum_preparations, int)
-
-        if not (maximum_preparations >= 1):
-            raise ValueError(f"Cannot configure preparation concurrency: {maximum_preparations=} must be positive")
+        require_maximum_preparations(maximum_preparations)
 
         self.diagnostic_secrets = tuple(diagnostic_secrets)
 

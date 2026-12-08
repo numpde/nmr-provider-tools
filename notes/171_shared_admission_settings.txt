@@ -1,0 +1,73 @@
+Shared admission settings (2026-12-08)
+====================================
+
+Goal: put provider admission values in deployment TOML, give all six providers
+one SDK-owned settings boundary, and allow a database to replace the source
+without changing execution code. Preserve current limits and worker topology.
+
+Capture the configuration once. Decode provider-specific facts and shared
+admission settings from that same capture. Keep the existing source bytes for
+provenance; consumers receive immutable settings, never a storage client.
+Admission changes take effect for the next service lifetime. Existing Attempt
+claims keep their captured policy through delivery and cleanup. Reporting keeps
+its existing per-operation acquisition boundary.
+
+The SDK owns the common [service].maximum_preparations and [service.limits]
+shape. LiveAttemptLimits remains the owner of job and byte-limit validation.
+Worker constraints (for example one live claim per NMRPeak model) remain with
+the worker composition. Do not add a backend registry, copied counters, silent
+fallback values, or repeated internal validation.
+
+Checklist
+---------
+[x] Inspect the six actual startup/configuration owners and current values.
+[x] Obtain independent critique of ownership and source replacement.
+[x] Include API default Project quotas where their existing owner permits a
+    small change; preserve database-backed per-Project overrides.
+[ ] Add one shared configuration capture and immutable admission settings.
+[ ] Keep pure decoding available for preflight/fixtures without another read.
+[ ] Prove one source capture and substitutable acquisition with a focused check.
+[ ] Chef: use shared capture/admission; keep 4 jobs, 2 preparations and byte caps.
+[ ] MolDeTr: use shared capture/admission; keep 3 jobs, 1 preparation and the
+    serial-input constraint; preserve source-capacity projection and batches.
+[ ] SECS: move hardcoded admission into TOML; keep 1 job, 1 preparation,
+    131072 control bytes, 2097152 terminal bytes and 16777216 input bytes.
+    Hello-only deployments must acquire no execution admission/resources.
+[ ] Magnet: complete existing service tables; keep 1 job, 1 preparation and
+    1048576-byte control, terminal and input caps.
+[ ] NMRPeak: move admission into TOML; keep 2 jobs, 1 preparation, 262144-byte
+    control/terminal caps and 65536 input bytes; preserve per-model claim gate.
+[ ] NMRNet: move admission out of lifecycle identity; keep 1 job, 1 preparation,
+    262144 control bytes, 4194304 terminal bytes and 16777216 input bytes.
+[ ] Update every active deployment/example and maintained fixture affected by
+    the schema; remove displaced constants/readers, not archived records.
+[ ] API: move default Project quotas to its deployment configuration; keep
+    256 Jobs, 4096 receipts, 1024 memberships and 256 entitlements by default.
+[ ] Independently audit each coherent diff before its explanatory local commit.
+[ ] Run focused configuration/composition checks; do not repeat unchanged
+    scientific campaigns or add tests that merely mirror assignments.
+[ ] Prepare the exact SDK release through the maintained owner; follow its
+    required artifact qualification, then adopt exact wheel/hash pins in all six.
+[ ] Complete supported local acquisition/build checks and record deployment
+    status and any remaining publication/activation boundary precisely.
+
+Critical review record
+----------------------
+Initial ownership and replaceability: 4/10 each. The existing provider startup
+paths already read their main configuration once; per-operation reporting
+snapshots are also established. A proposed separate admission loader would
+reintroduce mixed revisions and leave six acquisition owners. Consolidate the
+existing capture and derive shared admission and provider-specific settings
+from it. This is a consolidation, not a newly discovered coherence defect or a
+reason for additional validators. Keep prior provenance bytes unchanged.
+
+SDK slice: ownership 8/10, replacement seam 7/10. No material SDK defect remains;
+the scores reserve credit for actual six-provider integration and a future
+database adapter. The file source's revision bytes remain exact file bytes.
+
+Scope discipline
+----------------
+Coordinator owns edits; parallel workers investigate and audit read-only.
+Preserve existing provider cleanup commits and the unrelated API note.
+No ProArt file transfers. No scheduler rewrite or concurrency-limit increase.
+Report the goal and exact remaining roadmap at least every ten minutes.
