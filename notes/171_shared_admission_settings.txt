@@ -229,3 +229,40 @@ SECS:    20261208-142419-091900_retire
 Peak:    20261208-142522-562429_retire
 Net:     20261208-143235-670439_retire
 Final native cache receipt: SDK tmp/20261208-143502-458918_cache-gc.
+
+Resilience follow-up checklist
+-----------------------------
+Goal: reduce repeated engine work and stranded operation records through the
+existing shared owners. Include legacy Ruffer findings across touched modules.
+
+[x] Select recorded-owned image IDs before asking Docker for metadata.
+[x] Preserve a failed removal's status while admitting proven image absence.
+[x] Exercise native retirement success, lost acknowledgement and uncertainty.
+[x] Recover an interrupted completion rename from the owner's final receipt.
+[x] Replace the unused retained_run fixture path with real image publication.
+[x] Finish whole-module Ruffer cleanup; retain only explained exceptions.
+[x] Independently audit each coherent change and commit it locally.
+[ ] Prepare and qualify the exact host-tools release candidate.
+[ ] Obtain publication approval, then adopt its host-tools pin in six providers.
+
+No new recovery registry or background reaper is planned. Runtime model locks
+and scientific behavior are outside this operator-tools follow-up.
+
+Local source commits: 024cb224 (image retirement), 61827226 (record recovery).
+Focused container checks: 36 workflow cases in 1.856 seconds and eight native
+retirement/selection cases in 8.990 seconds. Final native records are SDK tmp/
+20261208-155650-104786_test and 20261208-155458-824020_test. The host CLI help
+also loads successfully with Python 3.12.3.
+
+Ruffer covers all four touched Python modules, including legacy findings:
+image_retirement.py 30 initial findings, its tests 14, work.py 315 and its
+tests 224. Final results retain one CPY001 copyright advisory per module.
+No copyright attribution was invented. The shared policy preserves contextual
+inline diagnostic messages (EM101, EM102, TRY003); exact local exceptions
+explain container admission, published call contracts and operator execution.
+These results are findings under that policy, not a universal quality score.
+
+Two independent audits found no remaining behavioral blocker. The review
+correction preserves referenced directory names across repeated snapshots;
+its focused case also checks established results and transitive retained inputs.
+No recovery registry, historical dependency rewrite or background reaper exists.
