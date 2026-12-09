@@ -11,7 +11,7 @@ from provider_core.container_guard import require_container
 require_container()
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import reprlib
@@ -30,11 +30,13 @@ from provider_core.hosting import (
     AcceptanceState,
     AdmissionCode,
     AllocationRef,
+    AnalysisExecution,
     CapacityUnavailable,
     CleanupObservation,
     DispatchState,
     Failure,
     Invocation,
+    InstanceRetirement,
     NotAdmitted,
     Observation,
     OperationRef,
@@ -637,7 +639,7 @@ class _ProcessCleanup(_CleanupState):
 
 
 class _ProcessOperation:
-    def __init__(self, analysis, invocation, acknowledged):
+    def __init__(self, analysis: _ProcessAnalysis, invocation: Invocation, acknowledged: bool) -> None:
         self.analysis = analysis
         self.invocation = invocation
         self.acknowledged = acknowledged
@@ -971,7 +973,7 @@ class _ProcessOperation:
 
 
 class _ProcessAnalysis:
-    def __init__(self, host, *, reporting: ReportingSettings):
+    def __init__(self, host: ProcessExecutionHost, *, reporting: ReportingSettings) -> None:
         self.host = host
         self.identity = uuid4().hex
         self.reporting = reporting
@@ -1174,8 +1176,8 @@ class ProcessExecutionHost:
         progress_records: int,
         initialization_seconds: float,
         retirement_seconds: float,
-        load_reporting=None,
-    ):
+        load_reporting: Callable[[], ReportingSettings] | None = None,
+    ) -> None:
         self.load_reporting = ReportingSettings.load if load_reporting is None else load_reporting
 
         for (capacity_name, capacity) in (
@@ -1250,9 +1252,9 @@ class ProcessExecutionHost:
         *,
         contribution_type: type[Contribution],
         constructor: str,
-        startup: Mapping,
+        startup: Mapping[str, object],
         requirements: frozenset[ResourceRequirement],
-    ):
+    ) -> HostedContribution:
         """Create the real model in a persistent child and retain its ownership."""
 
         require_running_loop(self.loop)
@@ -1305,7 +1307,12 @@ class ProcessExecutionHost:
 
             raise
 
-    async def _start_session(self, message, declaration, deadline):
+    async def _start_session(
+        self,
+        message: dict[str, object],
+        declaration: HostedContribution,
+        deadline: float
+    ) -> HostedContribution:
         await self.native.connect(wait_seconds=self.initialization_seconds)
         self.channel = _Channel(self.session.science)
 
@@ -1428,7 +1435,7 @@ class ProcessExecutionHost:
         allocations: frozenset[AllocationRef],
         retain_results: bool = True,
         reporting: ReportingSettings | None = None,
-    ):
+    ) -> AnalysisExecution:
         """Reserve this host's allocation for one analysis.
 
         Supplied reporting settings are retained unchanged for the analysis;
@@ -1521,7 +1528,7 @@ class ProcessExecutionHost:
 
         return ProcessSourceWorkspace(self, analysis, expires_at=expires_at)
 
-    def retire_allocation(self, reference):
+    def retire_allocation(self, reference: AllocationRef) -> InstanceRetirement:
         require_running_loop(self.loop)
 
         if not (self.hosted is not None):
@@ -1532,7 +1539,7 @@ class ProcessExecutionHost:
 
         return self.retire()
 
-    def retire(self):
+    def retire(self) -> InstanceRetirement:
         require_running_loop(self.loop)
 
         if self.retirement is None:
