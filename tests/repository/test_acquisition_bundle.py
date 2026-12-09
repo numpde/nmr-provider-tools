@@ -441,7 +441,7 @@ git() {
     printf 'a%.0s' {1..40}; printf '\n'
 }
 source "$bundle/tools/container_operation.sh"
-operation_begin "$project" extracted-bundle
+operation_begin "$project" test extracted-bundle
 engine=(bash "$worker")
 operation_run untimed --network none fixture-image
 ''',

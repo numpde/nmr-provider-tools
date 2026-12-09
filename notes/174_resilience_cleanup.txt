@@ -13,7 +13,7 @@ Do not add frameworks, repeated proofs or cosmetic rewrites to fill the window.
 
 Checklist
 ---------
-[ ] Authority/proof review: remove unused configuration and import entrypoints;
+[x] Authority/proof review: remove unused configuration and import entrypoints;
     keep real input, lifecycle, resource and durable-state checks.
 [x] OS acquisition: derive the offline archive set from the successful APT
     selection, never from everything accumulated in a shared cache directory.
@@ -84,3 +84,10 @@ read-only inspection found no current checkout lease, but that is not an engine
 retirement proof. Chef's old stopped provider exit is known; the deployment's
 final outcome is not. MolDeTr's old build has no exact native Buildx reference.
 Do not manufacture command status or close these records from age/absence.
+
+The final authority scan also found the old operation_begin ROOT PROFILE form,
+which silently chose the test operation. Only two fixture setups used it; both
+now name test explicitly. The separate anonymous one-argument scope remains.
+Independent actual-diff review passed. Existing bundle checks (11), log/record
+checks (23) and operation-owner checks (27) passed. Ruffer inspected both touched
+Python fixture modules; their change is confined to the embedded shell call.

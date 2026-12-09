@@ -158,7 +158,7 @@ source "$bundle/tools/container_operation.sh"
 if [[ -v PROBE_RECORD_OPERATION ]]; then
     operation_begin "$project" "$PROBE_RECORD_OPERATION" sdk-fixture
 else
-    operation_begin "$project" sdk-fixture
+    operation_begin "$project" test sdk-fixture
 fi
 printf '%s\n' "$operation_directory" "$docker_client_directory" > "$PROBE_OPERATION"
 engine=(bash "$PROBE_ENGINE")

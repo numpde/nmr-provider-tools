@@ -104,12 +104,9 @@ operation_begin() {
         if [[ $1 == --exclusive ]]; then lease_mode=exclusive; else host_only=true; fi
         shift
     done
-    [[ $# -ge 1 && $# -le 4 ]] || { printf '%s\n' 'Begin an operation with its project root, operation, profile and optional output filename.' >&2; return 2; }
+    [[ $# == 1 || $# == 3 || $# == 4 ]] || { printf '%s\n' 'Begin an operation with its project root, operation, profile and optional output filename.' >&2; return 2; }
     local record_operation= record_profile= record_output=${4-result.json} revision variable
-    if [[ $# == 2 ]]; then
-        record_operation=test
-        record_profile=$2
-    elif [[ $# -ge 3 ]]; then
+    if [[ $# -ge 3 ]]; then
         record_operation=$2
         record_profile=$3
         [[ -n $record_operation && -n $record_profile ]] || return 2
