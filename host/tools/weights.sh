@@ -35,20 +35,32 @@ if [ "${1-}" = --transfer ]; then
         fi
 
         partial_file=$checkpoint_file.part
+        partial_verified=false
+
+        if test -f "$partial_file"; then
+            if printf '%s  %s\n' "$expected_sha256" "$partial_file" | sha256sum -c - >/dev/null 2>&1; then
+                # An interrupted publisher may already have sealed these bytes.
+                partial_verified=true
+            else
+                chmod 0600 "$partial_file"
+            fi
+        fi
 
         # Partial files stay private until their checksum matches.
         umask 077
-        # Resume partial files; force the acquisition route and bound each transfer.
-        printf 'Downloading %s (resuming any partial file)\n' "$checkpoint_file"
-        curl --disable --fail --location --show-error --no-progress-meter \
-            --proxy "$download_proxy" --noproxy '' \
-            --proto '=https' --proto-redir '=https' \
-            --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 7200 \
-            --connect-timeout 15 --max-time 3600 \
-            --speed-limit 1024 --speed-time 60 --max-filesize "$maximum_file_bytes" \
-            --continue-at - --output "$partial_file" "$checkpoint_release_url/$checkpoint_file"
+        if test "$partial_verified" != true; then
+            # Resume partial files; force the acquisition route and bound each transfer.
+            printf 'Downloading %s (resuming any partial file)\n' "$checkpoint_file"
+            curl --disable --fail --location --show-error --no-progress-meter \
+                --proxy "$download_proxy" --noproxy '' \
+                --proto '=https' --proto-redir '=https' \
+                --retry 5 --retry-all-errors --retry-delay 2 --retry-max-time 7200 \
+                --connect-timeout 15 --max-time 3600 \
+                --speed-limit 1024 --speed-time 60 --max-filesize "$maximum_file_bytes" \
+                --continue-at - --output "$partial_file" "$checkpoint_release_url/$checkpoint_file"
 
-        printf '%s  %s\n' "$expected_sha256" "$partial_file" | sha256sum -c -
+            printf '%s  %s\n' "$expected_sha256" "$partial_file" | sha256sum -c -
+        fi
         chmod 0444 "$partial_file"
         # Changing any bundle member invalidates that bundle's receipt.
         rm -f "$checkpoint_directory/$receipt_file"

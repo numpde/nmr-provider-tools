@@ -1,16 +1,11 @@
 """The cold source bundle is reproducible and uses only qualified dependency bytes."""
 
-from tools.container_guard import require_container
-
-require_container()
-
 import hashlib
 import http.client
 import http.server
 import json
 import os
 import pathlib
-import shutil
 import socket
 import socketserver
 import subprocess
@@ -22,9 +17,20 @@ import time
 import unittest
 import zipfile
 
-from acquisition_tool.source_update import verify
-from build_acquisition_bundle import INSTALLER_SOURCES, PROXY_FILES, SOURCE_FILES, build
-from tests.repository.quality.sources import ROOT
+from tools.container_guard import require_container
+
+require_container()
+
+from acquisition_tool.source_update import verify  # ruffer: ignore[ruff-E402] -- After admission.
+
+from build_acquisition_bundle import (  # ruffer: ignore[ruff-E402] -- After admission.
+    INSTALLER_SOURCES,
+    PROXY_FILES,
+    SOURCE_FILES,
+    build,
+)
+
+from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- After admission.
 
 
 class _HTTPOrigin(http.server.BaseHTTPRequestHandler):
@@ -53,6 +59,8 @@ class _EchoOrigin(socketserver.BaseRequestHandler):
 
 
 class AcquisitionBundleTests(unittest.TestCase):
+    """Exercise issued bootstrap and checkpoint-transfer contracts."""
+
     def _extracted_bundle(self) -> pathlib.Path:
         fixture_root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         (source_tree, core_wheel, _identity, bootstrap_pin) = self.fixture(fixture_root)
@@ -112,6 +120,190 @@ class AcquisitionBundleTests(unittest.TestCase):
             return (proxy_response.status, proxy_response.read())
         finally:
             proxy_client.close()
+
+    def test_transfer_republishes_verified_sealed_partial_without_curl_after_interruption(self) -> None:
+        """A complete verified partial remains publishable after cancellation before rename."""
+        extracted = self._extracted_bundle()
+        fixture_root = extracted.parent
+        checkpoint_directory = fixture_root / "checkpoint volume"
+
+        checkpoint_directory.mkdir()
+        checkpoint_bytes = b"verified checkpoint fixture\n"
+        payload_path = fixture_root / "payload.bin"
+
+        payload_path.write_bytes(checkpoint_bytes)
+        digest = hashlib.sha256(checkpoint_bytes).hexdigest()
+        checksum_path = fixture_root / "checksums.sha256"
+
+        checksum_path.write_text(f"{digest} 1048576 model.bin\n")
+        receipt = checkpoint_directory / "bundle.receipt"
+
+        receipt.write_text("old receipt\n")
+        curl_calls = fixture_root / "curl.calls"
+        sync_calls = fixture_root / "sync.calls"
+
+        fixture_program = r"""
+curl() {
+    printf 'call\n' >> "$CURL_CALLS"
+    if test "${CURL_MUST_NOT_RUN-false}" = true; then return 97; fi
+    output=
+    while test $# -gt 0; do
+        if test "$1" = --output; then output=$2; shift 2; else shift; fi
+    done
+    test -n "$output" || return 98
+    cat -- "$CURL_PAYLOAD" > "$output"
+}
+sync() {
+    count=0
+    if test -f "$SYNC_CALLS"; then read -r count < "$SYNC_CALLS"; fi
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$SYNC_CALLS"
+    if test "$count" = 1; then kill -TERM "$$"; fi
+    return 0
+}
+transfer_script=$1
+shift
+. "$transfer_script"
+"""
+
+        transfer_environment = os.environ | {
+            "HTTPS_PROXY": "http://127.0.0.1:9",
+            "CHECKPOINT_RELEASE_URL": "https://fixture.invalid/release",
+            "CHECKPOINT_RECEIPT_FILE": receipt.name,
+            "CURL_PAYLOAD": str(payload_path),
+            "CURL_CALLS": str(curl_calls),
+            "SYNC_CALLS": str(sync_calls),
+        }
+
+        transfer_argv = [
+            "/bin/sh",
+            "-c",
+            fixture_program,
+            "checkpoint-transfer",
+            str(extracted / "tools/weights.sh"),
+            "--transfer",
+            str(checksum_path),
+        ]
+
+        try:
+            interrupted = subprocess.run(  # ruffer: ignore[ruff-S603] -- Owned fixture argv.
+                transfer_argv,
+                cwd=checkpoint_directory,
+                env=transfer_environment,
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+
+            partial_checkpoint = checkpoint_directory / "model.bin.part"
+
+            self.assertNotEqual(0, interrupted.returncode)
+            self.assertEqual(1, len(curl_calls.read_text().splitlines()))
+            self.assertTrue(partial_checkpoint.is_file())
+            self.assertEqual(0o444, partial_checkpoint.stat().st_mode & 0o777)
+            self.assertFalse((checkpoint_directory / "model.bin").exists())
+            self.assertFalse(receipt.exists())
+
+            retry_environment = transfer_environment | {"CURL_MUST_NOT_RUN": "true"}
+
+            retried = subprocess.run(  # ruffer: ignore[ruff-S603] -- Owned fixture argv.
+                transfer_argv,
+                cwd=checkpoint_directory,
+                env=retry_environment,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+
+            self.assertEqual(0, retried.returncode, retried.stderr)
+            self.assertEqual(1, len(curl_calls.read_text().splitlines()))
+            self.assertEqual(checkpoint_bytes, (checkpoint_directory / "model.bin").read_bytes())
+            self.assertEqual(0o444, (checkpoint_directory / "model.bin").stat().st_mode & 0o777)
+            self.assertFalse(partial_checkpoint.exists())
+            self.assertFalse(receipt.exists())
+        finally:
+            checkpoint_directory.chmod(0o700)
+
+    def test_transfer_restores_writability_before_resuming_read_only_incomplete_partial(self) -> None:
+        """An incomplete partial sealed by an interrupted publisher can still resume."""
+        extracted = self._extracted_bundle()
+        fixture_root = extracted.parent
+        checkpoint_directory = fixture_root / "checkpoint volume"
+
+        checkpoint_directory.mkdir()
+        checkpoint_bytes = b"pinned checkpoint payload for resume\n"
+        remainder_path = fixture_root / "payload.remainder"
+        prefix_length = 12
+
+        remainder_path.write_bytes(checkpoint_bytes[prefix_length:])
+        digest = hashlib.sha256(checkpoint_bytes).hexdigest()
+        checksum_path = fixture_root / "checksums.sha256"
+
+        checksum_path.write_text(f"{digest} 1048576 model.bin\n")
+        partial_checkpoint = checkpoint_directory / "model.bin.part"
+
+        partial_checkpoint.write_bytes(checkpoint_bytes[:prefix_length])
+        partial_checkpoint.chmod(0o444)
+        curl_calls = fixture_root / "curl.calls"
+
+        fixture_program = r"""
+curl() {
+    printf 'call\n' >> "$CURL_CALLS"
+    output=
+    while test $# -gt 0; do
+        if test "$1" = --output; then output=$2; shift 2; else shift; fi
+    done
+    test -n "$output" || return 98
+    mode=$(stat -c %a -- "$output") || return 99
+    owner_mode=${mode%??}
+    case $owner_mode in 2|3|6|7) ;; *) return 97 ;; esac
+    cat -- "$CURL_REMAINDER" >> "$output"
+}
+sync() { return 0; }
+transfer_script=$1
+shift
+. "$transfer_script"
+"""
+
+        transfer_environment = os.environ | {
+            "HTTPS_PROXY": "http://127.0.0.1:9",
+            "CHECKPOINT_RELEASE_URL": "https://fixture.invalid/release",
+            "CHECKPOINT_RECEIPT_FILE": "bundle.receipt",
+            "CURL_CALLS": str(curl_calls),
+            "CURL_REMAINDER": str(remainder_path),
+        }
+
+        transfer_argv = [
+            "/bin/sh",
+            "-c",
+            fixture_program,
+            "checkpoint-transfer",
+            str(extracted / "tools/weights.sh"),
+            "--transfer",
+            str(checksum_path),
+        ]
+
+        try:
+            resumed = subprocess.run(  # ruffer: ignore[ruff-S603] -- Owned fixture argv.
+                transfer_argv,
+                cwd=checkpoint_directory,
+                env=transfer_environment,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+
+            self.assertEqual(0, resumed.returncode, resumed.stderr)
+            self.assertEqual(1, len(curl_calls.read_text().splitlines()))
+            published_checkpoint = checkpoint_directory / "model.bin"
+
+            self.assertEqual(checkpoint_bytes, published_checkpoint.read_bytes())
+            self.assertEqual(0o444, published_checkpoint.stat().st_mode & 0o777)
+            self.assertFalse(partial_checkpoint.exists())
+        finally:
+            checkpoint_directory.chmod(0o700)
 
     def test_extracted_host_proxy_routes_http_and_connect_without_container_or_site_packages(self) -> None:
         """The cold closure serves real loopback traffic and refuses a closed destination."""
