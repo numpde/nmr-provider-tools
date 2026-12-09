@@ -9,9 +9,9 @@ class and consider a general boundary test; fix the cause, not only the symptom.
 Checklist
 ---------
 [ ] Audit authority/proof duplication and current composition paths.
-[ ] Qualify actual gateway startup through supported route families.
-[ ] Consolidate startup logging and safe rejection at its existing owner.
-[ ] Investigate provenance-induced image identity changes before choosing a fix.
+[x] Qualify actual gateway startup through supported route families.
+[x] Consolidate startup logging and safe rejection at its existing owner.
+[x] Investigate provenance-induced image identity changes before choosing a fix.
 [ ] Apply Ruffer formatting and fix top findings in touched modules.
 [ ] Focused checks, independent actual-diff audits and coherent commits.
 [ ] Sequential remaining QA reviews, affected-path revisits, reviewed delivery.
@@ -47,7 +47,12 @@ The owning fix now uses diagnostic_text.configure_logging and reports URL
 rejection through the shared credential-scrubbing renderer before creating the
 listener. Ruffer formatting and top findings are resolved in both gateway and
 test modules, leaving only their copyright advisories. Independent source and
-error-contract review passed; green qualification is the next step.
+error-contract review passed. The exact corrected private bundle passed native
+release preparation in 20261209-131050-148473_release-prepare. That private
+0.17.12 candidate was not published; the existing release remains immutable.
+The next public candidate will use a new version. Supported proxy schemes now
+have one URL-boundary owner, consumed by rejection guidance and the actual
+startup contract, so ordinary scheme additions do not need a second test list.
 
 Image identity investigation
 ----------------------------
@@ -57,4 +62,37 @@ outer image-index digest that the shared owner currently records as image ID.
 The cause is build-witness identity being used as runtime identity, rather than
 a package/cache miss. The local --load owner has no image-push or attestation
 consumer. A bounded correction must preserve native metadata evidence and the
-current-hub/source/lock guards; it still needs a general paired-build proof.
+current-hub/source/lock guards.
+
+A real native probe (Buildx 0.39.1) demonstrated the class of failure: two
+identical runnable inputs with different per-run aliases produced identical
+manifest/config bytes but different outer attestation-bearing image identities.
+With local --provenance=false and BUILDX_METADATA_PROVENANCE=min, paired builds
+have the same admitted runtime ID while their retained metadata still contains
+native provenance. Changing sentinel bytes changes that ID; ordinary offline
+workers read the expected contents. The operation owner retired exact aliases,
+workers and output images, preserving the acquired base and engine cache.
+Evidence: /tmp/nmr-image-identity-proof.AChGbrg9/project/tmp/20261209-133624-664418_build.
+A maintained equivalent-input/changed-content test at this shared build boundary
+is being added to the normal tests aggregate. No alternate ID schema, retained
+record rewrite, or relaxed source/hub/lock admission is introduced.
+
+Ruffer and bounded cleanup
+--------------------------
+NMRPeak e9b47f8 removes an unused default credential path. All six providers
+were searched; their live TOML selection and Compose mounts remain the owners.
+SECS's selected exact-path admission is an intentional live policy, not a dead
+fallback. Peak's existing native composition lane passed all 12 checks.
+
+The shared proxy is formatted and its useful naming/type/doc findings fixed in
+small independently reviewed slices. Findings fell from 142 to 58; remaining
+public keyword names, socketserver callback contracts, positional APIs, exact
+comparison guards, DNS wire version and exception names are intentionally
+preserved. No aliases or broad suppressions were introduced for the count.
+The 29 proxy, five Unix listener and six private logging checks pass. The
+final header/resolver slice also passes the existing 29 boundary checks and
+real UDP retransmission check, with all diagnostics and deadlines preserved.
+
+A proposed run-retention race was disproved by inspecting actual indentation:
+current_build_image already holds run_lock throughout candidate input reads;
+clean_runs takes the same lock. No speculative lock change or test was added.
