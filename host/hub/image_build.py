@@ -1837,7 +1837,7 @@ def current_build_image(
     current_recipe = _build_target_inputs(current_target, captured_target, current_capture, selection_inputs / 'hub')
 
     with run_lock(repository_root) as retained_parent:
-        (entries, _protected) = run_snapshot(retained_parent)
+        (entries, protected_runs) = run_snapshot(retained_parent)
 
         candidates = sorted(
             (
@@ -1856,13 +1856,38 @@ def current_build_image(
         )
 
         for (build_directory, build_request, build_facts, _completed) in candidates:
+            # A retired ID cannot be selected, and released source payload is
+            # no longer evidence for this current-input comparison.
+            if (build_facts.get('images_retired') is True) or (build_facts.get('inputs_released') is True):
+                continue
+
             # A different hub cannot match this invocation; do not interpret
             # its captured evidence using the current build-record layout.
             if build_request.get('hub') != current_hub:
                 continue
 
             build_inputs = build_directory / 'inputs'
-            prior_service = read_record(build_inputs / 'compose.json')['x-build-targets'][profile_name]
+
+            # Older retention passes had no release marker. Missing historical
+            # evidence cannot qualify a candidate; protected or corrupt evidence
+            # still fails at its normal reader.
+            try:
+                prior_service = read_record(build_inputs / 'compose.json')['x-build-targets'][profile_name]
+                prior_sources = read_record(build_inputs / 'sources.json')
+                prior_target = read_record(build_inputs / 'target.json')['target'][profile_name]
+                prior_captured = read_record(build_inputs / 'bake.json')['target'][profile_name]
+                package_inputs = read_record(build_inputs / 'package.json')
+
+                prior_os_packages = (
+                    digest(build_inputs / 'os-packages.lock')
+                    if (package_inputs is not None) and ('os-packages' in package_inputs)
+                    else None
+                )
+            except FileNotFoundError:
+                if build_directory.name in protected_runs:
+                    raise
+
+                continue
 
             if (
                 (
@@ -1873,13 +1898,9 @@ def current_build_image(
             ):
                 continue
 
-            prior_sources = read_record(build_inputs / 'sources.json')
-
             if prior_sources['contexts'] != current_inventory:
                 continue
 
-            prior_target = read_record(build_inputs / 'target.json')['target'][profile_name]
-            prior_captured = read_record(build_inputs / 'bake.json')['target'][profile_name]
             recorded_inputs = build_directory.with_name(build_directory.name + '.in-progress') / 'inputs'
 
             prior_recipe = _build_target_inputs(
@@ -1891,8 +1912,6 @@ def current_build_image(
 
             if prior_recipe != current_recipe:
                 continue
-
-            package_inputs = read_record(build_inputs / 'package.json')
 
             if package_inputs is not None:
                 if any(
@@ -1907,7 +1926,7 @@ def current_build_image(
                 if (
                     ('os-packages' in package_inputs) and
                     (
-                        digest(repository_root / package_inputs['os-packages']) != digest(build_inputs / 'os-packages.lock')
+                        digest(repository_root / package_inputs['os-packages']) != prior_os_packages
                     )
                 ):
                     continue

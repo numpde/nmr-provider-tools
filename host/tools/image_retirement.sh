@@ -90,6 +90,12 @@ image_retirement_run() {
         operation_call 'record removed image' 30 stdio python3 -I -S -B \
             "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$identifier"
     done
+    retirement_read 'verify final image inventory' "${engine[@]}" image ls --all --quiet --no-trunc \
+        > "$retirement_run/inputs/final-image-ids"
+    operation_call 'mark fully absent build outputs retired' 30 stdio python3 -I -S -B \
+        "$retirement_tools/../hub/image_retirement.py" mark-retired "$retirement_run" \
+        "$retirement_root" "$endpoint" "$retirement_run/inputs/final-image-ids" \
+        > "$retirement_run/inputs/retired-build-runs"
     operation_success='Image retirement completed; current selections, aliases and container borrowers remain protected.'
     exit 0
 }

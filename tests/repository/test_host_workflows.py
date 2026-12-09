@@ -15,7 +15,6 @@ from unittest.mock import patch
 from hub import work
 
 
-
 class RunLifecycleTests(unittest.TestCase):
     """Exercise durable operation records, output selection, and retention."""
 
@@ -111,7 +110,12 @@ class RunLifecycleTests(unittest.TestCase):
         clock = self.enterContext(patch('hub.work.datetime', wraps=datetime))
         clock.now.side_effect = lambda _zone: self.now
 
-    def publish(self, profile_name: str = 'provider', dependency_names: tuple[str, ...] = ()) -> Path:
+    def publish(
+        self,
+        profile_name: str = 'provider',
+        dependency_names: tuple[str, ...] = (),
+        image_id: str | None = None,
+    ) -> Path:
         """Create and publish one build using a validated builder receipt."""
 
         build_request = {
@@ -126,7 +130,7 @@ class RunLifecycleTests(unittest.TestCase):
         (build_run / 'logs/build.log').write_text('build output')
         receipt = build_run / 'inputs/image.id'
 
-        receipt.write_text('sha256:' + 'a' * 64 + '\n')
+        receipt.write_text((image_id or ('sha256:' + 'a' * 64)) + '\n')
         work.publish_images(self.root, build_run, receipt, [profile_name + ':fixture'])
         self.now += timedelta(seconds=1)
 
@@ -191,11 +195,19 @@ class RunLifecycleTests(unittest.TestCase):
         work.clean_runs(self.root, now=self.now + timedelta(days=31))
         self.assertTrue(slow.exists())
         self.assertTrue(worker_build.exists())
-        self.assertFalse(fast.exists())
+        self.assertTrue(fast.exists())
+        self.assertFalse((fast / 'inputs/payload').exists())
+        self.assertTrue(work.read_record(fast / 'images.json')['inputs_released'])
 
     def test_obsolete_payload_expires_then_whole_run_is_removed(self) -> None:
         """Retention first removes stale payload and later removes the whole unprotected record."""
         expired_build = self.publish()
+
+        work.write_record(
+            expired_build / 'images.json',
+            work.read_record(expired_build / 'images.json') | {'images_retired': True},
+        )
+
         self.now += timedelta(days=8)
 
         with patch('hub.work.clean_runs'):
@@ -206,6 +218,7 @@ class RunLifecycleTests(unittest.TestCase):
         self.assertTrue((newer_build / 'inputs/payload').exists())
 
         self.assertFalse((expired_build / 'inputs/payload').exists())
+        self.assertTrue(work.read_record(expired_build / 'images.json')['inputs_released'])
         self.assertTrue((expired_build / 'inputs/request.json').exists())
         self.assertTrue((expired_build / 'logs/build.log').exists())
         legacy_layout = self.root / 'tmp/older-layout'
@@ -215,6 +228,35 @@ class RunLifecycleTests(unittest.TestCase):
         self.assertFalse(expired_build.exists())
         self.assertTrue(newer_build.exists())
         self.assertTrue(legacy_layout.exists())
+
+    def test_unretired_image_owner_becomes_a_compact_shell_after_expiry(self) -> None:
+        """Old image IDs keep only request/output ownership facts after payload expiry."""
+        old_build = self.publish(image_id='sha256:' + 'b' * 64)
+        self.now += timedelta(seconds=1)
+        current_build = self.publish(image_id='sha256:' + 'c' * 64)
+
+        work.clean_runs(self.root, now=self.now + timedelta(days=31))
+
+        self.assertTrue(old_build.is_dir())
+        self.assertEqual(['request.json'], sorted(input_path.name for input_path in (old_build / 'inputs').iterdir()))
+        self.assertEqual([], list((old_build / 'logs').iterdir()))
+        old_facts = work.read_record(old_build / 'images.json')
+
+        self.assertTrue(old_facts['inputs_released'])
+        self.assertNotIn('images_retired', old_facts)
+        self.assertEqual('sha256:' + 'b' * 64, old_facts['images'][0]['id'])
+        self.assertTrue((current_build / 'inputs/payload').is_file())
+
+    def test_newer_build_covers_duplicate_image_ownership_facts(self) -> None:
+        """A protected newer build prevents duplicate old ownership shells."""
+        duplicate_build = self.publish(image_id='sha256:' + 'b' * 64)
+        self.now += timedelta(seconds=1)
+        current_build = self.publish(image_id='sha256:' + 'b' * 64)
+
+        work.clean_runs(self.root, now=self.now + timedelta(days=31))
+
+        self.assertFalse(duplicate_build.exists())
+        self.assertTrue((current_build / 'inputs/payload').is_file())
 
     def test_selected_output_protects_dependencies_transitively(self) -> None:
         """A selected output keeps all referenced dependency runs."""
@@ -410,8 +452,10 @@ class RunLifecycleTests(unittest.TestCase):
             work.install_timer(self.root, engine_endpoint=engine_endpoint)
 
         units = self.root / '.config/systemd/user'
+
         self.assertEqual(1, len(list(units.glob('*.timer'))))
         service_file = next(units.glob('*.service'))
+
         self.assertIn('image_retirement.sh', service_file.read_text())
         self.assertIn(engine_endpoint, service_file.read_text())
         self.assertEqual(0o600, service_file.stat().st_mode & 0o777)
@@ -428,6 +472,7 @@ class RunLifecycleTests(unittest.TestCase):
 
     def test_failed_timer_replacement_preserves_the_previous_unit_and_permits_retry(self) -> None:
         """A failed publication keeps the reviewed service usable and removes temporary files."""
+
         with (
             patch('hub.work.Path.home', return_value=self.root),
             patch('hub.work.subprocess.run'),

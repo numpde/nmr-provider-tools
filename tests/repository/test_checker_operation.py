@@ -1136,6 +1136,64 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         self.assertEqual(published_run.name, read_record(provenance)['run'])
 
+    def test_current_image_skips_build_runs_with_released_or_retired_facts(self):
+        """Released payload and confirmed-absent IDs cannot be selected as current images."""
+        (project, engine, _expected, published_run, selection) = self.current_image_fixture()
+        output_path = published_run / 'images.json'
+        original_facts = read_record(output_path)
+
+        for released_fact in ('inputs_released', 'images_retired'):
+            with self.subTest(released_fact=released_fact):
+                write_record(output_path, original_facts | {released_fact: True})
+
+                with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
+                    image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+        write_record(output_path, original_facts)
+
+    def test_current_image_skips_missing_legacy_history_but_preserves_integrity_failures(self) -> None:
+        """Pruned history is unusable; corrupt history and missing protected evidence still fail."""
+        (project, engine, _expected, historical_run, selection) = self.current_image_fixture()
+
+        newer_run = allocate_run(
+            project,
+            'build',
+            read_record(historical_run / 'inputs/request.json'),
+            'images.json',
+        )
+
+        shutil.copytree(historical_run / 'inputs', newer_run / 'inputs', dirs_exist_ok=True)
+        write_record(newer_run / 'inputs/sources.json', {'contexts': []})
+        receipt = newer_run / 'inputs/image.id'
+
+        receipt.write_text('sha256:' + 'c' * 64 + '\n')
+        publish_images(project, newer_run, receipt, ['fixture:worker'])
+        newer_run = newer_run.with_name(newer_run.name.removesuffix('.in-progress'))
+
+        for filename in ('sources.json', 'os-packages.lock'):
+            with self.subTest(missing_history=filename):
+                evidence_path = historical_run / 'inputs' / filename
+                original_bytes = evidence_path.read_bytes()
+
+                evidence_path.unlink()
+
+                with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
+                    image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+                evidence_path.write_bytes(original_bytes)
+
+        historical_declaration = historical_run / 'inputs/compose.json'
+
+        historical_declaration.write_text('{broken json')
+
+        with self.assertRaises(json.JSONDecodeError):
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+        (newer_run / 'inputs/sources.json').unlink()
+
+        with self.assertRaises(FileNotFoundError):
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
     def test_current_image_refuses_changed_source_dependency_recipe_and_hub(self):
         (project, engine, _expected, _published_run, selection) = self.current_image_fixture()
 

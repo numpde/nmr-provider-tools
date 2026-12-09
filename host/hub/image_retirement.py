@@ -96,7 +96,8 @@ def owned_outputs(
             if (
                 (output_facts is None) or
                 (run_request['operation'] != 'build') or
-                (output_facts['outcome'] != 'success')
+                (output_facts['outcome'] != 'success') or
+                (output_facts.get('images_retired') is True)
             ):
                 continue
 
@@ -135,6 +136,7 @@ def owned_outputs(
         borrowed_images = {
             image_identity(image_output['id'])
             for dependency_name in borrowed_runs
+            if (retained_runs[dependency_name].output_facts or {}).get('images_retired') is not True
             for image_output in (retained_runs[dependency_name].output_facts or {}).get('images', [])
         }
 
@@ -151,6 +153,46 @@ def engine_image_ids(image_listing: str) -> list[str]:
     """Admit and deduplicate the engine's complete immutable-ID listing."""
 
     return list(dict.fromkeys(image_identity(image_id) for image_id in image_listing.splitlines()))
+
+
+def mark_retired_outputs(
+    *,
+    repository_root: Path,
+    engine_endpoint: str,
+    image_listing: str,
+) -> list[str]:
+    """Mark successful build records whose every exact output is absent."""
+
+    present_image_ids = set(engine_image_ids(image_listing))
+    marked_runs = []
+
+    with run_lock(repository_root) as run_parent:
+        (retained_runs, _protected_runs) = run_snapshot(run_parent)
+
+        for (run_directory, run_request, output_facts, _completed_at) in retained_runs.values():
+            if not (
+                (run_request['operation'] == 'build') and
+                (run_request['engine'] == engine_endpoint) and
+                (output_facts is not None) and
+                (output_facts['outcome'] == 'success') and
+                (output_facts.get('images_retired') is not True)
+            ):
+                continue
+
+            image_outputs = output_facts.get('images')
+
+            if not (isinstance(image_outputs, list) and image_outputs):
+                raise ValueError(f'Cannot mark build {run_directory.name}: its successful output has no image IDs')
+
+            image_ids = {image_identity(image_output['id']) for image_output in image_outputs}
+
+            if image_ids.isdisjoint(present_image_ids):
+                output_path = run_directory / run_request['output']
+
+                write_record(output_path, output_facts | {'images_retired': True})
+                marked_runs.append(run_directory.name)
+
+    return marked_runs
 
 
 def owned_image_ids(image_listing: str, image_ownership: dict[str, Any]) -> list[str]:
@@ -239,6 +281,16 @@ def main() -> None:
 
             if not image_is_absent:
                 raise ValueError(f'Cannot confirm removal of {image_id}: the engine still lists the image')
+        case 'mark-retired':
+            (repository_directory, engine_endpoint, inventory_filename) = command_options.arguments
+
+            marked_runs = mark_retired_outputs(
+                repository_root=Path(repository_directory),
+                engine_endpoint=engine_endpoint,
+                image_listing=Path(inventory_filename).read_text(),
+            )
+
+            sys.stdout.writelines((run_name + '\n') for run_name in marked_runs)
         case 'removed':
             (image_id,) = command_options.arguments
             result_path = command_options.run / 'retirement.json'

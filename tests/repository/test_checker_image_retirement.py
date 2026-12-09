@@ -67,6 +67,67 @@ class ImageRetirementTests(unittest.TestCase):
                 'truncated-id\n',
                 self.ownership)
 
+    def test_retirement_marker_waits_for_every_output_id_and_retries(self) -> None:
+        """A partial inventory cannot release ownership; a later complete scan can."""
+
+        with tempfile.TemporaryDirectory() as temporary_name:
+            checkout_root = pathlib.Path(temporary_name)
+            engine_endpoint = 'unix:///fixture.sock'
+            first_id = self.image_id
+            second_id = 'sha256:' + 'e' * 64
+
+            build_run = work.allocate_run(
+                checkout_root,
+                'build',
+                {'profile': 'provider', 'engine': engine_endpoint, 'dependencies': []},
+                'images.json',
+            )
+
+            original_facts = {
+                'images': [
+                    {'id': first_id, 'tag': 'provider:first'},
+                    {'id': second_id, 'tag': 'provider:second'},
+                ],
+            }
+
+            work.complete_run(checkout_root, build_run, original_facts, 'success')
+            published_run = build_run.with_name(build_run.name.removesuffix('.in-progress'))
+            partial_inventory = second_id + '\n'
+
+            self.assertEqual(
+                [],
+                image_retirement.mark_retired_outputs(
+                    repository_root=checkout_root,
+                    engine_endpoint=engine_endpoint,
+                    image_listing=partial_inventory,
+                ),
+            )
+
+            self.assertNotIn('images_retired', work.read_record(published_run / 'images.json'))
+
+            # This models retry after interruption between removal and the
+            # final owner scan: the complete selected-engine inventory proves
+            # that both IDs are now absent.
+            self.assertEqual(
+                [published_run.name],
+                image_retirement.mark_retired_outputs(
+                    repository_root=checkout_root,
+                    engine_endpoint=engine_endpoint,
+                    image_listing='',
+                ),
+            )
+
+            retired_facts = work.read_record(published_run / 'images.json')
+
+            self.assertTrue(retired_facts['images_retired'])
+            self.assertEqual(original_facts['images'], retired_facts['images'])
+            self.assertEqual('success', retired_facts['outcome'])
+
+            self.assertEqual(
+                published_run.name,
+                work.latest_output(checkout_root, 'build', engine_endpoint, 'provider')[0].parent.name,
+            )
+
     def test_current_inputs_and_unknown_aliases_remain(self) -> None:
         """Current, externally tagged and published images stay protected."""
         inspected_images = image_retirement.metadata(json.dumps(self.image))
@@ -339,6 +400,26 @@ exec bash "$@"
             self.assertIn(current_id, engine_state['images'])
             self.assertIn(foreign_id, engine_state['images'])
             self.assertEqual(old_remains, old_id in engine_state['images'])
+
+            build_records = [
+                work.read_record(run_directory / 'images.json')
+                for run_directory in sorted((checkout_root / 'tmp').glob('*_build'))
+            ]
+
+            old_output = next(
+                build_output
+                for build_output in build_records
+                if build_output['images'][0]['id'] == old_id
+            )
+
+            current_output = next(
+                build_output
+                for build_output in build_records
+                if build_output['images'][0]['id'] == current_id
+            )
+
+            self.assertEqual(expected_outcome == 'success', old_output.get('images_retired') is True)
+            self.assertNotIn('images_retired', current_output)
 
             retirement_runs = list((checkout_root / 'tmp').glob('*_retire*'))
 

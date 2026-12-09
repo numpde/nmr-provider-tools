@@ -209,3 +209,86 @@ records and the qualified release root remain with their existing owners.
 Local root free space is approximately 65 GB after qualification; the approved
 local CUDA images remain evicted. No direct inter-host file/artifact copies were
 made. The additional three-hour minimum was exceeded; required delivery is done.
+
+Automatic cleanup follow-up, 2026-12-09
+--------------------------------------
+The user requested cleanup of the remaining exceptions and improved automatic
+cleanup throughout. Scope: shared NMR host-tool lifecycles, all eight consumers,
+local and ProArt activation through Git/native workflows. No volume/weight deletion,
+global Docker prune, direct inter-host copies or invented historical outcomes.
+
+Completion contract: ordinary completed work triggers safe owned-image retirement;
+idle cleanup has an explicitly selected checkout/engine authority; filesystem-only
+commands retain their existing scope; build ownership survives while its images
+may still exist; current images, dependencies, active work and foreign aliases stay
+protected. Every cleanup failure preserves the original operation's truthful result.
+
+Checklist:
+[x] Inspect the current three exceptions and existing cleanup owners.
+[x] Verify parent-pinned SECS capture ignores the nested checkout's working HEAD.
+[x] Independently review and align the clean ProArt SECS child to its parent pin.
+[x] Preserve compact image ownership until native retirement confirms absence.
+[ ] Trigger existing image retirement after eligible completed work.
+[x] Add periodic image cleanup with explicit checkout/engine binding.
+[ ] Review remaining stale-state recovery without manufacturing original outcomes.
+[x] Ruffer, focused class checks and independent audits for these two local slices.
+[ ] Publish/adopt/activate reviewed changes and verify actual cleanup behavior.
+
+Verified gaps: image_build has no automatic image-retirement caller, and existing
+daily provider timers only prune filesystem records. At 30 days clean_runs can
+delete an old successful build record while its Docker output still exists;
+image retirement then loses the ownership facts it requires. The existing native
+retirement owner already rechecks exact IDs, aliases, current selections and
+container borrowers and removes without force. Reuse that owner.
+
+SECS housekeeping: ProArt's parent already pins b87583a, while its clean child was
+still at ancestor 0414b5f9. Their only source difference is pyproject dependency
+metadata already reflected in the parent's qualified locks. Native capture exports
+the parent Gitlink object; deployed build inputs were already b87583a. Under an
+exclusive checkout lease, native submodule update --checkout --no-fetch aligned
+the child and verified parent/child clean. No source pin or running service changed.
+
+Pause checkpoint
+----------------
+Paused at the user's request before further implementation or delivery. The new
+automatic-cleanup source is local only; the published/deployed host tools remain
+0.17.14 and runtime SDKs remain 0.17.9. No version bump or release preparation
+has started for this follow-up.
+
+Local b16c9946 adds cleanup/timer/install DOCKER_CONTEXT=<context>. It binds the
+selected local endpoint into the existing checkout timer and invokes the shared
+image-retirement owner. The filesystem-only timer command retains its scope.
+Installation upgrades only the exact reviewed old unit, refuses custom edits or
+engine rebinding, and atomically publishes private unit files under the existing
+directory lease. The 42 workflow checks and independent diff review passed.
+
+The second local slice keeps compact successful-build ownership until every
+recorded image ID is confirmed absent by the native retirement owner's complete
+selected-engine inventory. Duplicate engine/ID/tag facts stay with protected or
+newer runs instead of accumulating duplicate shells. Input release is recorded
+before pruning; image selection skips released/retired history and already-pruned
+unprotected legacy evidence. Missing protected evidence and malformed present
+evidence still fail. Original outcomes, completion times and output IDs remain
+unchanged. Final checks: 44 host workflows in 20261209-183457-073088_test,
+nine retirement checks in 20261209-183034-974997_test, and 31 operation checks in
+20261209-183500-420520_test. Independent source review found no blocker. Ruffer
+formatted all touched modules and resolved the useful new findings; surrounding
+legacy findings in image_build.py and test_checker_operation.py remain.
+
+The two old Chef/MolDeTr records remain untouched. A native read-only audit at
+20261209-182525-035742_audit observed zero running builds on the selected science
+engine. That observation alone was not used to close their historical records.
+Independent investigation found a possible common reconciliation path: under the
+exclusive checkout lease, combine selected-engine/node quiescence with absence
+of exact old clients, container/input borrowers and dependency references, then
+record an abandoned wrapper with original exit/effect outcomes explicitly unknown.
+This shared recovery path has not been implemented or run. The earlier exact-ref
+requirement was too strong for proving current quiescence; it remains necessary
+when attempting to reconstruct a particular old build result.
+
+On resume: finish the shared post-operation retirement hook and its ordering,
+busy-skip and original-status checks; implement/review the bounded abandoned-run
+reconciliation path if the remaining live evidence supports it; finish sequential
+QA, publish a new immutable release, regenerate all eight adoptions, activate the
+explicit engine-bound timers locally and on ProArt, and verify actual cleanup and
+runtime health. Keep all logic in the shared SDK. No provider-local cleanup forks.

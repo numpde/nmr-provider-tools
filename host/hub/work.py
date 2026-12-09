@@ -572,12 +572,112 @@ def latest_output(
         return selected_result
 
 
+def _release_run_inputs(retained_run: RetainedRun) -> None:
+    """Publish the source-selection boundary before deleting captured inputs."""
+
+    if (retained_run.request_facts['operation'] == 'build') and (retained_run.output_facts is not None):
+        output_path = retained_run.run_directory / retained_run.request_facts['output']
+        output_facts = retained_run.output_facts
+
+        if output_facts.get('inputs_released') is not True:
+            write_record(output_path, output_facts | {'inputs_released': True})
+
+    for input_path in (retained_run.run_directory / 'inputs').iterdir():
+        if input_path.name != 'request.json':
+            if input_path.is_dir() and not input_path.is_symlink():
+                shutil.rmtree(input_path)
+            else:
+                input_path.unlink()
+
+
+def _remove_run_logs(run_directory: Path) -> None:
+    """Retain the required logs directory while dropping expired log payloads."""
+
+    for log_path in (run_directory / 'logs').iterdir():
+        if log_path.is_dir() and not log_path.is_symlink():
+            shutil.rmtree(log_path)
+        else:
+            log_path.unlink()
+
+
+def _unretired_build_facts(retained_run: RetainedRun) -> set[tuple[str | None, str, str | None]]:
+    """Return exact engine, image and original-tag facts still owned by a build."""
+
+    if not (
+        (retained_run.request_facts['operation'] == 'build') and
+        (retained_run.output_facts is not None) and
+        (retained_run.output_facts['outcome'] == 'success') and
+        (retained_run.output_facts.get('images_retired') is not True)
+    ):
+        return set()
+
+    image_outputs = retained_run.output_facts.get('images')
+
+    if not (isinstance(image_outputs, list) and image_outputs):
+        raise ValueError(f'Cannot clean runs: successful build {retained_run.run_directory} has no image ownership facts')
+
+    engine_endpoint = retained_run.request_facts['engine']
+
+    if not ((engine_endpoint is None) or (isinstance(engine_endpoint, str) and engine_endpoint)):
+        raise ValueError(f'Cannot clean runs: successful build {retained_run.run_directory} has an invalid engine identity')
+
+    image_facts: set[tuple[str | None, str, str | None]] = set()
+
+    for image_output in image_outputs:
+        image_id = image_output.get('id')
+        image_tag = image_output.get('tag')
+
+        if not (
+            isinstance(image_id, str) and
+            re.fullmatch(r'sha256:[0-9a-f]{64}', image_id) and
+            ((image_tag is None) or (isinstance(image_tag, str) and image_tag))
+        ):
+            raise ValueError(f'Cannot clean runs: successful build {retained_run.run_directory} has malformed image ownership facts')
+
+        image_facts.add((engine_endpoint, image_id, image_tag))
+
+    return image_facts
+
+
+def _image_owner_runs(
+    runs_by_name: dict[str, RetainedRun],
+    retained_run_names: set[str],
+) -> set[str]:
+    """Keep only unprotected runs adding image/tag facts not owned by newer runs."""
+
+    covered_facts: set[tuple[str | None, str, str | None]] = set()
+
+    for run_name in retained_run_names:
+        covered_facts.update(_unretired_build_facts(runs_by_name[run_name]))
+
+    ownership_candidates = sorted(
+        (
+            retained_run
+            for (run_name, retained_run) in runs_by_name.items()
+            if run_name not in retained_run_names
+        ),
+        key=lambda retained_run: (retained_run.completed_at, retained_run.run_directory.name),
+        reverse=True,
+    )
+
+    owner_runs: set[str] = set()
+
+    for retained_run in ownership_candidates:
+        image_facts = _unretired_build_facts(retained_run)
+
+        if image_facts and not image_facts.issubset(covered_facts):
+            owner_runs.add(retained_run.run_directory.name)
+            covered_facts.update(image_facts)
+
+    return owner_runs
+
+
 def clean_runs(
     checkout_root: Path,
     *,
     now: datetime | None = None,  # ruffer: ignore[generic-variable] -- Published now= keyword.
 ) -> None:
-    """Bound completed payloads; preserve current, unfinished and required runs."""
+    """Bound run payloads while preserving unretired image ownership records."""
     now = datetime.now(UTC) if now is None else now
 
     if not (now.utcoffset() == timedelta(0)):
@@ -585,6 +685,7 @@ def clean_runs(
 
     with run_lock(checkout_root) as run_parent:
         (runs_by_name, retained_run_names) = run_snapshot(run_parent)
+        image_owner_runs = _image_owner_runs(runs_by_name, retained_run_names)
 
         for (run_name, retained_run) in runs_by_name.items():
             if run_name in retained_run_names:
@@ -593,14 +694,13 @@ def clean_runs(
             retention_age = now - retained_run.completed_at
 
             if retention_age >= timedelta(days=30):
-                shutil.rmtree(retained_run.run_directory)
+                if run_name in image_owner_runs:
+                    _release_run_inputs(retained_run)
+                    _remove_run_logs(retained_run.run_directory)
+                else:
+                    shutil.rmtree(retained_run.run_directory)
             elif retention_age >= timedelta(days=7):
-                for input_path in (retained_run.run_directory / 'inputs').iterdir():
-                    if input_path.name != 'request.json':
-                        if input_path.is_dir() and not input_path.is_symlink():
-                            shutil.rmtree(input_path)
-                        else:
-                            input_path.unlink()
+                _release_run_inputs(retained_run)
 
 
 def timer_units(repository_root: Path, *, engine_endpoint: str | None = None) -> dict[str, str]:
