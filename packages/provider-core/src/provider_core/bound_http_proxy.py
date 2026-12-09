@@ -412,28 +412,35 @@ def relay(left: socket.socket, right: socket.socket) -> None:
 
 
 class ProxyHandler(socketserver.BaseRequestHandler):
-    def destination(self, header):
-        """Acquisition accepts CONNECT and absolute HTTP destinations."""
+    """Admit one request and relay it through the bound upstream socket."""
+
+    def destination(self, header: bytes) -> tuple[str, str, int, bytes]:
+        """Acquire the request's CONNECT or absolute HTTP destination."""
 
         return http_proxy.parse_destination(header)
 
-    def connect(self, host, port):
+    def connect(self, host: str, port: int) -> socket.socket:
         """Acquire the admitted destination through this listener's device."""
 
-        return connect_bound(host, port, self.server.outbound_interface, dns_servers=self.server.dns_servers)
+        return connect_bound(
+            host,
+            port,
+            self.server.outbound_interface,
+            dns_servers=self.server.dns_servers,
+        )
 
-    def admission_reply(self, _error):
+    def admission_reply(self, _error: BaseException) -> bytes:
         """Keep the acquisition listener's existing fixed failure response."""
 
         return http_proxy.closing_response(HTTPStatus.BAD_GATEWAY)
 
-    def report_failure(self, phase, error):
+    def report_failure(self, phase: str, error: BaseException) -> None:
         """Report the original cause; the log formatter scrubs credentials."""
         log_failure(f"Proxy {phase = }", error)
 
         if isinstance(error, ProxyResolutionFailed):
-            for failure in error.failures:
-                log_failure("Proxy DNS query", failure)
+            for query_failure in error.failures:
+                log_failure("Proxy DNS query", query_failure)
 
     def handle(self) -> None:
         """Forward one request without dumping its headers or payload.
@@ -444,72 +451,79 @@ class ProxyHandler(socketserver.BaseRequestHandler):
 
         Forwarding gives both peer sockets a fresh bounded write timeout.
         """
-        phase = "request admission"
+        failure_stage = "request admission"
 
         try:
-            (header, remainder) = receive_headers(self.request)
-            (method, host, port, forwarded_header) = self.destination(header)
+            (request_header, initial_upstream_bytes) = receive_headers(self.request)
 
-            with self.connect(host, port) as outbound:
+            (request_method, destination_hostname, destination_port, forwarded_header) = self.destination(
+                request_header
+            )
+
+            with self.connect(destination_hostname, destination_port) as upstream_socket:
                 # sendall may fail after writing a prefix; mark the phase before
                 # the first HTTP header or CONNECT-success write is attempted.
                 # https://github.com/numpde/magnet-deploy/blob/2d4ee50b0359e71900fce9289ea01f46d0f41249/repository_checks/test_image_build_proxy.py#L296
-                phase = "forwarding"
+                failure_stage = "forwarding"
 
                 # Header admission leaves its remaining timeout on this client
                 # socket; reset it so forwarding gets a fresh write budget.
                 # https://github.com/numpde/magnet-deploy/blob/2d4ee50b0359e71900fce9289ea01f46d0f41249/scripts/image-build-proxy.py#L312-L315
                 self.request.settimeout(RELAY_IDLE_SECONDS)
 
-                outbound.settimeout(RELAY_IDLE_SECONDS)
+                upstream_socket.settimeout(RELAY_IDLE_SECONDS)
 
-                if method == "CONNECT":
-                    phase = "forwarding CONNECT acknowledgement to client"
+                if request_method == "CONNECT":
+                    failure_stage = "forwarding CONNECT acknowledgement to client"
 
                     self.request.sendall(http_proxy.CONNECT_ESTABLISHED_RESPONSE)
                 else:
-                    phase = "forwarding request headers to upstream"
+                    failure_stage = "forwarding request headers to upstream"
 
-                    outbound.sendall(forwarded_header)
+                    upstream_socket.sendall(forwarded_header)
 
-                if remainder:
-                    phase = "forwarding initial bytes to upstream"
+                if initial_upstream_bytes:
+                    failure_stage = "forwarding initial bytes to upstream"
 
-                    outbound.sendall(remainder)
+                    upstream_socket.sendall(initial_upstream_bytes)
 
-                phase = "forwarding tunnel bytes"
+                failure_stage = "forwarding tunnel bytes"
 
-                relay(self.request, outbound)
-        except (ConnectionError, OSError, UnicodeError, ValueError) as error:
-            if phase == "request admission":
+                relay(self.request, upstream_socket)
+        except (ConnectionError, OSError, UnicodeError, ValueError) as cause:
+            if failure_stage == "request admission":
                 try:
                     self.request.settimeout(1)
-                    self.request.sendall(self.admission_reply(error))
-                except OSError as reply_error:
-                    log_failure("Proxy admission failure reply", reply_error)
+                    self.request.sendall(self.admission_reply(cause))
+                except OSError as reply_failure:
+                    log_failure("Proxy admission failure reply", reply_failure)
 
-            self.report_failure(phase, error)
+            self.report_failure(failure_stage, cause)
 
 
 class ConnectionAdmission:
-    """Bound active connections while allowing the owner to change the limit."""
+    """Reserve a bounded number of concurrent connection workers."""
 
     def __init__(self, max_connections: int) -> None:
+        """Start with a validated positive connection limit."""
         self._lock = threading.Lock()
         self._active_connection_count = 0
 
         self.set_limit(max_connections)
 
     def set_limit(self, max_connections: int) -> None:
+        """Change the limit without revoking already reserved workers."""
         require_type(max_connections, int)
 
-        if not (max_connections > 0):
+        if max_connections <= 0:
             raise ValueError(f"{max_connections=} should be positive")
 
         with self._lock:
             self._connection_limit = max_connections
 
     def acquire(self) -> bool:
+        """Reserve a slot unless the active worker limit has been reached."""
+
         with self._lock:
             if self._active_connection_count >= self._connection_limit:
                 return False
@@ -519,10 +533,14 @@ class ConnectionAdmission:
             return True
 
     def load(self) -> tuple[int, int]:
+        """Return active and configured counts from one locked observation."""
+
         with self._lock:
             return (self._active_connection_count, self._connection_limit)
 
     def release(self) -> None:
+        """Release one reserved worker slot."""
+
         with self._lock:
             if self._active_connection_count == 0:
                 raise RuntimeError(f"{self._active_connection_count=} should be positive")
@@ -537,8 +555,14 @@ class ProxyServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
     request_handler = ProxyHandler
 
-    def __init__(self, address: tuple[str, int], interface: str, *, dns_servers=None):
-        """Own the selected device and the bounded worker slots for this listener."""
+    def __init__(
+        self,
+        address: tuple[str, int],
+        interface: str,
+        *,
+        dns_servers: tuple[str, ...] | None = None,
+    ) -> None:
+        """Own the selected device and bounded worker slots for this listener."""
         self.outbound_interface = interface
         self.dns_servers = dns_servers
         self._slots = ConnectionAdmission(MAX_CONNECTIONS)
@@ -558,8 +582,12 @@ class ProxyServer(socketserver.ThreadingTCPServer):
 
         self.start_reserved_request(request, client_address)
 
-    def start_reserved_request(self, request: socket.socket, client_address: tuple[str, int] | str | bytes) -> None:
-        """Transfer an already reserved slot to a worker, or release it on failure."""
+    def start_reserved_request(
+        self,
+        request: socket.socket,
+        client_address: tuple[str, int] | str | bytes,
+    ) -> None:
+        """Transfer a reserved slot to a worker, or release it on start failure."""
 
         try:
             super().process_request(request, client_address)
@@ -568,7 +596,7 @@ class ProxyServer(socketserver.ThreadingTCPServer):
             raise
 
     def process_request_thread(self, request: socket.socket, client_address: tuple[str, int]) -> None:
-        """Release the worker's slot after success, request failure or cleanup."""
+        """Release the worker's slot after success, failure or cleanup."""
 
         try:
             super().process_request_thread(request, client_address)
@@ -581,14 +609,23 @@ class ProxyServer(socketserver.ThreadingTCPServer):
 
 
 class UnixProxyServer(ProxyServer):
-    """Serve the same destination proxy through a caller-owned private socket."""
+    """Serve the destination proxy through a caller-owned private socket."""
 
     address_family = socket.AF_UNIX
 
-    def __init__(self, address: pathlib.Path, interface: str, *, dns_servers=None):
+    def __init__(
+        self,
+        address: pathlib.Path,
+        interface: str,
+        *,
+        dns_servers: tuple[str, ...] | None = None,
+    ) -> None:
+        """Bind an exclusive Unix socket on the selected outbound device."""
         super().__init__(str(address), interface, dns_servers=dns_servers)
 
-    def server_bind(self):
+    def server_bind(self) -> None:
+        """Bind without replacing an existing path, then restrict socket access."""
+
         # Never unlink an existing path. The launcher owns the private parent
         # and removes it only after every container borrower has retired.
         super().server_bind()
@@ -599,34 +636,36 @@ class UnixProxyServer(ProxyServer):
 class UnixRelayHandler(socketserver.BaseRequestHandler):
     """Forward bytes to the Unix gateway, with no IP destination fallback."""
 
-    def handle(self):
-        phase = "gateway connection"
+    def handle(self) -> None:
+        """Connect to the gateway and relay until either direction closes."""
+        failure_stage = "gateway connection"
 
         try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as gateway:
-                gateway.settimeout(CONNECT_SECONDS)
-                gateway.connect(self.server.gateway_socket)
-                phase = "forwarding"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as gateway_socket:
+                gateway_socket.settimeout(CONNECT_SECONDS)
+                gateway_socket.connect(self.server.gateway_socket)
+                failure_stage = "forwarding"
 
-                relay(self.request, gateway)
-        except OSError as error:
-            if phase == "gateway connection":
+                relay(self.request, gateway_socket)
+        except OSError as cause:
+            if failure_stage == "gateway connection":
                 try:
                     self.request.settimeout(1)
 
                     self.request.sendall(http_proxy.closing_response(HTTPStatus.BAD_GATEWAY))
-                except OSError as reply_error:
-                    log_failure("Proxy relay admission failure reply", reply_error)
+                except OSError as reply_failure:
+                    log_failure("Proxy relay admission failure reply", reply_failure)
 
-            log_failure(f"Proxy relay {phase = }", error)
+            log_failure(f"Proxy relay phase = {failure_stage!r}", cause)
 
 
 class UnixRelayServer(ProxyServer):
-    """Bound loopback TCP workers and carry their proxy traffic over Unix."""
+    """Bound loopback workers and carry their proxy traffic over Unix."""
 
     request_handler = UnixRelayHandler
 
-    def __init__(self, address: tuple[str, int], gateway_socket: pathlib.Path):
+    def __init__(self, address: tuple[str, int], gateway_socket: pathlib.Path) -> None:
+        """Connect the TCP listener to the selected private gateway socket."""
         self.gateway_socket = str(gateway_socket)
 
         super().__init__(address, "system")
@@ -686,46 +725,51 @@ def bound_proxy(interface: str, *, dns_servers: tuple[str, ...]) -> Iterator[int
                 serving_thread.join()
 
 
-def publish_readiness(ready_file, content):
+def publish_readiness(ready_file: pathlib.Path, content: str) -> None:
     """Publish complete private readiness without replacing any prior receipt."""
 
     try:
-        (descriptor, temporary) = tempfile.mkstemp(prefix=".proxy-ready.", dir=ready_file.parent)
+        (staging_descriptor, staging_path) = tempfile.mkstemp(prefix=".proxy-ready.", dir=ready_file.parent)
     except OSError:
         raise SystemExit("Cannot start proxy: a private readiness staging file could not be created.") from None
 
-    published = False
+    readiness_was_published = False
 
     try:
-        with os.fdopen(descriptor, "w", encoding="ascii") as ready:
-            ready.write(content)
+        with os.fdopen(staging_descriptor, "w", encoding="ascii") as staging_file:
+            staging_file.write(content)
 
         # mkstemp creates private bytes. Linking after close publishes
         # only complete content and cannot overwrite a file or symlink.
         # https://github.com/numpde/magnet-deploy/blob/2d4ee50b0359e71900fce9289ea01f46d0f41249/scripts/image-build-proxy.py#L398-L410
-        os.link(temporary, ready_file, follow_symlinks=False)
+        os.link(staging_path, ready_file, follow_symlinks=False)
 
-        published = True
-    except OSError as error:
-        error_type = type(error).__name__
+        readiness_was_published = True
+    except OSError as publication_error:
+        failure_type_name = type(publication_error).__name__
 
-        raise SystemExit(f"Cannot start proxy: readiness publication failed ({error_type = }).") from None
+        raise SystemExit(
+            f"Cannot start proxy: readiness publication failed (error_type = {failure_type_name!r})."
+        ) from None
     finally:
         try:
-            pathlib.Path(temporary).unlink()
+            pathlib.Path(staging_path).unlink()
         except OSError:
             # Upstream can report creation failure after link succeeded.
             # The complete receipt remains usable; only private staging-alias
             # cleanup is unconfirmed. Never roll back by a replaceable path.
             # https://github.com/numpde/magnet-deploy/blob/2d4ee50b0359e71900fce9289ea01f46d0f41249/scripts/image-build-proxy.py#L406-L410
             # silent-defaults: allow-contract -- Report the observed publication outcome independently of failed temporary-alias cleanup; proof=repository_checks/test_proxy_posture.py::ImageBuildProxyWorkerTests.test_readiness_publication_failure_survives_temporary_cleanup_failure
-            outcome = (
+            readiness_outcome = (
                 "Readiness was published; serving will continue."
-                if published
+                if readiness_was_published
                 else "Readiness publication did not complete."
             )
 
-            sys.stderr.write(f"{outcome = } Cannot confirm temporary readiness cleanup at {temporary = }.\n")
+            sys.stderr.write(
+                f"outcome = {readiness_outcome!r} Cannot confirm temporary readiness cleanup at "
+                f"temporary = {staging_path!r}.\n"
+            )
 
 
 def main() -> None:
@@ -735,89 +779,107 @@ def main() -> None:
     Unix gateway publishes its socket path; a loopback relay publishes its port.
     The launcher grants the worker only the relay's networkless namespace.
     """
-    parser = argparse.ArgumentParser()
+    argument_parser = argparse.ArgumentParser()
 
-    parser.add_argument(
+    argument_parser.add_argument(
         "--log-level",
         choices=tuple(logging.getLevelNamesMapping()),
         default=DEFAULT_LOG_LEVEL,
         help="Severity for this proxy's own logs.",
     )
 
-    upstream = parser.add_mutually_exclusive_group(required=True)
+    egress_source_options = argument_parser.add_mutually_exclusive_group(required=True)
 
-    upstream.add_argument("--interface")
-    upstream.add_argument("--relay-socket", type=pathlib.Path, help="Private Unix gateway for a loopback-only relay.")
-    listener = parser.add_mutually_exclusive_group(required=True)
+    egress_source_options.add_argument("--interface")
 
-    listener.add_argument("--port", type=int, help="Listener port; 0 asks the kernel to choose a free port.")
-
-    listener.add_argument(
-        "--unix-socket",
+    egress_source_options.add_argument(
+        "--relay-socket",
         type=pathlib.Path,
-        help="Private Unix listener; an existing path is never replaced."
+        help="Private Unix gateway for a loopback-only relay.",
     )
 
-    parser.add_argument("--ready-file", type=pathlib.Path, required=True)
+    listener_options = argument_parser.add_mutually_exclusive_group(required=True)
 
-    parser.add_argument(
+    listener_options.add_argument(
+        "--port",
+        type=int,
+        help="Listener port; 0 asks the kernel to choose a free port.",
+    )
+
+    listener_options.add_argument(
+        "--unix-socket",
+        type=pathlib.Path,
+        help="Private Unix listener; an existing path is never replaced.",
+    )
+
+    argument_parser.add_argument("--ready-file", type=pathlib.Path, required=True)
+
+    argument_parser.add_argument(
         "--resolver-file",
         type=pathlib.Path,
         help="Captured DNS configuration; no fallback to host or container resolvers.",
     )
 
-    args = parser.parse_args()
+    command_options = argument_parser.parse_args()
 
-    configure_logging(args.log_level)
+    configure_logging(command_options.log_level)
 
-    if args.relay_socket is not None:
+    if command_options.relay_socket is not None:
         require_container()
 
-        if args.unix_socket is not None:
-            parser.error("--relay-socket requires a TCP --port listener")
+        if command_options.unix_socket is not None:
+            argument_parser.error("--relay-socket requires a TCP --port listener")
 
-        with UnixRelayServer(("127.0.0.1", args.port), args.relay_socket) as server:
+        with UnixRelayServer(("127.0.0.1", command_options.port), command_options.relay_socket) as proxy_server:
             publish_readiness(
-                args.ready_file,
-                f"{server.server_address[1]}\n",  # machine-string: readiness consumers parse the port as a numeric line; debug labels would change the protocol.
+                command_options.ready_file,
+                f"{proxy_server.server_address[1]}\n",  # machine-string: readiness consumers parse the port as a numeric line; debug labels would change the protocol.
             )
 
-            server.serve_forever()
+            proxy_server.serve_forever()
 
         return
 
     try:
-        if args.interface != "system":
-            require_interface(args.interface)
+        if command_options.interface != "system":
+            require_interface(command_options.interface)
 
         dns_servers = None
 
-        if args.resolver_file is not None:
-            dns_servers = _dns_servers(args.resolver_file, interface=args.interface)
-    except (ValueError, OSError) as error:
-        log_failure("Proxy startup admission", error)
+        if command_options.resolver_file is not None:
+            dns_servers = _dns_servers(command_options.resolver_file, interface=command_options.interface)
+    except (ValueError, OSError) as startup_error:
+        log_failure("Proxy startup admission", startup_error)
         raise SystemExit(1) from None
 
     # Prove interface binding before publishing readiness, without any transfer.
-    if args.interface != "system":
-        require_device_binding(args.interface)
+    if command_options.interface != "system":
+        require_device_binding(command_options.interface)
 
-    if args.unix_socket is not None:
-        with UnixProxyServer(args.unix_socket, args.interface, dns_servers=dns_servers) as server:
+    if command_options.unix_socket is not None:
+        with UnixProxyServer(
+            command_options.unix_socket,
+            command_options.interface,
+            dns_servers=dns_servers,
+        ) as proxy_server:
             publish_readiness(
-                args.ready_file,
-                f"{server.server_address}\n",  # machine-string: readiness consumers parse the socket address line; debug labels would change the protocol.
+                command_options.ready_file,
+                f"{proxy_server.server_address}\n",  # machine-string: readiness consumers parse the socket address line; debug labels would change the protocol.
             )
 
-            server.serve_forever()
+            proxy_server.serve_forever()
     else:
-        with ProxyServer(("127.0.0.1", args.port), args.interface, dns_servers=dns_servers) as server:
+        with ProxyServer(
+            ("127.0.0.1", command_options.port),
+            command_options.interface,
+            dns_servers=dns_servers,
+        ) as proxy_server:
             publish_readiness(
-                args.ready_file,
-                f"{server.server_address[1]}\n",  # machine-string: readiness consumers parse the port as a numeric line; debug labels would change the protocol.
+                command_options.ready_file,
+                f"{proxy_server.server_address[1]}\n",  # machine-string: readiness consumers parse the port as a numeric line; debug labels would change the protocol.
             )
 
-            server.serve_forever()
+            proxy_server.serve_forever()
 
 
 if __name__ == "__main__":
