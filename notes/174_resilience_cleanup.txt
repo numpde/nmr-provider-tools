@@ -197,3 +197,23 @@ package.sh and container_operation.sh retain phase and lifecycle ownership.
 Recent path touches reflect these existing owners, not a new recovery framework.
 Waivers: none added to runtime policy; narrow Ruffer import/subprocess annotations
 describe the existing admitted container and fixed command boundaries.
+
+Qualified publication, 2026-12-09
+---------------------------------
+SDK 0.17.11 is public from source a4356fb38507c60e07da08b557f61c30b1f5f4fd.
+The native owner qualified original and rebuilt artifacts and every installed
+role, sealed nine exact hashes, uploaded a draft, downloaded and compared its
+bytes, then published. Preparation: 20261209-114656-971597_release-prepare;
+publication: 20261209-115440-730310_release-publish. Final native role: 319 checks.
+The independently audited candidate remains under
+release-artifacts/v0.17.11-resilience. Generated listing commit: 993985ab.
+
+The native update selects archive SHA256
+721913cdd8a1364f132616c37a2d56e404d0b89921cb04f256ff345676ff3d4b
+and manifest SHA256
+b738179cfa7d01d06597f1b5786e6f8bc2e39c276fce4dabf268ec613b8f4efe.
+Only hub/release.json and hub/bootstrap/acquisition-manifest.json change: the
+bootstrap source itself is unchanged. Runtime locks remain provider-core 0.17.9.
+Source updates require a named network device; default-routing selection was
+refused without changes, and the supported local wlp1s0 route succeeded.
+ProArt activation and acceptance readback are still pending.
