@@ -320,6 +320,8 @@ help:
 	  'make help                        Show maintained commands.' \
 	  'make tests                       Run all current validation lanes.' \
 	  'make images/retire DOCKER_CONTEXT=<context> Retire exact obsolete project images, preserving current selections and borrowers.' \
+	  'make cleanup/timer/install DOCKER_CONTEXT=<context> Bind daily image and run cleanup to this checkout and local engine.' \
+	  'make operations/reconcile RUN=<dated-run.in-progress> DOCKER_CONTEXT=<context> Close an abandoned wrapper after current borrower checks; preserve its unknown original outcome.' \
 	  'make engine/cache/gc/install DOCKER_CONTEXT=<context> ENGINE_CONFIG=/absolute/daemon.json Install per-engine cache GC without restarting Docker.' \
 	  'make engine/cache/gc DOCKER_CONTEXT=<context> ENGINE_CONFIG=/absolute/daemon.json Apply the native cache thresholds now.' \
 	  'make tests/repository [TEST_PATTERN=test_<name>.py] Run repository-specific behavior and authority checks offline.' \
