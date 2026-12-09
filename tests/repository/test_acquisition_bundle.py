@@ -569,15 +569,8 @@ shift
             self.assertNotIn("network_mode", initialization_worker)
             self.assertEqual(worker["volumes"], initialization["volumes"])
 
-            for shell in (
-                "weights.sh",
-                "acquire.sh",
-                "deployment.sh",
-                "container_operation.sh",
-                "docker_context.sh",
-                "image_lifecycle.sh",
-            ):
-                subprocess.run(["bash", "-n", str(extracted / "tools" / shell)], check=True, timeout=3)
+            for shell in (extracted / "tools").glob("*.sh"):
+                subprocess.run(["bash", "-n", str(shell)], check=True, timeout=3)
 
             consumer = root / "consumer with spaces"
 
@@ -775,7 +768,45 @@ operation_run untimed --network none fixture-image
             self.assertNotEqual(0, probe.returncode)
             self.assertIn(str(run), probe.stderr)
             self.assertIn("is unfinished", probe.stderr)
-            subprocess.run([*command, "fail", str(run), "--exit-status", "23"], cwd=extracted, check=True, timeout=3)
+
+            engine_bin = root / "recovery-bin"
+
+            engine_bin.mkdir()
+            command_fixture = ROOT / "tests/repository/fixtures/recovery-command"
+
+            for command_name in ("git", "docker"):
+                (engine_bin / command_name).symlink_to(command_fixture)
+
+            recovered = subprocess.run(
+                [
+                    "bash",
+                    str(maintenance),
+                    "exec",
+                    "--root",
+                    str(consumer),
+                    "--",
+                    "bash",
+                    "-eu",
+                    str(extracted / "tools/run_recovery.sh"),
+                    str(consumer),
+                    "unix:///fixture.sock",
+                    run.name,
+                ],
+                env=probe_environment | {"PATH": str(engine_bin) + os.pathsep + os.environ["PATH"]},
+                cwd=consumer,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=20,
+            )
+
+            self.assertEqual(0, recovered.returncode, msg=recovered.stderr)
+            abandoned_run = pathlib.Path(recovered.stdout.splitlines()[0])
+            abandoned_result = json.loads((abandoned_run / "images.json").read_text())
+
+            self.assertEqual("abandoned", abandoned_result["wrapper_state"])
+            self.assertIsNone(abandoned_result["original_exit_status"])
+            self.assertEqual("unknown", abandoned_result["original_effect_outcome"])
 
     def fixture(self, root):
         source = root / "source"

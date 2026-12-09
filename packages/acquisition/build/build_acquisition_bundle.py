@@ -50,6 +50,8 @@ SOURCE_FILES = MappingProxyType(
         "hub/image_build.py": False,
         "tools/image_retirement.sh": False,
         "hub/image_retirement.py": False,
+        "tools/run_recovery.sh": False,
+        "hub/run_recovery.py": False,
         "tools/test.sh": False,
         "hub/test_suite.py": False,
         "tools/package.sh": False,
