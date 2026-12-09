@@ -21,10 +21,10 @@ Checklist
 [x] Review affected cleanup ownership after the cache correction.
 [x] Review effective container authority after the cache correction.
 [x] Review useful operator failure diagnostics and remaining recovery pressure.
-[ ] Run Ruffer on touched modules; adjudicate findings without blanket waivers
+[x] Run Ruffer on touched modules; adjudicate findings without blanket waivers
     or unrelated style churn. Use focused native container checks.
-[ ] Independently audit each actual diff; commit coherent slices with rationale.
-[ ] Review the final affected paths again until no new actionable issues remain.
+[x] Independently audit each actual diff; commit coherent slices with rationale.
+[x] Review the final affected paths again until no new actionable issues remain.
 [ ] Deliver reviewed shared tools through their release/adoption owner as needed;
     use Git and native acquisition on ProArt, never direct artifact copies.
 [ ] Record precise validation, delivery status and remaining limitations.
@@ -160,3 +160,40 @@ Ruffer cleanup. Container admission still precedes SDK/test-helper imports;
 standard-library imports no longer need E402 exceptions. Only the intentional
 later imports carry narrow Ruffer annotations. Independent error-contract review
 found no disclosure, cause, status or effect-truth issue.
+
+Single-capture end-state review
+-------------------------------
+Peak and Net now derive initial reporting and service admission from the same
+ConfigurationSnapshot. Later session reporting deliberately keeps its existing
+reload callback. Chef's manual client uses that shared snapshot owner instead
+of parsing TOML itself. Independent actual-diff reviews passed. Existing native
+checks passed: Peak composition 12, Net configuration 27 and process behavior 15,
+and Chef manual client 1. Magnet's earlier single-capture change passed its six
+SDK service checks. Runtime SDK locks and scientific values are unchanged.
+
+The end-state, code-beauty and final change-admission reviews found no further
+shared-owner correction.
+The exact-hub-pin guard on existing build records remains: adoption needs native
+rebuild records for the new tools, rather than interpreting another version's
+records as current. packages/check remains the documented Python/Wheelhouse
+lock check; OS acquisition and capture retain their own existing phase owners.
+
+Release preparation
+-------------------
+SDK 0.17.11 is the host-tool delivery version for these changes. Runtime locks
+may remain provider-core 0.17.9. Exact artifact qualification and public release
+are still pending; no deployment is implied by local commits or version edits.
+
+Change-admission record
+-----------------------
+Invariant: an offline OS context contains exactly one successful APT selection;
+initial reporting and provider startup refer to the same root revision.
+Owner: shared acquisition/capture phases and ConfigurationSnapshot composition.
+Failure-Boundary: native APT exit, archive hash verification and startup decoding.
+Evidence: native APT regression, cancellation probe and focused provider suites
+recorded above. Existing filename manifests remain a supported cache input.
+Hotspot-Decision: keep image_build.py as the captured-build projection owner;
+package.sh and container_operation.sh retain phase and lifecycle ownership.
+Recent path touches reflect these existing owners, not a new recovery framework.
+Waivers: none added to runtime policy; narrow Ruffer import/subprocess annotations
+describe the existing admitted container and fixed command boundaries.

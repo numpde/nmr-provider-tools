@@ -383,9 +383,14 @@ make build PROFILE=<role> DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse
 
 Acquisition uses the Tool's verified artifact publication. Offline checks and
 builds read the shared cache with networking disabled. Lock refresh is explicit;
-acquisition and builds never update dependency selections. SDK artifact recipes
-select the completed environment records and install only the candidate wheel
-into a disposable layer; they never resolve another dependency graph.
+acquisition and builds leave committed dependency intent unchanged. SDK artifact
+recipes select the completed environment records and install only the candidate
+wheel into a disposable layer; they never resolve another dependency graph.
+
+Profiles declaring `os-packages` ask APT for the archive set compatible with the
+captured base and pinned direct OS packages. Acquisition reuses matching cached
+archives and publishes that set after worker retirement. Offline builds verify
+and capture the published set. An APT download failure leaves it unchanged.
 
 Private diagnostics candidates use the same commands with an explicitly selected
 private `WHEELHOUSE`, containing the exact locked public wheels and the issued
