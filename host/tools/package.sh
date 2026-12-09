@@ -110,31 +110,27 @@ package_install() {
 }
 
 package_acquire_os() {
-    # APT verifies repository metadata and selects the pinned OS intent. Its
-    # cache is an explicit output; only a successful transfer is published.
+    # APT owns the exact transaction. Its private archives can reuse verified
+    # cache bytes; the network worker never writes the shared published cache.
     [[ -e $package_stage/os-pool.txt ]] || return 0
-    local os_pool
+    local os_pool os_downloads=$operation_directory/os-downloads
     local -a os_packages=() os_grants=() os_command=()
     read -r os_pool < "$package_stage/os-pool.txt"
-    mkdir -p -- "$os_pool/partial"
+    mkdir -p -- "$os_pool"
+    mkdir -- "$os_downloads"
     mapfile -d '' -t os_packages < "$package_stage/os-packages.argv"
     os_grants=(--read-only --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory 2g --pids-limit 64
-        --tmpfs /tmp:rw,nosuid,nodev,size=512m --mount "type=bind,src=$os_pool,dst=/archives" --entrypoint /bin/sh)
-    os_command=(-eu -c '
-        mkdir -p /tmp/apt/lists/partial
-        # APT normally switches root to _apt with setgroups/seteuid. This
-        # no-capability worker must retain its mapped container-root identity.
-        apt-get -o Acquire::Retries=3 -o APT::Sandbox::User=root -o Dir::State::lists=/tmp/apt/lists -o Dir::Cache::archives=/archives \
-            -o Acquire::http::Proxy="$http_proxy" -o Acquire::https::Proxy="$https_proxy" update
-        apt-get -o Acquire::Retries=3 -o APT::Sandbox::User=root -o Dir::State::lists=/tmp/apt/lists -o Dir::Cache::archives=/archives \
-            -o Acquire::http::Proxy="$http_proxy" -o Acquire::https::Proxy="$https_proxy" \
-            --download-only --reinstall --no-install-recommends --yes install "$@"
-    ' apt-packages "${os_packages[@]}")
+        --tmpfs /tmp:rw,nosuid,nodev,size=512m
+        --mount "type=bind,src=$os_pool,dst=/pool,readonly"
+        --mount "type=bind,src=$os_downloads,dst=/archives"
+        --mount "type=bind,src=$package_stage/hub,dst=/shared-tools,readonly"
+        --entrypoint /usr/local/bin/python)
+    os_command=(-B /shared-tools/hub/image_build.py os-acquire /pool /archives "${os_packages[@]}")
     operation_call --controller --acquisition-receipt "$package_run/logs/os-packages.retired" 'OS package acquisition' untimed stdio \
         bash "$package_tools/acquire.sh" "$NMR_SELECTED_DOCKER_ENDPOINT" "$package_base" "$package_route" \
         --retired-receipt "$package_run/logs/os-packages.retired" "${os_grants[@]}" -- "${os_command[@]}" \
         > "$package_run/logs/os-packages.log" 2>&1
-    package_project os-publish "$package_run"
+    package_project os-publish "$package_run" "$os_downloads"
 }
 
 package_resolver() {

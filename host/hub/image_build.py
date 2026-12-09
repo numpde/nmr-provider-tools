@@ -11,6 +11,8 @@ import hashlib
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -20,7 +22,7 @@ from typing import Any
 # Direct isolated scripts and package imports use the same dependency root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hub.work import read_image_id, read_record, run_lock, run_snapshot, selected_output, write_record
+from hub.work import directory_lease, read_image_id, read_record, run_lock, run_snapshot, selected_output, write_record
 
 from acquisition_tool.context import (
     materialize_git,
@@ -1459,8 +1461,136 @@ def installed_arguments(operation_run: Path) -> None:
     )
 
 
-def retain_os_packages(operation_run: Path, *, publish: bool) -> None:
-    """APT admits downloads; retain their exact bytes for the offline installer."""
+def os_package_name(package_name: str) -> str:
+    """Admit a persisted APT archive name before using it below a cache root."""
+
+    if not ((Path(package_name).name == package_name) and package_name.endswith('.deb')):
+        raise ValueError(f'Cannot retain OS package: {package_name!r} is not a .deb filename')
+
+    return package_name
+
+
+def acquire_os_packages(*, os_pool: Path, download_directory: Path, package_specifications: list[str]) -> None:
+    """Reuse verified cache bytes for exactly this worker's native APT plan."""
+
+    with tempfile.TemporaryDirectory(prefix='os-acquire-') as apt_directory:
+        lists_directory = Path(apt_directory) / 'lists'
+        plan_archives = Path(apt_directory) / 'plan-archives'
+
+        (lists_directory / 'partial').mkdir(parents=True)
+        (plan_archives / 'partial').mkdir(parents=True)
+
+        apt_environment = os.environ | {'LC_ALL': 'C'}
+
+        apt_arguments = [
+            '/usr/bin/apt-get',
+            '-o',
+            'Acquire::Retries=3',
+            '-o',
+            'Acquire::ForceHash=SHA256',
+            '-o',
+            'APT::Sandbox::User=root',
+            '-o',
+            f'Dir::State::lists={lists_directory}',
+            '-o',
+            f'Acquire::http::Proxy={os.environ["http_proxy"]}',
+            '-o',
+            f'Acquire::https::Proxy={os.environ["https_proxy"]}',
+        ]
+
+        subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed APT program and captured package pins.
+            [*apt_arguments, 'update'],
+            env=apt_environment,
+            check=True,
+        )
+
+        installation_arguments = [
+            '--download-only',
+            '--reinstall',
+            '--no-install-recommends',
+            '--yes',
+            'install',
+            *package_specifications,
+        ]
+
+        plan_output = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed APT program and captured package pins.
+            [
+                *apt_arguments,
+                '-o',
+                f'Dir::Cache::archives={plan_archives}',
+                '--quiet=2',
+                '--print-uris',
+                *installation_arguments,
+            ],
+            env=apt_environment,
+            check=True,
+            stdout=subprocess.PIPE,
+            text=True,
+        ).stdout
+
+        selected_archives = {}
+
+        for (archive_line_number, archive_line) in enumerate(plan_output.splitlines(), start=1):
+            if not archive_line.strip():
+                continue
+
+            try:
+                (_, package_name, size_text, archive_hash) = shlex.split(archive_line)
+            except ValueError as malformed_plan:
+                raise ValueError(
+                    f'Cannot acquire OS packages: APT returned an invalid archive plan at line {archive_line_number}'
+                ) from malformed_plan
+
+            package_name = os_package_name(package_name)
+
+            if not (
+                size_text.isdecimal() and (int(size_text) > 0) and re.fullmatch(r'SHA256:[0-9a-f]{64}', archive_hash)
+            ):
+                raise ValueError(f'Cannot acquire OS package {package_name!r}: APT did not supply a positive size and SHA256')
+
+            if not (package_name not in selected_archives):
+                raise ValueError(f'Cannot acquire OS package {package_name!r}: APT selected its archive more than once')
+
+            selected_archives[package_name] = archive_hash.removeprefix('SHA256:')
+
+        if not ((not package_specifications) or selected_archives):
+            raise ValueError('Cannot acquire OS packages: APT returned no archives for the requested pinned packages')
+
+        selection_path = os_pool / 'selection.json'
+        cached_selection = read_record(selection_path) if selection_path.exists() else {}
+
+        cached_names = {
+            expected_digest: os_package_name(package_name)
+            for (package_name, expected_digest) in cached_selection.items()
+        }
+
+        for (package_name, expected_digest) in selected_archives.items():
+            cached_name = cached_names.get(expected_digest, expected_digest + '.deb')
+
+            try:
+                observed_digest = copy_input(
+                    input_path=os_pool / cached_name,
+                    captured_path=download_directory / package_name
+                )
+            except FileNotFoundError:
+                continue
+
+            if observed_digest != expected_digest:
+                (download_directory / package_name).unlink()
+
+                sys.stderr.write(f'Cached OS package {package_name!r} has changed; APT will acquire verified bytes.\n')
+
+        subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed APT program and captured package pins.
+            [*apt_arguments, '-o', f'Dir::Cache::archives={download_directory}', *installation_arguments],
+            env=apt_environment,
+            check=True,
+        )
+
+        write_record(download_directory / 'selection.json', selected_archives)
+
+
+def retain_os_packages(operation_run: Path, *, acquisition_directory: Path | None = None) -> None:
+    """Capture one admitted selection; accumulated cache contents are not intent."""
     captured_inputs = operation_run / 'inputs'
     os_context = captured_inputs / 'os_packages'
 
@@ -1471,21 +1601,34 @@ def retain_os_packages(operation_run: Path, *, publish: bool) -> None:
 
     os_pool = Path((captured_inputs / 'os-pool.txt').read_text().strip())
 
-    if publish:
-        package_digests = {package_path.name: digest(package_path) for package_path in sorted(os_pool.glob('*.deb'))}
+    package_source = os_pool if acquisition_directory is None else acquisition_directory
+    package_digests = read_record(package_source / 'selection.json')
+    published_archives = {}
 
-        write_record(os_pool / 'selection.json', package_digests)
-    else:
-        package_digests = read_record(os_pool / 'selection.json')
-
-    for (package_name, expected_digest) in package_digests.items():
-        if not ((Path(package_name).name == package_name) and package_name.endswith('.deb')):
-            raise ValueError(f'Cannot retain OS package: {package_name!r} is not a .deb filename')
-
-        observed_digest = copy_input(input_path=os_pool / package_name, captured_path=os_context / package_name)
+    for (archive_name, expected_digest) in package_digests.items():
+        package_name = os_package_name(archive_name)
+        observed_digest = copy_input(input_path=package_source / package_name, captured_path=os_context / package_name)
 
         if not (observed_digest == expected_digest):
             raise ValueError(f'Cannot retain OS package {package_name}: cached bytes changed since acquisition')
+
+        if acquisition_directory is not None:
+            with tempfile.TemporaryDirectory(prefix='.os-publish-', dir=os_pool) as cache_staging_directory:
+                staged_archive = Path(cache_staging_directory) / package_name
+                retained_digest = copy_input(input_path=os_context / package_name, captured_path=staged_archive)
+
+                if not (retained_digest == expected_digest):
+                    raise ValueError(f'Cannot publish OS package {package_name!r}: captured bytes changed during publication')
+
+                cached_name = expected_digest + '.deb'
+
+                staged_archive.replace(os_pool / cached_name)
+
+            published_archives[cached_name] = expected_digest
+
+    if acquisition_directory is not None:
+        with directory_lease(os_pool, exclusive=True, blocking=True):
+            write_record(os_pool / 'selection.json', published_archives)
 
 
 def capture_tests(*, repository_root: Path, operation_run: Path) -> None:
@@ -2208,9 +2351,15 @@ def main(phase_arguments: list[str]) -> None:
         case ['installation', operation_directory]:
             installed_arguments(Path(operation_directory))
         case ['os-capture', operation_directory]:
-            retain_os_packages(Path(operation_directory), publish=False)
-        case ['os-publish', operation_directory]:
-            retain_os_packages(Path(operation_directory), publish=True)
+            retain_os_packages(Path(operation_directory))
+        case ['os-acquire', os_pool_directory, download_directory, *package_specifications]:
+            acquire_os_packages(
+                os_pool=Path(os_pool_directory),
+                download_directory=Path(download_directory),
+                package_specifications=package_specifications,
+            )
+        case ['os-publish', operation_directory, acquisition_directory]:
+            retain_os_packages(Path(operation_directory), acquisition_directory=Path(acquisition_directory))
         case ['failed-build-refs', operation_directory, profile_name, *prior_native_groups]:
             (native_group_ref, native_ref_ids) = failed_build_refs(
                 Path(operation_directory),

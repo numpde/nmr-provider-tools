@@ -1,0 +1,86 @@
+Legacy-path and resilience cleanup, 2026-12-09
+============================================
+
+Goal: reduce duplicated authority, obsolete paths and manual recovery across
+the shared host tools, six providers and relevant API consumers. Work window
+starts 09:36 UTC and continues through at least 12:36 UTC. Scientific behavior,
+credentials, retained data and unrelated changes remain outside this cleanup.
+
+Apply QA/QC reviews one at a time. Verify each finding at its actual owner,
+make a small correction, run focused existing checks and obtain independent
+review before publishing. Revisit earlier reviews affected by later changes.
+Do not add frameworks, repeated proofs or cosmetic rewrites to fill the window.
+
+Checklist
+---------
+[ ] Authority/proof review: remove unused configuration and import entrypoints;
+    keep real input, lifecycle, resource and durable-state checks.
+[x] OS acquisition: derive the offline archive set from the successful APT
+    selection, never from everything accumulated in a shared cache directory.
+    Preserve valid cache reuse and the previous selection after failed refresh.
+[ ] Review affected cleanup and container authority after the cache correction.
+[ ] Review useful operator failure diagnostics and remaining recovery pressure.
+[ ] Run Ruffer on touched modules; adjudicate findings without blanket waivers
+    or unrelated style churn. Use focused native container checks.
+[ ] Independently audit each actual diff; commit coherent slices with rationale.
+[ ] Review the final affected paths again until no new actionable issues remain.
+[ ] Deliver reviewed shared tools through their release/adoption owner as needed;
+    use Git and native acquisition on ProArt, never direct artifact copies.
+[ ] Record precise validation, delivery status and remaining limitations.
+
+Verified initial findings
+-------------------------
+Magnet's unused ProviderProduct.configure(bytes) reparsed configuration beside
+the startup snapshot entrypoint. Removed in 302a91dd; the six existing SDK
+service integration checks passed in native test 20261209-095318-121055_test.
+
+SECS stored unused mock booleans on HelloPolicy as well as the actual Startup
+authority. Removed only the unused fields and writes in 448ad46. Presentation
+overrides and execution gating remain.
+The existing 95 provider checks passed in 20261209-095446-675066_test.
+
+Chef and MolDeTr contain unused package-mode import branches beside the flat
+imports used by their image entrypoints, manual runner and maintained tests.
+Independent source review found no supported package-mode caller. Removed in
+Chef 79f668c and MolDeTr 767d492. Their existing provider suites passed (39 Chef
+checks, 12 MolDeTr checks); no new tests were added for these import deletions.
+
+Magnet also read initial reporting policy before separately acquiring its
+startup configuration. In 4b39dd05, main acquires one ConfigurationSnapshot for
+both. Reporting is decoded first so existing startup-failure policy remains;
+the callback for later sessions still deliberately rereads settings. Independent
+review passed, as did the six existing SDK service checks in
+20261209-100527-870690_test.
+
+The prior package publisher selected every *.deb in its accumulated OS cache,
+then the offline Dockerfile installed every published archive. Old or unrelated
+archives could become part of a later successful selection.
+The correction uses APT's own SHA256 archive plan against an empty private
+directory, seeds only matching cached bytes, then performs the ordinary native
+APT download. The network worker has read-only cache access. Native operation
+scratch owns its downloads, including failure cleanup and preservation when
+retirement is uncertain. Host publication captures this worker's exact selected
+bytes before atomically publishing hash-named cache objects and the latest
+selection. Future builds capture that selected cache set, never a directory glob.
+Existing filename-to-digest cache manifests remain readable.
+
+The 27 existing operation-owner checks passed in
+20261209-100942-738809_test. One focused native APT regression passed in
+20261209-102254-524334_test: loopback HTTP inside the offline checker exercises
+changed transitive dependencies, reuse when a selected upstream archive is
+unavailable, exact offline capture, and preservation after a later failed 404
+refresh. After the fixture's Ruffer cleanup, the same native check passed in
+20261209-102922-613658_test (1.86 seconds). Independent source review found no
+blocker. Ruffer found no issue in changed production functions; the new test
+retains only the copyright-notice advisory. Prior surrounding module findings
+remain outside this behavioral slice.
+
+Initial review found no justified production guard deletion in Peak or Net.
+Net has a minor duplicated test assertion; leave it out of this resilience
+slice. Peak's old-image handoff declarations still have documented consumers.
+
+The two prior ProArt retirement holds still lack final owner receipts. A
+read-only inspection found no current checkout lease, but that is not an engine
+retirement proof. Chef's old stopped provider exit is known; the deployment's
+final outcome is not. MolDeTr's old build has no exact native Buildx reference.
+Do not manufacture command status or close these records from age/absence.
