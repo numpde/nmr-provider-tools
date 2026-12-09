@@ -74,6 +74,8 @@ _operation_initialize() {
     operation_compose_command=()
     declare -gA operation_removal_state=()
     operation_record_run=
+    operation_auto_retire_images=false
+    operation_auto_retire_endpoint=
     operation_log_root=
     operation_source_revision=
     operation_worker_container=
@@ -105,7 +107,7 @@ operation_begin() {
         shift
     done
     [[ $# == 1 || $# == 3 || $# == 4 ]] || { printf '%s\n' 'Cannot begin operation: use ROOT for an anonymous scope or ROOT OPERATION PROFILE [OUTPUT] for a recorded operation.' >&2; return 2; }
-    local record_operation= record_profile= record_output=${4-result.json} revision variable
+    local record_operation= record_profile= record_output=${4-result.json} record_engine= revision variable
     if [[ $# -ge 3 ]]; then
         record_operation=$2
         record_profile=$3
@@ -126,8 +128,16 @@ operation_begin() {
         operation_source_revision=$revision
         # An explicit host scope cannot borrow a Docker image. Unlike an unknown
         # endpoint, it must not block image retirement after a host-only failure.
-        local record_engine=host
+        record_engine=host
         if "$operation_engine_enabled"; then record_engine=$NMR_SELECTED_DOCKER_ENDPOINT; fi
+        case "$record_operation:$record_profile" in
+            build:*|test:*|deployment:*/up|deployment:*/down)
+                if "$operation_engine_enabled"; then
+                    operation_auto_retire_images=true
+                    operation_auto_retire_endpoint=$record_engine
+                fi
+                ;;
+        esac
         operation_record_run=$(python3 -I -S -B "$operation_tools/../hub/work.py" --root "$operation_project_root" begin \
             --operation "$record_operation" --profile "$record_profile" --engine "$record_engine" \
             --revision "$revision" --output "$record_output") || return "$?"
@@ -956,7 +966,28 @@ operation_finish() {
     # Publication belongs to the same lease as capture and execution. A new
     # build/deployment must not race the final image record or retained inputs.
     if "$operation_lease_owned" && "$inference_retirement_confirmed" && [[ ${2-release-lease} == release-lease ]]; then
-        image_lifecycle_unlock || { if [[ $status == 0 ]]; then status=2; fi; }
+        if image_lifecycle_unlock; then
+            operation_lease_owned=false
+        else
+            if [[ $status == 0 ]]; then status=2; fi
+        fi
+    fi
+    # Run the existing retirement transaction only after this operation succeeds,
+    # record is terminal and its checkout lease is gone. Its automatic mode
+    # treats a busy lease as a deferred cleanup; all other failures are a
+    # bounded warning and cannot rewrite this operation's published result.
+    if [[ $status == 0 ]] && "$operation_auto_retire_images" && "$operation_resources_retired" \
+        && "$inference_retirement_confirmed" && ! "$retain_operation" \
+        && ! "$operation_lease_owned" && [[ -n $operation_record_run && $operation_record_run != *.in-progress ]]; then
+        local retirement_status=0 retirement_log=$operation_log_root/automatic-image-retirement.log
+        operation_auto_retire_images=false
+        controller_native 'automatic image retirement' untimed stdio \
+            bash "$operation_tools/image_retirement.sh" "$operation_project_root" \
+            "$operation_auto_retire_endpoint" true > "$retirement_log" 2>&1 || retirement_status=$?
+        if [[ $retirement_status != 0 ]]; then
+            printf -v operation_diagnostic '%s%sAutomatic image retirement did not complete (status %s); the primary operation result is unchanged. See %q.\n' \
+                "$operation_diagnostic" "$inference_diagnostic" "$retirement_status" "$retirement_log"
+        fi
     fi
     public_error+=$operation_diagnostic
     if [[ $status == 0 ]]; then public_success=$operation_success; fi

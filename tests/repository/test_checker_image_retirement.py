@@ -1,5 +1,6 @@
 """Shared retirement preserves selected outputs and unowned image aliases."""
 
+import fcntl
 import json
 import os
 import pathlib
@@ -168,6 +169,41 @@ class ImageRetirementOwnerTests(unittest.TestCase):
     def test_partial_metadata_failure_stops_before_image_removal(self) -> None:
         """A failed batch inspection cannot authorize deletion from its partial output."""
         self._assert_retirement_scenario('partial-inspect')
+
+    def test_automatic_retirement_defers_before_dispatch_when_the_checkout_is_busy(self) -> None:
+        """A competing checkout lease defers automatic cleanup without touching the engine."""
+
+        with tempfile.TemporaryDirectory() as temporary_name:
+            fixture_root = pathlib.Path(temporary_name)
+            checkout_root = fixture_root / 'project'
+            engine_endpoint = 'unix:///fixture.sock'
+            hub_environment = self._seed_checkout(checkout_root, engine_endpoint)
+            tools_directory = self._prepare_owner_tools(fixture_root)
+            checkout_descriptor = os.open(checkout_root, os.O_RDONLY | os.O_DIRECTORY)
+
+            try:
+                fcntl.flock(checkout_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+                retirement_process = subprocess.run(  # ruffer: ignore[ruff-S603] -- Owned fixture argv.
+                    [
+                        '/bin/bash',
+                        str(tools_directory / 'image_retirement.sh'),
+                        str(checkout_root),
+                        engine_endpoint,
+                        'true',
+                    ],
+                    env=os.environ | hub_environment,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+            finally:
+                os.close(checkout_descriptor)
+
+            self.assertEqual(0, retirement_process.returncode, retirement_process.stderr)
+            self.assertEqual('', retirement_process.stdout)
+            self.assertEqual([], list((checkout_root / 'tmp').glob('*_retire*')))
 
     def _seed_checkout(self, checkout_root: pathlib.Path, engine_endpoint: str) -> dict[str, str]:
         """Issue the actual host bundle and record two successful provider builds."""
