@@ -225,7 +225,7 @@ packages/tool packages/prepare packages/lock packages/stage packages/apply packa
 .PHONY: tests/images/identity tests/acquisition/identity tests/acquisition/network help tests tests/repository tests/repository/quality tests/repository/runtime tests/repository/command tests/repository/provisioning tests/repository/release tests/repository/network tests/repository/network/identity
 .PHONY: checks/base-image/download checks/dependencies/download checks/dependencies/check checks/image/build checks/prepare
 .PHONY: delivery/deployment/up delivery/deployment/update delivery/deployment/proxy/restart delivery/deployment/down delivery/deployment/status delivery/deployment/logs delivery/deployment/held delivery/deployment/discard delivery/deployment/retire-old
-.PHONY: delivery/prepare publish/prepare publish/release tests/deployment tests/deployment/route tests/deployment/route/literal delivery/image/build tests/package
+.PHONY: delivery/prepare publish/prepare publish/release tests/deployment tests/deployment/proxy-grants tests/deployment/route tests/deployment/route/literal delivery/image/build tests/package
 .PHONY: package/build tests/unit/provider-core tests/native/provider-core tests/contract/provider-core tests/integration/provider-core tests/integration/provider-core/delivery tests/fuzz/provider-core
 .PHONY: tests/delivery/publisher
 .PHONY: checks/python-cache/clean
@@ -304,6 +304,7 @@ help:
 	  'make tests/deployment/route SHARED_RUNTIME_IMAGE=sha256:<digest> Qualify private API routes with disposable local services.' \
 	  'make tests/deployment/route/literal SHARED_RUNTIME_IMAGE=sha256:<digest> Qualify mapped IP authority through private API routes.' \
 	  'make tests/deployment SHARED_RUNTIME_IMAGE=sha256:<digest> Qualify installed deployment rendering and proxy boundaries.' \
+	  'make tests/deployment/proxy-grants Verify host proxy replacement and reuse admission without an Engine.' \
 	  'make delivery/deployment/up DEPLOYMENT=<name> Start or replace the outbox; retain its queue and the running proxy.' \
 	  'make delivery/deployment/update DEPLOYMENT=<name> WHEELHOUSE=<cache-dir> Prepare and apply the outbox release; retain its queue and running proxy.' \
 	  'make delivery/deployment/proxy/restart DEPLOYMENT=<name> Replace the proxy; active connections can be interrupted and its socket volume is retained.' \
@@ -345,7 +346,10 @@ tests/deployment/route:
 tests/deployment/route/literal:
 	bash operations/delivery/test_routes.sh --literal-ip
 
-tests/deployment:
+tests/deployment/proxy-grants:
+	bash tests/deployment/test_proxy_grants.sh
+
+tests/deployment: tests/deployment/proxy-grants
 	bash operations/delivery/test_deployment.sh
 
 delivery/prepare: packages/intent/check

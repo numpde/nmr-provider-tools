@@ -10,6 +10,8 @@ Image ownership remains recorded until a complete engine inventory confirms abse
 
 `make operations/reconcile RUN=<dated .in-progress directory> DOCKER_CONTEXT=<context>` can close an abandoned build or deployment wrapper after current native clients, input borrowers and dependencies are checked. Its original exit status and effect outcome remain explicitly unknown. Partial output is preserved; reconciliation neither admits nor deletes images.
 
+Explicit shared-proxy replacement accepts a changed executable layout after checking the incumbent service, socket, numeric identity and settings grant. Ordinary proxy reuse still requires the selected executable and fixed grants. For the older deployed layout, prepare the new image, restart the proxy, then bring up the outbox; the queue and socket volumes remain in place.
+
 Ruffer owns portable lint. The duplicate repository scanners and their report machinery are retired; repository-specific source, engine, cleanup, release and example behavior checks remain. Release publication preserves authored notes without imposing a wrapping rule. Process-host, source-transfer and retained-execution failure contracts are now explicit in type annotations.
 
 Adopt the authenticated host release with `make hub/update VERSION=0.17.15 NETWORK_INTERFACE=<local-device>` and `make hub/verify`. Runtime consumers adopt the separately published wheel and its exact dependency artifacts through their existing package owners.

@@ -2,16 +2,16 @@
 # Exercise the actual replacement/reuse admission without an Engine grant.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-[[ $# == 1 && -d $1 ]] || exit 2
-directory=$1
-source "$root/operations/delivery/validation/upstream/docker_inspection.sh"
+[[ $# == 0 ]] || exit 2
+directory=$(mktemp -d)
+trap 'rm -rf -- "$directory"' EXIT
 source "$root/operations/delivery/deploy.sh"
 identifier=$(printf 'a%.0s' {1..64})
 project=joint-proxy
 volume=joint-proxy-socket
 printf '%s|true|%s|%s|proxy|%s\n' "$identifier" "$project" "$project" "$volume" > "$directory/owner"
 cat > "$directory/expected.json" <<'JSON'
-{"services":{"proxy":{"user":"65531:1000","entrypoint":["/opt/provider-core/environment/bin/python","-I","-B","-m","provider_core.provider_proxy"],"command":["--live-config","/settings/settings.toml"],"network_mode":"host","dns":["192.168.8.1"],"healthcheck":{"test":["CMD","python","-m","provider_core.provider_proxy","health"],"interval":"30s","timeout":"15s","retries":3},"volumes":[{"type":"bind","source":"/operator","target":"/settings","read_only":true},{"type":"bind","source":"/public/ca.pem","target":"/public/ca.pem","read_only":true}]}}}
+{"services":{"proxy":{"user":"65531:1000","entrypoint":["/usr/local/bin/python","-I","-B","-m","provider_core.provider_proxy"],"command":["--live-config","/settings/settings.toml"],"network_mode":"host","dns":["192.168.8.1"],"healthcheck":{"test":["CMD","python","-m","provider_core.provider_proxy","health"],"interval":"30s","timeout":"15s","retries":3},"volumes":[{"type":"bind","source":"/operator","target":"/settings","read_only":true},{"type":"bind","source":"/public/ca.pem","target":"/public/ca.pem","read_only":true}]}}}
 JSON
 cat > "$directory/old.json" <<'JSON'
 {"user":"65531:1000","entrypoint":["/opt/provider-core/environment/bin/python","-I","-B","-m","provider_core.provider_proxy"],"command":["--mode","mapped","--interface","lo","--live-config","/settings/settings.toml"],"network_mode":"host","dns":["192.168.0.1","1.1.1.1"],"groups":null,"mounts":[{"Type":"bind","Source":"/operator","Destination":"/settings","RW":false}]}
@@ -19,8 +19,10 @@ JSON
 replace() {
     delivery_proxy_replacement_fields_match "$directory/owner" "$1" "$directory/expected.json" "$identifier" "$project" "$volume"
 }
-# Explicit replacement intentionally accepts a changed resolver list.
+# Explicit replacement accepts an owned predecessor's executable and DNS changes.
 replace "$directory/old.json"
+jq '.entrypoint[0]="/another/environment/python"' "$directory/old.json" > "$directory/other-layout.json"
+replace "$directory/other-layout.json"
 for field in project service socket extra-row; do
     case "$field" in
         project) printf '%s|true|foreign|foreign|proxy|%s\n' "$identifier" "$volume" ;;
@@ -31,7 +33,7 @@ for field in project service socket extra-row; do
     if delivery_proxy_replacement_fields_match "$directory/wrong-owner" "$directory/old.json" "$directory/expected.json" "$identifier" "$project" "$volume"; then exit 1; fi
     printf 'EXPECTED REJECTION: incumbent %s identity\n' "$field"
 done
-for mutation in '.user="65530:1000"' '.entrypoint=["/bin/foreign"]' '.groups=["not-numeric"]' '.mounts[0].RW=true' '.mounts += [.mounts[0]]'; do
+for mutation in '.user="65530:1000"' '.groups=["not-numeric"]' '.mounts[0].RW=true' '.mounts += [.mounts[0]]'; do
     jq "$mutation" "$directory/old.json" > "$directory/mutated.json"
     if replace "$directory/mutated.json"; then exit 1; fi
     printf 'EXPECTED REJECTION: incumbent identity or settings grant\n'
@@ -39,7 +41,7 @@ done
 jq '.services.proxy | {user,entrypoint,command,network_mode,dns,groups:[],healthcheck:{Test:.healthcheck.test,Interval:(.healthcheck.interval | rtrimstr("s") | tonumber * 1000000000),Timeout:(.healthcheck.timeout | rtrimstr("s") | tonumber * 1000000000),Retries:.healthcheck.retries},mounts:[.volumes[] | {Type:.type,Source:.source,Destination:.target,RW:(.read_only|not)}]}' \
     "$directory/expected.json" > "$directory/current.json"
 delivery_proxy_reuse_fields_match "$directory/owner" "$directory/current.json" "$directory/expected.json" "$identifier" "$project" "$volume"
-for mutation in '.mounts|=.[0:1]' '.mounts[1].RW=true' '.mounts += [{Type:"bind",Source:"/foreign",Destination:"/foreign",RW:false}]' '.command=["foreign"]' '.dns=["192.168.0.1"]'; do
+for mutation in '.mounts|=.[0:1]' '.mounts[1].RW=true' '.mounts += [{Type:"bind",Source:"/foreign",Destination:"/foreign",RW:false}]' '.entrypoint[0]="/another/environment/python"' '.command=["foreign"]' '.dns=["192.168.0.1"]'; do
     jq "$mutation" "$directory/current.json" > "$directory/mutated.json"
     if delivery_proxy_reuse_fields_match "$directory/owner" "$directory/mutated.json" "$directory/expected.json" "$identifier" "$project" "$volume"; then exit 1; fi
     printf 'EXPECTED REJECTION: ordinary reuse requires exact fixed grants\n'
@@ -67,7 +69,7 @@ operation_call() {
     return "$liveness_status"
 }
 delivery_inspect_proxy_liveness "$directory/liveness.log" "$identifier" 65531:1000
-expected=("check the shared proxy process status" 30 stdio docker exec --user 65531:1000 "$identifier" /opt/provider-core/environment/bin/python -I -B -m provider_core.process_status /run/status.json proxy)
+expected=("check the shared proxy process status" 30 stdio docker exec --user 65531:1000 "$identifier" /usr/local/bin/python -I -B -m provider_core.process_status /run/status.json proxy)
 cmp -s "$directory/liveness.argv" <(printf '%s\n' "${expected[@]}")
 liveness_status=1
 if delivery_inspect_proxy_liveness "$directory/liveness.log" "$identifier" 65531:1000; then exit 1; fi
@@ -79,4 +81,4 @@ if delivery_proxy_reuse_fields_match "$directory/foreign-owner" "$directory/remo
 printf 'EXPECTED REJECTION: foreign borrower identity\n'
 delivery_inspect_proxy_grants "$directory/grants.argv" "$identifier"
 grep -Fq '"dns":{{json .HostConfig.Dns}}' "$directory/grants.argv"
-printf 'Proxy replacement/reuse admission: 27 checks passed.\n'
+printf 'Proxy replacement/reuse admission passed.\n'

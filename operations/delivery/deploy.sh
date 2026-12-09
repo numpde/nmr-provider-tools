@@ -87,14 +87,13 @@ delivery_container_process_fields_match() {
     [[ $observed =~ ^"$expected_state"\|[0-9]+\|(true|false)$ ]]
 }
 
-# An explicit replacement admits a new command and network policy after proving
-# the incumbent is the same SDK executable with its existing settings grant.
+# Explicit replacement may change the executable, command and network policy.
+# The incumbent must still own the selected service, socket and settings grant.
 delivery_proxy_replacement_fields_match() {
     cmp -s "$1" <(printf '%s|true|%s|%s|proxy|%s\n' "$4" "$5" "$5" "$6") || return 2
     jq -e --slurpfile actual "$2" '
         .services.proxy as $expected | $actual[0] as $observed |
         $observed.user == $expected.user and
-        $observed.entrypoint == $expected.entrypoint and
         (($observed.groups // []) | type == "array" and all(.[]; type == "string" and test("^[0-9]+$"))) and
         ([$observed.mounts[] | select(.Destination == "/settings")] |
             length == 1 and .[0].Type == "bind" and .[0].RW == false and
@@ -312,7 +311,7 @@ if [[ $action == proxy-restart ]]; then
     delivery_inspect_proxy_grants "$operation_directory/proxy-grants" "$proxy_id"
     delivery_proxy_replacement_fields_match "$operation_directory/proxy-owner" "$operation_directory/proxy-grants" \
         "$operation_directory/proxy.json" "$proxy_id" "$proxy_project" "$project-proxy-socket" \
-        || { refuse 'the incumbent proxy executable, numeric identity or read-only settings grant differs; inspect it before replacement.'; exit 2; }
+        || { refuse 'the incumbent proxy ownership, numeric identity or read-only settings grant differs; inspect it before replacement.'; exit 2; }
     delivery_inspect_volume_name "$operation_directory/socket-volume" "$project-proxy-socket"
     cmp -s "$operation_directory/socket-volume" <(printf '%s\n' "$project-proxy-socket") \
         || { refuse 'the existing proxy socket volume could not be confirmed.'; exit 2; }
