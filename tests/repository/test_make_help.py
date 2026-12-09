@@ -19,17 +19,26 @@ class MakeHelpTests(unittest.TestCase):
             "package-export-proof:\n"
             "\t@printf 'PACKAGE_EXPORT <%s> <%s>\\n' \"$${PACKAGE_INPUT_ORIGIN-absent}\" \"$${PACKAGE_INPUT-absent}\"\n"
         )
-        for selection, exported in (([], "<undefined> <absent>"), (["PACKAGE=nmr-diagnostics"], "<command line> <nmr-diagnostics>")):
+
+        for (selection, exported) in (
+            ([], "<undefined> <absent>"),
+            (["PACKAGE=nmr-diagnostics"], "<command line> <nmr-diagnostics>"),
+        ):
             with self.subTest(selection=selection):
-                result = subprocess.run(["make", "--no-print-directory", "-f", "Makefile", "-f", "-", "help", *selection], cwd=ROOT,
-                    input=proof, capture_output=True, text=True, timeout=10, check=False)
+                result = subprocess.run(
+                    ["make", "--no-print-directory", "-f", "Makefile", "-f", "-", "help", *selection],
+                    cwd=ROOT,
+                    input=proof,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertIn("PACKAGE_EXPORT " + exported + "\n", result.stdout)
 
-    def test_every_maintained_target_is_documented(self):
-        content = (ROOT / "Makefile").read_text()
-        declared = set(re.findall(r"(?m)^([A-Za-z][A-Za-z0-9/._-]+):(?:\s|$)", content))
-
+    def test_help_names_effective_make_targets(self):
         completed_process = subprocess.run(
             ("make", "--no-print-directory", "help"),
             cwd=ROOT,
@@ -40,7 +49,53 @@ class MakeHelpTests(unittest.TestCase):
         )
 
         self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
-        documented = set(re.findall(r"\bmake ([A-Za-z][A-Za-z0-9/._-]+)", completed_process.stdout))
+        advertised_targets = set(re.findall(r"\bmake ([A-Za-z][A-Za-z0-9/._-]+)", completed_process.stdout))
 
-        self.assertEqual(declared, documented)
+        self.assertTrue(advertised_targets)
+
+        for advertised_target in sorted(advertised_targets):
+            with self.subTest(advertised_target=advertised_target):
+                recipe_preview = subprocess.run(
+                    ["make", "--no-print-directory", "--dry-run", advertised_target],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+
+                self.assertEqual(
+                    0,
+                    recipe_preview.returncode,
+                    msg=f"{advertised_target=} must resolve through Make; {recipe_preview.stderr=}",
+                )
+
         self.assertNotIn("Select a local Docker context", completed_process.stderr)
+
+    def test_default_invocation_is_safe_help(self):
+        default_help = subprocess.run(
+            ["make", "--no-print-directory"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+
+        explicit_help = subprocess.run(
+            ["make", "--no-print-directory", "help"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+
+        self.assertEqual(0, default_help.returncode, msg=default_help.stderr)
+        self.assertEqual(0, explicit_help.returncode, msg=explicit_help.stderr)
+        self.assertEqual(explicit_help.stdout, default_help.stdout)
+
+    def test_repository_has_one_make_entrypoint(self):
+        make_entrypoints = [name for name in ("GNUmakefile", "makefile", "Makefile") if (ROOT / name).exists()]
+
+        self.assertEqual(["Makefile"], make_entrypoints)

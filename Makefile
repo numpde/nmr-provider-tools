@@ -71,29 +71,8 @@ export TEST_PATTERN_INPUT
 ifneq ($(words $(MAKECMDGOALS)),1)
 $(error TEST_PATTERN requires exactly one repository, repository-quality or unit, native, contract or integration provider-core target)
 endif
-ifeq ($(filter $(MAKECMDGOALS),tests/repository tests/repository/quality tests/repository/quality/report tests/repository/diagnostics tests/unit/diagnostics tests/unit/provider-core tests/native/provider-core tests/contract/provider-core tests/integration/provider-core),)
+ifeq ($(filter $(MAKECMDGOALS),tests/repository tests/repository/quality tests/unit/diagnostics tests/unit/provider-core tests/native/provider-core tests/contract/provider-core tests/integration/provider-core),)
 $(error TEST_PATTERN requires exactly one repository, repository-quality or unit, native, contract or integration provider-core target)
-endif
-endif
-
-unexport CHECK_SOURCE_ROOT CHECK_SOURCE_FILES CHECK_SOURCE_ROOT_INPUT CHECK_SOURCE_FILES_INPUT
-unexport CHECK_SOURCE_ROOT_INPUT_ORIGIN CHECK_SOURCE_FILES_INPUT_ORIGIN
-override export CHECK_SOURCE_ROOT_INPUT_ORIGIN := $(origin CHECK_SOURCE_ROOT)
-override export CHECK_SOURCE_FILES_INPUT_ORIGIN := $(origin CHECK_SOURCE_FILES)
-ifeq ($(origin CHECK_SOURCE_ROOT),command line)
-override CHECK_SOURCE_ROOT_INPUT := $(value CHECK_SOURCE_ROOT)
-export CHECK_SOURCE_ROOT_INPUT
-endif
-ifeq ($(origin CHECK_SOURCE_FILES),command line)
-override CHECK_SOURCE_FILES_INPUT := $(value CHECK_SOURCE_FILES)
-export CHECK_SOURCE_FILES_INPUT
-endif
-ifneq ($(filter command line,$(origin CHECK_SOURCE_ROOT) $(origin CHECK_SOURCE_FILES)),)
-ifneq ($(words $(MAKECMDGOALS)),1)
-$(error CHECK_SOURCE_ROOT and CHECK_SOURCE_FILES require one quality target)
-endif
-ifeq ($(filter $(MAKECMDGOALS),tests/repository/quality tests/repository/quality/report tests/repository/diagnostics),)
-$(error CHECK_SOURCE_ROOT and CHECK_SOURCE_FILES require one quality target)
 endif
 endif
 
@@ -340,14 +319,10 @@ help:
 	  'make help                        Show maintained commands.' \
 	  'make tests                       Run all current validation lanes.' \
 	  'make images/retire DOCKER_CONTEXT=<context> Retire exact obsolete project images, preserving current selections and borrowers.' \
-	  'make operations/reconcile RUN=<dated .in-progress directory> DOCKER_CONTEXT=<context> Close an abandoned wrapper after checking current borrowers; keep its original result unknown.' \
-	  'make cleanup/timer/install DOCKER_CONTEXT=<context> Bind daily owned-image and run cleanup to this checkout and engine.' \
 	  'make engine/cache/gc/install DOCKER_CONTEXT=<context> ENGINE_CONFIG=/absolute/daemon.json Install per-engine cache GC without restarting Docker.' \
 	  'make engine/cache/gc DOCKER_CONTEXT=<context> ENGINE_CONFIG=/absolute/daemon.json Apply the native cache thresholds now.' \
-	  'make tests/repository [TEST_PATTERN=test_<name>.py] Run repository conventions and detector fixtures offline.' \
-	  'make tests/repository/quality [TEST_PATTERN=test_<name>.py] Run code and operator convention checks offline.' \
-	  'make tests/repository/quality/report > report.html Run quality checks and emit a standalone HTML report.' \
-	  '  For selected consumer Python files, add TEST_PATTERN=test_<name>.py CHECK_SOURCE_ROOT=/absolute/root CHECK_SOURCE_FILES="package/file.py tests/test_file.py" to either quality target.' \
+	  'make tests/repository [TEST_PATTERN=test_<name>.py] Run repository-specific behavior and authority checks offline.' \
+	  'make tests/repository/quality [TEST_PATTERN=test_<name>.py] Verify repository-specific release, source and operator contracts offline.' \
   'make tests/repository/installer  Verify the pinned installer and checker bootstrap offline.' \
 	  'make tests/repository/bytecode   Check maintained Python launches suppress source bytecode.' \
 	  'make checks/python-cache/clean    Explicitly remove generated first-party .pyc/.pyo files and empty __pycache__ directories.' \
@@ -451,13 +426,9 @@ tests/repository:
 tests/repository/quality:
 	bash tests/repository/run.sh tests/repository/quality
 
-.PHONY: tests/repository/quality/report
-.PHONY: tests/repository/diagnostics tests/unit/diagnostics
-tests/repository/diagnostics tests/unit/diagnostics:
+.PHONY: tests/unit/diagnostics
+tests/unit/diagnostics:
 	@bash tests/repository/run.sh $@
-
-tests/repository/quality/report:
-	@bash tests/repository/run.sh tests/repository/quality/report
 
 .PHONY: tests/repository/bytecode
 tests/repository/bytecode:

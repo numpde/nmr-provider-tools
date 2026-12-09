@@ -4,27 +4,17 @@ The launcher pins checker code at /workspace; local conventions govern host, too
 standalone examples and library mocks. Future src, packages/*/src, examples/*/src
 and mocks/*/src sources enter these inventories automatically. Python fixture
 samples are excluded from regular source checks; dedicated scenario tests read
-their samples directly. Explicit consumer selections instead scan only the files
-mounted beneath /selected-source, regardless of their package or test directory.
+their samples directly. Portable lint and external-source inspection belong to Ruffer.
 """
 
 from tools.container_guard import require_container
 
 require_container()
 
-import os
 import pathlib
 
-CHECKER_ROOT = pathlib.Path("/workspace")
-EXPLICIT_SOURCE_SELECTION = ("CHECK_SOURCE_ROOT" in os.environ)
-ROOT = CHECKER_ROOT
-
-if EXPLICIT_SOURCE_SELECTION:
-    ROOT = pathlib.Path(os.environ["CHECK_SOURCE_ROOT"])
-
+ROOT = pathlib.Path("/workspace")
 REPOSITORY_ROOT = ROOT
-PYTHON_ROOTS = ("host", "operations", "tools", "tests")
-OPTIONAL_PYTHON_ROOTS = ("src",)
 
 SKIP_DIRS = {
     ".git",
@@ -42,41 +32,6 @@ SKIP_DIRS = {
 }
 
 
-def python_sources(*, production_only):
-    """Use the caller's explicit production or whole-repository inventory.
-
-    Both projections include future src, packages/*/src, examples/*/src and mocks/*/src
-    modules. Production checks own host and contained tools; whole-repository checks also own tests,
-    package tests and example tests. The caller must choose the check's
-    responsibility. Fixture samples belong to dedicated scenario tests.
-    """
-
-    # Explicit files replace SDK directory ownership, including selected consumer tests
-    if EXPLICIT_SOURCE_SELECTION:
-        return source_files(root=ROOT, patterns=("**/*.py",))
-
-    # silent-defaults: allow-contract -- The required production_only choice selects host/tools or all authored roots; future shared-package and example modules belong to both inventories; proof=tests/repository/quality/test_source_inventory.py::SourceInventoryUnitTests.test_python_source_selection_respects_explicit_scope
-    roots = ("host", "operations", "tools") if production_only else PYTHON_ROOTS
-
-    patterns = [f"{name}/**/*.py" for name in (*roots, *OPTIONAL_PYTHON_ROOTS)]
-
-    patterns.extend(
-        (
-            "packages/*/src/**/*.py",
-            "packages/*/build/**/*.py",
-            "packages/provider-core/sdk_build/**/*.py",
-            "packages/acquisition/acquisition_tool/**/*.py",
-            "examples/*/src/**/*.py",
-            "mocks/*/src/**/*.py",
-        ),
-    )
-
-    if not production_only:
-        patterns.extend(("packages/*/tests/**/*.py", "examples/*/tests/**/*.py", "mocks/*/tests/**/*.py"))
-
-    return source_files(root=ROOT, patterns=patterns)
-
-
 def repo_path(repo_relative_path):
     return ROOT / repo_relative_path
 
@@ -91,7 +46,7 @@ def _is_skipped_relative(*, root: pathlib.Path, repo_relative_path: pathlib.Path
     if parts and (parts[0] in {"release-artifacts", "bootstrap"}):
         return True
 
-    if (root == ROOT) and parts and (parts[0] == "tmp") and (not EXPLICIT_SOURCE_SELECTION):
+    if (root == ROOT) and parts and (parts[0] == "tmp"):
         return True
 
     return any((part in SKIP_DIRS) for part in parts)

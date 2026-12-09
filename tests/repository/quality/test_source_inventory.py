@@ -131,8 +131,6 @@ class SourceInventoryUnitTests(unittest.TestCase):
             (root / "linked").symlink_to(root / "secrets", target_is_directory=True)
 
             with patch.object(sources, "ROOT", root):
-                self.assertEqual(first=[], second=sources.python_sources(production_only=True))
-                self.assertEqual(first=[], second=sources.python_sources(production_only=False))
                 self.assertEqual(first=[], second=sources.iter_repo_text_files())
                 self.assertEqual(first=[], second=sources.source_files(root=root, patterns=("linked/*",)))
                 self.assertEqual(first=[], second=sources.source_files(root=root, patterns=("**/*",)))
@@ -187,66 +185,6 @@ class SourceInventoryUnitTests(unittest.TestCase):
                 subtree_sources = sources.source_files(root=root / 'tools', patterns=('**/*.py',))
 
             self.assertIn(nested, subtree_sources)
-
-            with patch.object(sources, "ROOT", root), patch.object(sources, "EXPLICIT_SOURCE_SELECTION", True):
-                explicitly_selected = sources.iter_repo_text_files()
-
-            self.assertIn(retained, explicitly_selected)
-
-    def test_python_source_selection_respects_explicit_scope(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-
-            for name in (
-                "host/scripts/operation.py",
-                "tools/z.py",
-                "tools/nested/a.py",
-                "tools/readme.txt",
-                "tests/unit.py",
-                "tests/repository/check.py",
-                "src/nested/future.py",
-                "mocks/library/src/mock_library/owner.py",
-                "mocks/library/tests/test_owner.py",
-                "packages/example/src/example/owner.py",
-                "packages/example/tests/test_owner.py",
-                "unowned/ignored.py",
-            ):
-                fixture_path = root / name
-
-                fixture_path.parent.mkdir(parents=True, exist_ok=True)
-                fixture_path.write_text("pass\n")
-
-            with patch.object(sources, "ROOT", root):
-                self.assertEqual(
-                    [
-                        root / "host/scripts/operation.py",
-                        root / "mocks/library/src/mock_library/owner.py",
-                        root / "packages/example/src/example/owner.py",
-                        root / "src/nested/future.py",
-                        root / "tools/nested/a.py",
-                        root / "tools/z.py",
-                    ],
-                    sources.python_sources(production_only=True),
-                )
-
-                self.assertEqual(
-                    [
-                        root / "host/scripts/operation.py",
-                        root / "mocks/library/src/mock_library/owner.py",
-                        root / "mocks/library/tests/test_owner.py",
-                        root / "packages/example/src/example/owner.py",
-                        root / "packages/example/tests/test_owner.py",
-                        root / "src/nested/future.py",
-                        root / "tests/repository/check.py",
-                        root / "tests/unit.py",
-                        root / "tools/nested/a.py",
-                        root / "tools/z.py",
-                    ],
-                    sources.python_sources(production_only=False),
-                )
-
-                with self.assertRaises(TypeError):
-                    sources.python_sources()
 
     def test_frontend_ownership_rejects_pinned_and_unpinned_registry_directives(self):
         self.assertFalse(has_external_frontend("# Local engine frontend.\n"

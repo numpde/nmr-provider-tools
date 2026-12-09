@@ -48,7 +48,7 @@ class LauncherTests(unittest.TestCase):
         for (origin, pattern, expected) in (
             ("undefined", "test_source_inventory.py", "test*.py"),
             ("command line", "test_source_inventory.py", "test_source_inventory.py"),
-            ("command line", "test_release_notes.py", "test_release_notes.py"),
+            ("command line", "test_docker_context_posture.py", "test_docker_context_posture.py"),
         ):
             with self.subTest(origin=origin, pattern=pattern):
                 environment.update(TEST_PATTERN_INPUT_ORIGIN=origin, TEST_PATTERN_INPUT=pattern)
@@ -66,24 +66,6 @@ class LauncherTests(unittest.TestCase):
                 arguments = shlex.split(completed_process.stdout)
 
                 self.assertEqual(expected, arguments[arguments.index("--pattern") + 1])
-
-        command[-1] = "tests/repository/quality/report"
-
-        completed_process = subprocess.run(
-            command,
-            cwd=checkout_root,
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False
-        )
-
-        self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
-        arguments = shlex.split(completed_process.stdout)
-
-        self.assertEqual("operations.checker.report", arguments[arguments.index("-m") + 1])
-        self.assertEqual(pattern, arguments[arguments.index("-p") + 1])
-        command[-1] = "tests/repository/quality"
 
         for pattern in ("test_missing_quality_file.py", "../test_escape.py", "test_*.py", ""):
             with self.subTest(pattern=pattern):
@@ -433,7 +415,7 @@ class LauncherTests(unittest.TestCase):
             privacy_switch.write_bytes((ROOT / "operations/testing/privacy.sh").read_bytes())
 
             for (target, message) in (
-                ("tests/repository", "operations/checker/source_selection.sh"),
+                ("tests/repository", "operations/checker/image_identity.sh"),
                 ("unreviewed", "unknown target"),
             ):
                 completed_process = subprocess.run(

@@ -15,13 +15,10 @@ if [[ $# != 1 ]]; then
     exit 2
 fi
 pattern='test*.py'
-diagnostics_selection=0
 case "$1" in
-    tests/repository/diagnostics) suite=tests/repository/quality; diagnostics_selection=1 ;;
     tests/unit/diagnostics) suite=packages/nmr-diagnostics/tests ;;
     tests/repository) suite=tests/repository ;;
     tests/repository/quality) suite=tests/repository/quality ;;
-    tests/repository/quality/report) suite=tests/repository/quality ;;
     tests/repository/bytecode) suite=bytecode ;;
     tests/repository/provisioning) suite=tests/repository; pattern='test_checker*.py' ;;
     tests/repository/release) suite=release ;;
@@ -48,7 +45,6 @@ if [[ -v TEST_PATTERN_INPUT_ORIGIN && $TEST_PATTERN_INPUT_ORIGIN == 'command lin
         exit 2
     fi
 fi
-source "$root/operations/checker/source_selection.sh"
 if [[ $root =~ [[:cntrl:],] ]]; then
     printf '%s\n' 'Cannot mount repository source: its physical path contains a control character or comma.' >&2
     exit 2
@@ -100,27 +96,11 @@ arguments=(--init --pull=never --network=none --read-only
     --env PYTHONPATH=/workspace:/workspace/host:/workspace/packages/provider-core:/workspace/packages/acquisition:/workspace/packages/acquisition/build:/workspace/packages/type-requirements/src:/workspace/packages/nmr-diagnostics/src --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1
     --env "NMR_PROVIDER_TOOLS_EXPECTED_UID=$uid" --env "NMR_PROVIDER_TOOLS_EXPECTED_GID=$gid"
     "${mounts[@]}"
-    "${selection_mounts[@]}" "${selection_environment[@]}"
     --mount "type=bind,src=$metadata,dst=/repository-source-inventory/root-entries,readonly"
     --mount "type=bind,src=$test_hub/hub/test_suite.py,dst=/shared-test-suite.py,readonly"
     --entrypoint python3 "$image" -B -m)
-if [[ $1 == tests/repository/quality/report ]]; then
-    # HTML travels over stdout; the checker receives no writable host mount
-    report_revision=PRINT
-    report_context=PRINT
-    if [[ $printing == 0 ]]; then
-        report_revision=$(git describe --always --dirty)
-        report_context=$DOCKER_CONTEXT_INPUT
-    fi
-    arguments=(--env "CHECK_REPORT_REVISION=$report_revision"
-        --env "CHECK_REPORT_CONTEXT=$report_context" --env "CHECK_REPORT_PATTERN=$pattern"
-        "${arguments[@]}" operations.checker.report)
-else
-    arguments+=(unittest)
-fi
-if [[ $diagnostics_selection == 1 && $pattern == 'test*.py' ]]; then
-    arguments+=(tests.repository.quality.test_diagnostic_message_posture tests.repository.quality.test_debug_fstring_posture tests.repository.quality.test_diagnostic_flow_posture -v)
-elif [[ $suite == release ]]; then
+arguments+=(unittest)
+if [[ $suite == release ]]; then
     arguments+=(tests.repository.test_publish tests.repository.test_package_artifacts tests.repository.test_acquisition_bundle tests.repository.test_acquisition_source_update tests.repository.test_host_workflows
                 tests.repository.test_delivery_release
                 tests.repository.test_provider_core_acquire tests.repository.test_provider_core_refresh -v)
@@ -143,9 +123,7 @@ elif [[ $suite == network-identity ]]; then
 elif [[ $suite == *.py ]]; then
     module=${suite%.py}
     arguments+=("${module//\//.}")
-elif [[ $1 == tests/repository/quality/report ]]; then
-    # The existing HTML reporter owns its specialized unittest result.
-    arguments+=(discover -s "$suite" -t . -p "$pattern" -v)
+
 else
     # Ordinary discovery uses the shipped runner, including empty-selection and
     # unowned asyncio failure reporting. Explicit scenario lists above stay exact.

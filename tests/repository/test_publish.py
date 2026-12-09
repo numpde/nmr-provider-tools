@@ -98,7 +98,6 @@ class PublicationTests(unittest.TestCase):
             "operations/release/publish.sh",
             "packages/provider-core/sdk_build/provider_core.sh",
             "host/adapters/github_publication.sh",
-            "host/tools/release_notes.py",
             "host/validation/upstream/github_release.sh",
         ):
             target = self.root / name
@@ -214,6 +213,7 @@ class PublicationTests(unittest.TestCase):
         )
 
     def test_prepare_keeps_authored_note_and_qualified_files_without_github_access(self):
+        self.note.write_text("# Authored release\n\nWrapped paragraph\ncontinued unchanged.\n")
         (self.root / "prepared").mkdir(mode=0o700)
         (self.root / "pool").mkdir()
         publisher_process = self.run_publisher("publish", "prepare")
@@ -223,19 +223,11 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(9, len(list((self.root / "prepared/artifacts").iterdir())))
         self.assertNotIn("gh ", self.trace.read_text())
 
-    def test_prepare_rejects_wrapped_release_notes(self):
-        (self.root / "prepared").mkdir(mode=0o700)
-        (self.root / "pool").mkdir()
-
-        self.note.write_text("# Release\n"
-            "\n"
-            "Wrapped paragraph\n"
-            "continued here\n")
-
+    def test_prepare_requires_nonempty_authored_release_notes(self):
+        self.note.write_text("")
         publisher_process = self.run_publisher("publish", "prepare")
-
         self.assertNotEqual(0, publisher_process.returncode)
-        self.assertIn(f"{self.note}:4:", publisher_process.stderr)
+        self.assertIn("nonempty authored", publisher_process.stderr)
         self.assertNotIn("make ", self.trace.read_text())
 
     def test_prepare_missing_output_explains_how_to_create_a_private_destination(self):

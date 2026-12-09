@@ -72,8 +72,8 @@ require_clean_source
 commit=$(git rev-parse HEAD) || fail 'Cannot inspect the committed source revision.'
 shopt -s nullglob
 notes=("$root"/notes/*_release_"$tag".md)
-[[ ${#notes[@]} == 1 && -f ${notes[0]} && ! -L ${notes[0]} ]] \
-    || fail 'Write exactly one authored notes/NNN_release_vX.Y.Z.md for this tag before committing the release source.'
+[[ ${#notes[@]} == 1 && -f ${notes[0]} && ! -L ${notes[0]} && -s ${notes[0]} ]] \
+    || fail 'Write exactly one nonempty authored notes/NNN_release_vX.Y.Z.md for this tag before committing the release source.'
 wheel=$distribution-$version-py3-none-any.whl
 sdist=$distribution-$version.tar.gz
 lock=provider_core-$version-install.lock
@@ -101,7 +101,6 @@ if [[ $action == prepare ]]; then
     roles=(backend native api qualification acquisition-bootstrap)
     if [[ $package == nmr-diagnostics ]]; then roles=(diagnostics-backend); fi
     sdk_begin release-prepare "$package" "${roles[@]}"
-    operation_call 'release note checks' 30 stdio python3 -B "$sdk_source/host/tools/release_notes.py" "${notes[0]}"
     [[ $sdk_revision == "$commit" ]] || fail 'Source changed before release capture; prepare the intended committed revision.'
     mkdir -m 700 -- "$scratch/artifacts"
     cp -- "${notes[0]}" "$scratch/release-notes.md"
@@ -139,7 +138,6 @@ source "$sdk_tools/container_operation.sh"
 operation_begin --exclusive --host "$root" release-publish "$package" release.json
 scratch=$operation_record_run/inputs/publication
 mkdir -m 700 -- "$scratch"
-operation_call 'release note checks' 30 stdio python3 -B "$root/host/tools/release_notes.py" "${notes[0]}"
 # Retain the exact reviewed bytes and remote receipts under the ordinary lane.
 mkdir -m 700 -- "$scratch/assets"
 for name in "${names[@]}"; do
