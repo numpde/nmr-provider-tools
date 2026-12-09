@@ -309,32 +309,41 @@ def connect_bound(host: str, port: int, interface: str, *, dns_servers: tuple[st
     deadline = time.monotonic() + CONNECT_SECONDS
     last_error: OSError | None = None
 
-    for address in resolve_ipv4_bound(host, interface, deadline=deadline, dns_servers=dns_servers):
+    for resolved_address in resolve_ipv4_bound(
+        host,
+        interface,
+        deadline=deadline,
+        dns_servers=dns_servers,
+    ):
         _remaining(deadline, "connection")
-        outbound = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        outbound_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
         try:
             if interface != "system":
-                outbound.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode() + b"\0")
+                outbound_socket.setsockopt(
+                    socket.SOL_SOCKET,
+                    socket.SO_BINDTODEVICE,
+                    interface.encode() + b"\0",
+                )
 
-            outbound.settimeout(_remaining(deadline, "connection"))
-            outbound.connect((address, port))
+            outbound_socket.settimeout(_remaining(deadline, "connection"))
+            outbound_socket.connect((resolved_address, port))
 
             # A late successful connect still owns an open socket; reject it
             # inside this try so the existing failure path closes the socket.
             # https://github.com/numpde/magnet-deploy/blob/2d4ee50b0359e71900fce9289ea01f46d0f41249/scripts/image-build-proxy.py#L267-L272
             _remaining(deadline, "connection")
 
-            return outbound
-        except OSError as error:
-            last_error = error
+            return outbound_socket
+        except OSError as connection_error:
+            last_error = connection_error
 
-            outbound.close()
+            outbound_socket.close()
 
     raise last_error or OSError("Cannot connect proxy destination: DNS returned no IPv4 address.")
 
 
-def log_failure(operation, error):
+def log_failure(operation: str, error: BaseException) -> None:
     """Pass the original failure to the process's credential-scrubbing formatter."""
     logging.getLogger("provider_core.proxy").error("%s failed", operation, exc_info=error)
 
@@ -342,51 +351,54 @@ def log_failure(operation, error):
 def relay(left: socket.socket, right: socket.socket) -> None:
     """Preserve TCP half-closes within the 120-second forwarding inactivity budget."""
 
-    readers = [left, right]
+    open_readers = [left, right]
     deadline = time.monotonic() + RELAY_IDLE_SECONDS
 
-    while readers:
-        (readable, _, _) = select.select(readers, (), (), _remaining(deadline, "relay"))
+    while open_readers:
+        (ready_readers, _, _) = select.select(open_readers, (), (), _remaining(deadline, "relay"))
 
-        if not (readable):
-            raise TimeoutError(f"{len(readable)=} should be positive within {RELAY_IDLE_SECONDS=}")
+        if not (ready_readers):
+            raise TimeoutError(f"len(readable)={len(ready_readers)} should be positive within RELAY_IDLE_SECONDS={RELAY_IDLE_SECONDS}")
 
-        for source in readable:
-            if source is left:
-                destination = right
-                direction = "client-to-upstream"
+        for source_socket in ready_readers:
+            if source_socket is left:
+                destination_socket = right
+                transfer_direction = "client-to-upstream"
             else:
-                destination = left
-                direction = "upstream-to-client"
+                destination_socket = left
+                transfer_direction = "upstream-to-client"
 
-            operation = "read bytes"
+            relay_action = "read bytes"
 
             try:
-                source.settimeout(_remaining(deadline, "relay read"))
-                relay_chunk = source.recv(BUFFER_BYTES)
+                source_socket.settimeout(_remaining(deadline, "relay read"))
+                relay_payload = source_socket.recv(BUFFER_BYTES)
 
-                if not relay_chunk:
+                if not relay_payload:
                     # EOF closes only this direction; the reverse direction
                     # can still carry a response to a completed client upload.
-                    readers.remove(source)
+                    open_readers.remove(source_socket)
 
-                    operation = "half-close the destination after source EOF"
+                    relay_action = "half-close the destination after source EOF"
 
-                    destination.shutdown(socket.SHUT_WR)
+                    destination_socket.shutdown(socket.SHUT_WR)
                     continue
 
-                operation = f"write {len(relay_chunk) = }"
+                relay_action = f"write len(relay_chunk) = {len(relay_payload)}"
 
                 # select does not guarantee that a later write cannot stall.
-                destination.settimeout(_remaining(deadline, "relay write"))
+                destination_socket.settimeout(_remaining(deadline, "relay write"))
 
-                destination.sendall(relay_chunk)
-            except OSError as error:
+                destination_socket.sendall(relay_payload)
+            except OSError as socket_error:
                 # Keep the native exception and its traceback. The relay knows
                 # direction and operation, but cannot infer HTTP acceptance
                 # from encrypted bytes or claim a failed write delivered none.
-                error.add_note(
-                    OperatorNote(f"Proxy relay {direction = }: could not {operation = }; delivery may be partial.")
+                socket_error.add_note(
+                    OperatorNote(
+                        f"Proxy relay direction = {transfer_direction!r}: could not "
+                        f"operation = {relay_action!r}; delivery may be partial."
+                    )
                 )
 
                 raise
