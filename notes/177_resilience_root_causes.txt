@@ -1,0 +1,60 @@
+Resilience root causes, continuation 2026-12-09
+================================================
+
+Goal window: 12:40:52 UTC through at least 15:41 UTC. Continue consolidation
+and resilience after the verified 0.17.12 rollout. Apply Ruffer formatting and
+fix top findings. For every bug, widen the investigation to its underlying
+class and consider a general boundary test; fix the cause, not only the symptom.
+
+Checklist
+---------
+[ ] Audit authority/proof duplication and current composition paths.
+[ ] Qualify actual gateway startup through supported route families.
+[ ] Consolidate startup logging and safe rejection at its existing owner.
+[ ] Investigate provenance-induced image identity changes before choosing a fix.
+[ ] Apply Ruffer formatting and fix top findings in touched modules.
+[ ] Focused checks, independent actual-diff audits and coherent commits.
+[ ] Sequential remaining QA reviews, affected-path revisits, reviewed delivery.
+[ ] Final runtime/source checks, retained limits and task-scratch cleanup.
+
+Verified gateway finding
+-------------------------
+The proxy-URL branch of acquisition_tool.gateway.main still obtains the
+credential-redacting formatter from bound_http_proxy, where it no longer exists.
+The canonical logging owner is diagnostic_text. The interface branch execs the
+proxy CLI and bypasses this stale reference. Existing extracted-bundle tests
+exercise upstream helpers directly, so import/help and forwarding checks do not
+prove that supported startup composition is usable.
+
+A general startup contract now exercises system, loopback-interface, HTTP,
+SOCKS5 and SOCKS5H routes from the real extracted bundle in a networkless worker.
+It checks readiness/socket publication and bounded child retirement, together
+with malformed/private URL rejection before publication and without disclosure.
+No new production registry or test workflow is introduced.
+
+Expected private regression qualification: the supported proxy startup cases
+should fail on the stale formatter reference and the missing controlled
+startup-rejection boundary. Malformed proxy ports can carry private URL bytes
+in a parser exception, so both output streams are covered. This temporary local
+test slice will not be published. Its bounded closure is canonical logging
+ownership, safe startup refusal and requalification before delivery. The deployed 0.17.12 state is untouched.
+
+The private native qualification failed as expected in
+20261209-130118-526206_release-prepare.failed: three supported upstream routes
+failed before readiness on the removed formatter; the two refusal cases lacked
+the controlled startup boundary. System and loopback-interface startup passed.
+The owning fix now uses diagnostic_text.configure_logging and reports URL
+rejection through the shared credential-scrubbing renderer before creating the
+listener. Ruffer formatting and top findings are resolved in both gateway and
+test modules, leaving only their copyright advisories. Independent source and
+error-contract review passed; green qualification is the next step.
+
+Image identity investigation
+----------------------------
+Chef's 0.17.11 and 0.17.12 builds have identical runnable manifest/config
+digests and cached Dockerfile steps. Per-build attestation metadata changes the
+outer image-index digest that the shared owner currently records as image ID.
+The cause is build-witness identity being used as runtime identity, rather than
+a package/cache miss. The local --load owner has no image-push or attestation
+consumer. A bounded correction must preserve native metadata evidence and the
+current-hub/source/lock guards; it still needs a general paired-build proof.

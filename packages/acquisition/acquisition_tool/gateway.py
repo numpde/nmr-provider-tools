@@ -5,74 +5,113 @@ python-socks owns negotiation; the existing HTTP handler owns forwarding,
 limits and diagnostics. No failed proxy connection falls back to direct access.
 """
 
+from __future__ import annotations
+
 import argparse
-import os
 import logging
-from pathlib import Path
+import os
 import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from provider_core import bound_http_proxy
 from provider_core.container_guard import require_container
+from provider_core.diagnostic_text import OperatorNote, configure_logging
 
+if TYPE_CHECKING:
+    import socket
 
-def upstream_proxy(url):
     from python_socks.sync import Proxy
 
-    endpoint = urlsplit(url)
 
-    if (
-        (endpoint.scheme not in {"http", "socks5", "socks5h"}) or
-        (not endpoint.hostname) or
-        (not endpoint.port) or
-        (endpoint.username is not None) or
-        (endpoint.password is not None) or
-        (endpoint.path not in {"", "/"}) or
-        endpoint.query or
-        endpoint.fragment
+def upstream_proxy(proxy_url: str) -> Proxy:
+    """Admit the explicit proxy URL and leave negotiation to python-socks."""
+    from python_socks.sync import Proxy  # ruffer: ignore[ruff-PLC0415] -- Upstream-only dependency.
+
+    try:
+        proxy_endpoint = urlsplit(proxy_url)
+        proxy_port = proxy_endpoint.port
+    except ValueError as malformed_proxy:
+        raise ValueError(
+            OperatorNote("Cannot select acquisition proxy: its URL or port is malformed.")
+        ) from malformed_proxy
+
+    if not (
+        (proxy_endpoint.scheme in {"http", "socks5", "socks5h"}) and
+        proxy_endpoint.hostname and
+        (proxy_port) and
+        (proxy_endpoint.username is None) and
+        (proxy_endpoint.password is None) and
+        (proxy_endpoint.path in {"", "/"}) and
+        (not proxy_endpoint.query) and
+        (not proxy_endpoint.fragment)
     ):
-        raise ValueError("Acquisition proxy must be an http, socks5 or socks5h host:port URL without credentials or a path")
+        raise ValueError(
+            OperatorNote(
+                "Cannot select acquisition proxy: use an http, socks5 or socks5h host:port URL without credentials or a path."
+            )
+        )
 
     # socks5h delegates destination DNS to the proxy; socks5 resolves locally.
-    normalized = endpoint._replace(scheme="socks5", path="").geturl() if endpoint.scheme == "socks5h" else url
+    negotiation_url = (
+        proxy_endpoint._replace(scheme="socks5", path="").geturl() if proxy_endpoint.scheme == "socks5h" else proxy_url
+    )
 
-    return Proxy.from_url(normalized, rdns=(endpoint.scheme != "socks5"))
+    return Proxy.from_url(negotiation_url, rdns=(proxy_endpoint.scheme != "socks5"))
 
 
 class UpstreamHandler(bound_http_proxy.ProxyHandler):
-    def connect(self, host, port):
-        from python_socks import ProxyError
+    """Keep forwarding policy in the shared handler and select one proxy peer."""
+
+    def connect(
+        self,
+        host: str,  # ruffer: ignore[generic-variable] -- ProxyHandler callback keyword.
+        port: int,
+    ) -> socket.socket:
+        """Connect through the selected proxy without a direct-route retry."""
+        from python_socks import ProxyError  # ruffer: ignore[ruff-PLC0415] -- Upstream-only dependency.
 
         try:
-            return self.server.upstream.connect(host, port, timeout=bound_http_proxy.CONNECT_SECONDS)
-        except ProxyError as error:
+            return self.server.proxy_connection.connect(host, port, timeout=bound_http_proxy.CONNECT_SECONDS)
+        except ProxyError as proxy_failure:
             # The HTTP boundary reports connection failures as 502 and logs causes.
-            raise OSError("The selected upstream proxy refused or interrupted acquisition") from error
+            raise OSError(
+                OperatorNote("The selected upstream proxy refused or interrupted acquisition")
+            ) from proxy_failure
 
 
 class UpstreamGateway(bound_http_proxy.UnixProxyServer):
-    request_handler = UpstreamHandler
+    """Expose the selected upstream transport through the private Unix socket."""
 
-    def __init__(self, address, upstream):
-        self.upstream = upstream
+    request_handler = UpstreamHandler  # ruffer: ignore[generic-variable] -- ProxyServer handler extension point.
 
-        super().__init__(address, "system")
+    def __init__(self, socket_path: Path, proxy_connection: Proxy) -> None:
+        """Own one configured proxy connection factory for accepted clients."""
+        self.proxy_connection = proxy_connection
+
+        super().__init__(socket_path, "system")
 
 
 def main() -> None:
     """Start the worker gateway only inside its acquisition container."""
     require_container()
 
-    parser = argparse.ArgumentParser(description=__doc__)
+    argument_parser = argparse.ArgumentParser(description=__doc__)
 
-    parser.add_argument("--route", required=True, help="system, a host interface, or an upstream HTTP/SOCKS proxy URL")
-    parser.add_argument("--unix-socket", required=True, type=Path)
-    parser.add_argument("--ready-file", required=True, type=Path)
-    parser.add_argument("--resolver-file", required=True, type=Path)
-    args = parser.parse_args()
+    argument_parser.add_argument(
+        "--route",
+        required=True,
+        help="system, a host interface, or an upstream HTTP/SOCKS proxy URL"
+    )
 
-    if "://" not in args.route:
-        os.execv(
+    argument_parser.add_argument("--unix-socket", required=True, type=Path)
+    argument_parser.add_argument("--ready-file", required=True, type=Path)
+    argument_parser.add_argument("--resolver-file", required=True, type=Path)
+    gateway_options = argument_parser.parse_args()
+
+    if "://" not in gateway_options.route:
+        os.execv(  # ruffer: ignore[ruff-S606] -- Same interpreter and fixed delegated CLI.
             sys.executable,
             [
                 sys.executable,
@@ -81,25 +120,27 @@ def main() -> None:
                 "-m",
                 "provider_core.bound_http_proxy",
                 "--interface",
-                args.route,
+                gateway_options.route,
                 "--unix-socket",
-                str(args.unix_socket),
+                str(gateway_options.unix_socket),
                 "--ready-file",
-                str(args.ready_file),
+                str(gateway_options.ready_file),
                 "--resolver-file",
-                str(args.resolver_file),
+                str(gateway_options.resolver_file),
             ],
         )
 
-    handler = logging.StreamHandler()
+    configure_logging(logging.WARNING)
 
-    handler.setFormatter(bound_http_proxy.CredentialRedactingFormatter("%(levelname)s %(message)s"))
-    logging.basicConfig(level=logging.WARNING, handlers=[handler], force=True)
-    upstream = upstream_proxy(args.route)
+    try:
+        proxy_connection = upstream_proxy(gateway_options.route)
+    except (ValueError, OSError) as startup_failure:
+        bound_http_proxy.log_failure("Acquisition proxy startup", startup_failure)
+        raise SystemExit(1) from None
 
-    with UpstreamGateway(args.unix_socket, upstream) as server:
-        bound_http_proxy.publish_readiness(args.ready_file, f"{server.server_address}\n")
-        server.serve_forever()
+    with UpstreamGateway(gateway_options.unix_socket, proxy_connection) as gateway_server:
+        bound_http_proxy.publish_readiness(gateway_options.ready_file, f"{gateway_server.server_address}\n")
+        gateway_server.serve_forever()
 
 
 if __name__ == "__main__":
