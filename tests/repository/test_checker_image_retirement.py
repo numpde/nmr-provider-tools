@@ -165,6 +165,10 @@ class ImageRetirementOwnerTests(unittest.TestCase):
         """A failed absence query cannot manufacture a removal receipt."""
         self._assert_retirement_scenario('query-fail')
 
+    def test_partial_metadata_failure_stops_before_image_removal(self) -> None:
+        """A failed batch inspection cannot authorize deletion from its partial output."""
+        self._assert_retirement_scenario('partial-inspect')
+
     def _seed_checkout(self, checkout_root: pathlib.Path, engine_endpoint: str) -> dict[str, str]:
         """Issue the actual host bundle and record two successful provider builds."""
         checkout_root.mkdir()
@@ -261,20 +265,23 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                     raise SystemExit(19)
                 print('\\n'.join(state['images']))
             elif arguments[:2] == ['image', 'inspect']:
-                image_id = arguments[-1]
-                if image_id == os.environ['RETIREMENT_FOREIGN_ID']:
-                    print('foreign metadata must not be inspected', file=sys.stderr)
-                    raise SystemExit(91)
                 tags = {
                     os.environ['RETIREMENT_OLD_ID']: 'provider:old',
                     os.environ['RETIREMENT_CURRENT_ID']: 'provider:current',
                 }
-                print(json.dumps({
-                    'Id': image_id,
-                    'Labels': {},
-                    'RepoTags': [tags[image_id]],
-                    'RepoDigests': [],
-                }))
+                for image_id in arguments[4:]:
+                    if image_id == os.environ['RETIREMENT_FOREIGN_ID']:
+                        print('foreign metadata must not be inspected', file=sys.stderr)
+                        raise SystemExit(91)
+                    print(json.dumps({
+                        'Id': image_id,
+                        'Labels': {},
+                        'RepoTags': [tags[image_id]],
+                        'RepoDigests': [],
+                    }))
+                    if mode == 'partial-inspect':
+                        print('injected partial inspection failure', file=sys.stderr)
+                        raise SystemExit(19)
             elif arguments[:1] == ['ps']:
                 pass
             elif arguments[:2] == ['image', 'rm']:
@@ -320,6 +327,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             'lost-ack': (7, 'failure', False),
             'fail-present': (7, None, True),
             'query-fail': (7, None, False),
+            'partial-inspect': (19, 'failure', True),
         }
 
         (expected_exit_status, expected_outcome, old_remains) = expected_results[scenario_name]
@@ -382,9 +390,10 @@ exec bash "$@"
             engine_calls = [json.loads(call_line) for call_line in call_path.read_text().splitlines()]
 
             inspected_ids = [
-                engine_arguments[-1]
+                image_id
                 for engine_arguments in engine_calls
                 if engine_arguments[:2] == ['image', 'inspect']
+                for image_id in engine_arguments[4:]
             ]
 
             removed_ids = [
@@ -393,8 +402,10 @@ exec bash "$@"
                 if engine_arguments[:2] == ['image', 'rm']
             ]
 
-            self.assertEqual([old_id, current_id, old_id], inspected_ids)
-            self.assertEqual([old_id], removed_ids)
+            expected_removed_ids = [] if scenario_name == 'partial-inspect' else [old_id]
+
+            self.assertEqual([old_id, current_id, *expected_removed_ids], inspected_ids)
+            self.assertEqual(expected_removed_ids, removed_ids)
             engine_state = json.loads(state_path.read_text())
 
             self.assertIn(current_id, engine_state['images'])
@@ -444,4 +455,4 @@ exec bash "$@"
 
                 self.assertEqual(expected_outcome, retirement_facts['outcome'])
                 self.assertEqual(expected_exit_status, retirement_facts['exit_status'])
-                self.assertEqual([old_id], retirement_facts['removed'])
+                self.assertEqual(expected_removed_ids, retirement_facts.get('removed', []))

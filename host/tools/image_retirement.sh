@@ -24,7 +24,7 @@ retirement_facts() {
 
 retirement_inspect() {
     retirement_read 'inspect exact image' "${engine[@]}" image inspect --format \
-        '{"Id":{{json .Id}},"Labels":{{json (index .Config "Labels")}},"RepoTags":{{json .RepoTags}},"RepoDigests":{{json .RepoDigests}}}' "$1"
+        '{"Id":{{json .Id}},"Labels":{{json (index .Config "Labels")}},"RepoTags":{{json .RepoTags}},"RepoDigests":{{json .RepoDigests}}}' "$@"
 }
 
 image_retirement_run() {
@@ -52,9 +52,9 @@ image_retirement_run() {
         > "$retirement_run/inputs/owned-image-ids"
     mapfile -t identifiers < "$retirement_run/inputs/owned-image-ids"
     : > "$retirement_run/inputs/images.jsonl"
-    for identifier in "${identifiers[@]}"; do
-        retirement_inspect "$identifier" >> "$retirement_run/inputs/images.jsonl"
-    done
+    if [[ ${#identifiers[@]} != 0 ]]; then
+        retirement_inspect "${identifiers[@]}" > "$retirement_run/inputs/images.jsonl"
+    fi
     operation_call 'select obsolete image IDs' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" select "$retirement_run" "$retirement_run/inputs/images.jsonl" \
         > "$retirement_run/inputs/candidates"
