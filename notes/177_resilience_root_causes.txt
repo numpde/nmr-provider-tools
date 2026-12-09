@@ -8,12 +8,12 @@ class and consider a general boundary test; fix the cause, not only the symptom.
 
 Checklist
 ---------
-[ ] Audit authority/proof duplication and current composition paths.
+[x] Audit authority/proof duplication and current composition paths.
 [x] Qualify actual gateway startup through supported route families.
 [x] Consolidate startup logging and safe rejection at its existing owner.
 [x] Investigate provenance-induced image identity changes before choosing a fix.
-[ ] Apply Ruffer formatting and fix top findings in touched modules.
-[ ] Focused checks, independent actual-diff audits and coherent commits.
+[x] Apply Ruffer formatting and fix top findings in touched modules.
+[x] Focused checks, independent actual-diff audits and coherent commits.
 [ ] Sequential remaining QA reviews, affected-path revisits, reviewed delivery.
 [ ] Final runtime/source checks, retained limits and task-scratch cleanup.
 
@@ -74,7 +74,9 @@ workers read the expected contents. The operation owner retired exact aliases,
 workers and output images, preserving the acquired base and engine cache.
 Evidence: /tmp/nmr-image-identity-proof.AChGbrg9/project/tmp/20261209-133624-664418_build.
 A maintained equivalent-input/changed-content test at this shared build boundary
-is being added to the normal tests aggregate. No alternate ID schema, retained
+is now part of the normal tests aggregate and passed at exact committed source
+in 20261209-135338-945870_test. Both worker outcomes, log capture and final
+resource retirement succeeded. No alternate ID schema, retained
 record rewrite, or relaxed source/hub/lock admission is introduced.
 
 Ruffer and bounded cleanup
