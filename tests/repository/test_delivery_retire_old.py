@@ -6,11 +6,13 @@ require_container()
 
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 
+from tests.repository.fixtures.hub import issued_hub
 from tests.repository.quality.sources import ROOT
 
 
@@ -18,83 +20,43 @@ class DeliveryRetireOldTests(unittest.TestCase):
     def run_retirement(self, scenario, names):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
-            docker = root / 'operations/docker'
-
-            docker.mkdir(parents=True)
-            retirement_script = root / 'operations/delivery/retire_old.sh'
-
-            retirement_script.parent.mkdir(parents=True)
-            shutil.copyfile(ROOT / 'operations/delivery/retire_old.sh', retirement_script)
 
             for source_relative_path in (
+                'operations/delivery/retire_old.sh',
                 'operations/delivery/deploy.sh',
-                'host/tools/docker_client.sh',
+                'operations/delivery/image_identity.sh',
+                'requirements/delivery-release.json',
             ):
                 target = root / source_relative_path
 
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / source_relative_path, target)
 
+            hub_environment = issued_hub(self, root)
+            binary = root / 'bin'
+
+            binary.mkdir()
+            engine_script = ROOT / 'tests/repository/fixtures/delivery_retirement_engine.py'
+
+            for port_name in ('docker', 'git'):
+                (binary / port_name).symlink_to(engine_script)
+
             (root / 'volumes').write_text(''.join((name + '\n') for name in names))
+            retirement_script = root / 'operations/delivery/retire_old.sh'
 
-            (docker / 'sdk_operation.sh').write_text(
-                '''
-sdk_operation_begin() {
-    operation_directory=$PROBE_ROOT/operation
-    mkdir "$operation_directory"
-    docker_client_directory=$PROBE_ROOT/client
-    operation_diagnostic=
-    engine=(docker)
-    operation_success=
-    trap 'rm -f "$PROBE_ROOT/reservation"; printf "%s" "$operation_success"' EXIT
-}
-operation_create() { touch "$PROBE_ROOT/reservation"; }
-operation_metadata() {
-    local receipt=$1; shift
-    case "$1 $2" in
-        'image inspect') printf '%s delivery %064d\\n' "$PROBE_IMAGE" 0 > "$receipt" ;;
-        'volume ls')
-            : > "$receipt"
-            while IFS= read -r name; do
-                if [[ $4 == *"-ipc-"* && $name == "$PROBE_PROJECT-ipc-"* ]] ||
-                   [[ $4 == *"-route-"* && $name == "$PROBE_PROJECT-route-"* ]]; then
-                    printf '%s\\n' "$name" >> "$receipt"
-                fi
-            done < "$PROBE_ROOT/volumes"
-            if [[ $PROBE_SCENARIO == malformed-final && -e $PROBE_ROOT/removed && $4 == *"-ipc-"* ]]; then printf '%s' "$PROBE_PROJECT-ipc-$PROBE_DIGEST" >> "$receipt"; fi
-            ;;
-        'volume inspect')
-            local name=${!#} owner=$PROBE_PROJECT created=first driver=local
-            if [[ $PROBE_SCENARIO == foreign ]]; then owner=other; fi
-            if [[ $PROBE_SCENARIO == bad-driver ]]; then driver=other; fi
-            if [[ $PROBE_SCENARIO == changed && -e $PROBE_ROOT/seen-$name ]]; then created=second; fi
-            touch "$PROBE_ROOT/seen-$name"
-            printf '%s|%s|%s|%s|null|%s\\n' "$name" "$owner" "$name" "$driver" "$created" > "$receipt"
-            ;;
-        'ps --all')
-            : > "$receipt"
-            if [[ $PROBE_SCENARIO == borrowed || $PROBE_SCENARIO == later-borrowed && ${!#} == *-route-* ]]; then printf '%064d\\n' 0 > "$receipt"; fi
-            ;;
-        *) return 22 ;;
-    esac
-}
-operation_call() {
-    local name=${!#}
-    printf '%s\\n' "$name" >> "$PROBE_ROOT/removed"
-    grep -Fxv "$name" "$PROBE_ROOT/volumes" > "$PROBE_ROOT/new" || :
-    mv "$PROBE_ROOT/new" "$PROBE_ROOT/volumes"
-    if [[ $PROBE_SCENARIO == interrupted ]]; then operation_diagnostic='native control receipt retained'; return 130; fi
-}
-'''
+            environment = (
+                os.environ
+                | hub_environment
+                | {
+                    'PATH': str(binary) + os.pathsep + os.environ['PATH'],
+                    'NMR_SELECTED_DOCKER_ENDPOINT': 'unix:///fixture.sock',
+                    'PROBE_ROOT': str(root),
+                    'PROBE_PROJECT': 'delivery-test',
+                    'PROBE_IMAGE': 'sha256:' + 'a' * 64,
+                    'PROBE_DIGEST': 'b' * 64,
+                    'PROBE_SCENARIO': scenario,
+                }
             )
-
-            environment = os.environ | {
-                'PROBE_ROOT': str(root),
-                'PROBE_PROJECT': 'delivery-test',
-                'PROBE_IMAGE': 'sha256:' + 'a' * 64,
-                'PROBE_DIGEST': 'b' * 64,
-                'PROBE_SCENARIO': scenario,
-            }
 
             completed_process = subprocess.run(
                 ['bash', str(retirement_script), environment['PROBE_PROJECT'], environment['PROBE_IMAGE']],
@@ -111,6 +73,24 @@ operation_call() {
                 removed = (root / 'removed').read_text().splitlines()
 
             completed_process.reservation_retained = (root / 'reservation').exists()
+
+            for owned_path in set(
+                re.findall(
+                    r'/tmp/(?:nmr-provider-tools|nmrnet-docker-client)\.[A-Za-z0-9]{8}(?![A-Za-z0-9])',
+                    completed_process.stderr,
+                )
+            ):
+                self.addCleanup(shutil.rmtree, pathlib.Path(owned_path), ignore_errors=True)
+
+            for fact_name in ('image-inspected', 'release-checked', 'reservation-created'):
+                admission_fact = root / fact_name
+
+                self.assertTrue(
+                    admission_fact.is_file(),
+                    msg=f'{admission_fact=} must record admission; {completed_process.stderr=}',
+                )
+
+            self.assertEqual(scenario == 'interrupted', completed_process.reservation_retained)
 
             return (completed_process, remaining, removed)
 
@@ -153,7 +133,6 @@ operation_call() {
         self.assertEqual([name], removed)
         self.assertIn('may already be removed', retirement_process.stderr)
         self.assertIn('including its project reservation', retirement_process.stderr)
-        self.assertIn('native control receipt retained', retirement_process.stderr)
         self.assertTrue(retirement_process.reservation_retained)
 
     def test_malformed_final_inventory_cannot_claim_success(self):

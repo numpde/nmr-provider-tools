@@ -6,6 +6,7 @@ require_container()
 
 import os
 import pathlib
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,7 +15,6 @@ from tests.repository.quality.sources import ROOT
 
 
 class OrderedRetirementTests(unittest.TestCase):
-    # silent-defaults: allow-contract -- Ordered-cleanup fixtures start without unexpected borrowers, pending operations or prior errors unless a test injects one.
     def exercise(self, fail, *, unexpected=False, pending=False, primary=0):
         with tempfile.TemporaryDirectory() as temporary:
             directory = pathlib.Path(temporary)
@@ -22,14 +22,13 @@ class OrderedRetirementTests(unittest.TestCase):
             script = r'''set -eu
 root=$1
 source "$root/host/tools/container_operation.sh"
-operation_directory=$2
-mkdir -p "$operation_directory"
-operation_label=owned
-operation_diagnostic=
-operation_success=
-docker_client_directory=$2
-inference_retirement_confirmed=true
-retain_operation=false
+mkdir -p "$2"
+operation_begin --host "$2"
+printf '%s\n' "$operation_directory" > "$2/private-path"
+operation_engine_enabled=true
+engine=(fixture-engine)
+docker_client_directory=$operation_directory/client
+mkdir "$docker_client_directory"
 create_pending=$PENDING
 ordered_container_retirement=true
 worker=$(printf 'a%.0s' {1..64})
@@ -37,6 +36,13 @@ relay=$(printf 'b%.0s' {1..64})
 gateway=$(printf 'c%.0s' {1..64})
 unknown=$(printf 'd%.0s' {1..64})
 operation_retire_order=("$worker" "$relay" "$gateway")
+operation_created_containers=("$worker" "$relay" "$gateway")
+container_sequence=3
+for index in "${!operation_created_containers[@]}"; do
+  identifier=${operation_created_containers[$index]}
+  operation_removal_state[$identifier]=pending
+  printf '%s\n' "$identifier" > "$operation_directory/container-$((index + 1)).cid"
+done
 operation_teardown() {
   case "$1" in
     ps)
@@ -53,8 +59,20 @@ operation_teardown() {
       rm -f "$operation_directory/$id" ;;
   esac
 }
+operation_metadata() {
+  local receipt=$1; shift
+  if [[ $1 == inspect ]]; then
+    printf '%s\n' "${operation_label#*=}" > "$receipt"
+  else
+    operation_teardown "$@" > "$receipt"
+  fi
+}
+operation_call() {
+  shift 3
+  shift
+  operation_teardown "$@"
+}
 docker_client_cleanup() { :; }
-image_lifecycle_unlock() { :; }
 touch "$operation_directory/$worker" "$operation_directory/$relay" "$operation_directory/$gateway"
 if [[ $UNEXPECTED == yes ]]; then touch "$operation_directory/$unknown"; fi
 operation_exit "$PRIMARY"
@@ -88,6 +106,15 @@ operation_exit "$PRIMARY"
                 text=True,
                 timeout=10,
             )
+
+            private_path_record = directory / 'operation/private-path'
+
+            if private_path_record.exists():
+                self.addCleanup(
+                    shutil.rmtree,
+                    pathlib.Path(private_path_record.read_text().strip()),
+                    ignore_errors=True
+                )
 
             calls = []
 

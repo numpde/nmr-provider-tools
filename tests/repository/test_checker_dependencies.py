@@ -76,7 +76,15 @@ class CheckerDependencyTests(unittest.TestCase):
 
         unrelated.write_bytes(b"unrelated")
         dependencies.capture([self.package], self.pool, self.capture)
-        self.assertEqual([self.package["file"]], [captured_artifact.name for captured_artifact in self.capture.iterdir()])
+
+        self.assertEqual(
+            [self.package["file"]],
+            [
+                captured_artifact.name
+                for captured_artifact in self.capture.iterdir()
+            ]
+        )
+
         self.assertEqual(b"make", (self.capture / self.package["file"]).read_bytes())
         self.assertEqual(b"unrelated", unrelated.read_bytes())
         self.artifact.write_bytes(b"late")
@@ -106,38 +114,6 @@ class CheckerDependencyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             dependencies.verify(self.package, self.artifact)
 
-    def test_publication_keeps_identical_winner_inode_and_preserves_conflict(self):
-        staged = self.capture / self.package["file"]
-
-        staged.write_bytes(b"make")
-        inode = self.artifact.stat().st_ino
-
-        dependencies.publish(self.package, staged, self.artifact)
-        self.assertEqual(inode, self.artifact.stat().st_ino)
-        self.artifact.write_bytes(b"late")
-
-        with self.assertRaises(ValueError):
-            dependencies.publish(self.package, staged, self.artifact)
-
-        self.assertEqual(b"late", self.artifact.read_bytes())
-        self.assertEqual(b"make", staged.read_bytes())
-
-    def test_publication_does_not_replace_symlinks_and_links_new_files(self):
-        staged = self.capture / self.package["file"]
-
-        staged.write_bytes(b"make")
-        destination = self.pool / "new"
-
-        dependencies.publish(self.package, staged, destination)
-        self.assertEqual(staged.stat().st_ino, destination.stat().st_ino)
-        destination.unlink()
-        destination.symlink_to(self.artifact)
-
-        with self.assertRaises(OSError):
-            dependencies.publish(self.package, staged, destination)
-
-        self.assertTrue(destination.is_symlink())
-
     def test_download_refuses_unowned_network_configuration_before_writes(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(ValueError, "launcher-owned loopback proxy"):
@@ -164,7 +140,9 @@ class CheckerDependencyTests(unittest.TestCase):
             open_https.assert_called_once()
             open_http.assert_not_called()
 
-        self.assertEqual([], list(self.pool.iterdir()))
+        self.assertFalse(self.artifact.exists())
+        self.assertEqual(b"", self.artifact.with_name(self.artifact.name + ".part").read_bytes())
+        self.assertTrue(self.artifact.with_name(self.artifact.name + ".lock").is_file())
 
     def test_install_verifies_artifact_before_invoking_dpkg(self):
         self.artifact.write_bytes(b"late")

@@ -830,7 +830,7 @@ class SourceUpdateTests(unittest.TestCase):
         missing_candidate = self.root / 'missing-candidate'
 
         with self.assertRaises(FileNotFoundError) as caught:
-            self.source_updates._replace_bootstrap(bootstrap, missing_candidate)
+            self.source_updates._exchange_directories(bootstrap, missing_candidate)
 
         self.assertEqual(str(bootstrap), caught.exception.filename)
         self.assertEqual(str(missing_candidate), caught.exception.filename2)
@@ -850,27 +850,22 @@ class SourceUpdateTests(unittest.TestCase):
         self.assertIs(failure, caught.exception)
         self.assertEqual('1.0.0', self.source_updates.verify(bootstrap)['release_version'])
         (run,) = (self.checkout / 'tmp').glob('*_bootstrap.failed')
-        stage = run / 'inputs/bootstrap'
+        stage = run / 'inputs/hub/bootstrap'
 
         self.assertEqual('2.0.0', self.source_updates.verify(stage)['release_version'])
-        self.assertIn(str(stage), ' '.join(failure.__notes__))
+        self.assertIn(str(run), ' '.join(failure.__notes__))
 
-    def test_cleanup_failure_reports_published_bootstrap_and_original_error(self) -> None:
+    def test_refresh_retains_the_displaced_hub_pair_for_normal_retention(self) -> None:
         bootstrap = self.prepare_bootstrap()
-        failure = PermissionError('previous bootstrap cleanup denied')
+        previous_selector = self.pin.read_bytes()
 
-        with (
-            patch.object(self.source_updates.shutil, 'rmtree', side_effect=failure),
-            self.assertRaises(PermissionError) as caught,
-        ):
-            self.source_updates.refresh_bootstrap(self.checkout)
+        self.source_updates.refresh_bootstrap(self.checkout)
 
-        self.assertIs(failure, caught.exception)
         self.assertEqual('2.0.0', self.source_updates.verify(bootstrap)['release_version'])
-        self.assertIn('published', ' '.join(failure.__notes__))
-        (run,) = (self.checkout / 'tmp').glob('*_bootstrap.failed')
+        (run,) = (self.checkout / 'tmp').glob('*_bootstrap')
 
-        self.assertEqual('1.0.0', self.source_updates.verify(run / 'inputs/bootstrap')['release_version'])
+        self.assertEqual('1.0.0', self.source_updates.verify(run / 'inputs/hub/bootstrap')['release_version'])
+        self.assertEqual(previous_selector, (run / 'inputs/hub/release.json').read_bytes())
 
     def download(self, asset_request: public_release.urllib.request.Request, *, timeout: float) -> io.BytesIO:
         self.assertEqual(
@@ -1292,6 +1287,94 @@ class WheelhouseReleaseTests(unittest.TestCase):
 
                 transfer.assert_not_called()
                 self.assertEqual([], list(pathlib.Path(temporary).iterdir()))
+
+
+class SizedPublicArtifactTests(unittest.TestCase):
+    """The common resumable transfer owns cache verification and publication."""
+
+    def setUp(self):
+        self.pool = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.name = 'artifact.whl'
+        self.payload = b'verified artifact'
+        self.digest = hashlib.sha256(self.payload).hexdigest()
+        self.destination = self.pool / self.name
+        self.partial = self.pool / (self.name + '.part')
+
+    def fetch(self, opener):
+        public_release.fetch_sized_artifact(
+            self.pool,
+            url='https://example.invalid/artifact.whl',
+            name=self.name,
+            size=len(self.payload),
+            digest=self.digest,
+            algorithm='sha256',
+            opener=opener,
+        )
+
+    def test_cached_winner_is_verified_without_network_or_inode_replacement(self):
+        self.destination.write_bytes(self.payload)
+        inode = self.destination.stat().st_ino
+
+        with patch.object(public_release, 'open_https') as network:
+            self.fetch(network)
+            network.assert_not_called()
+            self.assertEqual(inode, self.destination.stat().st_ino)
+            self.destination.write_bytes(b'x' * len(self.payload))
+
+            with self.assertRaises(ValueError):
+                self.fetch(network)
+
+            network.assert_not_called()
+
+        self.assertEqual(b'x' * len(self.payload), self.destination.read_bytes())
+
+    def test_cached_symlink_is_refused_without_replacing_it(self):
+        target = self.pool / 'foreign'
+
+        target.write_bytes(self.payload)
+        self.destination.symlink_to(target)
+
+        with patch.object(public_release, 'open_https') as network:
+            with self.assertRaises(OSError):
+                self.fetch(network)
+
+            network.assert_not_called()
+
+        self.assertTrue(self.destination.is_symlink())
+        self.assertEqual(self.payload, target.read_bytes())
+
+    def test_partial_resume_publishes_exact_bytes_and_retires_the_partial(self):
+        prefix_size = 5
+
+        self.partial.write_bytes(self.payload[:prefix_size])
+        response = io.BytesIO(self.payload[prefix_size:])
+        response.status = 206
+        response.headers = {'Content-Range': f'bytes {prefix_size}-{len(self.payload) - 1}/{len(self.payload)}'}
+
+        with patch.object(public_release, 'open_https', return_value=response) as network:
+            self.fetch(network)
+
+        request = network.call_args.args[0]
+
+        self.assertEqual(f'bytes={prefix_size}-', request.get_header('Range'))
+        self.assertEqual(self.payload, self.destination.read_bytes())
+        self.assertFalse(self.partial.exists())
+
+    def test_publication_cannot_replace_a_winner_created_during_transfer(self):
+        def publish_foreign_winner(_request, *, timeout):
+            self.assertEqual(60, timeout)
+            self.destination.write_bytes(b'foreign winner')
+            response = io.BytesIO(self.payload)
+            response.status = 200
+            response.headers = {}
+
+            return response
+
+        with self.assertRaises(FileExistsError):
+            self.fetch(publish_foreign_winner)
+
+        self.assertEqual(b'foreign winner', self.destination.read_bytes())
+        self.assertEqual(self.payload, self.partial.read_bytes())
 
 
 class VerifiedPublicArtifactTests(unittest.TestCase):
