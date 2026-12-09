@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 RUN_NAME = re.compile(r'[0-9]{8}-[0-9]{6}-[0-9]{6}_[a-z][a-z0-9-]*(\.in-progress|\.failed)?')
 MAXIMUM_IID_RECEIPT_BYTES = 80
+MAXIMUM_RECOVERY_OUTPUT_BYTES = 1048576
 
 
 class NoRetainedOutput(LookupError):  # ruffer: ignore[ruff-N818] -- Published lookup signal.
@@ -350,6 +351,114 @@ def complete_run(
     except BaseException as cleanup_failure:
         cleanup_failure.add_note(f"Run outcome is published at {terminal_directory}; retention cleanup failed.")
         raise
+
+    return terminal_directory
+
+
+def _preserve_abandoned_output(run_directory: Path, output_name: str) -> str | None:
+    """Keep an exact partial output before replacing it with wrapper facts."""
+    output_path = run_directory / output_name
+
+    try:
+        output_descriptor = os.open(output_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+
+    with os.fdopen(output_descriptor, 'rb') as output_stream:
+        output_metadata = os.fstat(output_stream.fileno())
+
+        if not (
+            stat.S_ISREG(output_metadata.st_mode) and
+            (output_metadata.st_uid == os.getuid()) and
+            (output_metadata.st_size <= MAXIMUM_RECOVERY_OUTPUT_BYTES)
+        ):
+            raise ValueError(f'Cannot reconcile {run_directory}: its partial output must be an operator-owned regular file of at most 1 MiB')
+
+        original_bytes = output_stream.read(MAXIMUM_RECOVERY_OUTPUT_BYTES + 1)
+
+    if not (len(original_bytes) <= MAXIMUM_RECOVERY_OUTPUT_BYTES):
+        raise ValueError(f'Cannot reconcile {run_directory}: its partial output exceeded 1 MiB while being read')
+
+    if _completed_result(run_directory, output_name) is not None:
+        raise ValueError(f'Cannot abandon {run_directory}: it already has a terminal result; let ordinary run selection finish its publication')
+
+    preserved_path = run_directory / 'inputs/abandoned-output.json'
+
+    try:
+        os.link(output_path, preserved_path, follow_symlinks=False)
+    except FileExistsError as archive_conflict:
+        preserved_descriptor = os.open(preserved_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+        with os.fdopen(preserved_descriptor, 'rb') as preserved_stream:
+            preserved_metadata = os.fstat(preserved_stream.fileno())
+
+            if not (
+                stat.S_ISREG(preserved_metadata.st_mode) and
+                (preserved_metadata.st_uid == os.getuid()) and
+                (preserved_stream.read(MAXIMUM_RECOVERY_OUTPUT_BYTES + 1) == original_bytes)
+            ):
+                raise ValueError(
+                    f'Cannot reconcile {run_directory}: the existing preserved output differs from its original bytes'
+                ) from archive_conflict
+
+    return 'inputs/abandoned-output.json'
+
+
+def abandon_run(
+    checkout_root: Path,
+    run_directory: Path,
+    *,
+    engine_endpoint: str,
+    recovery_run: Path,
+) -> Path:
+    """Publish abandoned wrapper state after the recovery owner checks borrowers.
+
+    The caller holds the checkout's exclusive image lease and has joined its
+    selected-engine probes. Original command status and effect outcome stay unknown.
+    """
+
+    with run_lock(checkout_root) as run_parent:
+        (_requests_by_name, referenced_run_names) = _admit_snapshot_requests(run_parent)
+        request_facts = _read_run_request(run_parent=run_parent, run_directory=run_directory)
+        recovery_request = _read_run_request(run_parent=run_parent, run_directory=recovery_run)
+
+        if not (
+            run_directory.name.endswith('.in-progress') and
+            (run_directory != recovery_run) and
+            (request_facts['operation'] in ('build', 'deployment')) and
+            (request_facts['engine'] == engine_endpoint) and
+            (recovery_request['operation'] == 'reconcile') and
+            (recovery_request['engine'] == engine_endpoint) and
+            recovery_run.name.endswith('.in-progress')
+        ):
+            raise ValueError('Cannot reconcile this run: select an unfinished build or deployment on the recovery operation\'s exact engine')
+
+        if run_directory.name in referenced_run_names:
+            raise RuntimeError(f'Cannot reconcile {run_directory}: another retained run still depends on it')
+
+        if not (request_facts['dependencies'] == []):
+            raise RuntimeError(f'Cannot reconcile {run_directory}: it still borrows another retained run; preserve its dependency protection')
+
+        terminal_directory = _terminal_directory(
+            run_parent=run_parent,
+            run_directory=run_directory,
+            completion_outcome='failure',
+        )
+
+        preserved_output = _preserve_abandoned_output(run_directory, request_facts['output'])
+
+        wrapper_facts = {
+            'outcome': 'failure',
+            'completed_at': datetime.now(UTC).isoformat(),
+            'wrapper_state': 'abandoned',
+            'original_exit_status': None,
+            'original_effect_outcome': 'unknown',
+            'recovery_run': recovery_run.name,
+            'original_output': preserved_output,
+        }
+
+        write_record(run_directory / request_facts['output'], wrapper_facts)
+        run_directory.rename(terminal_directory)
 
     return terminal_directory
 

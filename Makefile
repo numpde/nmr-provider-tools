@@ -340,6 +340,8 @@ help:
 	  'make help                        Show maintained commands.' \
 	  'make tests                       Run all current validation lanes.' \
 	  'make images/retire DOCKER_CONTEXT=<context> Retire exact obsolete project images, preserving current selections and borrowers.' \
+	  'make operations/reconcile RUN=<dated .in-progress directory> DOCKER_CONTEXT=<context> Close an abandoned wrapper after checking current borrowers; keep its original result unknown.' \
+	  'make cleanup/timer/install DOCKER_CONTEXT=<context> Bind daily owned-image and run cleanup to this checkout and engine.' \
 	  'make engine/cache/gc/install DOCKER_CONTEXT=<context> ENGINE_CONFIG=/absolute/daemon.json Install per-engine cache GC without restarting Docker.' \
 	  'make engine/cache/gc DOCKER_CONTEXT=<context> ENGINE_CONFIG=/absolute/daemon.json Apply the native cache thresholds now.' \
 	  'make tests/repository [TEST_PATTERN=test_<name>.py] Run repository conventions and detector fixtures offline.' \

@@ -21,13 +21,14 @@ override export REPRO_DEPLOYMENT := $(value DEPLOYMENT)
 override export REPRO_STAGE := $(value STAGE)
 override export REPRO_UPGRADE_PACKAGE := $(value UPGRADE_PACKAGE)
 override export REPRO_TEST_SUITE := $(value TEST_SUITE)
+override export REPRO_RECOVERY_RUN := $(if $(filter command line,$(origin RUN)),$(value RUN))
 override export REPRO_TEST_PATTERN := $(if $(filter command line,$(origin TEST_PATTERN)),$(value TEST_PATTERN),test*.py)
 override export REPRO_TEST_WORKERS := $(if $(filter command line,$(origin TEST_WORKERS)),$(value TEST_WORKERS),4)
 override export DOCKER_CONTEXT_INPUT := $(value DOCKER_CONTEXT)
 override export DOCKER_CONTEXT_INPUT_ORIGIN := $(origin DOCKER_CONTEXT)
 override export NETWORK_INTERFACE_INPUT := $(if $(filter command line,$(origin NETWORK_INTERFACE)),$(value NETWORK_INTERFACE))
 override export NETWORK_INTERFACE_INPUT_ORIGIN := $(origin NETWORK_INTERFACE)
-unexport PROFILE WHEELHOUSE DEPLOYMENT STAGE UPGRADE_PACKAGE TEST_SUITE TEST_PATTERN TEST_WORKERS DOCKER_CONTEXT NETWORK_INTERFACE NMR_SELECTED_DOCKER_ENDPOINT ARCHIVE RELEASE_SHA VERSION
+unexport PROFILE WHEELHOUSE DEPLOYMENT STAGE UPGRADE_PACKAGE TEST_SUITE TEST_PATTERN TEST_WORKERS DOCKER_CONTEXT NETWORK_INTERFACE NMR_SELECTED_DOCKER_ENDPOINT ARCHIVE RELEASE_SHA VERSION RUN
 
 # Cold commands use only the checked-in bootstrap. Every other recipe, including
 # Make's shell-based discovery, authenticates and leases its pinned host release.
@@ -101,6 +102,11 @@ test: ## Run TEST_SUITE from compose/test.yml against PROFILE's built image; TES
 
 images/retire: ## Remove obsolete owned image IDs after checking active runs, aliases and container borrowers.
 	@$(provider_inputs); exec bash "$(provider_tools)/image_retirement.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT"
+
+.PHONY: operations/reconcile
+operations/reconcile: ## Close one abandoned RUN wrapper after checking current native clients, input borrowers and dependencies.
+	@[[ -n $$REPRO_RECOVERY_RUN ]] || { printf '%s\n' 'Supply RUN=<dated .in-progress directory> on the make command line.' >&2; exit 2; }; \
+	$(provider_inputs); exec bash "$(provider_tools)/run_recovery.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$REPRO_RECOVERY_RUN"
 
 ifneq ($(wildcard $(REPOSITORY_ROOT)/make/deploy.sh),)
 .PHONY: up down config status logs

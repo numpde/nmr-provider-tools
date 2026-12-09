@@ -1,0 +1,282 @@
+"""Abandoned wrappers close only with complete current borrower evidence."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.container_guard import require_container
+
+require_container()
+
+from hub import run_recovery, work  # ruffer: ignore[ruff-E402] -- Container admission.
+from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
+
+
+class RunRecoveryTests(unittest.TestCase):
+    """Preserve original uncertainty, raw evidence and live ownership."""
+
+    def setUp(self) -> None:
+        fixture = self.enterContext(tempfile.TemporaryDirectory())
+        self.checkout = Path(fixture)
+        self.endpoint = 'unix:///selected.sock'
+        self.original = self.allocate('build', 'images.json')
+        self.recovery = self.allocate('reconcile', 'reconciliation.json')
+
+    def allocate(self, operation: str, output: str) -> Path:
+        return work.allocate_run(
+            self.checkout,
+            operation,
+            {'engine': self.endpoint, 'profile': 'fixture', 'dependencies': []},
+            output,
+        )
+
+    def abandon(self) -> Path:
+        return work.abandon_run(
+            self.checkout,
+            self.original,
+            engine_endpoint=self.endpoint,
+            recovery_run=self.recovery,
+        )
+
+    def test_recovery_cli_preserves_partial_bytes_and_unknown_original_result(self) -> None:
+        """A partial domain result survives without becoming admitted image output."""
+        original_bytes = b'{"images":[{"id":"partial"}],"compose_completed":true}\n'
+
+        (self.original / 'images.json').write_bytes(original_bytes)
+
+        for receipt_name in ('container-ids', 'container-ids-after', 'containers.jsonl'):
+            (self.recovery / 'inputs' / receipt_name).write_text('')
+
+        recovered = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed CLI and owned fixture.
+            [
+                sys.executable,
+                '-B',
+                str(ROOT / 'host/hub/run_recovery.py'),
+                str(self.recovery),
+                str(self.checkout),
+                self.endpoint,
+                self.original.name,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+
+        self.assertEqual(0, recovered.returncode, recovered.stderr)
+        published = Path(recovered.stdout.strip())
+        result = work.read_record(published / 'images.json')
+
+        self.assertEqual('abandoned', result['wrapper_state'])
+        self.assertIsNone(result['original_exit_status'])
+        self.assertEqual('unknown', result['original_effect_outcome'])
+        self.assertNotIn('exit_status', result)
+        self.assertNotIn('images', result)
+        self.assertEqual(original_bytes, (published / result['original_output']).read_bytes())
+        self.assertEqual(self.recovery.name, result['recovery_run'])
+        work.complete_run(self.checkout, self.recovery, None, 'success')
+        work.require_settled_engine_runs(self.checkout, self.endpoint)
+        retained = work.run_snapshot(self.checkout / 'tmp')[0][published.name]
+
+        self.assertEqual(set(), work.unretired_image_facts(retained))
+
+    def test_preservation_retries_without_replacing_original_bytes(self) -> None:
+        """A failed publication can retry after its exact raw output was preserved."""
+        original_bytes = b'{"partly-written":'
+
+        (self.original / 'images.json').write_bytes(original_bytes)
+
+        with patch('hub.work.write_record', side_effect=OSError('publication fault')):
+            with self.assertRaisesRegex(OSError, 'publication fault'):
+                self.abandon()
+
+        self.assertEqual(original_bytes, (self.original / 'images.json').read_bytes())
+        published = self.abandon()
+
+        self.assertEqual(original_bytes, (published / 'inputs/abandoned-output.json').read_bytes())
+
+    def test_dependencies_known_result_engine_mismatch_and_collision_refuse_abandonment(self) -> None:
+        """Recovery cannot overwrite a real result or drop another owner's dependency."""
+        consumer = self.allocate('test', 'tests.json')
+        request = work.read_record(consumer / 'inputs/request.json')
+
+        work.write_record(consumer / 'inputs/request.json', request | {'dependencies': [self.original.name]})
+
+        with self.assertRaisesRegex(RuntimeError, 'depends on it'):
+            self.abandon()
+
+        work.write_record(consumer / 'inputs/request.json', request)
+
+        original_request = work.read_record(self.original / 'inputs/request.json')
+
+        work.write_record(self.original / 'inputs/request.json', original_request | {'dependencies': [consumer.name]})
+
+        with self.assertRaisesRegex(RuntimeError, 'still borrows'):
+            self.abandon()
+
+        work.write_record(self.original / 'inputs/request.json', original_request)
+
+        with self.assertRaisesRegex(ValueError, 'exact engine'):
+            work.abandon_run(
+                self.checkout,
+                self.original,
+                engine_endpoint='unix:///other.sock',
+                recovery_run=self.recovery
+            )
+
+        work.write_record(
+            self.original / 'images.json',
+            {'outcome': 'failure', 'completed_at': datetime.now(UTC).isoformat()}
+        )
+
+        with self.assertRaisesRegex(ValueError, 'already has a terminal result'):
+            self.abandon()
+
+        (self.original / 'images.json').unlink()
+
+        collision = self.original.with_name(self.original.name.removesuffix('.in-progress') + '.failed')
+
+        (collision / 'inputs').mkdir(parents=True)
+        (collision / 'logs').mkdir()
+        work.write_record(collision / 'inputs/request.json', work.read_record(self.original / 'inputs/request.json'))
+
+        work.write_record(
+            collision / 'images.json',
+            {'outcome': 'failure', 'completed_at': datetime.now(UTC).isoformat()}
+        )
+
+        with self.assertRaises(FileExistsError):
+            self.abandon()
+
+        self.assertTrue(self.original.is_dir())
+        self.assertFalse((self.original / 'images.json').exists())
+
+    def test_unsafe_partial_output_is_never_replaced(self) -> None:
+        """A symlink, FIFO, oversized output or conflicting archive stops recovery."""
+        output = self.original / 'images.json'
+        preserved = self.original / 'inputs/abandoned-output.json'
+        outside = self.checkout / 'outside'
+
+        outside.write_text('private source')
+        output.symlink_to(outside)
+
+        with self.assertRaises(OSError):
+            self.abandon()
+
+        self.assertEqual('private source', outside.read_text())
+        output.unlink()
+        os.mkfifo(output)
+
+        with self.assertRaisesRegex(ValueError, 'regular file'):
+            self.abandon()
+
+        output.unlink()
+        output.write_bytes(b' ' * 1048577)
+
+        with self.assertRaisesRegex(ValueError, 'at most 1 MiB'):
+            self.abandon()
+
+        output.write_bytes(b'partial')
+        preserved.write_bytes(b'other occurrence')
+
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            self.abandon()
+
+        self.assertEqual(b'partial', output.read_bytes())
+        self.assertEqual(b'other occurrence', preserved.read_bytes())
+
+    def test_input_borrowers_include_parent_mounts_children_aliases_and_labels(self) -> None:
+        """Any container mount exposing the old inputs keeps their wrapper open."""
+        container_id = 'a' * 64
+        alias = self.checkout / 'input-alias'
+
+        alias.symlink_to(self.original / 'inputs', target_is_directory=True)
+        base = {'Id': container_id, 'Labels': {}, 'Mounts': []}
+
+        for source in (self.checkout, self.original / 'inputs', self.original / 'inputs/child', alias):
+            with self.subTest(source=source):
+                observed = base | {'Mounts': [{'Source': str(source)}]}
+
+                with self.assertRaisesRegex(RuntimeError, 'still mounts'):
+                    run_recovery.require_no_input_borrowers(
+                        run_directory=self.original,
+                        inventory=container_id + '\n',
+                        observations=json.dumps(observed),
+                    )
+
+        with self.assertRaisesRegex(RuntimeError, 'still labels'):
+            run_recovery.require_no_input_borrowers(
+                run_directory=self.original,
+                inventory=container_id + '\n',
+                observations=json.dumps(base | {'Labels': {'fixture': self.original.name}}),
+            )
+
+        run_recovery.require_no_input_borrowers(
+            run_directory=self.original,
+            inventory=container_id + '\n',
+            observations=json.dumps(base | {'Mounts': [{'Source': '/unrelated'}, {'Source': ''}]}),
+        )
+
+    def test_incomplete_or_changed_container_evidence_refuses_publication(self) -> None:
+        """Partial inspect output and a changing inventory cannot prove no borrowers."""
+
+        with self.assertRaisesRegex(ValueError, 'complete engine inventory'):
+            run_recovery.require_no_input_borrowers(
+                run_directory=self.original,
+                inventory='a' * 64 + '\n',
+                observations='',
+            )
+
+        with self.assertRaisesRegex(ValueError, 'incomplete ID'):
+            run_recovery.require_no_input_borrowers(run_directory=self.original, inventory='truncated', observations='')
+
+        (self.recovery / 'inputs/container-ids').write_text('')
+        (self.recovery / 'inputs/container-ids-after').write_text('b' * 64 + '\n')
+
+        with self.assertRaisesRegex(RuntimeError, 'changed during inspection'):
+            run_recovery.reconcile(
+                recovery_run=self.recovery,
+                checkout_root=self.checkout,
+                engine_endpoint=self.endpoint,
+                run_name=self.original.name,
+            )
+
+        self.assertTrue(self.original.is_dir())
+
+    def test_native_client_and_incomplete_process_evidence_refuse_recovery(self) -> None:
+        """A live or uninspectable native client cannot be treated as absent."""
+        process_root = self.checkout / 'proc'
+        process = process_root / '123'
+
+        process.mkdir(parents=True)
+        (process / 'cmdline').write_bytes(b'docker\0SECRET\0')
+        executable = process / 'exe'
+
+        for binary in ('docker', 'docker-buildx', 'buildx', 'docker (deleted)'):
+            with self.subTest(binary=binary):
+                executable.symlink_to('/usr/bin/' + binary)
+
+                with self.assertRaises(RuntimeError) as refusal:
+                    run_recovery.require_no_engine_clients(process_root=process_root)
+
+                self.assertNotIn('SECRET', str(refusal.exception))
+                executable.unlink()
+
+        with self.assertRaisesRegex(RuntimeError, 'evidence changed'):
+            run_recovery.require_no_engine_clients(process_root=process_root)
+
+        executable.symlink_to('/usr/bin/python3')
+        run_recovery.require_no_engine_clients(process_root=process_root)
+
+        with patch.object(Path, 'readlink', side_effect=PermissionError('process denied')):
+            with self.assertRaises(PermissionError):
+                run_recovery.require_no_engine_clients(process_root=process_root)
+
+        (process / 'cmdline').write_bytes(b'')
+        run_recovery.require_no_engine_clients(process_root=process_root)
