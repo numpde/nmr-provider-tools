@@ -30,7 +30,8 @@ from contextlib import contextmanager
 from http import HTTPStatus
 from typing import TYPE_CHECKING, LiteralString
 
-from provider_core.adapters import dns as dns_adapter, http_proxy
+from provider_core.adapters import dns as dns_adapter
+from provider_core.adapters import http_proxy
 from provider_core.container_guard import require_container
 from provider_core.diagnostic_text import DEFAULT_LOG_LEVEL, OperatorNote, configure_logging
 from provider_core.type_requirements import require_type
@@ -87,14 +88,14 @@ class ProxyResolutionDeadline(ProxyResolutionFailed, TimeoutError):
     """DNS aggregate expiry retains earlier causes and the timeout contract."""
 
 
-def _remaining(deadline: float, operation: str) -> float:
+def _remaining(deadline: float, operation_name: str) -> float:
     """Return seconds left in one absolute budget, rejecting completed deadlines."""
-    remaining = deadline - time.monotonic()
+    seconds_remaining = deadline - time.monotonic()
 
-    if remaining <= 0:
-        raise TimeoutError(f"Cannot complete proxy {operation = }: its deadline elapsed.")
+    if seconds_remaining <= 0:
+        raise TimeoutError(f"Cannot complete proxy operation = {operation_name!r}: its deadline elapsed.")
 
-    return remaining
+    return seconds_remaining
 
 
 def receive_headers(client: socket.socket, *, deadline: float | None = None) -> tuple[bytes, bytes]:
@@ -115,14 +116,14 @@ def receive_headers(client: socket.socket, *, deadline: float | None = None) -> 
         # https://github.com/numpde/magnet-deploy/blob/2d4ee50b0359e71900fce9289ea01f46d0f41249/scripts/image-build-proxy.py#L54-L56
         client.settimeout(_remaining(deadline, "header read"))
 
-        chunk = client.recv(8192)
+        header_fragment = client.recv(8192)
 
         _remaining(deadline, "header read")
 
-        if not (chunk):
-            raise ConnectionError(f"{len(chunk)=} should be positive before request headers are complete")
+        if not (header_fragment):
+            raise ConnectionError(f"len(chunk)={len(header_fragment)} should be positive before request headers are complete")
 
-        request_buffer.extend(chunk)
+        request_buffer.extend(header_fragment)
 
         header_end_offset = header_end(request_buffer)
 
@@ -155,19 +156,19 @@ def _dns_servers(resolver_file: pathlib.Path | None = None, *, interface: str) -
         except OSError:
             continue
 
-        servers = []
+        configured_servers = []
 
         for resolver_token in nameserver_tokens(resolver_text):
             try:
-                address = ipaddress.ip_address(resolver_token)
+                resolver_address = ipaddress.ip_address(resolver_token)
             except ValueError:
                 continue
 
-            if (address.version == 4) and ((interface == "system") or (not address.is_loopback)):
-                servers.append(str(address))
+            if (resolver_address.version == 4) and ((interface == "system") or (not resolver_address.is_loopback)):
+                configured_servers.append(str(resolver_address))
 
-        if servers:
-            return tuple(dict.fromkeys(servers))
+        if configured_servers:
+            return tuple(dict.fromkeys(configured_servers))
 
     raise ProxyResolutionFailed("Cannot resolve proxy destination: no usable IPv4 DNS server is configured for the selected route.")
 
@@ -187,26 +188,30 @@ def _query_ipv4(
     transaction = secrets.randbits(16)
     dns_query = dns_adapter.ipv4_query(host, transaction)
 
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as resolver:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as dns_socket:
         if interface != "system":
-            resolver.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode() + b"\0")
+            dns_socket.setsockopt(
+                socket.SOL_SOCKET,
+                socket.SO_BINDTODEVICE,
+                interface.encode() + b"\0",
+            )
 
-        resolver.settimeout(_remaining(query_deadline, "DNS query"))
-        resolver.connect((server, dns_adapter.PORT))
-        resolver.settimeout(_remaining(query_deadline, "DNS query"))
-        resolver.send(dns_query)
+        dns_socket.settimeout(_remaining(query_deadline, "DNS query"))
+        dns_socket.connect((server, dns_adapter.PORT))
+        dns_socket.settimeout(_remaining(query_deadline, "DNS query"))
+        dns_socket.send(dns_query)
 
         # UDP loss can affect either datagram. Leave half the existing budget
         # for one retransmission on this same route and DNS transaction.
-        resolver.settimeout(_remaining(query_deadline, "DNS query") / 2)
+        dns_socket.settimeout(_remaining(query_deadline, "DNS query") / 2)
 
         try:
-            dns_response = resolver.recv(65535)
+            dns_response = dns_socket.recv(65535)
         except TimeoutError:
-            resolver.settimeout(_remaining(query_deadline, "DNS query"))
-            resolver.send(dns_query)
-            resolver.settimeout(_remaining(query_deadline, "DNS query"))
-            dns_response = resolver.recv(65535)
+            dns_socket.settimeout(_remaining(query_deadline, "DNS query"))
+            dns_socket.send(dns_query)
+            dns_socket.settimeout(_remaining(query_deadline, "DNS query"))
+            dns_response = dns_socket.recv(65535)
 
         # Native timeouts bound the wait, but a late successful return must
         # also fail admission. This closes the inherited upstream deadline gap.
@@ -291,16 +296,16 @@ def resolve_ipv4_bound(
         else "the configured resolvers did not return an IPv4 address"
     )
 
-    failure = ProxyResolutionFailed(
+    resolution_error = ProxyResolutionFailed(
         f"Cannot resolve proxy destination on the selected interface: reason = {failure_reason!r}.",
-        query_failures
+        query_failures,
     )
 
     # Notes are part of ordinary tracebacks. Preserve original query failures
     # separately; only resolver identities and code-owned summaries belong here.
-    failure.add_note(OperatorNote("; ".join(resolver_messages)))
+    resolution_error.add_note(OperatorNote("; ".join(resolver_messages)))
 
-    raise failure
+    raise resolution_error
 
 
 def connect_bound(host: str, port: int, interface: str, *, dns_servers: tuple[str, ...] | None = None) -> socket.socket:
