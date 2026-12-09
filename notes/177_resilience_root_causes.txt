@@ -400,3 +400,135 @@ producer outputs and logs. Unretired or borrowed captures remain intact. The
 lifecycle suite passes 49 cases, including unfinished, successful and failed
 borrowers. This extends the absence proof; no provider-name registry or new
 persistent marker was introduced. Public releases and activation remain pending.
+
+23:44 UTC checkpoint: common cleanup delivered, final handoff pending
+------------------------------------------------------------------
+The five-hour minimum elapsed at 23:39:17 UTC. Required delivery remains open;
+this checkpoint supersedes the pending-publication checklist at 20:38 without
+rewriting its historical observations.
+
+Diagnostics 0.1.3 and SDK/host tools 0.17.15, 0.17.16 and 0.17.17 are public and
+immutable. Version 0.17.16 corrects a real release-inventory omission: the recovery
+shell command and Python owner were absent from the 0.17.15 bundle. The extracted
+bundle now exercises the actual recovery command, rather than proving source
+presence alone. Version 0.17.17 also narrows /proc inspection to native Docker
+and Buildx candidates before inspecting protected process details. An unrelated
+same-user systemd process no longer prevents safe recovery; uninspectable native
+client candidates still block it.
+
+SDK 0.17.17 is source b33b2e9cc1957f12919ca8ef9220690707cf48c7. The public wheel
+SHA-256 is ac93a1c264bff0137ad6aa2af95dca7132317f2028e31037d2e530788f949b9e;
+its host archive is 1c671b1cbc57e5ac858d10d77ea5134d147f9fd77f940cb73763b5877434fc17.
+Native preparation and publication completed in 20261209-225848-422155_release-prepare
+and 20261209-230640-317170_release-publish. Installed qualification passed 352 unit,
+18 native-install, 18 API-install and 319 repository cases. Public package listing
+13546d6b binds the exact SDK and diagnostics artifacts.
+
+All six provider runtime roots and 23 complete profile locks now select SDK
+0.17.17 and diagnostics 0.1.3. Native lock refresh and independent graph audits
+found no scientific dependency changes. All eight local host-tool consumers have
+adopted 0.17.17; the API source/adoption commits await final focused validation
+and publication. No API application deployment or database mutation was made.
+
+ProArt has all sixteen active-profile images built at 0.17.17. Chef, MolDeTr,
+SECS and Magnet completed native managed activation. NMRPeak and NMRNet remain
+stopped after their previous providers exited 1 during attempted managed shutdown;
+their old worker containers remain intact. Both shutdowns failed to withdraw the
+Hello through a transient proxy failure, then correctly refused replacement
+because retirement was unconfirmed. This is not proven to be a version regression.
+
+The shared Hello withdrawal now permits exactly one fresh retry when the existing
+retry policy authorizes that transient failure and the server's requested delay
+fits the policy allowance. It preserves the second failure and honest unknown
+retirement; it adds neither an unbounded loop nor a total shutdown-time guarantee.
+The publisher's eleven focused cases and 29 JobService cases passed. Actual
+interpreter runtime verification and fresh read-only API timestamps are being
+checked separately from build/activation success.
+
+Automatic approval review rejected directly restarting NMRPeak's old stopped
+provider because it considered restoration a separate production rollback choice.
+A question requesting explicit restoration approval for both stopped providers
+is pending. Do not retry that action indirectly, change their recorded outcomes,
+or claim all six providers are active at the new version.
+
+The two historical Chef/MolDeTr wrappers were reconciled through SDK 0.17.17's
+native recovery owner after current borrower/container/client evidence admitted
+retirement. Chef's 20261207-031125-687237_deployment.in-progress and MolDeTr's
+20261204-100447-760203_build.in-progress are closed as failed; their original
+exit values remain null and effects unknown. Recovery records are respectively
+20261209-232042-271363_reconcile and 20261209-232042-983162_reconcile. Recovery
+closes abandoned ownership; it does not reconstruct old success or failure.
+
+The same shared compactor has now run on both hosts. Local six-provider tmp
+usage went from 89.70 to 23.97 GiB initially (65.73 GiB reclaimed), then about
+15.76 GiB after further owned compaction. Local root currently has 138G available
+at 85% used. ProArt's six provider tmp roots went from about 113 GiB to 11.4 GiB;
+root has 637G available at 65% used. These are observed before/after values,
+not a claim that every filesystem change came from one command.
+
+All seven SDK/provider cleanup timers are explicitly bound to science on each
+host. ProArt native images/retire and tmp/clean completed for all seven owners.
+Successful build/test payloads are released automatically while compact selection
+facts, current/borrowed images, producer outputs and unresolved evidence remain.
+Scientific data, model weights, persistent volumes, foreign images and SECS child
+b87583a141ac2ef6b1036f8ed3a82a07a1639d92 are preserved. The separate shared delivery
+and proxy runtimes remain at their explicitly qualified SDK 0.17.15/diagnostics
+0.1.3 selection; host-tool adoption does not silently advance that runtime owner.
+
+The API cleanup investigation found two related over-retention causes. First,
+an authenticated unknown digest-only image pull unnecessarily blocked unrelated
+owned Compose checks. That old receipt remains byte-identical and globally
+unresolved; mutable/foreign/unknown intents still block. Second, querying global
+status after a completed helper could see the next queued invocation's lock.
+The exact coordinator now writes retirement proof into its parent's existing
+private log, bound to that operation and admitted engine, only after confirming
+its helper is absent. The parent joins before reading it. Missing/invalid proof
+falls back to strict global status; there is no parallel receipt directory or
+false historical retirement. The proof capability is not inherited by children.
+
+The cancellation harness now directs subprocess output to owned temporary
+streams and reads bounded pread tails for diagnostics, avoiding pipe backpressure
+and unbounded in-memory buffering. A deliberately verbose fake helper exercises
+output above pipe capacity without weakening readiness/cancellation deadlines.
+Earlier full repository checks still encountered two ten-second readiness/setup
+timeouts under concurrent load, including the unchanged operator posture lane.
+Focused coordinator and operator lanes passed separately; the final per-parent
+proof regression and final host-adoption checks are running. Do not report the
+full API gate as green. Old API test wrappers with unknown effects remain; the
+shared build/deployment recovery command does not authorize reclassifying them.
+
+Remaining roadmap:
+[x] Publish immutable diagnostics/SDK and generate all provider/runtime adoptions.
+[x] Build sixteen ProArt profiles; activate four providers through managed owners.
+[x] Activate common cleanup and close both historical holds with unknown outcomes.
+[x] Complete the five-hour minimum without cosmetic lint or speculative frameworks.
+[ ] Finish final API focused proof checks, audit, commit/push and ProArt tool pull.
+[ ] Record final actual interpreter versions, timers, disk and read-only Hello times.
+[ ] Restore the two stopped providers only after the pending approval is answered.
+[ ] Final clean/pushed checkout verification and bounded scratch retirement.
+
+Final independent verification after the 23:44 checkpoint
+--------------------------------------------------------
+The final API coordinator lane passed 29 cases in 66.430s; the operator lane
+passed 28 cases in 109.128s, both using host tools 0.17.17. The real finished
+coordinator-check record retains its request and logs, with its captured SDK
+payload absent. The old 286-byte image intent remains present and unresolved.
+API cleanup commit f51ea288 and host adoption 10d8c53d are pushed. ProArt's clean
+API-tools checkout fast-forwarded to 10d8c53d and passed native hub/verify;
+no API services were deployed or changed there or on nmr-vps.
+
+Read-only ProArt interpreter checks confirm Chef, MolDeTr, SECS and Magnet at
+SDK 0.17.17/diagnostics 0.1.3. Seven cleanup timers are enabled and active, with
+successful service results. Provider tmp usage totals 11.4 GiB, with 637G free.
+Local provider tmp totals 15.76 GiB, with 138G free and seven timers scheduled.
+The read-only nmr-vps transaction returned accepted_at UTC: Chef 23:30:12,
+MolDeTr 23:31:46, SECS 23:31:44, Magnet 23:35:26, NMRPeak 22:22:52 and NMRNet
+22:30:59 on 2026-12-09. The last two are stale because those provider processes
+remain stopped, awaiting the existing restoration question. Their workers remain
+running; the separate delivery/proxy runtime remains SDK 0.17.15 as intended.
+
+The API handoff and final runtime/timer/disk/Hello verification roadmap items are
+complete. The goal remains open for the pending restoration decision; do not
+mark all six providers active or the full API gate green. Final checkout and
+push readback follows this note's commit. Failed-check logs, qualified release
+artifacts and original unknown evidence remain available for investigation.
