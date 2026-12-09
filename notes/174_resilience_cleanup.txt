@@ -247,3 +247,20 @@ passed in 1.503 seconds through the public resolver entrypoint. Independent
 code-beauty and change-admission reviews passed. Ruffer retains only the new
 file's copyright advisory; legacy surrounding-module findings remain separate.
 Delivery of this narrow DNS correction is pending.
+
+DNS correction publication
+--------------------------
+SDK 0.17.12 is public from source 702d17194173317698707badcca33ccbfe953d41.
+Native preparation 20261209-121302-270661_release-prepare qualified all roles
+and sealed nine exact artifact hashes. Independent candidate review passed.
+Native publication 20261209-121931-723009_release-publish verified uploaded
+bytes before making the release public. Generated listing: ea0d958d.
+
+Host-tool acquisition selects archive SHA256
+4da8fad4a80464c2b4b506e60f5e63a78261f90a453f65f48b53bd4f5fdec1b7
+and manifest SHA256
+6c14d11e81072bbe566bcb097ab54feb36140974f405bd88b0e999a1be1874a7.
+The native generator updates the pin, bootstrap manifest and bootstrap proxy
+source together. The canonical proxy source is the package module; generated
+consumer copies are not independently edited. ProArt host-tool adoption and
+live acquisition verification of this correction are pending.
