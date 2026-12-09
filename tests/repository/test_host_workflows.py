@@ -136,6 +136,50 @@ class RunLifecycleTests(unittest.TestCase):
 
         return build_run.with_name(build_run.name.removesuffix('.in-progress'))
 
+    def test_retired_legacy_build_inputs_require_absence_and_no_incoming_dependencies(self) -> None:
+        """Old captures can retire while current and borrowed inputs remain intact."""
+
+        for (index, (images_retired, borrower_state)) in enumerate(
+            ((False, None), (True, None), (True, 'unfinished'), (True, 'success'), (True, 'failure')),
+            start=1,
+        ):
+            with self.subTest(images_retired=images_retired, borrower_state=borrower_state):
+                legacy_build = self.publish(f'legacy-{index}', image_id=f'sha256:{index:064x}')
+                producer_output = legacy_build / 'outputs/source'
+
+                producer_output.mkdir(parents=True)
+                (producer_output / 'science.txt').write_text('retained producer output')
+
+                if borrower_state is not None:
+                    borrower = work.allocate_run(
+                        self.root,
+                        'prepare',
+                        {
+                            'profile': f'consumer-{index}',
+                            'engine': 'unix:///fixture.sock',
+                            'dependencies': [legacy_build.name],
+                        },
+                        'result.json',
+                    )
+
+                    if borrower_state != 'unfinished':
+                        work.complete_run(self.root, borrower, {}, borrower_state)
+
+                image_facts = work.read_record(legacy_build / 'images.json')
+
+                work.write_record(legacy_build / 'images.json', image_facts | {'images_retired': images_retired})
+                work.clean_runs(self.root)
+
+                self.assertEqual('retained producer output', (producer_output / 'science.txt').read_text())
+                self.assertEqual('build output', (legacy_build / 'logs/build.log').read_text())
+                remaining_inputs = {input_path.name for input_path in (legacy_build / 'inputs').iterdir()}
+
+                if images_retired and (borrower_state is None):
+                    self.assertEqual({'request.json'}, remaining_inputs)
+                    self.assertIs(True, work.read_record(legacy_build / 'images.json')['inputs_released'])
+                else:
+                    self.assertIn('payload', remaining_inputs)
+
     def test_date_ordered_successes_supply_actual_output_suggestions(self) -> None:
         """Successful builds supply menu suggestions in most-recent completion order."""
         first_build = self.publish()

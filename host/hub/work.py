@@ -798,7 +798,7 @@ def _image_owner_runs(
     return owner_runs
 
 
-def _compact_success_inputs(retained_run: RetainedRun) -> None:
+def _compact_success_inputs(retained_run: RetainedRun, *, inputs_borrowed: bool) -> None:
     """Keep selection facts after a successful build or test retires its workers."""
     run_directory = retained_run.run_directory
     output_facts = retained_run.output_facts
@@ -816,6 +816,12 @@ def _compact_success_inputs(retained_run: RetainedRun) -> None:
     kept_names = {'request.json'}
 
     if operation_name == 'build':
+        if output_facts.get('images_retired') is True:
+            if not inputs_borrowed:
+                _release_run_inputs(retained_run)
+
+            return
+
         selector_names = {'compose.json', 'sources.json', 'target.json', 'bake.json', 'package.json'}
 
         if not all(
@@ -860,8 +866,14 @@ def clean_runs(
         (runs_by_name, retained_run_names) = run_snapshot(run_parent)
         image_owner_runs = _image_owner_runs(runs_by_name, retained_run_names)
 
+        borrowed_run_names = {
+            dependency_name
+            for retained_run in runs_by_name.values()
+            for dependency_name in retained_run.request_facts['dependencies']
+        }
+
         for (run_name, retained_run) in runs_by_name.items():
-            _compact_success_inputs(retained_run)
+            _compact_success_inputs(retained_run, inputs_borrowed=(run_name in borrowed_run_names))
 
             if run_name in retained_run_names:
                 continue
