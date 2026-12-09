@@ -1577,7 +1577,12 @@ failure can keep shutdown pending. The relay's intake acknowledgement does not
 claim remote API acceptance. Held failures are surfaced after settlement, even
 when another host continued serving successfully. Availability withdrawal is
 attempted even when the initial announcement reply was lost. An unavailable API
-can prevent confirmed withdrawal.
+can prevent confirmed withdrawal. The configured Hello recovery policy may
+authorize one fresh empty announcement after the failed exchange retires. This
+single retry waits for the existing policy delay, independently of the stop
+event. A longer server Retry-After prevents the retry instead of extending that
+wait. Failure or refusal preserves withdrawal duty. These request and pacing
+bounds do not introduce an overall process-shutdown deadline.
 
 Pass `report_condition.require_execution` to `ScientificCall(require_execution=...)`
 from an API session. The SDK checks it before each attempt, including after retry

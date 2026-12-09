@@ -5,17 +5,26 @@ publisher even when their workers start, fail or recover independently. The
 provider supplies its current catalog or ready subset; retries sample it again.
 """
 
+from __future__ import annotations
+
 from provider_core.container_guard import require_container
 
 require_container()
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from time import monotonic
+from typing import TYPE_CHECKING
 
 from provider_core.api_errors import ApiFailure
 from provider_core.failure_collection import FailureCollector
 from provider_core.tools import require_positive_number
+
+
+if TYPE_CHECKING:
+    from provider_core.api import ProviderAPI
+    from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering, HelloAccepted
 
 
 class HelloPublisher:
@@ -33,17 +42,17 @@ class HelloPublisher:
 
     def __init__(
         self,
-        api,
+        api: ProviderAPI,
         *,
         provider_ref: str,  # repo-check: allow-identifier-type -- Configured API principal; ProviderAPI.publish_hello validates it before dispatch.
-        display_name,
-        description,
-        offerings,
-        stopping,
-        retry_policy=None,
-        on_accepted=None,
-        owner=None,
-    ):
+        display_name: str,
+        description: str,
+        offerings: Callable[[], tuple[AnalysisOffering, ...]],
+        stopping: asyncio.Event,
+        retry_policy: Callable[[ApiFailure], float] | None = None,
+        on_accepted: Callable[[HelloAccepted], None] | None = None,
+        owner: object | None = None,
+    ) -> None:
         self.api = api
         self.owner = self if owner is None else owner
         self.provider_ref = provider_ref
@@ -54,14 +63,16 @@ class HelloPublisher:
         self.retry_policy = retry_policy
         self.on_accepted = on_accepted
         self.withdrawal_required = False
-        self._announced = None
+        self._announced: tuple[AnalysisOffering, ...] | None = None
         self._publication = asyncio.Lock()
 
     @property
-    def retirement_confirmed(self):
+    def retirement_confirmed(self) -> bool:
+        """Whether this publisher's original API exchange has settled."""
+
         return self.api.retirement_confirmed
 
-    async def _send(self, offerings):
+    async def _send(self, offerings: tuple[AnalysisOffering, ...]) -> HelloAccepted:
         # An accepted snapshot can outlive its missing acknowledgement.
         # Retain withdrawal duty before sending any nonempty inventory.
         if offerings:
@@ -83,7 +94,7 @@ class HelloPublisher:
 
         return accepted
 
-    async def refresh(self, *, retry_wait=None):
+    async def refresh(self, *, retry_wait: Callable[..., Awaitable[bool]] | None = None) -> HelloAccepted | None:
         """Publish current state; each permitted retry samples a fresh snapshot.
 
         An optional retry_wait receives the nominal seconds and the server's
@@ -120,7 +131,9 @@ class HelloPublisher:
                     if interrupted:
                         return None
 
-    async def run(self, *, refresh_seconds, poll_seconds):
+        return None
+
+    async def run(self, *, refresh_seconds: float, poll_seconds: float) -> None:
         """Refresh on inventory changes or heartbeat, with only one send in flight."""
         require_positive_number(refresh_seconds)
         require_positive_number(poll_seconds)
@@ -140,25 +153,48 @@ class HelloPublisher:
 
             await self.pause(min(poll_seconds, max(0, next_refresh - monotonic())))
 
-    async def withdraw(self):
+    async def withdraw(self) -> HelloAccepted | None:
         """Replace uncertain or acknowledged availability with an empty snapshot.
 
         The service first stops and joins its publisher loop. Retirement confirms
         the old exchange ended before withdrawal can supersede it. A failed
         withdrawal retains the duty; it is not evidence of API acceptance.
+        The configured recovery policy may authorize one fresh empty snapshot.
+        A server delay beyond that policy's pacing allowance keeps the failure.
         """
 
         async with self._publication:
             if self.withdrawal_required:
                 await self.retire()
 
-                return await self._send(())
+                try:
+                    return await self._send(())
+                except ApiFailure as failure:
+                    await self.retire()
 
-    async def retire(self):
+                    if self.retry_policy is None:
+                        raise
+
+                    seconds = self.retry_policy(failure)
+
+                    require_positive_number(seconds)
+
+                    if (failure.retry_after_seconds is not None) and (failure.retry_after_seconds > seconds):
+                        raise
+
+                    # Shutdown has already set stopping; its event cannot pace
+                    # this single authorized retry of the empty announcement.
+                    await asyncio.sleep(seconds)
+
+                    return await self._send(())
+
+        return None
+
+    async def retire(self) -> None:
         """Settle only this publisher's original transport exchange."""
         await self.api.retire(owner=self.owner)
 
-    async def pause(self, seconds):
+    async def pause(self, seconds: float) -> bool:
         """Wait for the next observation or stop without admitting another send."""
 
         try:
@@ -182,11 +218,12 @@ class HelloService:
     refresh_seconds: float
     poll_seconds: float
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """Validate the refresh and observation intervals."""
         require_positive_number(self.refresh_seconds)
         require_positive_number(self.poll_seconds)
 
-    async def serve(self):
+    async def serve(self) -> None:
         failures = FailureCollector(message="Hello service and retirement failed")
 
         with failures.capture():

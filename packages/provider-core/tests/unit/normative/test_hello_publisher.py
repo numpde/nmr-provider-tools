@@ -3,7 +3,9 @@
 import asyncio
 import json
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+
+import httpcore
 
 from provider_core.api_errors import ApiFailure
 from provider_core.hello_publisher import HelloPublisher
@@ -25,13 +27,16 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
             **policy,
         )
 
-    def kinds(self, transport):
+    def kinds(self, transport: Transport) -> list[list[str]]:
         return [
-            [offering["analysis_kind_ref"] for offering in json.loads(request.content)["analysis_offerings"]]
+            [
+                offering["analysis_kind_ref"]
+                for offering in json.loads(request.content)["analysis_offerings"]
+            ]
             for (request, _maximum_bytes) in transport.calls
         ]
 
-    async def test_worker_changes_during_send_replace_the_whole_snapshot_before_heartbeat(self):
+    async def test_worker_changes_during_send_replace_the_whole_snapshot_before_heartbeat(self) -> None:
         sent = asyncio.Event()
         acknowledge = asyncio.Event()
         stopping = asyncio.Event()
@@ -74,13 +79,13 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
             await original
             await publisher.retire()
 
-    async def test_retry_samples_current_inventory_after_retiring_the_failed_exchange(self):
+    async def test_retry_samples_current_inventory_after_retiring_the_failed_exchange(self) -> None:
         stopping = asyncio.Event()
 
         offerings = (AnalysisOffering("first", "First worker"),)
         transport = Transport(reply(b"upstream unavailable", status=503), reply(receipt()))
 
-        def retry(failure):
+        def retry(failure: ApiFailure) -> float:
             nonlocal offerings
             self.assertTrue(publisher.api.can_refresh_hello(failure))
             self.assertTrue(publisher.retirement_confirmed)
@@ -97,11 +102,11 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await publisher.retire()
 
-    async def test_stop_during_recovery_does_not_send_another_availability_snapshot(self):
+    async def test_stop_during_recovery_does_not_send_another_availability_snapshot(self) -> None:
         stopping = asyncio.Event()
         transport = Transport(reply(b"upstream unavailable", status=503), reply(receipt()))
 
-        def retry(failure):
+        def retry(failure: ApiFailure) -> float:
             self.assertTrue(publisher.api.can_refresh_hello(failure))
             stopping.set()
 
@@ -123,7 +128,7 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await publisher.retire()
 
-    async def test_retry_wait_preserves_nominal_cadence_and_server_floor(self):
+    async def test_retry_wait_preserves_nominal_cadence_and_server_floor(self) -> None:
         for interrupted in (False, True):
             with self.subTest(interrupted=interrupted):
                 offerings = (AnalysisOffering("first", "First worker"),)
@@ -144,7 +149,7 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
                     retry_policy=lambda failure: 60,
                 )
 
-                async def wait(seconds, *, minimum_delay_seconds):
+                async def wait(seconds: float, *, minimum_delay_seconds: float | None) -> bool:
                     nonlocal offerings
                     self.assertTrue(publisher.retirement_confirmed)
                     self.assertEqual((seconds, minimum_delay_seconds), (60, 120))
@@ -154,16 +159,16 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
 
                 try:
                     accepted = await publisher.refresh(retry_wait=wait)
+
                     # silent-defaults: allow-contract -- Interrupted retry has only the first snapshot; recovery sends the empty replacement.
                     expected = [["first"]] if interrupted else [["first"], []]
-
 
                     self.assertEqual(self.kinds(transport), expected)
                     self.assertEqual(accepted is None, interrupted)
                 finally:
                     await publisher.retire()
 
-    async def test_failed_retirement_leaves_original_owner_for_enclosing_cleanup(self):
+    async def test_failed_retirement_leaves_original_owner_for_enclosing_cleanup(self) -> None:
         transport = Transport(reply(b"upstream unavailable", status=503), reply(receipt()))
         owner = object()
         pending = OSError("Fixture exchange cleanup remains unconfirmed")
@@ -191,11 +196,11 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(transport.retire.await_count, 2)
         self.assertTrue(publisher.withdrawal_required)
 
-    async def test_policy_refusal_preserves_the_failure_without_another_send(self):
+    async def test_policy_refusal_preserves_the_failure_without_another_send(self) -> None:
         transport = Transport(ExchangeFailed("Unclassified transport failure"))
         rejected = []
 
-        def retry_policy(failure):
+        def retry_policy(failure: ApiFailure) -> float:
             self.assertFalse(publisher.api.can_refresh_hello(failure))
             rejected.append(failure)
             raise failure
@@ -217,7 +222,7 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await publisher.retire()
 
-    async def test_lost_withdrawal_reply_retains_the_duty_until_confirmed(self):
+    async def test_lost_withdrawal_reply_retains_the_duty_until_confirmed(self) -> None:
         transport = Transport(reply(receipt()), ExchangeFailed("Withdrawal acknowledgement lost"), reply(receipt()))
 
         publisher = self.publisher(
@@ -238,3 +243,145 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.kinds(transport), [["first"], [], []])
         finally:
             await publisher.retire()
+
+    async def test_withdrawal_retries_one_fresh_empty_snapshot_after_settled_transient_failure(self) -> None:
+        for transient_failure in (
+            reply(b"upstream unavailable", status=503),
+            ExchangeFailed("CONNECT failed", primary=httpcore.ProxyError("private refusal"), proxy_connect_status=502),
+        ):
+            with self.subTest(transient_failure=type(transient_failure).__name__):
+                stopping = asyncio.Event()
+                transport = Transport(reply(receipt()), transient_failure, reply(receipt()))
+
+                def retry(failure: ApiFailure) -> float:
+                    self.assertTrue(publisher.api.can_refresh_hello(failure))
+                    self.assertTrue(publisher.retirement_confirmed)
+                    self.assertEqual(2, len(transport.calls))
+
+                    return 1.0
+
+                publisher = self.publisher(
+                    transport,
+                    lambda: (AnalysisOffering("first", "First worker"),),
+                    stopping,
+                    retry_policy=retry,
+                )
+
+                try:
+                    await publisher.refresh()
+                    stopping.set()
+
+                    with patch("provider_core.hello_publisher.asyncio.sleep", new_callable=AsyncMock) as pacing:
+                        await publisher.withdraw()
+                        pacing.assert_awaited_once_with(1.0)
+
+                    self.assertEqual([["first"], [], []], self.kinds(transport))
+                    self.assertFalse(publisher.withdrawal_required)
+                finally:
+                    await publisher.retire()
+
+    async def test_withdrawal_retry_is_bounded_and_preserves_unconfirmed_duty(self) -> None:
+        for (server_delay, second_failure) in ((None, True), ("1", False), ("30", False)):
+            with self.subTest(server_delay=server_delay, second_failure=second_failure):
+                headers = response_headers(status=503)
+
+                if server_delay is not None:
+                    headers = (*headers, (b"retry-after", server_delay.encode()))
+
+                transport = Transport(
+                    reply(receipt()),
+                    reply(b"unavailable", status=503, headers=headers),
+                    reply(b"unavailable", status=503) if second_failure else reply(receipt()),
+                    reply(receipt()),
+                )
+
+                def retry(failure: ApiFailure) -> float:
+                    if publisher.api.can_refresh_hello(failure):
+                        return 1.0
+
+                    raise failure
+
+                publisher = self.publisher(
+                    transport,
+                    lambda: (AnalysisOffering("first", "First worker"),),
+                    asyncio.Event(),
+                    retry_policy=retry,
+                )
+
+                try:
+                    await publisher.refresh()
+                    publisher.stopping.set()
+
+                    with patch("provider_core.hello_publisher.asyncio.sleep", new_callable=AsyncMock) as pacing:
+                        if second_failure or (server_delay == "30"):
+                            with self.assertRaises(ApiFailure):
+                                await publisher.withdraw()
+
+                            self.assertTrue(publisher.withdrawal_required)
+                        else:
+                            await publisher.withdraw()
+                            self.assertFalse(publisher.withdrawal_required)
+
+                        if server_delay == "30":
+                            pacing.assert_not_awaited()
+                            self.assertEqual(2, len(transport.calls))
+                        else:
+                            pacing.assert_awaited_once_with(1.0)
+                            self.assertEqual(3, len(transport.calls))
+                finally:
+                    await publisher.retire()
+
+    async def test_withdrawal_policy_refusal_does_not_retry_unclassified_failure(self) -> None:
+        transport = Transport(reply(receipt()), ExchangeFailed("Unclassified withdrawal failure"), reply(receipt()))
+
+        def retry(failure: ApiFailure) -> float:
+            self.assertFalse(publisher.api.can_refresh_hello(failure))
+            raise failure
+
+        publisher = self.publisher(
+            transport,
+            lambda: (AnalysisOffering("first", "First worker"),),
+            asyncio.Event(),
+            retry_policy=retry,
+        )
+
+        try:
+            await publisher.refresh()
+            publisher.stopping.set()
+
+            with patch("provider_core.hello_publisher.asyncio.sleep", new_callable=AsyncMock) as pacing:
+                with self.assertRaises(ApiFailure):
+                    await publisher.withdraw()
+
+                pacing.assert_not_awaited()
+
+            self.assertEqual(2, len(transport.calls))
+            self.assertTrue(publisher.withdrawal_required)
+        finally:
+            await publisher.retire()
+
+    async def test_withdrawal_retry_keeps_unretired_original_exchange_for_outer_cleanup(self) -> None:
+        transport = Transport(reply(receipt()), reply(b"unavailable", status=503), reply(receipt()))
+        retirement_failure = OSError("Original withdrawal exchange remains owned")
+        transport.retire = AsyncMock(side_effect=[None, retirement_failure, None])
+
+        publisher = self.publisher(
+            transport,
+            lambda: (AnalysisOffering("first", "First worker"),),
+            asyncio.Event(),
+            retry_policy=lambda _failure: self.fail("An unretired exchange cannot authorize another withdrawal"),
+        )
+
+        try:
+            await publisher.refresh()
+
+            with self.assertRaises(OSError) as caught:
+                await publisher.withdraw()
+
+            self.assertIs(retirement_failure, caught.exception)
+            self.assertEqual(2, len(transport.calls))
+            self.assertTrue(publisher.withdrawal_required)
+        finally:
+            await publisher.retire()
+
+        self.assertEqual(3, transport.retire.await_count)
