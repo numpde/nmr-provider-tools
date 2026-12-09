@@ -837,6 +837,120 @@ sys.stdin.readline()
         self.owner.remove_release(self.release_pin['archive_sha256'])
         self.assertFalse(release.exists())
 
+    def test_remove_release_failure_before_publish_keeps_canonical_install(self) -> None:
+        """A failed detach leaves the authenticated cache entry intact."""
+        self.install(self.checkout)
+        digest = self.release_pin['archive_sha256']
+        release = self.data_home / 'hub/releases' / digest
+        temporary_runs = self.data_home / 'hub/tmp'
+        previous_runs = {run.name for run in temporary_runs.iterdir()}
+
+        with patch.object(self.owner, 'publish_directory', side_effect=OSError('detach failed')):
+            with self.assertRaisesRegex(OSError, 'detach failed'):
+                self.owner.remove_release(digest)
+
+        failed_runs = [run for run in temporary_runs.iterdir() if run.name not in previous_runs]
+
+        self.assertEqual(1, len(failed_runs))
+        facts = self.owner.read_record(failed_runs[0] / 'result.json')
+
+        self.assertEqual(
+            (digest, 'failure', 1, False, False),
+            (
+                facts['release'],
+                facts['outcome'],
+                facts['exit_status'],
+                facts['detach_confirmed'],
+                facts['cleanup_confirmed'],
+            ),
+        )
+
+        self.assertEqual(
+            self.manifest,
+            self.owner.verify(release, expected_manifest_sha256=self.release_pin['manifest_sha256'])
+        )
+
+        self.assertFalse((failed_runs[0] / 'inputs/retired-release').exists())
+
+    def test_remove_release_detach_and_partial_cleanup_failures_preserve_truth(self) -> None:
+        """Post-rename failures retain private evidence and allow cache recovery."""
+        digest = self.release_pin['archive_sha256']
+        temporary_runs = self.data_home / 'hub/tmp'
+
+        for failure_point in ('after-detach', 'during-cleanup'):
+            with self.subTest(failure_point=failure_point):
+                self.install(self.checkout)
+                release = self.data_home / 'hub/releases' / digest
+                previous_runs = {run.name for run in temporary_runs.iterdir()}
+
+                if failure_point == 'after-detach':
+                    publish_directory = self.owner.publish_directory
+
+                    def detach_then_fail(source: Path, destination: Path) -> None:
+                        publish_directory(source, destination)
+                        raise OSError('parent sync failed after detach')
+
+                    failure = patch.object(self.owner, 'publish_directory', side_effect=detach_then_fail)
+                else:
+                    original_rmtree = self.owner.shutil.rmtree
+
+                    def partially_remove(retired: Path | str, *cleanup_args: object, **cleanup_options: object) -> None:
+                        retired_path = Path(retired)
+
+                        if retired_path.name == 'retired-release':
+                            first_payload = next(iter(self.manifest['payload_files']))
+
+                            (retired_path / first_payload).unlink()
+                            raise OSError('partial private cleanup failed')
+
+                        original_rmtree(retired, *cleanup_args, **cleanup_options)
+
+                    failure = patch.object(self.owner.shutil, 'rmtree', side_effect=partially_remove)
+
+                with failure, self.assertRaises(OSError):
+                    self.owner.remove_release(digest)
+
+                failed_runs = [run for run in temporary_runs.iterdir() if run.name not in previous_runs]
+
+                self.assertEqual(1, len(failed_runs))
+                failed_run = failed_runs[0]
+                facts = self.owner.read_record(failed_run / 'result.json')
+
+                self.assertEqual(
+                    (digest, 'failure', 1, True, False),
+                    (
+                        facts['release'],
+                        facts['outcome'],
+                        facts['exit_status'],
+                        facts['detach_confirmed'],
+                        facts['cleanup_confirmed'],
+                    ),
+                )
+
+                retired = failed_run / 'inputs/retired-release'
+
+                self.assertFalse(release.exists())
+
+                if failure_point == 'after-detach':
+                    self.assertEqual(
+                        self.manifest,
+                        self.owner.verify(retired, expected_manifest_sha256=self.release_pin['manifest_sha256']),
+                    )
+                else:
+                    first_payload = next(iter(self.manifest['payload_files']))
+
+                    self.assertFalse((retired / first_payload).exists())
+
+                    with self.assertRaises((ValueError, FileNotFoundError)):
+                        self.owner.verify(retired, expected_manifest_sha256=self.release_pin['manifest_sha256'])
+
+                    self.install(self.checkout)
+
+                    self.assertEqual(
+                        self.manifest,
+                        self.owner.verify(release, expected_manifest_sha256=self.release_pin['manifest_sha256']),
+                    )
+
     def test_bootstrap_refresh_uses_only_the_authenticated_projection(self) -> None:
         """The issued membership list, rather than a consumer roster, selects cold files."""
         self.install(self.checkout)
