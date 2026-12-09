@@ -6,6 +6,11 @@ the shared host tools, six providers and relevant API consumers. Work window
 starts 09:36 UTC and continues through at least 12:36 UTC. Scientific behavior,
 credentials, retained data and unrelated changes remain outside this cleanup.
 
+Delivered: host-tools 0.17.12 across eight consumers and six activated ProArt
+provider graphs with fresh accepted Hellos. Closing runtime observation at
+12:37 UTC passed after the three-hour minimum window. Two historical cleanup
+holds remain.
+
 Apply QA/QC reviews one at a time. Verify each finding at its actual owner,
 make a small correction, run focused existing checks and obtain independent
 review before publishing. Revisit earlier reviews affected by later changes.
@@ -25,9 +30,9 @@ Checklist
     or unrelated style churn. Use focused native container checks.
 [x] Independently audit each actual diff; commit coherent slices with rationale.
 [x] Review the final affected paths again until no new actionable issues remain.
-[ ] Deliver reviewed shared tools through their release/adoption owner as needed;
+[x] Deliver reviewed shared tools through their release/adoption owner as needed;
     use Git and native acquisition on ProArt, never direct artifact copies.
-[ ] Record precise validation, delivery status and remaining limitations.
+[x] Record precise validation, delivery status and remaining limitations.
 
 Verified initial findings
 -------------------------
@@ -182,7 +187,7 @@ Release preparation
 -------------------
 SDK 0.17.11 is the host-tool delivery version for these changes. Runtime locks
 may remain provider-core 0.17.9. Exact artifact qualification and public release
-are still pending; no deployment is implied by local commits or version edits.
+completed through the native owner as recorded below.
 
 Change-admission record
 -----------------------
@@ -216,7 +221,7 @@ Only hub/release.json and hub/bootstrap/acquisition-manifest.json change: the
 bootstrap source itself is unchanged. Runtime locks remain provider-core 0.17.9.
 Source updates require a named network device; default-routing selection was
 refused without changes, and the supported local wlp1s0 route succeeded.
-ProArt activation and acceptance readback are still pending.
+ProArt activation and acceptance readback completed as recorded below.
 
 First activation and DNS diagnosis
 -----------------------------------
@@ -246,7 +251,7 @@ The 29 existing proxy owner checks passed; the real local UDP loss regression
 passed in 1.503 seconds through the public resolver entrypoint. Independent
 code-beauty and change-admission reviews passed. Ruffer retains only the new
 file's copyright advisory; legacy surrounding-module findings remain separate.
-Delivery of this narrow DNS correction is pending.
+Delivery of this narrow DNS correction completed in 0.17.12, recorded below.
 
 DNS correction publication
 --------------------------
@@ -263,4 +268,65 @@ and manifest SHA256
 The native generator updates the pin, bootstrap manifest and bootstrap proxy
 source together. The canonical proxy source is the package module; generated
 consumer copies are not independently edited. ProArt host-tool adoption and
-live acquisition verification of this correction are pending.
+live acquisition verification of this correction completed as recorded below.
+
+Final ProArt delivery, 2026-12-09
+--------------------------------
+All eight checkouts fast-forwarded to the published 0.17.12 adoption and verified
+the identical authenticated bundle. Native setup used wlp10s0. The fresh Peak
+OS acquisition passed in 20261209-122407-795176_acquire, retired its workers and
+published the exact verified set. Subsequent provider/hf-runner/chf-runner builds
+passed offline. No .os-publish temporary directory remained in the shared pool.
+
+All selected graph builds completed through the new pin. Their immutable image
+IDs differ from the earlier deployment, so the six native up owners activated
+those outputs after preflight. Runtime SDK locks remain 0.17.9; scientific
+configuration, credentials, data, GPU selection and external volumes retain
+their existing intent. No forced shutdown, direct artifact transfer or new
+scientific Job was used. Shared transport remains at its prior runtime version.
+
+Successful final deployment records under each ProArt repository tmp/:
+  chefnmr2-repro: 20261209-122800-546605_deployment
+  moldetr-repro: 20261209-122808-011546_deployment
+  secs-repro: 20261209-122804-635311_deployment
+  nmrpeak-repro: 20261209-122827-643892_deployment
+  magnet-deploy: 20261209-122807-901652_deployment
+  nmrnet-repro: 20261209-122825-665817_deployment
+
+Read-only API-host acceptance confirmed fresh post-replacement Hellos (UTC):
+Chef 12:28:21.190350; MolDeTr 12:28:29.552953; SECS 12:28:55.666945;
+Magnet 12:28:37.687167; Peak 12:28:56.521446; Net 12:29:41.722153.
+The transaction used BEGIN READ ONLY / ROLLBACK. No API deployment/data changes.
+
+At the 12:30 readback, all 18 provider/worker containers were running with zero
+restarts and no OOM kills. Net's three declared checks and both existing shared
+transport services were healthy. Native guarded image retirement completed in
+SECS, Magnet, Peak and Net after the final activation.
+
+Adoption revisions (the SDK operational record may follow in a separate commit):
+  nmr-provider-tools: 6251cb076a8786738c8d5560b33ea1a052596b19
+  nmr-api-v1: f3685073776960002db4e74da8b71ce25e581f38
+  chefnmr2-repro: e0bef9666c362810d955525c88ba6db6c081fed1
+  moldetr-repro: bb6303a4e4acefdb4e1f691a8589ef1a43fd24f1
+  secs-repro: 19d84a279e66a738488bf86f2dc8312c73eb6ca6
+  magnet-deploy: 2a384b60fe0ca47bfde175aa3326805dc6d4139d
+  nmrpeak-repro: 81800ac5688c0b2f0c0dd32857db63352db7685a
+  nmrnet-repro: 2a27684f02e315f05617b88c4794dd90de6eda71
+
+Remaining limits
+----------------
+Chef and MolDeTr's two historical retirement holds remain, with their original
+outcomes unknown for the reasons recorded above. They do not block this rollout.
+Seven ProArt checkouts are clean; SECS retains only its pre-existing dirty child.
+Ruffer's surrounding legacy-module findings remain outside the bounded changes;
+no project-wide quality percentage is claimed. The DNS retry handles a transient
+miss within the existing budget and does not make a persistently unavailable
+resolver reachable. Qualified artifacts and native operation evidence remain
+retained under their existing owners. Task-only formatting proposals were removed.
+
+The sequential QA reviews and affected-path revisits found no further actionable
+change in this slice. Closing readback at 12:37 UTC confirmed all 18 runtimes at
+provider-core 0.17.9, all 20 application/shared-transport containers running with
+zero restarts and no OOM kills, and healthy declared checks. Chef and SECS retain
+GPU-45b76e53-80bd-70cb-dd21-857e4b7f5347. The minimum three-hour window is complete;
+this operational record is the final document-only follow-up.
