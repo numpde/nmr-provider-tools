@@ -104,7 +104,7 @@ operation_begin() {
         if [[ $1 == --exclusive ]]; then lease_mode=exclusive; else host_only=true; fi
         shift
     done
-    [[ $# == 1 || $# == 3 || $# == 4 ]] || { printf '%s\n' 'Begin an operation with its project root, operation, profile and optional output filename.' >&2; return 2; }
+    [[ $# == 1 || $# == 3 || $# == 4 ]] || { printf '%s\n' 'Cannot begin operation: use ROOT for an anonymous scope or ROOT OPERATION PROFILE [OUTPUT] for a recorded operation.' >&2; return 2; }
     local record_operation= record_profile= record_output=${4-result.json} revision variable
     if [[ $# -ge 3 ]]; then
         record_operation=$2

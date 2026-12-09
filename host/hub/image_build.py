@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import reprlib
 import shlex
 import subprocess
 import sys
@@ -1617,7 +1618,7 @@ def retain_os_packages(operation_run: Path, *, acquisition_directory: Path | Non
         observed_digest = copy_input(input_path=package_source / package_name, captured_path=os_context / package_name)
 
         if not (observed_digest == expected_digest):
-            raise ValueError(f'Cannot retain OS package {package_name}: cached bytes changed since acquisition')
+            raise ValueError(f'Cannot retain OS package {package_name!r}: archive bytes differ from the selected SHA256')
 
         if acquisition_directory is not None:
             with tempfile.TemporaryDirectory(prefix='.os-publish-', dir=os_pool) as cache_staging_directory:
@@ -2130,7 +2131,15 @@ def test_identity(operation_run: Path, suite_name: str) -> None:
 
     # Runtime grants use normalized services; the retained authored map supplies
     # the optional bootstrap identity for non-Python test images.
-    selected_service = read_record(captured_inputs / 'test-compose.json')['x-test-suites'][suite_name]
+    declared_suites = read_record(captured_inputs / 'test-compose.json')['x-test-suites']
+
+    if not (suite_name in declared_suites):
+        raise ValueError(
+            f'Cannot run tests with TEST_SUITE={reprlib.repr(suite_name)}: '
+            f'choose from {", ".join(sorted(declared_suites))} in compose/test.yml'
+        )
+
+    selected_service = declared_suites[suite_name]
 
     identity_declaration = selected_service.get('x-identity')
 

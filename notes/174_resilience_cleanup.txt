@@ -20,7 +20,7 @@ Checklist
     Preserve valid cache reuse and the previous selection after failed refresh.
 [x] Review affected cleanup ownership after the cache correction.
 [x] Review effective container authority after the cache correction.
-[ ] Review useful operator failure diagnostics and remaining recovery pressure.
+[x] Review useful operator failure diagnostics and remaining recovery pressure.
 [ ] Run Ruffer on touched modules; adjudicate findings without blanket waivers
     or unrelated style churn. Use focused native container checks.
 [ ] Independently audit each actual diff; commit coherent slices with rationale.
@@ -144,3 +144,19 @@ Existing provider retention timers are scheduled on both hosts; existing engine
 cache timer service results are successful. The local science cache owner's
 manual command also succeeded, selecting 0 bytes to reclaim. Disk headroom was
 18 GB before release preparation; no unrelated data was removed to increase it.
+
+Diagnostic review
+-----------------
+Unknown TEST_SUITE now reports its bounded value and the sorted choices in the
+already-rendered compose/test.yml declaration, instead of a raw KeyError. This
+admission precedes that test worker's identity selection. The retired operation
+shortcut's usage error names both anonymous and recorded forms, preserving
+status 2. OS archive digest failures quote the filename and describe the selected
+SHA256 comparison accurately for both fresh and cached archive sources.
+
+The real CLI renderers are exercised by two small cases in the existing
+operation-owner file; all 29 cases passed in 20261209-111008-459928_test after
+Ruffer cleanup. Container admission still precedes SDK/test-helper imports;
+standard-library imports no longer need E402 exceptions. Only the intentional
+later imports carry narrow Ruffer annotations. Independent error-contract review
+found no disclosure, cause, status or effect-truth issue.

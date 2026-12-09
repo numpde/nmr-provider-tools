@@ -1,9 +1,5 @@
 """Fault the production cleanup owner with an offline engine protocol fixture."""
 
-from tools.container_guard import require_container
-
-require_container()
-
 import hashlib
 import json
 import os
@@ -17,14 +13,71 @@ import time
 import unittest
 from unittest.mock import patch
 
-from acquisition_tool import context
-from hub import image_build
-from hub.work import allocate_run, complete_run, directory_lease, publish_images, read_record, write_record
-from tests.repository.fixtures.hub import issued_hub
-from tests.repository.quality.sources import ROOT
+from tools.container_guard import require_container
+
+require_container()
+
+from acquisition_tool import context  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub import image_build  # ruffer: ignore[ruff-E402] -- Container admission.
+
+from hub.work import (  # ruffer: ignore[ruff-E402] -- Container admission.
+    allocate_run,
+    complete_run,
+    directory_lease,
+    publish_images,
+    read_record,
+    write_record,
+)
+
+from tests.repository.fixtures.hub import issued_hub  # ruffer: ignore[ruff-E402] -- Container admission.
+from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
 
 class CheckerOperationTests(unittest.TestCase):
+    def test_unknown_test_suite_lists_declared_choices_before_identity_probe(self) -> None:
+        """Reject an unknown suite with its declared choices before identity probing."""
+        operation_run = self.directory / 'unknown-suite'
+
+        (operation_run / 'inputs').mkdir(parents=True)
+        write_record(operation_run / 'inputs/test-compose.json', {'x-test-suites': {'provider': {}}})
+
+        suite_rejection = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed CLI and synthetic suite.
+            [sys.executable, '-B', str(ROOT / 'host/hub/image_build.py'), 'test-identity', str(operation_run), 'unit'],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+
+        self.assertEqual(1, suite_rejection.returncode, suite_rejection.stderr)
+
+        for diagnostic_fact in ('Cannot run tests', 'TEST_SUITE', 'unit', 'provider', 'compose/test.yml'):
+            self.assertIn(diagnostic_fact, suite_rejection.stderr)
+
+        self.assertFalse((operation_run / 'inputs/test.identity').exists())
+
+    def test_retired_operation_shortcut_explains_explicit_recorded_form(self) -> None:
+        """Retired implicit test calls fail before opening an operation scope."""
+
+        shortcut_rejection = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed library and synthetic arguments.
+            [
+                '/bin/bash',
+                '-c',
+                'source "$1"; operation_begin "$2" legacy-profile',
+                'bash',
+                str(ROOT / 'host/tools/container_operation.sh'),
+                str(self.directory),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+
+        self.assertEqual(2, shortcut_rejection.returncode, shortcut_rejection.stderr)
+        self.assertIn('ROOT OPERATION PROFILE', shortcut_rejection.stderr)
+        self.assertIn('anonymous scope', shortcut_rejection.stderr)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
 
