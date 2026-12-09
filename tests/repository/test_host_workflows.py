@@ -6,12 +6,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from hub import work
+
 
 
 class RunLifecycleTests(unittest.TestCase):
@@ -1062,30 +1064,246 @@ class RunLifecycleTests(unittest.TestCase):
             work.latest_output(self.root, 'acquire', 'unix:///fixture.sock', 'provider'),
         )
 
-    def test_write_record_removes_only_its_own_pending_file_after_failure(self) -> None:
-        """A failed serialization removes only the temporary file created by that write."""
+    def test_write_record_failure_preserves_existing_staging_and_record(self) -> None:
+        """A failed update leaves the prior record and unrelated abandoned staging intact."""
         record_path = self.root / 'record.json'
+        abandoned_path = record_path.with_suffix('.json.pending')
+
+        work.write_record(record_path, {'value': 'previous'})
+        abandoned_path.write_text('operator-owned')
 
         with (
             patch('hub.work.json.dump', side_effect=OSError('disk full')),
             self.assertRaisesRegex(OSError, 'disk full'),
         ):
-            work.write_record(record_path, {'value': 1})
+            work.write_record(record_path, {'value': 'replacement'})
 
-        self.assertFalse(record_path.with_suffix('.json.pending').exists())
+        self.assertEqual({'value': 'previous'}, work.read_record(record_path))
+        self.assertEqual('operator-owned', abandoned_path.read_text())
+        self.assertEqual([], list(self.root.glob('.record.json.*.pending')))
 
-    def test_write_record_preserves_a_preexisting_pending_file(self) -> None:
-        """An existing pending path remains operator-owned and blocks publication."""
+    def test_write_record_keeps_existing_staging_while_publishing(self) -> None:
+        """An abandoned legacy sibling remains intact without blocking an atomic update."""
         record_path = self.root / 'record.json'
-        existing_pending_path = record_path.with_suffix('.json.pending')
+        abandoned_path = record_path.with_suffix('.json.pending')
 
-        existing_pending_path.write_text('operator-owned')
+        abandoned_path.write_text('operator-owned')
 
-        with self.assertRaises(FileExistsError):
-            work.write_record(record_path, {'value': 1})
+        work.write_record(record_path, {'value': 'published'})
 
-        self.assertEqual('operator-owned', existing_pending_path.read_text())
-        self.assertFalse(record_path.exists())
+        self.assertEqual({'value': 'published'}, work.read_record(record_path))
+        self.assertEqual('operator-owned', abandoned_path.read_text())
+
+    def test_write_record_recovers_after_writer_is_killed_before_replace(self) -> None:
+        """A killed writer leaves the prior record readable and does not block the next writer."""
+        record_path = self.root / 'record.json'
+        abandoned_path = record_path.with_suffix('.json.pending')
+
+        abandoned_path.write_text('operator-owned')
+        work.write_record(record_path, {'value': 'previous'})
+        staged_path_receipts = self.root / 'staged-paths'
+
+        staged_path_receipts.mkdir()
+
+        child_source = '''
+import pathlib
+import sys
+import time
+from hub import work
+
+record_path = pathlib.Path(sys.argv[1])
+receipt_directory = pathlib.Path(sys.argv[2])
+original_replace = pathlib.Path.replace
+
+def pause_before_record_replace(source_path, destination_path):
+    if destination_path == record_path:
+        (receipt_directory / source_path.name).mkdir()
+        while True:
+            time.sleep(1)
+
+    return original_replace(source_path, destination_path)
+
+pathlib.Path.replace = pause_before_record_replace
+work.write_record(record_path, {'value': 'interrupted'})
+'''
+
+        child_environment = os.environ | {'PYTHONPATH': str(Path(work.__file__).resolve().parents[1])}
+
+        publisher_process = subprocess.Popen(  # ruffer: ignore[ruff-S603] -- Literal fixture child, owned interpreter and private paths.
+            [sys.executable, '-B', '-c', child_source, str(record_path), str(staged_path_receipts)],
+            cwd=self.root,
+            env=child_environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+        try:
+            deadline = time.monotonic() + 10
+
+            while not (
+                any(staged_path_receipts.iterdir()) or
+                (publisher_process.poll() is not None) or
+                (time.monotonic() >= deadline)
+            ):
+                time.sleep(0.01)
+
+            self.assertTrue(any(staged_path_receipts.iterdir()), 'writer did not reach the atomic replace boundary')
+            staged_path_name = next(staged_path_receipts.iterdir()).name
+            staged_path = record_path.parent / staged_path_name
+
+            self.assertTrue(staged_path.is_file())
+            self.assertEqual({'value': 'interrupted'}, work.read_record(staged_path))
+        finally:
+            if publisher_process.poll() is None:
+                publisher_process.kill()
+
+            publisher_process.communicate(timeout=10)
+
+        self.assertEqual({'value': 'previous'}, work.read_record(record_path))
+        self.assertTrue(staged_path.is_file(), 'the killed writer must leave its interrupted staging file')
+
+        work.write_record(record_path, {'value': 'next writer'})
+
+        self.assertEqual({'value': 'next writer'}, work.read_record(record_path))
+        self.assertTrue(staged_path.is_file(), 'a later writer must leave unrelated abandoned staging intact')
+
+    def test_allocate_run_is_not_recognized_until_request_is_durable(self) -> None:
+        """A killed first request write cannot publish a malformed recognized run."""
+
+        existing_run = work.allocate_run(
+            self.root,
+            'check',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'check.json',
+        )
+
+        stage_receipts = self.root / 'staged-runs'
+
+        stage_receipts.mkdir()
+
+        child_source = '''
+import pathlib
+import sys
+import time
+from hub import work
+
+checkout_root = pathlib.Path(sys.argv[1])
+receipt_directory = pathlib.Path(sys.argv[2])
+original_replace = pathlib.Path.replace
+
+def pause_before_first_request_replace(source_path, destination_path):
+    if destination_path.name == 'request.json':
+        staging_name = destination_path.parent.parent.name
+        (receipt_directory / staging_name).mkdir()
+        while True:
+            time.sleep(1)
+
+    return original_replace(source_path, destination_path)
+
+pathlib.Path.replace = pause_before_first_request_replace
+work.allocate_run(
+    checkout_root,
+    'check',
+    {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+    'check.json',
+)
+'''
+
+        child_environment = os.environ | {'PYTHONPATH': str(Path(work.__file__).resolve().parents[1])}
+
+        publisher_process = subprocess.Popen(  # ruffer: ignore[ruff-S603] -- Literal fixture child, owned interpreter and private paths.
+            [sys.executable, '-B', '-c', child_source, str(self.root), str(stage_receipts)],
+            cwd=self.root,
+            env=child_environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+        try:
+            deadline = time.monotonic() + 10
+
+            while not (
+                any(stage_receipts.iterdir()) or
+                (publisher_process.poll() is not None) or
+                (time.monotonic() >= deadline)
+            ):
+                time.sleep(0.01)
+
+            self.assertTrue(any(stage_receipts.iterdir()), 'allocator did not reach the request-record commit boundary')
+            staged_name = next(stage_receipts.iterdir()).name
+            staged_run = self.root / 'tmp' / staged_name
+
+            self.assertTrue(staged_run.is_dir())
+            self.assertFalse(staged_run.name.endswith('.in-progress'))
+        finally:
+            if publisher_process.poll() is None:
+                publisher_process.kill()
+
+            publisher_process.communicate(timeout=10)
+
+        with work.run_lock(self.root) as run_parent:
+            (recognized_runs, _dependencies) = work.run_snapshot(run_parent)
+
+        self.assertEqual({existing_run.name}, set(recognized_runs))
+        self.assertTrue(staged_run.is_dir(), 'the killed allocator residue should remain outside run inventory')
+
+        work.clean_runs(self.root, now=self.now)
+        self.now += timedelta(microseconds=1)
+
+        next_run = work.allocate_run(
+            self.root,
+            'check',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'check.json',
+        )
+
+        self.assertTrue(existing_run.is_dir())
+        self.assertTrue(next_run.is_dir())
+        self.assertTrue(staged_run.is_dir())
+
+    def test_allocated_run_is_private_with_public_or_private_caller_umask(self) -> None:
+        """A caller's permissive umask cannot expose a private operation tree."""
+
+        for caller_umask in (0o022, 0o077):
+            with self.subTest(caller_umask=caller_umask):
+                self.now += timedelta(microseconds=1)
+                previous_umask = os.umask(caller_umask)
+
+                try:
+                    allocated_run = work.allocate_run(
+                        self.root,
+                        'check',
+                        {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+                        'check.json',
+                    )
+                finally:
+                    os.umask(previous_umask)
+
+                self.assertEqual(0o700, allocated_run.stat().st_mode & 0o777)
+                self.assertEqual(0o600, (allocated_run / 'inputs/request.json').stat().st_mode & 0o777)
+
+    def test_allocate_run_has_no_surviving_staging_cleanup_after_publication(self) -> None:
+        """Finished allocation does not need cleanup of a surviving staging wrapper."""
+        original_rmtree = work.shutil.rmtree
+
+        def reject_existing_cleanup(staging_path: Path | str, *cleanup_args: object, **cleanup_options: object) -> None:
+            if Path(staging_path).exists():  # ruffer: ignore[expected-condition-guard] -- Fault injection.
+                raise OSError('surviving staging cleanup failed')
+
+            original_rmtree(staging_path, *cleanup_args, **cleanup_options)
+
+        with patch.object(work.shutil, 'rmtree', side_effect=reject_existing_cleanup):
+            allocated_run = work.allocate_run(
+                self.root,
+                'check',
+                {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+                'check.json',
+            )
+
+        self.assertTrue((allocated_run / 'inputs/request.json').is_file())
+        self.assertEqual('check', work.read_record(allocated_run / 'inputs/request.json')['operation'])
 
     def test_terminal_timestamp_cannot_be_reallocated_before_effects(self) -> None:
         """Both success and failure outcomes reserve their allocated timestamp."""
