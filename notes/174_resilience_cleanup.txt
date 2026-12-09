@@ -217,3 +217,33 @@ bootstrap source itself is unchanged. Runtime locks remain provider-core 0.17.9.
 Source updates require a named network device; default-routing selection was
 refused without changes, and the supported local wlp1s0 route succeeded.
 ProArt activation and acceptance readback are still pending.
+
+First activation and DNS diagnosis
+-----------------------------------
+All eight ProArt checkouts fast-forwarded and verified the public 0.17.11
+bundle, acquired natively through wlp10s0. All selected provider/worker graphs
+built and all six native up commands completed. External data, checkpoint and
+shared transport volumes were preserved. No direct artifact copies occurred.
+Read-only API-host acceptance timestamps are fresh after activation (UTC):
+Chef 12:01:57, MolDeTr 12:02:03, SECS 12:02:37, Magnet 12:02:33,
+Peak 12:02:40 and Net 12:06:37. No API deployment/data changes were performed.
+
+The live Peak OS refresh failed in 20261209-115948-710222_acquire.failed.
+Every published OS selection hash stayed unchanged; its offline builds passed.
+The gateway evidence corrects the initial Debian-outage interpretation: our
+proxy returned 502 after its captured DNS server 192.168.8.1 timed out. Other
+requests to the same repository host succeeded during that scope.
+
+The user connected this with agent-mail's image/DNS work. Its notes/120 and
+notes/084 distinguish an unreachable resolver, a silent resolver and a dropped
+first query; ordinary retransmission recovered the last case. We retain this
+proxy's existing three-second query budget and thirty-second connection budget.
+A single recv timeout can retransmit the identical query on the same bound,
+connected socket, using only the remaining absolute deadline. Other errors and
+malformed or late replies retain their existing failure behavior. No DNS server,
+interface, mirror, source signature policy or global resolver setting changes.
+The 29 existing proxy owner checks passed; the real local UDP loss regression
+passed in 1.503 seconds through the public resolver entrypoint. Independent
+code-beauty and change-admission reviews passed. Ruffer retains only the new
+file's copyright advisory; legacy surrounding-module findings remain separate.
+Delivery of this narrow DNS correction is pending.

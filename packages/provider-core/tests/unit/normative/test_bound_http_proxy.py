@@ -53,7 +53,7 @@ class DNSQueryTests(unittest.TestCase):
         self.assertEqual(aliases, {})
         resolver.setsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"eth0\0")
         resolver.connect.assert_called_once_with(("203.0.113.53", 53))
-        self.assertEqual([call.args[0] for call in resolver.settimeout.call_args_list], [3, 2.8, 2.4])
+        self.assertEqual([call.args[0] for call in resolver.settimeout.call_args_list], [3, 2.8, 1.2])
 
         self.assertEqual(
             resolver.send.call_args.args[0][12:],
@@ -119,6 +119,34 @@ class DNSQueryTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in resolver.settimeout.call_args_list], [3, 2])
         resolver.recv.assert_not_called()
         self.assertEqual(3, clock[0])
+
+    def test_silent_dns_retransmission_keeps_the_original_deadline(self) -> None:
+        """A silent DNS server gets two sends within the original three seconds."""
+        query_clock = [0.0]
+        dns_socket = MagicMock()
+        dns_socket.__enter__.return_value = dns_socket
+
+        def silence(_size: int) -> bytes:
+            query_clock[0] += dns_socket.settimeout.call_args.args[0]
+
+            raise TimeoutError
+
+        dns_socket.recv.side_effect = silence
+
+        with (
+            patch.object(bound_http_proxy.time, "monotonic", side_effect=lambda: query_clock[0]),
+            patch.object(bound_http_proxy.socket, "socket", return_value=dns_socket),
+            self.assertRaises(TimeoutError),
+        ):
+            bound_http_proxy._query_ipv4(  # ruffer: ignore[ruff-SLF001] -- Query-deadline boundary.
+                "example.invalid", "203.0.113.53", "eth0", deadline=30
+            )
+
+        self.assertEqual(3, query_clock[0])
+        self.assertEqual(2, dns_socket.send.call_count)
+        self.assertEqual(2, dns_socket.recv.call_count)
+        dns_socket.connect.assert_called_once_with(("203.0.113.53", 53))
+        dns_socket.__exit__.assert_called_once()
 
 
 class BoundProxyTests(unittest.TestCase):
