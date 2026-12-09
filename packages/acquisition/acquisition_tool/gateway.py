@@ -24,6 +24,10 @@ if TYPE_CHECKING:
 
     from python_socks.sync import Proxy
 
+# Accepted upstream wire protocols belong to the acquisition URL boundary.
+# repo-check: allow-module-constant
+UPSTREAM_PROXY_SCHEMES = ("http", "socks5", "socks5h")
+
 
 def upstream_proxy(proxy_url: str) -> Proxy:
     """Admit the explicit proxy URL and leave negotiation to python-socks."""
@@ -38,7 +42,7 @@ def upstream_proxy(proxy_url: str) -> Proxy:
         ) from malformed_proxy
 
     if not (
-        (proxy_endpoint.scheme in {"http", "socks5", "socks5h"}) and
+        (proxy_endpoint.scheme in UPSTREAM_PROXY_SCHEMES) and
         proxy_endpoint.hostname and
         (proxy_port) and
         (proxy_endpoint.username is None) and
@@ -49,7 +53,8 @@ def upstream_proxy(proxy_url: str) -> Proxy:
     ):
         raise ValueError(
             OperatorNote(
-                "Cannot select acquisition proxy: use an http, socks5 or socks5h host:port URL without credentials or a path."
+                f"Cannot select acquisition proxy: use scheme://host:port with scheme in "
+                f"[{', '.join(UPSTREAM_PROXY_SCHEMES)}] and no credentials, path, query or fragment."
             )
         )
 

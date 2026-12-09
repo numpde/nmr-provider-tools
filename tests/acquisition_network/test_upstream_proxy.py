@@ -101,9 +101,10 @@ class AcquisitionProxyTests(unittest.TestCase):
         route_selections = (
             "system",
             "lo",
-            "http://127.0.0.1:1",
-            "socks5://127.0.0.1:1",
-            "socks5h://127.0.0.1:1",
+            *(
+                f"{proxy_scheme}://127.0.0.1:1"
+                for proxy_scheme in gateway.UPSTREAM_PROXY_SCHEMES
+            ),
         )
 
         for route_selection in route_selections:
@@ -178,6 +179,7 @@ class AcquisitionProxyTests(unittest.TestCase):
                 self.assertFalse((fixture_directory / "gateway.ready").exists())
                 self.assertFalse((fixture_directory / "gateway.sock").exists())
                 refusal_output = refused_startup.stdout + refused_startup.stderr
+
                 self.assertIn(b"Acquisition proxy startup", refusal_output)
                 self.assertNotIn(private_value.encode(), refusal_output)
                 self.assertNotIn(b"Traceback", refusal_output)
