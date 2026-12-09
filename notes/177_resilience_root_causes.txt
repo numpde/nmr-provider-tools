@@ -292,3 +292,81 @@ reconciliation path if the remaining live evidence supports it; finish sequentia
 QA, publish a new immutable release, regenerate all eight adoptions, activate the
 explicit engine-bound timers locally and on ProArt, and verify actual cleanup and
 runtime health. Keep all logic in the shared SDK. No provider-local cleanup forks.
+
+Five-hour continuation, 2026-12-09
+--------------------------------
+The user resumed the work and explicitly requested a five-hour goal covering
+shared cleanup, resilience, maintainability, Ruffer and QA/QC. Start 18:39:17 UTC;
+minimum finish 23:39:17 UTC. The prior pause is revoked. Local reviewed commits
+b16c9946/ad2aaae7 are the starting point; ProArt's SECS child is now clean at
+the existing b87583a parent pin. The two historical holds still await a shared,
+truthful reconciliation owner. Previous publication/activation authority persists.
+
+Roadmap: finish shared post-operation cleanup and bounded abandoned-run recovery;
+resolve useful whole-module findings at their natural owners; apply QA/QC lenses
+sequentially and revisit changed boundaries; independently audit/commit coherent
+slices; qualify/publish one new immutable release when the batch is ready; generate
+all eight adoptions, activate explicit engine-bound cleanup locally and on ProArt,
+verify real cleanup and runtime/API health, and retire task scratch. Continue
+until the five-hour minimum and required delivery are both satisfied. No cosmetic
+score chasing, speculative frameworks, provider-local forks or direct host copies.
+
+20:38 UTC checkpoint: local cleanup actually applied
+-------------------------------------------------
+The user explicitly requested removing the repository's duplicate Ruffer-style
+checks and reclaiming the several-GiB retained wheel captures. Portable source
+scanners, their copied-check ledgers, the external-file scanner route and HTML
+lint census are retired. Ruffer owns portable lint; actual source/engine,
+bytecode, release, example and operator behavior checks remain. The retained
+contract suite passes 45 cases, publication passes 19 cases, and current example
+metadata admission passes seven cases. Authored release-note bytes are preserved;
+only the formatting gate is gone. Existing host bytecode was removed through
+make checks/python-cache/clean.
+
+The shared compactor now releases successful terminal build/test input payloads
+immediately, preserving compact image-selection metadata, request/output image
+ownership, OS locks and producer outputs. Failed/unfinished captures do not enter
+this early compaction; existing seven/thirty-day retention remains unchanged.
+Missing or linked selection evidence keeps the remaining capture. No extra
+release marker or per-provider cleanup fork was added. Current image selection
+uses digest inventories and lexical captured paths; borrowed context bytes stay
+in producer outputs under their existing dependency protection. Independent
+reader/data-loss review passed; 48 lifecycle and 31 actual operation/selection
+checks passed, including interrupted retry and exact bytes before publication.
+
+Reviewed source commit 4196a6f7 was invoked through its common work.py CLI against
+all six local checkout roots. This was local maintenance from the reviewed SDK
+checkout; installed host pins and ProArt have not yet adopted this new code.
+Per-repository tmp usage, GiB before -> after:
+  Chef      5.27 -> 0.87
+  MolDeTr   5.92 -> 0.67
+  SECS     26.82 -> 6.76
+  Magnet   18.75 -> 8.98
+  NMRPeak  24.14 -> 3.87
+  NMRNet    8.80 -> 2.81
+Total 89.70 -> 23.97 GiB: 65.73 GiB reclaimed. df -h / reports 131G available,
+85% used. Native command/result logs are /tmp/nmr-five-hour-local-compaction-*
+and /tmp/nmr-five-hour-compaction-*. Metadata/selection and producer outputs were
+retained; weights, model volumes, source checkouts and running containers were
+outside this cleanup.
+
+Fresh ProArt metadata shows both historical wrappers have empty dependency lists.
+MolDeTr's capture includes pyproject.toml, pylock.toml and wheelhouse.pyz dated
+4 December; the older request-only summary was incomplete. Do not infer
+pre-dispatch from it. The shared current-client/container/dependency recovery
+owner preserves unknown original outcomes and will be used only after delivery.
+
+Remaining checklist:
+[ ] Finish final sequential QA/revisit affected ownership reviews.
+[ ] Publish diagnostics 0.1.3 and SDK/host tools 0.17.15 immutably; bind the
+    SDK's exact published diagnostics artifact and regenerate maintainer views.
+[ ] Generate all eight host adoptions and upgrade affected provider runtime
+    environments through their native public-artifact/package owners.
+[ ] Identify the actual shared transport runtime owner before upgrading it;
+    the old standalone delivery pin is not evidence of its live provenance.
+[ ] Activate the shared cleanup on ProArt, reconcile the two abandoned wrappers
+    when current observations permit, and bind provider cleanup timers to science.
+[ ] Verify actual reclaimed space, current image selection, runtime health and
+    fresh accepted provider Hellos through the authorized read-only API check.
+[ ] Complete the five-hour minimum at 23:39:17 UTC and required delivery; clean
+    task scratch, preserve scientific state and retain honest unknown outcomes.
