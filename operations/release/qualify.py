@@ -387,7 +387,13 @@ def wheel_payload(wheel, expected_source_payload, version):
         missing_wheel_members = expected_source_payload.keys() - wheel_files.keys()
 
         if not (len(missing_wheel_members) == 0):
-            raise ValueError(f"{wheel=}: {reprlib.repr(missing_wheel_members)=} should be empty")
+            missing_wheel_member_count = len(missing_wheel_members)
+            missing_wheel_member = min(missing_wheel_members)
+
+            raise ValueError(
+                f"Cannot qualify {wheel=}: runtime payload is incomplete; "
+                f"{missing_wheel_member_count=}, first {missing_wheel_member=}"
+            )
 
         for (wheel_member_name, source_member_bytes) in expected_source_payload.items():
             wheel_member_bytes = wheel_files[wheel_member_name]
@@ -396,7 +402,10 @@ def wheel_payload(wheel, expected_source_payload, version):
                 wheel_member_sha256 = hashlib.sha256(wheel_member_bytes).hexdigest()
                 source_member_sha256 = hashlib.sha256(source_member_bytes).hexdigest()
 
-                raise ValueError(f"{wheel=}: {reprlib.repr(wheel_member_name)=}; {wheel_member_sha256=} ≠ {source_member_sha256=}")
+                raise ValueError(
+                    f"Cannot qualify {wheel=}: {wheel_member_name=} differs from captured source; "
+                    f"{wheel_member_sha256=} != {source_member_sha256=}"
+                )
 
         return {
             name.removeprefix(metadata_prefix): archive.read(name)

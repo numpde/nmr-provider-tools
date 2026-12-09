@@ -628,6 +628,31 @@ class PackageArtifactTests(unittest.TestCase):
 
                 self.assertIn(affected_member, str(rejected.exception))
 
+    def test_runtime_payload_errors_identify_complete_owned_paths_without_source_bytes(self):
+        wheel_path = self.root / "core.whl"
+        member_name = "provider_core/contributions/analysis/a_long_but_ordinary_runtime_module_name.py"
+        source_bytes = b"private captured source contents"
+        expected = {member_name: source_bytes}
+
+        for payload in ({}, {member_name: b"changed"}):
+            with self.subTest(payload=bool(payload)):
+                with zipfile.ZipFile(wheel_path, "w") as archive:
+                    for (name, payload_bytes) in payload.items():
+                        archive.writestr(name, payload_bytes)
+
+                with self.assertRaises(ValueError) as rejected:
+                    wheel_payload(wheel_path, expected, "0.2.0")
+
+                diagnostic = str(rejected.exception)
+
+                self.assertIn(member_name, diagnostic)
+                self.assertNotIn(source_bytes.decode(), diagnostic)
+
+                if payload:
+                    self.assertIn(hashlib.sha256(source_bytes).hexdigest(), diagnostic)
+                else:
+                    self.assertIn("missing_wheel_member_count=1", diagnostic)
+
     def test_corrupt_release_manifest_refuses_before_rebuild_and_emits_no_qualification_receipt(self):
         artifacts = self.root / "artifacts"
 
