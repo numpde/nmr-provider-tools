@@ -603,11 +603,14 @@ def clean_runs(
                             input_path.unlink()
 
 
-def timer_units(repository_root: Path) -> dict[str, str]:
-    """Bind the daily filesystem owner to this exact checkout, without an engine."""
+def timer_units(repository_root: Path, *, engine_endpoint: str | None = None) -> dict[str, str]:
+    """Bind daily cleanup to this checkout and its explicitly granted engine."""
     checkout_root = repository_root.resolve()
     checkout_identity = hashlib.sha256(str(checkout_root).encode()).hexdigest()[:20]
     unit_stem = 'provider-tmp-' + checkout_identity
+
+    if not ((engine_endpoint is None) or engine_endpoint.startswith('unix:///')):
+        raise ValueError('Cannot schedule image cleanup: select a local Unix-socket Docker engine.')
 
     def quote_systemd_argument(unit_argument: str) -> str:
         if not all((ord(unit_character) >= ord(' ')) for unit_character in unit_argument):
@@ -618,6 +621,14 @@ def timer_units(repository_root: Path) -> dict[str, str]:
     # The job follows the checkout's pin, rather than keeping an old installed
     # path alive forever. Bind the user's actual data home as part of this job's
     # context, even when the service manager has a different login environment.
+    cleanup_command = 'exec python3 -I -S -B "$HUB_RELEASE_ROOT/hub/work.py" --root "$HUB_CHECKOUT_ROOT" clean'
+
+    cleanup_arguments = ()
+
+    if engine_endpoint is not None:
+        cleanup_command = 'exec bash "$HUB_RELEASE_ROOT/tools/image_retirement.sh" "$HUB_CHECKOUT_ROOT" "$1" true'
+        cleanup_arguments = ('provider-cleanup', engine_endpoint)
+
     command_arguments = (
         '/usr/bin/env',
         'XDG_DATA_HOME=' + (os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share')),
@@ -632,14 +643,21 @@ def timer_units(repository_root: Path) -> dict[str, str]:
         '-o',
         'pipefail',
         '-c',
-        'exec python3 -I -S -B "$HUB_RELEASE_ROOT/hub/work.py" --root "$HUB_CHECKOUT_ROOT" clean',
+        cleanup_command,
+        *cleanup_arguments,
     )
 
     command_line = ' '.join(quote_systemd_argument(unit_argument) for unit_argument in command_arguments)
 
+    service_description = (
+        'Clean completed provider runs'
+        if engine_endpoint is None
+        else 'Clean obsolete provider images and completed runs'
+    )
+
     service_unit = (
         ('[Unit]\n'
-            'Description=Clean completed provider runs\n'
+            'Description=' + service_description + '\n'
             '[Service]\n'
             'Type=oneshot\n'
             'ExecStart=') + command_line + '\n'
@@ -667,8 +685,8 @@ GROUP_OTHER_WRITE_BITS = 0o022
 MAXIMUM_PROCESS_EXIT_STATUS = 255
 
 
-def install_timer(repository_root: Path) -> None:
-    """Install this checkout's daily cleanup timer without replacing other units."""
+def install_timer(repository_root: Path, *, engine_endpoint: str | None = None) -> None:
+    """Install or explicitly upgrade this checkout's reviewed cleanup grant."""
     user_unit_directory = Path.home()
 
     for directory_name in ('.config', 'systemd', 'user'):
@@ -684,29 +702,40 @@ def install_timer(repository_root: Path) -> None:
         ):
             raise ValueError(f'Cannot install cleanup timer: {user_unit_directory=} must be a real operator-owned directory')
 
-    unit_contents = timer_units(repository_root)
+    unit_contents = timer_units(repository_root, engine_endpoint=engine_endpoint)
+    prior_units = timer_units(repository_root) if engine_endpoint is not None else {}
 
-    for (unit_name, expected_contents) in unit_contents.items():
-        unit_path = user_unit_directory / unit_name
+    with directory_lease(user_unit_directory, exclusive=True, blocking=True):
+        for (unit_name, expected_contents) in unit_contents.items():
+            unit_path = user_unit_directory / unit_name
 
-        if unit_path.exists() or unit_path.is_symlink():
-            unit_metadata = unit_path.lstat()
+            if unit_path.exists() or unit_path.is_symlink():
+                unit_metadata = unit_path.lstat()
 
-            if not (
-                stat.S_ISREG(unit_metadata.st_mode) and
-                (unit_metadata.st_uid == os.getuid()) and
-                (not (unit_metadata.st_mode & GROUP_OTHER_WRITE_BITS)) and
-                (unit_path.read_text() == expected_contents)
-            ):
-                raise FileExistsError(f'Cannot install cleanup timer: {unit_path=} is not an operator-controlled copy of the reviewed unit')
+                if not (
+                    stat.S_ISREG(unit_metadata.st_mode) and
+                    (unit_metadata.st_uid == os.getuid()) and
+                    (not (unit_metadata.st_mode & GROUP_OTHER_WRITE_BITS)) and
+                    (unit_path.read_text() in (expected_contents, prior_units.get(unit_name)))
+                ):
+                    raise FileExistsError(f'Cannot install cleanup timer: {unit_path=} is not an operator-controlled copy of the reviewed unit')
 
-    for (unit_name, expected_contents) in unit_contents.items():
-        unit_path = user_unit_directory / unit_name
+        with tempfile.TemporaryDirectory(prefix='.provider-timer-', dir=user_unit_directory) as staged_directory:
+            for (unit_name, expected_contents) in unit_contents.items():
+                unit_path = user_unit_directory / unit_name
 
-        if not unit_path.exists():
-            with unit_path.open('x') as unit_file:
-                os.fchmod(unit_file.fileno(), PRIVATE_FILE_MODE)
-                unit_file.write(expected_contents)
+                if unit_path.exists() and (unit_path.read_text() == expected_contents):
+                    continue
+
+                staged_unit = Path(staged_directory) / unit_name
+
+                with staged_unit.open('x') as unit_file:
+                    os.fchmod(unit_file.fileno(), PRIVATE_FILE_MODE)
+                    unit_file.write(expected_contents)
+                    unit_file.flush()
+                    os.fsync(unit_file.fileno())
+
+                staged_unit.replace(unit_path)
 
     subprocess.run(
         ['systemctl', '--user', 'daemon-reload'],  # ruffer: ignore[ruff-S607] -- Operator PATH.
@@ -850,8 +879,12 @@ def _parse_cli_arguments() -> argparse.Namespace:
     argument_parser.add_argument('--root', type=Path, required=True)
     action_parsers = argument_parser.add_subparsers(dest='action', required=True)
 
-    for action_name in ('profiles', 'wheelhouses', 'clean', 'timer-install'):
+    for action_name in ('profiles', 'wheelhouses', 'clean'):
         action_parsers.add_parser(action_name)
+
+    timer_parser = action_parsers.add_parser('timer-install')
+
+    timer_parser.add_argument('--engine')
 
     begin_parser = action_parsers.add_parser('begin')
 
@@ -939,7 +972,7 @@ def _dispatch_cli_action(command_options: argparse.Namespace) -> None:
         case 'clean':
             clean_runs(repository_root)
         case 'timer-install':
-            install_timer(repository_root)
+            install_timer(repository_root, engine_endpoint=command_options.engine)
         case 'begin':
             _begin_run_from_arguments(repository_root, command_options)
         case 'output':

@@ -89,7 +89,7 @@ packages/tool packages/prepare packages/lock packages/stage packages/apply packa
 	fi; \
 	exec bash "$(provider_tools)/package.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$package_action" "$$wheel_pool" "$$route" --profile "$$profile" "$${package_options[@]}"
 
-.PHONY: test images/acquire images/retire tmp/clean tmp/timer/install
+.PHONY: test images/acquire images/retire tmp/clean tmp/timer/install cleanup/timer/install
 images/acquire: ## Acquire all declared immutable base/context images through the selected interface into this Docker store.
 	@$(provider_inputs); route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN"); \
 	exec bash "$(provider_tools)/acquire.sh" --images "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$route"
@@ -119,3 +119,6 @@ tmp/clean: ## Remove expired completed runs, preserving unfinished runs and borr
 
 tmp/timer/install: ## Install the existing daily cleanup owner for this checkout.
 	@python3 -I -S -B "$(hub_python)/work.py" --root "$(REPOSITORY_ROOT)" timer-install
+
+cleanup/timer/install: ## Bind daily image and run cleanup to this checkout and the selected local engine.
+	@$(provider_inputs); exec python3 -I -S -B "$(hub_python)/work.py" --root "$(REPOSITORY_ROOT)" timer-install --engine "$$NMR_SELECTED_DOCKER_ENDPOINT"

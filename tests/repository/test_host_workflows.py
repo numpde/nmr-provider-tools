@@ -397,6 +397,57 @@ class RunLifecycleTests(unittest.TestCase):
         timer_enable_process.assert_not_called()
         self.assertEqual('operator-owned replacement', service_file.read_text())
 
+    def test_engine_cleanup_explicitly_upgrades_only_the_reviewed_filesystem_timer(self) -> None:
+        """An explicit engine grant upgrades the existing unit without adding a second timer."""
+        engine_endpoint = 'unix:///selected engine/docker.sock'
+
+        with (
+            patch('hub.work.Path.home', return_value=self.root),
+            patch('hub.work.subprocess.run'),
+        ):
+            work.install_timer(self.root)
+            work.install_timer(self.root, engine_endpoint=engine_endpoint)
+            work.install_timer(self.root, engine_endpoint=engine_endpoint)
+
+        units = self.root / '.config/systemd/user'
+        self.assertEqual(1, len(list(units.glob('*.timer'))))
+        service_file = next(units.glob('*.service'))
+        self.assertIn('image_retirement.sh', service_file.read_text())
+        self.assertIn(engine_endpoint, service_file.read_text())
+        self.assertEqual(0o600, service_file.stat().st_mode & 0o777)
+
+        with (
+            patch('hub.work.Path.home', return_value=self.root),
+            patch('hub.work.subprocess.run') as timer_enable_process,
+            self.assertRaises(FileExistsError),
+        ):
+            work.install_timer(self.root, engine_endpoint='unix:///another.sock')
+
+        timer_enable_process.assert_not_called()
+        self.assertIn(engine_endpoint, service_file.read_text())
+
+    def test_failed_timer_replacement_preserves_the_previous_unit_and_permits_retry(self) -> None:
+        """A failed publication keeps the reviewed service usable and removes temporary files."""
+        with (
+            patch('hub.work.Path.home', return_value=self.root),
+            patch('hub.work.subprocess.run'),
+        ):
+            work.install_timer(self.root)
+            units = self.root / '.config/systemd/user'
+            service_file = next(units.glob('*.service'))
+            original_service = service_file.read_bytes()
+
+            with (
+                patch('hub.work.Path.replace', side_effect=OSError('fixture publication failure')),
+                self.assertRaisesRegex(OSError, 'fixture publication failure'),
+            ):
+                work.install_timer(self.root, engine_endpoint='unix:///selected.sock')
+
+            self.assertEqual(original_service, service_file.read_bytes())
+            self.assertEqual([], list(units.glob('.provider-timer-*')))
+            work.install_timer(self.root, engine_endpoint='unix:///selected.sock')
+            self.assertIn('image_retirement.sh', service_file.read_text())
+
     def test_other_writers_cannot_replace_trusted_run_directories(self) -> None:
         """Cleanup refuses to coordinate through a run root writable by other users."""
         self.publish()
