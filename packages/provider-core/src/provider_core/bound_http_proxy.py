@@ -13,8 +13,6 @@ networkless worker namespace. The acquisition launcher owns isolation/lifetime.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterator
-from contextlib import contextmanager
 import ipaddress
 import logging
 import os
@@ -28,8 +26,9 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from http import HTTPStatus
-from typing import LiteralString
+from typing import TYPE_CHECKING, LiteralString
 
 from provider_core.adapters import dns as dns_adapter, http_proxy
 from provider_core.container_guard import require_container
@@ -38,6 +37,9 @@ from provider_core.type_requirements import require_type
 from provider_core.validation.upstream import dns
 from provider_core.validation.upstream.host_resolver import nameserver_tokens
 from provider_core.validation.upstream.http_proxy import header_end
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
 
 # Header admission owns this fixed byte ceiling independently of coalesced body
 # bytes; changing it would alter the bounded acquisition protocol.
@@ -75,7 +77,8 @@ class ProxyResolutionFailed(OSError):
     """Safe owned DNS reason; native query failures remain private evidence."""
 
     # silent-defaults: allow-contract -- Missing resolver configuration has no native query failures; failed queries supply their original exceptions.
-    def __init__(self, message: LiteralString, failures=()):
+    def __init__(self, message: LiteralString, failures: Iterable[BaseException] = ()) -> None:
+        """Retain native query causes separately from safe resolver notes."""
         super().__init__(OperatorNote(message))
         self.failures = tuple(failures)
 
@@ -230,64 +233,72 @@ def resolve_ipv4_bound(
         pass
 
     normalized_host = dns.normalize_dns_name(host)
-    errors = []
-    failures = []
+    resolver_messages: list[str] = []
+    query_failures: list[BaseException] = []
 
-    for server in _dns_servers(interface=interface) if dns_servers is None else dns_servers:
+    for configured_server in _dns_servers(interface=interface) if dns_servers is None else dns_servers:
         try:
-            server = str(ipaddress.IPv4Address(server))
-        except (TypeError, ValueError) as cause:
-            raise ProxyResolutionFailed("Configured DNS server must be a literal IPv4 address.") from cause
+            dns_server = str(ipaddress.IPv4Address(configured_server))
+        except (TypeError, ValueError) as invalid_server:
+            raise ProxyResolutionFailed("Configured DNS server must be a literal IPv4 address.") from invalid_server
 
         try:
             _remaining(deadline, "DNS resolution")
-        except TimeoutError as expired:
+        except TimeoutError as deadline_failure:
             raise ProxyResolutionDeadline(
                 "Cannot resolve proxy destination: the shared DNS deadline elapsed.",
-                (*failures, expired)
-            ) from expired
+                (*query_failures, deadline_failure),
+            ) from deadline_failure
 
         try:
             current_dns_name = normalized_host
-            visited = set()
+            visited_dns_names: set[str] = set()
 
             for _ in range(16):
-                if current_dns_name in visited:
-                    alias_hop_count = len(visited)
+                if current_dns_name in visited_dns_names:
+                    alias_hop_count = len(visited_dns_names)
 
                     raise dns.DNSResponseRejected(f"DNS alias chain repeats a name after {alias_hop_count=}.")
 
-                visited.add(current_dns_name)
-                (addresses, aliases) = _query_ipv4(current_dns_name, server, interface, deadline=deadline)
+                visited_dns_names.add(current_dns_name)
 
-                if current_dns_name in addresses:
-                    return tuple(addresses[current_dns_name])
+                (ipv4_addresses, dns_aliases) = _query_ipv4(
+                    current_dns_name,
+                    dns_server,
+                    interface,
+                    deadline=deadline,
+                )
 
-                if current_dns_name not in aliases:
+                if current_dns_name in ipv4_addresses:
+                    return tuple(ipv4_addresses[current_dns_name])
+
+                if current_dns_name not in dns_aliases:
                     break
 
-                current_dns_name = aliases[current_dns_name]
+                current_dns_name = dns_aliases[current_dns_name]
 
-            errors.append(f"{server = }: response contains no requested IPv4 address")
-        except (OSError, UnicodeError, ValueError) as error:
-            query_error_type = type(error).__name__
+            resolver_messages.append(f"server = {dns_server!r}: response contains no requested IPv4 address")
+        except (OSError, UnicodeError, ValueError) as query_failure:
+            query_error_type = type(query_failure).__name__
 
-            errors.append(f"{server=}: {query_error_type=}")
-            failures.append(error)
+            resolver_messages.append(f"server={dns_server!r}: query_error_type={query_error_type!r}")
+            query_failures.append(query_failure)
 
     # silent-defaults: allow-contract -- Distinguish failed DNS queries from completed replies containing no IPv4 address; neither outcome selects another route.
-    reason = (
-        "the configured DNS queries failed" if failures else "the configured resolvers did not return an IPv4 address"
+    failure_reason = (
+        "the configured DNS queries failed"
+        if query_failures
+        else "the configured resolvers did not return an IPv4 address"
     )
 
     failure = ProxyResolutionFailed(
-        f"Cannot resolve proxy destination on the selected interface: {reason = }.",
-        failures
+        f"Cannot resolve proxy destination on the selected interface: reason = {failure_reason!r}.",
+        query_failures
     )
 
     # Notes are part of ordinary tracebacks. Preserve original query failures
     # separately; only resolver identities and code-owned summaries belong here.
-    failure.add_note(OperatorNote("; ".join(errors)))
+    failure.add_note(OperatorNote("; ".join(resolver_messages)))
 
     raise failure
 
