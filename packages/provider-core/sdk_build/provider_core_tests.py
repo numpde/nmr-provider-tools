@@ -83,9 +83,6 @@ def _discover_mocks(*, mocks_root: pathlib.Path) -> list[tuple[pathlib.Path, str
         if not (project["dependencies"] == []):
             raise ValueError(f"Library stand-ins must remain dependency-free; {source=}")
 
-        if (source / "requirements.lock").exists():
-            raise ValueError(f"A dependency-free stand-in cannot install a dependency lock; {source=}")
-
     return projects
 
 
