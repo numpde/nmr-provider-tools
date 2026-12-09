@@ -26,8 +26,18 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 
+from nmr_diagnostics import DiagnosticSnapshot
+
 from provider_core.task_boundary import contain_task_exit
-from provider_core.analysis import AnalysisFailure, AnalysisSuccess, ObservedWorkerCrash, PreparedAnalysis, retire_session
+
+from provider_core.analysis import (
+    AnalysisFailure,
+    AnalysisSuccess,
+    ObservedWorkerCrash,
+    PreparedAnalysis,
+    retire_session,
+)
+
 from provider_core.api_errors import ApiFailure
 
 from provider_core.attempt_record import (
@@ -40,7 +50,14 @@ from provider_core.attempt_record import (
 )
 
 from provider_core.adapters.nmr.v1.attempt_request import complete_body, fail_body
-from provider_core.validation.upstream.nmr.v1.attempt_response import JOB_STATES, attempt_is_in_progress, observation_revokes_execution
+
+from provider_core.validation.upstream.nmr.v1.attempt_response import (
+    AttemptProgress,
+    JOB_STATES,
+    attempt_is_in_progress,
+    observation_revokes_execution,
+)
+
 from provider_core.conversation import independent_interruption_failure
 from provider_core.delivery_client import DeliveryUnavailable
 from provider_core.delivery_store import DeliveryFull, DeliveryOutcome
@@ -65,6 +82,7 @@ from provider_core.diagnostic_reporting import AttemptDiagnostic, admit_diagnost
 # Keep ordinary identifiers complete while bounding rejected configuration text
 # repo-check: allow-module-constant
 _EXECUTION_EVIDENCE = reprlib.Repr()
+
 _EXECUTION_EVIDENCE.maxstring = 256
 
 
@@ -142,9 +160,7 @@ class ConditionRecoveryExpired(TimeoutError):
     """Retry admission ended; original report evidence and effects stay owned."""
 
     def __init__(self, window_seconds, *, phase, condition_code, cause):
-        super().__init__(
-            f"No condition receipt was confirmed within {window_seconds=}; {phase=}, {condition_code=}"
-        )
+        super().__init__(f"No condition receipt was confirmed within {window_seconds=}; {phase=}, {condition_code=}")
 
         (self.window_seconds, self.phase, self.condition_code) = (window_seconds, phase, condition_code)
         self.cause = cause
@@ -159,9 +175,7 @@ class ObservationGapExpired(TimeoutError):
     """The observation waiter expired; original API/work ownership is unchanged."""
 
     def __init__(self, gap_seconds, *, executor):
-        super().__init__(
-            f"No fresh Attempt observation within {gap_seconds=}; {executor._observation_read_started=}"
-        )
+        super().__init__(f"No fresh Attempt observation within {gap_seconds=}; {executor._observation_read_started=}")
 
         (self.gap_seconds, self._executor) = (gap_seconds, executor)
 
@@ -264,9 +278,7 @@ class ExecutionStopped(RuntimeError):
         attempt_state = observation.state
         job_state = observation.job_state
 
-        super().__init__(
-            f"Analysis cannot continue with {attempt_state=} and {job_state=}"
-        )
+        super().__init__(f"Analysis cannot continue with {attempt_state=} and {job_state=}")
 
         self.observation = observation
 
@@ -279,10 +291,16 @@ class ExecutionFailed(RuntimeError):
     terminal acceptance.
     """
 
-    def __init__(self, *, cause, outcome, api_failure, cleanup_failures, attempt):
-        super().__init__(
-            "Analysis failed; inspect the retained operation, delivery and cleanup causes"
-        )
+    def __init__(
+        self,
+        *,
+        cause: BaseException,
+        outcome: object | None,
+        api_failure: ApiFailure | None,
+        cleanup_failures: tuple[BaseException, ...],
+        attempt: AcknowledgedAttempt | None,
+    ) -> None:
+        super().__init__("Analysis failed; inspect the retained operation, delivery and cleanup causes")
 
         self.observed_at = time.monotonic()
         self.cause = cause
@@ -290,12 +308,15 @@ class ExecutionFailed(RuntimeError):
         self.api_failure = api_failure
         self.cleanup_failures = cleanup_failures
         self.attempt = attempt
-        self.operation_interruption = None
-        self.interruption_cause = None
-        self.condition_failure = self.latest_condition_failure = self.condition_receipt = None
-        self.delivery_acceptance = self.delivery_failure = None
-        self.delivery_diagnostic_failure = None
-        self.handoff_interruption = None
+        self.operation_interruption: BaseException | None = None
+        self.interruption_cause: BaseException | None = None
+        self.condition_failure: ApiFailure | None = None
+        self.latest_condition_failure: ApiFailure | None = None
+        self.condition_receipt: AttemptProgress | None = None
+        self.delivery_acceptance: dict[str, str] | None = None
+        self.delivery_failure: BaseException | None = None
+        self.delivery_diagnostic_failure: BaseException | DiagnosticSnapshot | None = None
+        self.handoff_interruption: BaseException | None = None
 
 
 def _suppression_reason(cause):
@@ -351,7 +372,6 @@ class AttemptExecutor:
     ObservationRecovery permits only bounded, settled read recovery. It cannot
     retry progress, START, terminal publication or scientific operations.
     """
-
 
     @classmethod
     # None preserves the post-START input read; Magnet supplies its verified object.
@@ -462,7 +482,7 @@ class AttemptExecutor:
     def retirement_confirmed(self):
         """Expose the owning confirmation without asking composition to repeat it."""
 
-        return self._retirement is _Retirement.CONFIRMED
+        return (self._retirement is _Retirement.CONFIRMED)
 
     @property
     def observed_crash(self):
@@ -471,7 +491,7 @@ class AttemptExecutor:
         return self._observed_crash
 
     @property
-    def delivery_diagnostic_failure(self):
+    def delivery_diagnostic_failure(self) -> BaseException | DiagnosticSnapshot | None:
         """Retain the first crash-report observer failure without vetoing FAIL."""
 
         return self._delivery_diagnostic_failure
@@ -495,7 +515,6 @@ class AttemptExecutor:
             (self._retirement_task is None) and
             self.delivery.retirement_confirmed and
             (self.api.pending_owner is not self)
-
         )
 
     @property
@@ -503,7 +522,6 @@ class AttemptExecutor:
         """Confirm cleanup and that no unhanded outcome/report would be lost."""
 
         return self.work_settled and (self._outcome is None) and (self._delivery_outcome is None)
-
 
     @property
     def settled_revocation(self):
@@ -538,8 +556,10 @@ class AttemptExecutor:
                     for error in self.last_failure.cleanup_failures
                 ),
             ) and
-            ((self._operation_interruption is None) or
-             (self._cancel_requested and (independent_interruption_failure(self._operation_interruption) is None)))
+            (
+                (self._operation_interruption is None) or
+                (self._cancel_requested and (independent_interruption_failure(self._operation_interruption) is None))
+            )
         ):
             return stop.observation
 
@@ -623,7 +643,10 @@ class AttemptExecutor:
 
             # repo-check: allow-literal-guard-error -- Both original process-control and retained lifecycle failures are the group's evidence
             if not (cleanup_fatal is None):
-                raise BaseExceptionGroup("Analysis cleanup raised a process-control exception", (cleanup_fatal, self.last_failure)) from None
+                raise BaseExceptionGroup(
+                    "Analysis cleanup raised a process-control exception",
+                    (cleanup_fatal, self.last_failure)
+                ) from None
 
             raise self.last_failure from None
         finally:
@@ -648,6 +671,7 @@ class AttemptExecutor:
 
         if type(prepared) is AnalysisFailure:
             self._outcome = prepared
+
             self._bind_diagnostic(prepared)
         else:
             require_type(prepared, PreparedAnalysis)
@@ -670,7 +694,7 @@ class AttemptExecutor:
         await asyncio.wait(
             {self._handoff_wait, self._retirement_task},
             timeout=self._task_settle_seconds,
-            return_when=asyncio.FIRST_EXCEPTION
+            return_when=asyncio.FIRST_EXCEPTION,
         )
 
         if self._handoff_wait.done():
@@ -691,10 +715,12 @@ class AttemptExecutor:
             async with self._preparation_slots:
                 # Permission can expire while another Attempt holds the slot.
                 report_condition.require_execution()
+
                 prepared = await self.session.prepare(acknowledged, instructions, report_condition=report_condition)
 
         if type(prepared) is AnalysisFailure:
             self._outcome = prepared
+
             self._bind_diagnostic(prepared)
 
             self._refresh_failure()
@@ -707,6 +733,7 @@ class AttemptExecutor:
         # Capture before any final read or caught report failure can compete
         # with the returned science. Retention grants no publication authority.
         self._outcome = outcome
+
         self._bind_diagnostic(outcome)
 
         self._refresh_failure()
@@ -803,6 +830,7 @@ class AttemptExecutor:
 
         # The protocol identifies a runner invocation by its role, generation and operation
         native_invocation = (native.role, native.generation, native.operation)
+
         runner_invocation = (crash.runner.role, crash.runner.generation, crash.runner.operation)
 
         if not (native_invocation == runner_invocation):
@@ -810,13 +838,16 @@ class AttemptExecutor:
 
         if (
             (self._observation_deadline is not None) and
-            ((observation_monotonic_now := asyncio.get_running_loop().time()) >= self._observation_deadline)
+            (
+                (observation_monotonic_now := asyncio.get_running_loop().time()) >= self._observation_deadline
+            )
         ):
             raise ExecutionRefused(f"{observation_monotonic_now=} should precede {self._observation_deadline=}")
 
         outcome = crash.public_failure()
         self._observed_crash = crash
         self._outcome = outcome
+
         self._bind_diagnostic(outcome)
 
         self._crash_notice.set()
@@ -860,7 +891,9 @@ class AttemptExecutor:
                         # Real server-stop evidence and earlier report failures still veto.
                         if (
                             (not self._admitted_crash_result(phase)) or
-                            ((isinstance(failure, ObservedWorkerCrash)) and (failure is not self._observed_crash))
+                            (
+                                (isinstance(failure, ObservedWorkerCrash)) and (failure is not self._observed_crash)
+                            )
                         ):
                             raise
 
@@ -1058,7 +1091,7 @@ class AttemptExecutor:
             observed = await self._api(
                 self.api.read_attempt,
                 self._record.admission.execution_attempt_ref,
-                job_ref=self._record.start.input.job_ref
+                job_ref=self._record.start.input.job_ref,
             )
 
             self._require_observed_active(observed)
@@ -1068,7 +1101,10 @@ class AttemptExecutor:
 
             deadline = asyncio.get_running_loop().time() + recovery.gap_seconds
             self._observation_deadline = deadline
-            self._observation_wait = asyncio.create_task(contain_task_exit(self._observe_with_interruption_evidence, deadline))
+
+            self._observation_wait = asyncio.create_task(
+                contain_task_exit(self._observe_with_interruption_evidence, deadline)
+            )
 
             self._observation_wait.add_done_callback(_observe_task_failure)
 
@@ -1280,21 +1316,22 @@ class AttemptExecutor:
             if self._api_failure is failure:
                 self._api_failure = None
 
-
     async def _write_entry(self, record):
         self._checkpoint = EnteredCheckpoint(self._checkpoint, EvidenceDigest.from_evidence(record.prepared_identity))
         self._record = record
-
 
     def _bind_diagnostic(self, outcome):
         # This result returned through this Execution's original Session/batch
         # participant. Bind at that route, not from an arbitrary sink argument
         # or equality of scientific inputs. This trusts the producer's source
         # attribution; random origin UUIDs are not independent access grants.
-        if type(outcome) is AnalysisFailure and self._terminal_diagnostic is None:
+        if (type(outcome) is AnalysisFailure) and (self._terminal_diagnostic is None):
             self._terminal_diagnostic = AttemptDiagnostic(
-                self._record, outcome.error, diagnostic_secrets=self._diagnostic_secrets,
-                reporting=outcome.reporting, input_diagnostics=outcome.input_diagnostics,
+                self._record,
+                outcome.error,
+                diagnostic_secrets=self._diagnostic_secrets,
+                reporting=outcome.reporting,
+                input_diagnostics=outcome.input_diagnostics,
             )
 
     def _terminal(self):
@@ -1306,33 +1343,58 @@ class AttemptExecutor:
         elif type(self._outcome) is AnalysisFailure:
             if not self._diagnostic_emitted:
                 self._diagnostic_emitted = True
+
                 try:
-                    self._terminal_diagnostic.emit_operator(self._record, outcome_summary=self._outcome.message, failure_code=self._outcome.code.value)
+                    self._terminal_diagnostic.emit_operator(
+                        self._record,
+                        outcome_summary=self._outcome.message,
+                        failure_code=self._outcome.code.value
+                    )
                 except Exception as diagnostic_error:
                     if self._delivery_diagnostic_failure is None:
                         self._delivery_diagnostic_failure = diagnostic_error
+
             # ASCII JSON can expand one Unicode scalar to twelve bytes. Reserve
             # room for the complete 4 KiB graph and request identities under
             # the API's unchanged 16 KiB body limit.
-            message = self._terminal_diagnostic.job_text(self._record, outcome_summary=self._outcome.message, maximum_characters=768)
+            message = self._terminal_diagnostic.job_text(
+                self._record,
+                outcome_summary=self._outcome.message,
+                maximum_characters=768
+            )
+
             try:
                 diagnostic = self._terminal_diagnostic.job_diagnostic(self._record)
             except Exception as projection_error:
                 # Preserve the secondary failure without keeping its native
                 # frames or changing the known scientific outcome.
-                captured_projection_error = admit_diagnostic(projection_error, reporting=self._outcome.reporting, diagnostic_secrets=self._diagnostic_secrets)[0]
+                captured_projection_error = admit_diagnostic(
+                    projection_error,
+                    reporting=self._outcome.reporting,
+                    diagnostic_secrets=self._diagnostic_secrets
+                )[0]
+
                 if self._delivery_diagnostic_failure is None:
                     self._delivery_diagnostic_failure = captured_projection_error
+
                 try:
-                    AttemptDiagnostic(self._record, captured_projection_error, diagnostic_secrets=self._diagnostic_secrets, reporting=self._outcome.reporting).emit_operator(
-                        self._record, outcome_summary="Cannot project structured diagnostic " + self._outcome.error.occurrence,
+                    AttemptDiagnostic(
+                        self._record,
+                        captured_projection_error,
+                        diagnostic_secrets=self._diagnostic_secrets,
+                        reporting=self._outcome.reporting,
+                    ).emit_operator(
+                        self._record,
+                        outcome_summary="Cannot project structured diagnostic " + self._outcome.error.occurrence,
                         failure_code=self._outcome.code.value,
                     )
                 except Exception:
                     # The original projection failure remains retained even
                     # when its output sink also fails. Neither changes FAIL.
                     pass
+
                 diagnostic = self._terminal_diagnostic.unavailable_job_diagnostic(self._record)
+
             body = fail_body(reference, self._outcome.code.value, message, failure_diagnostic=diagnostic)
             operation = TerminalOperation.FAIL
         else:
@@ -1378,7 +1440,9 @@ class AttemptExecutor:
 
                 if (
                     self._handoff_stopping.is_set() or
-                    ((type(failure) is not DeliveryFull) and (not self.delivery.can_retry(failure)))
+                    (
+                        (type(failure) is not DeliveryFull) and (not self.delivery.can_retry(failure))
+                    )
                 ):
                     raise
 
@@ -1426,7 +1490,11 @@ class AttemptExecutor:
     def _cancel_handoff(self):
         self._handoff_stopping.set()
 
-        if (self._handoff_wait is not None) and (not self._handoff_wait.done()) and (not self._handoff_wait.cancelling()):
+        if (
+            (self._handoff_wait is not None) and
+            (not self._handoff_wait.done()) and
+            (not self._handoff_wait.cancelling())
+        ):
             self._handoff_wait.cancel()
 
     async def _settle_handoff(self):
@@ -1494,12 +1562,7 @@ class AttemptExecutor:
         self._cancel_task()
         self._cancel_observation_wait()
 
-        operations = [
-            self._settle_task,
-            self._settle_observation_wait,
-            self._settle_handoff,
-            self._retire_delivery
-        ]
+        operations = [self._settle_task, self._settle_observation_wait, self._settle_handoff, self._retire_delivery]
 
         if (self._retirement is _Retirement.NOT_ATTEMPTED) or (self._retirement_task is not None):
             # Do not retry failed normal retirement while handling its own error.
@@ -1535,7 +1598,6 @@ class AttemptExecutor:
 
         if self.api.pending_owner is self:
             await self.api.retire(owner=self)
-
 
     async def settle(self):
         """Retire work and observe original I/O; never invoke a prepared handle."""
@@ -1588,7 +1650,10 @@ class AttemptExecutor:
 
             # repo-check: allow-literal-guard-error -- The original process-control and retained lifecycle failures provide the group's evidence
             if not (fatal is None):
-                raise BaseExceptionGroup("Analysis settlement raised a process-control exception", (fatal, self.last_failure)) from None
+                raise BaseExceptionGroup(
+                    "Analysis settlement raised a process-control exception",
+                    (fatal, self.last_failure)
+                ) from None
 
             if self._outcome_unretained():
                 failed = True
@@ -1596,7 +1661,9 @@ class AttemptExecutor:
 
                 if (
                     (type(self._outcome) in (AnalysisSuccess, AnalysisFailure)) and
-                    (_suppression_reason(self.last_failure.cause) is not None)
+                    (
+                        _suppression_reason(self.last_failure.cause) is not None
+                    )
                 ):
                     message = f"Call retain_suppressed_disposition() for {type(self._outcome)=}; {type(self.last_failure.cause)=}"
 
@@ -1697,13 +1764,10 @@ class AttemptExecutor:
             self._finish_if_settled()
 
     def _outcome_unretained(self):
-        return self._outcome is not None
+        return (self._outcome is not None)
 
     def _finish_if_settled(self):
-        if (
-            self.work_settled and
-            (not self._outcome_unretained())
-        ):
+        if self.work_settled and (not self._outcome_unretained()):
             self.claim.finish(self)
             self._active = False
 
@@ -1743,7 +1807,10 @@ class AttemptExecutor:
         if retained is None:
             self.last_failure.interruption_cause = previous
         elif (previous is not None) and (previous is not retained):
-            self.last_failure.interruption_cause = BaseExceptionGroup("Analysis interruption observations", (retained, previous))
+            self.last_failure.interruption_cause = BaseExceptionGroup(
+                "Analysis interruption observations",
+                (retained, previous)
+            )
 
         interruption.__cause__ = self.last_failure
 
