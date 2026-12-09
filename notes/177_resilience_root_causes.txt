@@ -362,11 +362,41 @@ Remaining checklist:
     SDK's exact published diagnostics artifact and regenerate maintainer views.
 [ ] Generate all eight host adoptions and upgrade affected provider runtime
     environments through their native public-artifact/package owners.
-[ ] Identify the actual shared transport runtime owner before upgrading it;
-    the old standalone delivery pin is not evidence of its live provenance.
+[x] Identify the actual shared transport runtime owner before upgrading it.
+    Live ProArt inspection found separate delivery and proxy projects sharing
+    the same delivery image, SDK 0.15.5 and diagnostics 0.1.1. Both need their
+    existing native update/restart owners. No shared-runtime:2 tag exists on
+    science. The service code's source commit remains unverified; package
+    versions were read from the actual entrypoint interpreter.
 [ ] Activate the shared cleanup on ProArt, reconcile the two abandoned wrappers
     when current observations permit, and bind provider cleanup timers to science.
 [ ] Verify actual reclaimed space, current image selection, runtime health and
     fresh accepted provider Hellos through the authorized read-only API check.
 [ ] Complete the five-hour minimum at 23:39:17 UTC and required delivery; clean
     task scratch, preserve scientific state and retain honest unknown outcomes.
+
+21:17 UTC checkpoint: current-owner checks and retired legacy captures
+-------------------------------------------------------------------
+The complete repository campaign ran 560 cases and exposed 24 failing subcases.
+These were stale fixtures for removed helper APIs, old hub staging paths, partial
+manual operation state, and copied-test/version/import inventories, plus wheel
+diagnostics that truncated ordinary source filenames. The diagnostic owner now
+reports one complete owned path and a missing count, or both changed-byte hashes;
+its artifact suite passes 22 cases without exposing source contents.
+
+Retired copied-method and duplicate example gates are removed. Actual candidate
+example integration, native dependency isolation and coherent acquisition-bundle
+qualification remain. No comparison between the installed bootstrap snapshot and
+an unpublished SDK candidate was added. Hub refresh and shared resumable transfer
+checks pass 59 cases; checker dependencies pass eight; actual initialized cleanup
+ordering passes four; issued-owner legacy socket retirement passes six, including
+admission, reservation lifetime and fixture-owned scratch cleanup. Ruffer formatted
+the touched modules. The whole campaign will be checked again before SDK release.
+
+The same shared compactor now releases even old-layout successful build inputs
+when images_retired is true and no request has an incoming dependency on the run.
+It uses the existing marker-before-prune owner, retaining request/output facts,
+producer outputs and logs. Unretired or borrowed captures remain intact. The
+lifecycle suite passes 49 cases, including unfinished, successful and failed
+borrowers. This extends the absence proof; no provider-name registry or new
+persistent marker was introduced. Public releases and activation remain pending.

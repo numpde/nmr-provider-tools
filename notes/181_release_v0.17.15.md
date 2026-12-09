@@ -2,6 +2,8 @@
 
 Successful builds and tests release their private wheel, source, hub and scratch captures after workers retire. Current image selection keeps its compact manifests, hashes and image records; producer outputs remain protected by existing dependencies. Failed and unfinished work stays outside this early compaction, and interrupted cleanup can retry without another persistent marker.
 
+Legacy build captures can also release their inputs after a complete engine inventory confirms their images absent and no unfinished or terminal run still depends on them. Requests, results and producer outputs remain retained.
+
 Successful build, test and deployment mutations invoke the existing image-retirement owner after publishing their result and releasing their checkout lease. Daily cleanup can bind explicitly to a local engine with `make cleanup/timer/install DOCKER_CONTEXT=<context>`. Busy cleanup defers; maintenance failure cannot replace the primary operation result.
 
 Image ownership remains recorded until a complete engine inventory confirms absence. Temporary resolver and test-environment images share that ownership path, including when a later phase fails. Retirement batches metadata queries and keeps current selections, unknown aliases and container borrowers protected.
