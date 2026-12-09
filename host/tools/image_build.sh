@@ -77,10 +77,13 @@ image_build_run() {
         [[ -f $native_group_path ]] || continue
         prior_native_groups+=("${native_group_path##*/}")
     done
+    # Local image identity describes runnable bytes. Per-build attestations vary
+    # even on cache hits; retain provenance in this operation's metadata instead.
+    local -x BUILDX_METADATA_PROVENANCE=min
     operation_call --effect 'offline image build' untimed stdio "${engine[@]}" buildx bake --builder default \
         -f "$build_stage/build-execution.json" "$image_profile" --allow "fs.read=$build_stage" \
         "${context_grants[@]}" \
-        --set '*.network=none' --set '*.pull=false' \
+        --set '*.network=none' --set '*.pull=false' --provenance=false \
         --load --metadata-file "$build_stage/scratch/build-result.json" > "$operation_record_run/logs/build.log" 2>&1 || build_status=$?
     if [[ $build_status != 0 ]]; then
         if "$operation_effect_pending" && "$inference_retirement_confirmed" \

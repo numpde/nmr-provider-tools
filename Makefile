@@ -243,7 +243,7 @@ packages/intent/check:
 packages/tool packages/prepare packages/lock packages/stage packages/apply packages/acquire packages/check build: packages/intent/check
 
 .PHONY: engine/cache/gc engine/cache/gc/install
-.PHONY: tests/acquisition/identity tests/acquisition/network help tests tests/repository tests/repository/quality tests/repository/runtime tests/repository/command tests/repository/provisioning tests/repository/release tests/repository/network tests/repository/network/identity
+.PHONY: tests/images/identity tests/acquisition/identity tests/acquisition/network help tests tests/repository tests/repository/quality tests/repository/runtime tests/repository/command tests/repository/provisioning tests/repository/release tests/repository/network tests/repository/network/identity
 .PHONY: checks/base-image/download checks/dependencies/download checks/dependencies/check checks/image/build checks/prepare
 .PHONY: delivery/deployment/up delivery/deployment/update delivery/deployment/proxy/restart delivery/deployment/down delivery/deployment/status delivery/deployment/logs delivery/deployment/held delivery/deployment/discard delivery/deployment/retire-old
 .PHONY: delivery/prepare publish/prepare publish/release tests/deployment tests/deployment/route tests/deployment/route/literal delivery/image/build tests/package
@@ -307,6 +307,7 @@ help:
 	  'make hub/verify Authenticate the installed shared tools offline.' \
 	  'make hub/bootstrap/update Regenerate the checked-in cold bootstrap from the authenticated release.' \
 	  'make tests/acquisition/identity WHEELHOUSE=<cache-dir> Test cold identity mapping and retirement receipts offline.' \
+	  'make tests/images/identity DOCKER_CONTEXT=<context> Check runnable image identity and retained provenance offline.' \
 	  'make tests/acquisition/owner Test common session cancellation, streams and retirement offline.' \
 	  'make tests/acquisition/compose Test Compose worker results, cancellation and retirement offline.' \
 	  'make checks/base-image/download NETWORK_INTERFACE=<interface> Acquire declared immutable images into the selected Docker store.' \
@@ -426,11 +427,14 @@ checks/python-cache/clean:
 tests/acquisition/identity:
 	@bash host/tools/acquisition_identity_test.sh
 
+tests/images/identity:
+	@$(provider_inputs); exec bash host/tools/image_identity_test.sh
+
 .PHONY: tests/acquisition/owner
 tests/acquisition/owner:
 	@bash tests/repository/run.sh tests/acquisition/owner
 
-tests: tests/repository tests/unit/provider-core tests/contract/provider-core tests/integration/provider-core tests/deployment
+tests: tests/repository tests/unit/provider-core tests/contract/provider-core tests/integration/provider-core tests/deployment tests/images/identity
 
 .PHONY: tests/acquisition/shared-network
 tests/acquisition/shared-network:
