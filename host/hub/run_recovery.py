@@ -13,6 +13,7 @@ from hub.work import RUN_NAME, abandon_run, write_record
 
 def require_no_engine_clients(*, process_root: Path = Path('/proc')) -> None:
     """Refuse while any same-user native Docker or Buildx client remains."""
+    native_client_names = ('docker', 'docker-buildx', 'buildx')
 
     for process_directory in process_root.iterdir():
         if not process_directory.name.isdecimal():
@@ -20,6 +21,13 @@ def require_no_engine_clients(*, process_root: Path = Path('/proc')) -> None:
 
         try:
             if process_directory.stat().st_uid != os.getuid():
+                continue
+
+            # Our native clients keep their executable names as kernel comm.
+            # Unrelated protected processes need no executable-inspection grant.
+            process_name = (process_directory / 'comm').read_text().removesuffix('\n')
+
+            if process_name not in native_client_names:
                 continue
 
             with (process_directory / 'cmdline').open('rb') as command_stream:
@@ -35,8 +43,8 @@ def require_no_engine_clients(*, process_root: Path = Path('/proc')) -> None:
 
             continue  # Exited processes cannot retain native client work.
 
-        if executable_name in ('docker', 'docker-buildx', 'buildx'):
-            raise RuntimeError(f'Cannot reconcile a wrapper while native {executable_name} client PID {process_directory.name} remains; let its owner finish')
+        if executable_name in native_client_names:
+            raise RuntimeError(f'Cannot reconcile a wrapper while {executable_name=} at {process_directory.name=} remains; let its owner finish')
 
 
 def require_no_input_borrowers(*, run_directory: Path, inventory: str, observations: str) -> None:

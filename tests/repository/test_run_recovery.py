@@ -260,6 +260,7 @@ class RunRecoveryTests(unittest.TestCase):
 
         for binary in ('docker', 'docker-buildx', 'buildx', 'docker (deleted)'):
             with self.subTest(binary=binary):
+                (process / 'comm').write_text(binary.removesuffix(' (deleted)') + '\n')
                 executable.symlink_to('/usr/bin/' + binary)
 
                 with self.assertRaises(RuntimeError) as refusal:
@@ -280,3 +281,25 @@ class RunRecoveryTests(unittest.TestCase):
 
         (process / 'cmdline').write_bytes(b'')
         run_recovery.require_no_engine_clients(process_root=process_root)
+
+    def test_unrelated_protected_process_does_not_need_executable_inspection(self) -> None:
+        """The user service manager cannot make native-client discovery unusable."""
+        process_root = self.checkout / 'proc'
+        process = process_root / '123'
+
+        process.mkdir(parents=True)
+        (process / 'comm').write_text('systemd\n')
+        (process / 'cmdline').write_bytes(b'systemd\0SECRET\0')
+
+        with patch.object(Path, 'readlink', side_effect=PermissionError('process denied')) as inspect_executable:
+            run_recovery.require_no_engine_clients(process_root=process_root)
+            inspect_executable.assert_not_called()
+
+            (process / 'comm').write_text('docker\n')
+
+            with self.assertRaises(PermissionError):
+                run_recovery.require_no_engine_clients(process_root=process_root)
+
+        with patch.object(Path, 'read_text', side_effect=PermissionError('process identity denied')):
+            with self.assertRaises(PermissionError):
+                run_recovery.require_no_engine_clients(process_root=process_root)
