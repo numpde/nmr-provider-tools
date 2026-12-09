@@ -600,26 +600,43 @@ def _remove_run_logs(run_directory: Path) -> None:
             log_path.unlink()
 
 
-def _unretired_build_facts(retained_run: RetainedRun) -> set[tuple[str | None, str, str | None]]:
-    """Return exact engine, image and original-tag facts still owned by a build."""
+def unretired_image_facts(retained_run: RetainedRun) -> set[tuple[str | None, str, str | None]]:
+    """Return exact admitted image ownership facts not yet confirmed absent."""
+    output_facts = retained_run.output_facts
 
-    if not (
-        (retained_run.request_facts['operation'] == 'build') and
-        (retained_run.output_facts is not None) and
-        (retained_run.output_facts['outcome'] == 'success') and
-        (retained_run.output_facts.get('images_retired') is not True)
-    ):
+    if (output_facts is None) or (output_facts.get('images_retired') is True):
         return set()
 
-    image_outputs = retained_run.output_facts.get('images')
+    request_facts = retained_run.request_facts
+    operation = request_facts['operation']
 
-    if not (isinstance(image_outputs, list) and image_outputs):
-        raise ValueError(f'Cannot clean runs: successful build {retained_run.run_directory} has no image ownership facts')
+    if operation == 'build':
+        if output_facts['outcome'] != 'success':
+            return set()
 
-    engine_endpoint = retained_run.request_facts['engine']
+        image_outputs = output_facts.get('images')
+
+        if not (isinstance(image_outputs, list) and image_outputs):
+            raise ValueError(f'Cannot clean runs: successful build {retained_run.run_directory} has no image ownership facts')
+    else:
+        image_outputs = request_facts.get('temporary_images', [])
+
+        if not (
+            isinstance(image_outputs, list) and
+            all(
+                isinstance(image_output, dict)
+                for image_output in image_outputs
+            )
+        ):
+            raise ValueError(f'Cannot clean runs: {retained_run.run_directory} has malformed temporary image facts')
+
+        if not image_outputs:
+            return set()
+
+    engine_endpoint = request_facts['engine']
 
     if not ((engine_endpoint is None) or (isinstance(engine_endpoint, str) and engine_endpoint)):
-        raise ValueError(f'Cannot clean runs: successful build {retained_run.run_directory} has an invalid engine identity')
+        raise ValueError(f'Cannot clean runs: {retained_run.run_directory} has an invalid engine identity')
 
     image_facts: set[tuple[str | None, str, str | None]] = set()
 
@@ -632,7 +649,7 @@ def _unretired_build_facts(retained_run: RetainedRun) -> set[tuple[str | None, s
             re.fullmatch(r'sha256:[0-9a-f]{64}', image_id) and
             ((image_tag is None) or (isinstance(image_tag, str) and image_tag))
         ):
-            raise ValueError(f'Cannot clean runs: successful build {retained_run.run_directory} has malformed image ownership facts')
+            raise ValueError(f'Cannot clean runs: {retained_run.run_directory} has malformed image ownership facts')
 
         image_facts.add((engine_endpoint, image_id, image_tag))
 
@@ -648,7 +665,7 @@ def _image_owner_runs(
     covered_facts: set[tuple[str | None, str, str | None]] = set()
 
     for run_name in retained_run_names:
-        covered_facts.update(_unretired_build_facts(runs_by_name[run_name]))
+        covered_facts.update(unretired_image_facts(runs_by_name[run_name]))
 
     ownership_candidates = sorted(
         (
@@ -663,7 +680,7 @@ def _image_owner_runs(
     owner_runs: set[str] = set()
 
     for retained_run in ownership_candidates:
-        image_facts = _unretired_build_facts(retained_run)
+        image_facts = unretired_image_facts(retained_run)
 
         if image_facts and not image_facts.issubset(covered_facts):
             owner_runs.add(retained_run.run_directory.name)

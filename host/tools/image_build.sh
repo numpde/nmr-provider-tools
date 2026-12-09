@@ -112,6 +112,7 @@ image_build_run() {
     operation_metadata "$build_stage/image-observed" image inspect --format '{{.Id}}' "$built_image_id"
     package_project admit "$operation_record_run" "$image_profile"
     operation_effect_pending=false
+    operation_auto_retire_images=true
     # The operation removes admitted input aliases after all builds/borrowers
     # settle, including later phases that fail before another build starts.
 }

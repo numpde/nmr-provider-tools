@@ -2440,6 +2440,22 @@ def main(phase_arguments: list[str]) -> None:
                 raise ValueError('Cannot publish image output: target tags must be nonempty strings')
 
             write_record(captured_inputs / 'image-tags.json', image_tags)
+
+            with run_lock(Path(operation_directory).parent.parent):
+                operation_request = read_record(captured_inputs / 'request.json')
+
+                if operation_request['operation'] != 'build':
+                    temporary_images = operation_request.setdefault('temporary_images', [])
+
+                    if not isinstance(temporary_images, list):
+                        raise ValueError('Cannot admit a temporary image: request temporary_images must be a list')
+
+                    temporary_images.extend(
+                        {'id': image_identity, 'tag': image_tag}
+                        for image_tag in (image_tags or [None])
+                    )
+
+                    write_record(captured_inputs / 'request.json', operation_request)
         case _:
             raise ValueError(f'Cannot run package/build phase: unexpected arguments {phase_arguments!r}')
 

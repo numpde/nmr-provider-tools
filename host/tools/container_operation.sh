@@ -129,12 +129,14 @@ operation_begin() {
         # An explicit host scope cannot borrow a Docker image. Unlike an unknown
         # endpoint, it must not block image retirement after a host-only failure.
         record_engine=host
-        if "$operation_engine_enabled"; then record_engine=$NMR_SELECTED_DOCKER_ENDPOINT; fi
+        if "$operation_engine_enabled"; then
+            record_engine=$NMR_SELECTED_DOCKER_ENDPOINT
+            operation_auto_retire_endpoint=$record_engine
+        fi
         case "$record_operation:$record_profile" in
             build:*|test:*|deployment:*/up|deployment:*/down)
                 if "$operation_engine_enabled"; then
                     operation_auto_retire_images=true
-                    operation_auto_retire_endpoint=$record_engine
                 fi
                 ;;
         esac

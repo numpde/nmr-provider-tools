@@ -19,7 +19,15 @@ if TYPE_CHECKING:
     from datetime import datetime
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hub.work import read_record, require_settled_engine_runs, run_lock, run_snapshot, write_record
+
+from hub.work import (
+    read_record,
+    require_settled_engine_runs,
+    run_lock,
+    run_snapshot,
+    unretired_image_facts,
+    write_record,
+)
 
 
 def image_identity(image_reference: object) -> str:
@@ -89,34 +97,37 @@ def owned_outputs(
     with run_lock(repository_root) as run_parent:
         (retained_runs, protected_runs) = run_snapshot(run_parent)
 
-        for (run_directory, run_request, output_facts, completed_at) in retained_runs.values():
+        for retained_run in retained_runs.values():
+            run_directory = retained_run.run_directory
+            run_request = retained_run.request_facts
+            output_facts = retained_run.output_facts
+
             if (run_request['engine'] != engine_endpoint) or (run_directory == retirement_run):
                 continue
 
-            if (
-                (output_facts is None) or
-                (run_request['operation'] != 'build') or
-                (output_facts['outcome'] != 'success') or
-                (output_facts.get('images_retired') is True)
-            ):
+            image_facts = unretired_image_facts(retained_run)
+
+            if not image_facts:
                 continue
 
             output_ids = set()
 
-            for image_output in output_facts['images']:
-                image_id = image_identity(image_output['id'])
-
+            for (_fact_engine, image_id, image_tag) in image_facts:
                 output_ids.add(image_id)
                 recorded_tags = image_ownership.setdefault(image_id, [])
 
-                if image_output['tag'] is not None:
-                    if not isinstance(image_output['tag'], str):
-                        raise ValueError('Cannot retire images: a build output tag must be text or null')
+                if image_tag is not None:
+                    recorded_tags.append(image_tag)
 
-                    recorded_tags.append(image_output['tag'])
+            if not (
+                (run_request['operation'] == 'build') and
+                (output_facts is not None) and
+                (output_facts['outcome'] == 'success')
+            ):
+                continue
 
             profile_name = run_request['profile']
-            build_selection = (completed_at, run_directory.name, output_ids)
+            build_selection = (retained_run.completed_at, run_directory.name, output_ids)
 
             if (
                 (profile_name in declared_profiles) and
@@ -134,10 +145,10 @@ def owned_outputs(
         }
 
         borrowed_images = {
-            image_identity(image_output['id'])
+            image_id
             for dependency_name in borrowed_runs
-            if (retained_runs[dependency_name].output_facts or {}).get('images_retired') is not True
-            for image_output in (retained_runs[dependency_name].output_facts or {}).get('images', [])
+            for (fact_engine, image_id, _image_tag) in unretired_image_facts(retained_runs[dependency_name])
+            if fact_engine == engine_endpoint
         }
 
     protected_images = borrowed_images | {
@@ -161,7 +172,7 @@ def mark_retired_outputs(
     engine_endpoint: str,
     image_listing: str,
 ) -> list[str]:
-    """Mark successful build records whose every exact output is absent."""
+    """Mark image-owning runs whose every exact output is absent."""
 
     present_image_ids = set(engine_image_ids(image_listing))
     marked_runs = []
@@ -169,22 +180,22 @@ def mark_retired_outputs(
     with run_lock(repository_root) as run_parent:
         (retained_runs, _protected_runs) = run_snapshot(run_parent)
 
-        for (run_directory, run_request, output_facts, _completed_at) in retained_runs.values():
+        for retained_run in retained_runs.values():
+            run_directory = retained_run.run_directory
+            run_request = retained_run.request_facts
+            output_facts = retained_run.output_facts
+
             if not (
-                (run_request['operation'] == 'build') and
                 (run_request['engine'] == engine_endpoint) and
                 (output_facts is not None) and
-                (output_facts['outcome'] == 'success') and
                 (output_facts.get('images_retired') is not True)
             ):
                 continue
 
-            image_outputs = output_facts.get('images')
+            image_ids = {image_id for (_fact_engine, image_id, _image_tag) in unretired_image_facts(retained_run)}
 
-            if not (isinstance(image_outputs, list) and image_outputs):
-                raise ValueError(f'Cannot mark build {run_directory.name}: its successful output has no image IDs')
-
-            image_ids = {image_identity(image_output['id']) for image_output in image_outputs}
+            if not image_ids:
+                continue
 
             if image_ids.isdisjoint(present_image_ids):
                 output_path = run_directory / run_request['output']

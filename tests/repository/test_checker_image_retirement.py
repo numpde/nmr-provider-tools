@@ -11,6 +11,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from datetime import UTC, datetime, timedelta
 
 from tools.container_guard import require_container
 
@@ -127,6 +128,103 @@ class ImageRetirementTests(unittest.TestCase):
             self.assertEqual(
                 published_run.name,
                 work.latest_output(checkout_root, 'build', engine_endpoint, 'provider')[0].parent.name,
+            )
+
+    def test_admitted_nonbuild_image_survives_failed_phase_until_retirement(self) -> None:
+        """A loaded helper image stays owned after a later phase fails."""
+
+        with tempfile.TemporaryDirectory() as temporary_name:
+            checkout_root = pathlib.Path(temporary_name)
+            engine_endpoint = 'unix:///fixture.sock'
+            image_id = self.image_id
+
+            operation_run = work.allocate_run(
+                checkout_root,
+                'test',
+                {'profile': 'resolver', 'engine': engine_endpoint, 'dependencies': []},
+                'result.json',
+            )
+
+            captured_inputs = operation_run / 'inputs'
+
+            work.write_record(
+                captured_inputs / 'build-execution.json',
+                {
+                    'target': {'resolver': {'tags': []}},
+                },
+            )
+
+            (captured_inputs / 'image-observed').write_text(image_id + '\n')
+
+            admission = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed local CLI and temporary operation.
+                [
+                    sys.executable,
+                    '-B',
+                    str(ROOT / 'host/hub/image_build.py'),
+                    'admit',
+                    str(operation_run),
+                    'resolver',
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+
+            self.assertEqual(0, admission.returncode, admission.stderr)
+
+            self.assertEqual(
+                [{'id': image_id, 'tag': None}],
+                work.read_record(captured_inputs / 'request.json')['temporary_images'],
+            )
+
+            (captured_inputs / 'resolver-context').write_text('temporary build context')
+            (operation_run / 'logs/resolver.log').write_text('later phase failed')
+            work.complete_run(checkout_root, operation_run, {'exit_status': 17}, 'failure')
+            published_run = operation_run.with_name(operation_run.name.removesuffix('.in-progress') + '.failed')
+
+            work.clean_runs(checkout_root, now=datetime.now(UTC) + timedelta(days=31))
+            self.assertEqual(['request.json'], sorted(path.name for path in (published_run / 'inputs').iterdir()))
+            self.assertEqual([], list((published_run / 'logs').iterdir()))
+            (retained_runs, _protected_runs) = work.run_snapshot(checkout_root / 'tmp')
+            retained_run = retained_runs[published_run.name]
+
+            self.assertEqual(
+                {(engine_endpoint, image_id, None)},
+                work.unretired_image_facts(retained_run),
+            )
+
+            ownership = image_retirement.owned_outputs(
+                repository_root=checkout_root,
+                engine_endpoint=engine_endpoint,
+                retirement_run=checkout_root / 'tmp/retirement.in-progress',
+                declared_profiles=set(),
+            )
+
+            self.assertIn(image_id, ownership['owned'])
+            self.assertNotIn(image_id, ownership['protected'])
+
+            self.assertEqual(
+                [],
+                image_retirement.mark_retired_outputs(
+                    repository_root=checkout_root,
+                    engine_endpoint=engine_endpoint,
+                    image_listing=image_id + '\n',
+                ),
+            )
+
+            self.assertEqual(
+                [published_run.name],
+                image_retirement.mark_retired_outputs(
+                    repository_root=checkout_root,
+                    engine_endpoint=engine_endpoint,
+                    image_listing='',
+                ),
+            )
+
+            self.assertEqual(
+                set(),
+                work.unretired_image_facts(work.run_snapshot(checkout_root / 'tmp')[0][published_run.name])
             )
 
     def test_current_inputs_and_unknown_aliases_remain(self) -> None:
