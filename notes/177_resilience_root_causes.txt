@@ -14,7 +14,12 @@ Checklist
 [x] Investigate provenance-induced image identity changes before choosing a fix.
 [x] Apply Ruffer formatting and fix top findings in touched modules.
 [x] Focused checks, independent actual-diff audits and coherent commits.
-[ ] Sequential remaining QA reviews, affected-path revisits, reviewed delivery.
+[x] Sequential QA reviews and affected-path revisits for the 0.17.13 slice.
+[x] Publish 0.17.13, adopt all eight consumers, and activate all six providers.
+[x] Relieve local disk pressure through owned cleanup and approved cache eviction.
+[x] Fix interrupted publication, removal and checkpoint maintenance at their owners.
+[x] Independent actual-diff reviews and focused recovery checks for 0.17.14.
+[ ] Qualify, publish and adopt 0.17.14 through the native release workflow.
 [ ] Final runtime/source checks, retained limits and task-scratch cleanup.
 
 Verified gateway finding
@@ -98,3 +103,66 @@ real UDP retransmission check, with all diagnostics and deadlines preserved.
 A proposed run-retention race was disproved by inspecting actual indentation:
 current_build_image already holds run_lock throughout candidate input reads;
 clean_runs takes the same lock. No speculative lock change or test was added.
+
+0.17.13 delivery
+---------------
+Public source 9e92e0ad passed preparation 20261209-135913-163352_release-prepare
+and publication 20261209-140621-636467_release-publish. All eight repositories
+adopted the exact archive and manifest through native generators. ProArt rebuilt
+all 16 selected image profiles offline and successfully activated all six
+providers. All 20 containers had zero restarts/OOM events, five declared health
+checks were healthy, and nmr-vps accepted fresh Hellos from every provider after
+activation. Runtime SDK locks remain 0.17.9. ProArt's existing SECS child HEAD
+0414b5f9 and parent gitlink difference were preserved. Chef and MolDeTr retain
+their previously unknown historical operations, which prevent retirement of
+older images but do not block build or activation.
+
+Local disk relief
+-----------------
+Root free space increased from 17 GB (99% used) to 66 GB (93% used). Native
+tmp cleanup and configured engine GC ran first. Under checkout fences, exact
+unlabelled, untagged cache objects with no retained-image or container borrower
+were retired through an explicit operator-authorized cache operation:
+20261209-145843-511906_retire. This authority was not presented as build provenance.
+The user then explicitly approved eviction of three unused local CUDA images
+(Chef worker-cuda, MolDeTr worker-cuda, SECS packages-gpu):
+20261209-151234-828136_cache-eviction. Native GC
+20261209-151442-091162_cache-gc reclaimed another 24.08 GB. Model weights,
+source, persistent data, running containers and ProArt were preserved. Future
+local CUDA builds require rebuilding those evicted images from cached inputs.
+
+0.17.14 recovery owners
+----------------------
+Fixed-name JSON staging conflated atomic publication with logical exclusion.
+Existing run/directory leases already own exclusion. Unique private same-directory
+staging permits retry after a killed writer; whole-run staging makes recognition
+the final publication step. Real SIGKILL cases, publication faults and private
+modes passed all 40 host-workflow checks in 20261209-153741-697937_test.
+
+Recursive deletion of a canonical release could leave a damaged cache entry on
+interruption. The existing release leases now protect one atomic detach into
+the removal operation before deletion; partial cleanup cannot poison reinstall.
+All 16 installation checks passed in 20261209-155816-493819_test, including
+before/after publication failures and authenticated recovery.
+
+A sealed checkpoint partial could survive cancellation but refuse a later curl
+resume. The POSIX transfer owner now distinguishes exact verified bytes from
+incomplete writable retry state. Two packaged transfer cases pass; all 13
+extracted-bundle checks pass in 20261209-160039-470642_test after the older
+composition fixture was updated to supply real entrypoints and mounted grants.
+Fixture sync calls are stubbed rather than flushing the host filesystem.
+
+Shared checkout admission did not exclude two maintenance workers on one volume.
+The mounted directory inode now owns an inherited kernel lease in the actual
+worker, using existing BusyBox flock or Python fcntl. No checkout-wide exclusive
+lock, lockfile registry, extra image dependency or Job-concurrency change is
+needed. The actual cached curl image proved FD flock support in
+20261209-152530-267924_test. Two process checks passed in
+20261209-155822-353304_test, including hard-death release, cross-port exclusion
+and concurrent readers. Watch remains unlocked. All four source slices were
+independently audited and committed separately. Sequential ownership, end-state,
+anti-slop and housekeeping revisits found no further actionable source issue.
+
+Remaining: qualify immutable 0.17.14 candidate bytes, publish, regenerate all
+eight adoptions, deliver by Git/native setup, activate and verify ProArt, then
+retire task scratch and record final limits. No direct inter-host copies.
