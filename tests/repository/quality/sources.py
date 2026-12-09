@@ -16,7 +16,7 @@ import os
 import pathlib
 
 CHECKER_ROOT = pathlib.Path("/workspace")
-EXPLICIT_SOURCE_SELECTION = "CHECK_SOURCE_ROOT" in os.environ
+EXPLICIT_SOURCE_SELECTION = ("CHECK_SOURCE_ROOT" in os.environ)
 ROOT = CHECKER_ROOT
 
 if EXPLICIT_SOURCE_SELECTION:
@@ -82,13 +82,16 @@ def repo_path(repo_relative_path):
 
 
 def is_skipped(source_path):
-    return _is_skipped_relative(repo_relative_path=source_path.relative_to(ROOT))
+    return _is_skipped_relative(root=ROOT, repo_relative_path=source_path.relative_to(ROOT))
 
 
-def _is_skipped_relative(*, repo_relative_path: pathlib.Path) -> bool:
+def _is_skipped_relative(*, root: pathlib.Path, repo_relative_path: pathlib.Path) -> bool:
     parts = repo_relative_path.parts
 
     if parts and (parts[0] in {"release-artifacts", "bootstrap"}):
+        return True
+
+    if (root == ROOT) and parts and (parts[0] == "tmp") and (not EXPLICIT_SOURCE_SELECTION):
         return True
 
     return any((part in SKIP_DIRS) for part in parts)
@@ -122,17 +125,22 @@ def source_files(
         for candidate in candidates
         if
         (not candidate.name.endswith(".py.fixture")) and
-        (not _is_skipped_relative(repo_relative_path=candidate.relative_to(root))) and
-        (not any(
-            (
-                (root / ancestor).is_symlink()
-                for ancestor in (candidate.relative_to(root), *candidate.relative_to(root).parents)
-            ),
-        )) and
+        (not _is_skipped_relative(root=root, repo_relative_path=candidate.relative_to(root))) and
+        (
+            not any(
+                (
+                    (root / ancestor).is_symlink()
+                    for ancestor in (candidate.relative_to(root), *candidate.relative_to(root).parents)
+                ),
+            )
+        ) and
         candidate.is_file() and
         (not exclude_parts.intersection(candidate.relative_to(root).parts)) and
         (candidate.relative_to(root) not in exclude_repo_paths) and
-        (not any(candidate.relative_to(root).is_relative_to(subtree) for subtree in exclude_subtrees))
+        (not any(
+            candidate.relative_to(root).is_relative_to(subtree)
+            for subtree in exclude_subtrees
+        ))
     )
 
 

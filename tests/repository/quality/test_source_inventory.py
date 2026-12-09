@@ -27,10 +27,11 @@ from . import sources
 from .source_inventory import SourceInventoryError, discover_source_files, inventory_delta, require_exact_inventory
 from .sources import ROOT
 
+
 def has_external_frontend(source):
     """Reject frontend directives even when hidden behind introductory comments."""
 
-    return re.search(r"(?im)^\s*#\s*syntax\s*=", source) is not None
+    return (re.search(r"(?im)^\s*#\s*syntax\s*=", source) is not None)
 
 
 ROOT_ENTRY_MANIFEST = pathlib.Path("/repository-source-inventory/root-entries")
@@ -38,7 +39,7 @@ ROOT_ENTRY_MANIFEST = pathlib.Path("/repository-source-inventory/root-entries")
 # The coordinator explicitly keeps checkout control, credentials and writable
 # acquisition/runtime state outside source-check authority. Capturing their
 # names in the manifest proves classification without exposing their contents.
-PRIVATE_ROOT_ENTRIES = frozenset({".git", ".agents", ".codex", ".aws", "secrets", "release-artifacts"})
+PRIVATE_ROOT_ENTRIES = frozenset({".git", ".agents", ".codex", ".aws", "secrets", "release-artifacts", "tmp"})
 
 
 def root_entry_visibility_findings(manifest, root):
@@ -78,7 +79,11 @@ def root_entry_visibility_findings(manifest, root):
 
         if not root_entry_path.exists():
             findings.append(f"{name}: public source root is invisible to repository checks")
-        elif root_entry_path.is_symlink() or ((kind == "f") and (not root_entry_path.is_file())) or ((kind == "d") and (not root_entry_path.is_dir())):
+        elif (
+            root_entry_path.is_symlink() or
+            ((kind == "f") and (not root_entry_path.is_file())) or
+            ((kind == "d") and (not root_entry_path.is_dir()))
+        ):
             findings.append(f"{name}: visible source root type disagrees with host inventory")
 
     for root_entry_path in sorted(root.iterdir()):
@@ -139,7 +144,12 @@ class SourceInventoryUnitTests(unittest.TestCase):
 
                 ordinary_source.write_text("pass\n", encoding="utf-8")
                 self.assertTrue(sources.is_python_source(source_path=ordinary_source))
-                self.assertEqual(first=[ordinary_source], second=sources.source_files(root=root, patterns=("host/*.py",)))
+
+                self.assertEqual(
+                    first=[ordinary_source],
+                    second=sources.source_files(root=root, patterns=("host/*.py",))
+                )
+
                 self.assertEqual(first=[ordinary_source], second=sources.source_files(root=root, patterns=("**/*",)))
 
                 self.assertEqual(
@@ -153,13 +163,15 @@ class SourceInventoryUnitTests(unittest.TestCase):
                     ),
                 )
 
-    def test_release_outputs_are_private_only_at_checkout_root(self):
+    def test_workflow_outputs_are_private_only_at_checkout_root(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             private = root / "release-artifacts/private.txt"
             authored = root / "tools/release-artifacts/authored.sh"
+            retained = root / "tmp/operation/inputs/captured.py"
+            nested = root / "tools/tmp/authored.py"
 
-            for fixture_path in (private, authored):
+            for fixture_path in (private, authored, retained, nested):
                 fixture_path.parent.mkdir(parents=True)
                 fixture_path.write_text("fixture\n")
 
@@ -168,6 +180,18 @@ class SourceInventoryUnitTests(unittest.TestCase):
 
             self.assertNotIn(private, observed)
             self.assertIn(authored, observed)
+            self.assertNotIn(retained, observed)
+            self.assertIn(nested, observed)
+
+            with patch.object(sources, "ROOT", root):
+                subtree_sources = sources.source_files(root=root / 'tools', patterns=('**/*.py',))
+
+            self.assertIn(nested, subtree_sources)
+
+            with patch.object(sources, "ROOT", root), patch.object(sources, "EXPLICIT_SOURCE_SELECTION", True):
+                explicitly_selected = sources.iter_repo_text_files()
+
+            self.assertIn(retained, explicitly_selected)
 
     def test_python_source_selection_respects_explicit_scope(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -225,22 +249,12 @@ class SourceInventoryUnitTests(unittest.TestCase):
                     sources.python_sources()
 
     def test_frontend_ownership_rejects_pinned_and_unpinned_registry_directives(self):
-        self.assertFalse(
-            has_external_frontend(
-                "# Local engine frontend.\n"
-                "FROM base@sha256:hash\n"
-            )
-        )
+        self.assertFalse(has_external_frontend("# Local engine frontend.\n"
+            "FROM base@sha256:hash\n"))
 
         for directive in ("# syntax=docker/dockerfile:1", "# SYNTAX = docker/dockerfile:1@sha256:" + "a" * 64):
-            self.assertTrue(
-                has_external_frontend(
-                    "# Introduction.\n" + directive + (
-                        "\n"
-                        "FROM base\n"
-                    )
-                )
-            )
+            self.assertTrue(has_external_frontend("# Introduction.\n" + directive + ("\n"
+                "FROM base\n")))
 
     def test_root_visibility_reports_new_source_caches_and_hidden_links(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -308,7 +322,9 @@ class SourceInventoryUnitTests(unittest.TestCase):
     def test_exact_inventory_names_missing_and_unclassified_files(self) -> None:
         with self.assertRaisesRegex(
             SourceInventoryError,
-            re.escape("compose source inventory is not exact; missing=['compose/missing.yml']; unclassified=['compose/new.yml']"),
+            re.escape(
+                "compose source inventory is not exact; missing=['compose/missing.yml']; unclassified=['compose/new.yml']"
+            ),
         ):
             require_exact_inventory(
                 label="compose source",
@@ -366,7 +382,19 @@ class SourceInventoryUnitTests(unittest.TestCase):
 
 class SourceInventoryRepositoryTests(unittest.TestCase):
     def test_host_root_inventory_is_complete_and_visible_to_source_checks(self):
-        self.assertTrue(ROOT_ENTRY_MANIFEST.is_file(), msg="repository checks require a read-only host root-entry inventory")
+        self.assertTrue(
+            ROOT_ENTRY_MANIFEST.is_file(),
+            msg="repository checks require a read-only host root-entry inventory"
+        )
+
+        for private_name in PRIVATE_ROOT_ENTRIES:
+            private_checkout_root = ROOT / private_name
+
+            self.assertFalse(
+                private_checkout_root.exists(),
+                msg=f"{private_checkout_root=} must stay outside the checker"
+            )
+
         findings = root_entry_visibility_findings(ROOT_ENTRY_MANIFEST.read_bytes().decode("utf-8"), ROOT)
 
         self.assertEqual([], findings, msg="\n".join(findings))
@@ -378,14 +406,30 @@ class SourceInventoryRepositoryTests(unittest.TestCase):
 
     def test_repository_checker_grants_complete_read_only_source_trees(self):
         completed_process = subprocess.run(
-            ["env", "NMR_SELECTED_DOCKER_ENDPOINT=unix:///var/run/docker.sock", "DOCKER_CONTEXT_INPUT_ORIGIN=command line", "DOCKER_CONTEXT_INPUT=default", "bash", str(ROOT / "tests/repository/run.sh"), "--print", "tests/repository"],
+            [
+                "env",
+                f"HUB_RELEASE_ROOT={ROOT / 'host'}",
+                "NMR_SELECTED_DOCKER_ENDPOINT=unix:///var/run/docker.sock",
+                "DOCKER_CONTEXT_INPUT_ORIGIN=command line",
+                "DOCKER_CONTEXT_INPUT=default",
+                "bash",
+                str(ROOT / "tests/repository/run.sh"),
+                "--print",
+                "tests/repository",
+            ],
             text=True,
             capture_output=True,
-            check=True
+            check=False,
         )
 
+        self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
         arguments = shlex.split(completed_process.stdout)
-        mounts = [arguments[index + 1] for (index, command_argument) in enumerate(arguments) if command_argument == "--mount"]
+
+        mounts = [
+            arguments[index + 1]
+            for (index, command_argument) in enumerate(arguments)
+            if command_argument == "--mount"
+        ]
 
         for subtree in ("host", "tools", "tests", "requirements", "containers", "notes"):
             self.assertIn(f"type=bind,src={ROOT / subtree},dst=/workspace/{subtree},readonly", mounts)
@@ -395,6 +439,7 @@ class SourceInventoryRepositoryTests(unittest.TestCase):
 
         self.assertFalse(any((f"src={ROOT / 'secrets'}" in mount) for mount in mounts))
         self.assertFalse(any((f"src={ROOT / 'release-artifacts'}" in mount) for mount in mounts))
+        self.assertFalse(any((f"src={ROOT / 'tmp'}" in mount) for mount in mounts))
         self.assertNotIn(f"type=bind,src={ROOT / '.git'},dst=/workspace/.git,readonly", mounts)
 
         for mount in mounts:
