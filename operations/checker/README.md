@@ -50,7 +50,7 @@ Run an existing detector against explicitly selected Python files:
 
 ```sh
 make tests/repository/quality DOCKER_CONTEXT=science PRIVACY_TESTS=0 \
-    TEST_PATTERN=test_negated_call_parentheses_posture.py \
+    TEST_PATTERN=test_validation_guard_posture.py \
     CHECK_SOURCE_ROOT=/home/ra/repos/nmrpeak-repro \
     CHECK_SOURCE_FILES='nmrpeak_provider/analysis_session.py nmrpeak_provider/provider_main.py nmrpeak_provider/scientific_execution.py nmrpeak_provider/nmrpeak_binding.py'
 ```

@@ -46,9 +46,9 @@ class LauncherTests(unittest.TestCase):
         command = ["bash", "tests/repository/run.sh", "--print", "tests/repository/quality"]
 
         for (origin, pattern, expected) in (
-            ("undefined", "test_statement_spacing_posture.py", "test*.py"),
-            ("command line", "test_statement_spacing_posture.py", "test_statement_spacing_posture.py"),
-            ("command line", "test_python_empty_defaults.py", "test_python_empty_defaults.py"),
+            ("undefined", "test_source_inventory.py", "test*.py"),
+            ("command line", "test_source_inventory.py", "test_source_inventory.py"),
+            ("command line", "test_release_notes.py", "test_release_notes.py"),
         ):
             with self.subTest(origin=origin, pattern=pattern):
                 environment.update(TEST_PATTERN_INPUT_ORIGIN=origin, TEST_PATTERN_INPUT=pattern)

@@ -37,7 +37,7 @@ class CheckerSourceSelectionTests(unittest.TestCase):
         self.environment = os.environ | {
             "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/checker-selection.sock",
             "TEST_PATTERN_INPUT_ORIGIN": "command line",
-            "TEST_PATTERN_INPUT": "test_negated_call_parentheses_posture.py",
+            "TEST_PATTERN_INPUT": "test_validation_guard_posture.py",
             "CHECK_SOURCE_ROOT_INPUT_ORIGIN": "command line",
             "CHECK_SOURCE_ROOT_INPUT": str(self.consumer_root),
             "CHECK_SOURCE_FILES_INPUT_ORIGIN": "command line",
