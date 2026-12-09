@@ -19,8 +19,8 @@ Checklist
 [x] Relieve local disk pressure through owned cleanup and approved cache eviction.
 [x] Fix interrupted publication, removal and checkpoint maintenance at their owners.
 [x] Independent actual-diff reviews and focused recovery checks for 0.17.14.
-[ ] Qualify, publish and adopt 0.17.14 through the native release workflow.
-[ ] Final runtime/source checks, retained limits and task-scratch cleanup.
+[x] Qualify, publish and adopt 0.17.14 through the native release workflow.
+[x] Final runtime/source checks, retained limits and task-scratch cleanup.
 
 Verified gateway finding
 -------------------------
@@ -163,6 +163,49 @@ and concurrent readers. Watch remains unlocked. All four source slices were
 independently audited and committed separately. Sequential ownership, end-state,
 anti-slop and housekeeping revisits found no further actionable source issue.
 
-Remaining: qualify immutable 0.17.14 candidate bytes, publish, regenerate all
-eight adoptions, deliver by Git/native setup, activate and verify ProArt, then
-retire task scratch and record final limits. No direct inter-host copies.
+0.17.14 completed delivery
+-------------------------
+Source aad304f3139b2f8f7c448f9d89459610f1eece41 passed native preparation
+20261209-160458-291384_release-prepare, including installed unit, integration,
+contract and native suites and the exact nine-asset qualification seal. An
+independent audit compared candidate source, wheel, sdist, acquisition bundle,
+checksums and authored notes. Publication
+20261209-161113-752025_release-publish verified downloaded draft assets before
+making https://github.com/numpde/nmr-provider-tools/releases/tag/v0.17.14 public.
+
+Archive: 2d1b613fcd5e7f0fc373861c13865d78cf692e74d9fde5e5eb6416849e54c9cc
+Acquisition manifest: 01876b96377c7743c2373387651a4cce1349b8bdb2ae35edc606f4e3154d892a
+
+Native hub/update and hub/verify succeeded in all eight local repositories.
+Independent review confirmed exactly four changed generated paths per consumer,
+identical bootstrap families and pins, and no runtime-lock/configuration changes.
+Reviewed adoption commits were pushed and their remote main refs verified:
+SDK 9e505f39; API 17dff711; Chef 97cef3a; MolDeTr 50f8739; SECS eea8984;
+Magnet a3659652; Peak 353662b; Net 74a06dc. The SDK package listing is generated
+from the qualified public artifact in 3d3ac874. This note's final record commit
+comes after the source/adoption commits and changes no runtime selection.
+
+ProArt pulled those exact commits without submodule recursion and acquired the
+public release through native setup using its own route; all eight hub/verify
+checks passed. All 16 selected image profiles rebuilt offline using existing
+cached inputs. All six native cooperative up operations succeeded at 16:22 UTC.
+All 20 runtime image IDs are unchanged from the verified 0.17.13 readback,
+confirming that host-tool witness changes did not cause runtime-image churn.
+Final readback found 20 running containers, zero restarts/OOM events and all five
+declared health checks healthy. All 18 provider/worker environments report
+runtime SDK 0.17.9; shared transport remains unchanged. Host tools are 0.17.14.
+
+The read-only nmr-vps transaction confirmed fresh accepted Hellos (UTC):
+Chef 16:22:36.205090; Magnet 16:22:45.325838; MolDeTr 16:22:35.690450;
+Net 16:23:43.338825; Peak 16:22:48.697651; SECS 16:23:04.189794.
+No API deployment or data mutation occurred. Native image retirement succeeded
+for SECS, Magnet, Peak and Net. Chef and MolDeTr's historical unknown holds remain
+explicit and were not retried or reclassified. The original SECS child HEAD and
+parent difference hash were verified unchanged on ProArt.
+
+Fifteen integrated /tmp proposal/source-copy files were removed after independent
+housekeeping review. Unique failure evidence, final check logs, native operation
+records and the qualified release root remain with their existing owners.
+Local root free space is approximately 65 GB after qualification; the approved
+local CUDA images remain evicted. No direct inter-host file/artifact copies were
+made. The additional three-hour minimum was exceeded; required delivery is done.
