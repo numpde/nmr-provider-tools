@@ -159,7 +159,7 @@ def _acknowledged(acknowledgement):
 class ProcessSourceWorkspace:
     """Client for one runner-granted file workspace in the native child."""
 
-    def __init__(self, host, analysis, *, expires_at):
+    def __init__(self, host: ProcessExecutionHost, analysis: _ProcessAnalysis, *, expires_at: float) -> None:
         require_type(host, ProcessExecutionHost)
         require_type(analysis, _ProcessAnalysis)
         require_positive_number(expires_at)
@@ -176,32 +176,32 @@ class ProcessSourceWorkspace:
         self.host = host
         self.analysis = analysis
         self.expires_at = expires_at
-        self.workspace = None
-        self._directory = None
-        self.incoming = None
-        self._pending_task = None
+        self.workspace: str | None = None
+        self._directory: str | None = None
+        self.incoming: ProcessSourceFileWriter | None = None
+        self._pending_task: asyncio.Task | None = None
         self.uncertain = False
         self.closed = False
-        self.failure = None
+        self.failure: BaseException | None = None
 
         host.source_workspaces.add(self)
 
     @property
-    def scratch_released(self):
+    def scratch_released(self) -> bool:
         receipt = self.host.session.retirement
 
         return self.host.retired and (receipt is not None) and receipt.scratch_released
 
     @property
-    def has_pending(self):
+    def has_pending(self) -> bool:
         return (self._pending_task is not None)
 
     @property
-    def pending(self):
+    def pending(self) -> bool:
         return self.has_pending
 
     @property
-    def directory(self):
+    def directory(self) -> str | None:
         return self._directory
 
     async def _request(self, message, *, accept=None, on_success=None):
@@ -270,7 +270,7 @@ class ProcessSourceWorkspace:
             if (failure is not None) and (self.failure is None):
                 self.failure = failure
 
-    async def settle(self):
+    async def settle(self) -> object | None:
         task = self._pending_task
 
         if task is None:
@@ -296,7 +296,7 @@ class ProcessSourceWorkspace:
 
             return result
 
-    async def open(self):
+    async def open(self) -> ProcessSourceWorkspace:
         if not ((self.workspace is None) and (self.closed is False)):
             raise RuntimeError("Source workspace open is a single operation")
 
@@ -329,7 +329,7 @@ class ProcessSourceWorkspace:
 
         return self
 
-    def incoming_file(self, *, expected_bytes, expected_hash):
+    def incoming_file(self, *, expected_bytes: int, expected_hash: str) -> ProcessSourceFileWriter:
         require_type(expected_bytes, int)
         require_type(expected_hash, str)
 
@@ -347,7 +347,7 @@ class ProcessSourceWorkspace:
 
         return incoming
 
-    async def close(self):
+    async def close(self) -> None:
         if self.has_pending:
             await self.settle()
 
@@ -398,19 +398,19 @@ class ProcessSourceWorkspace:
 class ProcessSourceFileWriter:
     """One non-replayable file writer whose descriptor stays in the child."""
 
-    def __init__(self, workspace, *, expected_bytes, expected_hash):
+    def __init__(self, workspace: ProcessSourceWorkspace, *, expected_bytes: int, expected_hash: str) -> None:
         self.workspace = workspace
         self.expected_bytes = expected_bytes
         self.expected_hash = expected_hash
-        self.name = None
-        self.receipt = None
+        self.name: str | None = None
+        self.receipt: dict[str, str | int] | None = None
         self.finished = False
 
     @property
-    def pending(self):
+    def pending(self) -> bool:
         return self.workspace.pending
 
-    async def settle(self):
+    async def settle(self) -> object | None:
         result = await self.workspace.settle()
 
         if self.workspace.scratch_released:
@@ -422,7 +422,7 @@ class ProcessSourceFileWriter:
 
         return result
 
-    async def create(self):
+    async def create(self) -> ProcessSourceFileWriter:
         if not ((self.name is None) and (self.finished is False)):
             raise RuntimeError("Source file creation is a single operation")
 
@@ -451,7 +451,7 @@ class ProcessSourceFileWriter:
 
         return self
 
-    async def validate(self):
+    async def validate(self) -> None:
         """Admit this original created writer before any store request starts."""
 
         if not (self.pending is False):
@@ -474,7 +474,7 @@ class ProcessSourceFileWriter:
         if not (time.monotonic() < self.workspace.expires_at):
             raise TimeoutError("Native source lifetime expired before the store request")
 
-    async def write(self, chunk):
+    async def write(self, chunk: bytes) -> dict[str, int]:
         await self.validate()
         require_type(chunk, bytes)
 
@@ -501,7 +501,11 @@ class ProcessSourceFileWriter:
             accept=accepted,
         )
 
-    async def finish(self, *, on_finished=None):
+    async def finish(
+        self,
+        *,
+        on_finished: Callable[[dict[str, str | int]], None] | None = None
+    ) -> dict[str, str | int]:
         await self.validate()
 
         if not ((self.name is not None) and (self.finished is False)):
@@ -544,7 +548,7 @@ class ProcessSourceFileWriter:
             on_success=retain_receipt,
         )
 
-    async def abort(self):
+    async def abort(self) -> None:
         if self.workspace.pending:
             await self.settle()
 
