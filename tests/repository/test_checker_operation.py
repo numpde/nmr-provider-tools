@@ -23,6 +23,7 @@ from hub import image_build  # ruffer: ignore[ruff-E402] -- Container admission.
 from hub.work import (  # ruffer: ignore[ruff-E402] -- Container admission.
     allocate_run,
     complete_run,
+    clean_runs,
     directory_lease,
     publish_images,
     read_record,
@@ -1277,6 +1278,14 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         bake_path.write_text(json.dumps(bake))
 
+        # The build owns the borrowed producer whose output path its Bake record captures.
+        build_request_path = build_run / 'inputs/request.json'
+
+        build_request = read_record(build_request_path)
+        build_request['dependencies'] = [original.parent.parent.name]
+
+        write_record(build_request_path, build_request)
+
         def selected():
             run = selection()
             path = run / 'inputs/image-selection/worker/compose.json'
@@ -1289,6 +1298,32 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         producer('GENERATED = 1\n', 'same')
         self.assertEqual(expected, selected())
+
+        clean_runs(project)
+
+        self.assertFalse((build_run / 'inputs/source-capture').exists())
+
+        for retained_input in (
+            'request.json',
+            'compose.json',
+            'sources.json',
+            'target.json',
+            'bake.json',
+            'package.json',
+            'os-packages.lock',
+            'image.id',
+        ):
+            selector_record = build_run / 'inputs' / retained_input
+
+            self.assertTrue(
+                selector_record.is_file(),
+                msg=f'{selector_record=} must remain available for image selection'
+            )
+
+        self.assertTrue(original.is_dir())
+        self.assertEqual('GENERATED = 1\n', (original / 'generated.py').read_text())
+        self.assertEqual(expected, selected())
+
         producer('GENERATED = 2\n', 'same')
 
         with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
@@ -1382,7 +1417,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         with self.assertRaisesRegex(ValueError, 'multiple built profiles'):
             image_build.deployment_build_profiles(rendered, declarations)
 
-    def transaction_case(self, fixture, scenario_name, **overrides):
+    def transaction_case(self, fixture, scenario_name, *, before_publication=None, **overrides):
         (project, _pool, environment, command) = fixture
         evidence = self.directory / scenario_name
 
@@ -1431,6 +1466,11 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                         with directory_lease(project, exclusive=False):
                             self.fail("The transaction released its publication lease")
 
+                    if (ready == "publish.ready") and (before_publication is not None):
+                        (pending_run,) = set((project / "tmp").glob("*_build.in-progress")) - prior_runs
+
+                        before_publication(pending_run)
+
                     if overrides.get("PROOF_CANCEL_BUILD"):
                         process.send_signal(signal.SIGTERM)
                     else:
@@ -1471,7 +1511,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         return (status, run, calls, evidence)
 
-    def test_fixed_build_keeps_one_lease_selected_bytes_and_original_image_tags(self):
+    def test_fixed_build_keeps_inputs_through_publication_then_compacts_their_copies(self):
         fixture = self.transaction_fixture()
         (project, pool, environment, command) = fixture
 
@@ -1496,7 +1536,54 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         self.assertNotEqual(0, rejected.returncode)
         self.assertEqual(retained_before, set((project / "tmp").iterdir()))
         self.assertFalse((busy / 'calls').exists())
-        (status, run, calls, evidence) = self.transaction_case(fixture, "success", PROOF_GATE_PUBLISH="1")
+        inspected_runs = []
+
+        def inspect_captured_inputs(pending_run):
+            self.assertEqual({"fixture.whl"}, {path.name for path in (pending_run / "inputs/wheels").iterdir()})
+
+            self.assertEqual(
+                (pool / "fixture.whl").read_bytes(),
+                (pending_run / "inputs/wheels/fixture.whl").read_bytes()
+            )
+
+            self.assertEqual(
+                (project / "compose/images.yaml").read_bytes(),
+                (pending_run / "inputs/declaration/compose/images.yaml").read_bytes(),
+            )
+
+            captured_source = pending_run / "inputs/source-capture/source"
+
+            committed_sources = json.loads(environment["PROOF_COMMITTED_SOURCE"])
+            captured_contexts = json.loads((pending_run / "inputs/sources.json").read_text())["contexts"]
+
+            self.assertEqual(set(committed_sources), {context_member["path"] for context_member in captured_contexts})
+
+            for context_member in captured_contexts:
+                captured_bytes = (captured_source / context_member["path"]).read_bytes()
+
+                self.assertEqual(committed_sources[context_member["path"]].encode(), captured_bytes)
+                self.assertEqual(hashlib.sha256(captured_bytes).hexdigest(), context_member["sha256"])
+
+            self.assertEqual((project / "payload.py").read_bytes(), (captured_source / "payload.py").read_bytes())
+            self.assertTrue((pending_run / "inputs/scratch/install.txt").is_file())
+            inspected_runs.append(pending_run)
+
+        (status, run, calls, evidence) = self.transaction_case(
+            fixture,
+            "success",
+            before_publication=inspect_captured_inputs,
+            PROOF_GATE_PUBLISH="1",
+        )
+
+        self.assertEqual([run.with_name(run.name + ".in-progress")], inspected_runs)
+
+        for payload_name in ('wheels', 'source-capture', 'hub', 'declaration', 'scratch'):
+            capture_path = run / 'inputs' / payload_name
+
+            self.assertFalse(
+                capture_path.exists(),
+                msg=f'{capture_path=} must be released after successful publication'
+            )
 
         self.assertEqual(0, status, (evidence / "stderr").read_text())
         self.assertFalse(run.name.endswith((".failed", ".in-progress")))
@@ -1509,28 +1596,6 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         self.assertEqual(2, len(workers))
         self.assertNotIn("--requirements", workers[0])
         self.assertIn("--requirements", workers[1])
-        self.assertEqual({"fixture.whl"}, {path.name for path in (run / "inputs/wheels").iterdir()})
-        self.assertEqual((pool / "fixture.whl").read_bytes(), (run / "inputs/wheels/fixture.whl").read_bytes())
-
-        self.assertEqual(
-            (project / "compose/images.yaml").read_bytes(),
-            (run / "inputs/declaration/compose/images.yaml").read_bytes(),
-        )
-
-        captured_source = run / "inputs/source-capture/source"
-
-        committed_sources = json.loads(environment["PROOF_COMMITTED_SOURCE"])
-        captured_contexts = json.loads((run / "inputs/sources.json").read_text())["contexts"]
-
-        self.assertEqual(set(committed_sources), {context_member["path"] for context_member in captured_contexts})
-
-        for context_member in captured_contexts:
-            captured_bytes = (captured_source / context_member["path"]).read_bytes()
-
-            self.assertEqual(committed_sources[context_member["path"]].encode(), captured_bytes)
-            self.assertEqual(hashlib.sha256(captured_bytes).hexdigest(), context_member["sha256"])
-
-        self.assertEqual((project / "payload.py").read_bytes(), (captured_source / "payload.py").read_bytes())
         invocation_source = run.with_name(run.name + ".in-progress") / "inputs/source-capture/source"
 
         self.assertEqual(
@@ -1538,7 +1603,6 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             json.loads((run / "inputs/bake.json").read_text())["target"]["provider"]["context"]
         )
 
-        self.assertTrue((run / "inputs/scratch/install.txt").is_file())
         self.assertFalse(list((evidence / "containers").iterdir()))
 
     def test_fixed_build_capture_failures_settle_before_any_engine_dispatch(self):

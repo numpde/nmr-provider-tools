@@ -146,6 +146,127 @@ class RunLifecycleTests(unittest.TestCase):
         self.assertEqual('success', work.read_record(second_build / 'images.json')['outcome'])
         self.assertEqual(['worker-cpu', 'provider'], work.recent_profiles(self.root))
 
+    def _captured_build(self) -> Path:
+        """Create selector evidence and disposable copies for one pending build."""
+        self.now += timedelta(seconds=1)
+
+        build_run = work.allocate_run(
+            self.root,
+            'build',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'images.json',
+        )
+
+        for selector_name in ('compose.json', 'sources.json', 'target.json', 'bake.json'):
+            work.write_record(build_run / 'inputs' / selector_name, {})
+
+        work.write_record(build_run / 'inputs/package.json', {'os-packages': 'os-packages.lock'})
+        (build_run / 'inputs/os-packages.lock').write_text('example=1\n')
+        (build_run / 'inputs/image.id').write_text('sha256:' + 'a' * 64 + '\n')
+
+        for payload_name in ('wheels', 'source-capture', 'hub'):
+            payload_directory = build_run / 'inputs' / payload_name
+
+            payload_directory.mkdir()
+            (payload_directory / 'captured').write_bytes(b'disposable copy')
+
+        (build_run / 'outputs').mkdir()
+        (build_run / 'outputs/producer-data').write_text('published output')
+
+        return build_run
+
+    def test_successful_build_releases_copies_without_releasing_selection(self) -> None:
+        """Current builds keep their selector facts and published outputs, not wheel copies."""
+        build_run = self._captured_build()
+
+        work.publish_images(self.root, build_run, build_run / 'inputs/image.id', ['provider:fixture'])
+        published = build_run.with_name(build_run.name.removesuffix('.in-progress'))
+
+        self.assertFalse((published / 'inputs/wheels').exists())
+        self.assertFalse((published / 'inputs/source-capture').exists())
+        self.assertFalse((published / 'inputs/hub').exists())
+        self.assertTrue((published / 'inputs/compose.json').is_file())
+        self.assertTrue((published / 'inputs/os-packages.lock').is_file())
+        self.assertEqual('published output', (published / 'outputs/producer-data').read_text())
+        self.assertNotIn('inputs_released', work.read_record(published / 'images.json'))
+
+        self.assertEqual(
+            published / 'images.json',
+            work.latest_output(self.root, 'build', 'unix:///fixture.sock', 'provider')[0]
+        )
+
+    def test_successful_test_releases_capture_but_keeps_result_and_image_ownership(self) -> None:
+        """A finished test needs its result and ownership facts after its workers retire."""
+        image_id = 'sha256:' + 'b' * 64
+
+        test_run = work.allocate_run(
+            self.root,
+            'test',
+            {
+                'profile': 'provider',
+                'engine': 'unix:///fixture.sock',
+                'dependencies': [],
+                'temporary_images': [{'id': image_id, 'tag': None}],
+            },
+            'tests.json',
+        )
+
+        (test_run / 'inputs/repository').mkdir()
+        (test_run / 'inputs/repository/test.py').write_text('captured suite')
+        published = work.complete_run(self.root, test_run, {'source_sha256': 'c' * 64}, 'success')
+
+        self.assertEqual(['request.json'], sorted(path.name for path in (published / 'inputs').iterdir()))
+        self.assertEqual('c' * 64, work.read_record(published / 'tests.json')['source_sha256'])
+        retained = work.run_snapshot(self.root / 'tmp')[0][published.name]
+
+        self.assertEqual({('unix:///fixture.sock', image_id, None)}, work.unretired_image_facts(retained))
+
+    def test_failed_pending_and_incomplete_builds_keep_their_captures(self) -> None:
+        """Early compaction cannot reinterpret failure, unfinished work or lost selector evidence."""
+        failed = self._captured_build()
+        published_failure = work.complete_run(self.root, failed, {'exit_status': 17}, 'failure')
+        pending = self._captured_build()
+        incomplete = self._captured_build()
+
+        (incomplete / 'inputs/sources.json').unlink()
+        work.publish_images(self.root, incomplete, incomplete / 'inputs/image.id', ['provider:incomplete'])
+        published_incomplete = incomplete.with_name(incomplete.name.removesuffix('.in-progress'))
+
+        work.clean_runs(self.root)
+
+        for retained_run in (published_failure, pending, published_incomplete):
+            self.assertTrue(
+                (retained_run / 'inputs/wheels/captured').is_file(),
+                msg=f'{retained_run=} must retain its input capture',
+            )
+
+    def test_interrupted_success_compaction_retries_without_changing_the_result(self) -> None:
+        """A partial cleanup leaves a published success and can finish on a later sweep."""
+        build_run = self._captured_build()
+        remove_tree = shutil.rmtree
+
+        def interrupt_hub(payload_path, *arguments, **options):
+            if Path(payload_path).name == 'hub':
+                raise OSError(f'{payload_path=} fixture cleanup interruption')
+
+            return remove_tree(payload_path, *arguments, **options)
+
+        with (
+            patch('hub.work.shutil.rmtree', side_effect=interrupt_hub),
+            self.assertRaisesRegex(OSError, 'cleanup interruption'),
+        ):
+            work.publish_images(self.root, build_run, build_run / 'inputs/image.id', ['provider:fixture'])
+
+        published = build_run.with_name(build_run.name.removesuffix('.in-progress'))
+        original_result = work.read_record(published / 'images.json')
+
+        self.assertEqual('success', original_result['outcome'])
+        self.assertTrue((published / 'inputs/hub').exists())
+        work.clean_runs(self.root)
+        work.clean_runs(self.root)
+        self.assertFalse((published / 'inputs/hub').exists())
+        self.assertEqual(original_result, work.read_record(published / 'images.json'))
+
     def test_lost_client_keeps_inputs_unpublished_and_protected(self) -> None:
         """A lost client leaves its captured inputs unfinished and protected from cleanup."""
         selected_build = self.publish()

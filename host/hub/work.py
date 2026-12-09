@@ -798,6 +798,53 @@ def _image_owner_runs(
     return owner_runs
 
 
+def _compact_success_inputs(retained_run: RetainedRun) -> None:
+    """Keep selection facts after a successful build or test retires its workers."""
+    run_directory = retained_run.run_directory
+    output_facts = retained_run.output_facts
+    operation_name = retained_run.request_facts['operation']
+
+    if not (
+        (not run_directory.name.endswith('.in-progress')) and
+        (output_facts is not None) and
+        (output_facts['outcome'] == 'success') and
+        (operation_name in ('build', 'test'))
+    ):
+        return
+
+    captured_inputs = run_directory / 'inputs'
+    kept_names = {'request.json'}
+
+    if operation_name == 'build':
+        selector_names = {'compose.json', 'sources.json', 'target.json', 'bake.json', 'package.json'}
+
+        if not all(
+            ((captured_inputs / selector_name).is_file() and (not (captured_inputs / selector_name).is_symlink()))
+            for selector_name in selector_names
+        ):
+            return
+
+        package_inputs = read_record(captured_inputs / 'package.json')
+
+        if (package_inputs is not None) and ('os-packages' in package_inputs):
+            os_lock = captured_inputs / 'os-packages.lock'
+
+            if not (os_lock.is_file() and (not os_lock.is_symlink())):
+                return
+
+        kept_names.update(selector_names)
+        kept_names.update(('os-packages.lock', 'image.id', 'image-tags.json'))
+
+    for input_path in captured_inputs.iterdir():
+        if input_path.name in kept_names:
+            continue
+
+        if input_path.is_dir() and (not input_path.is_symlink()):
+            shutil.rmtree(input_path)
+        else:
+            input_path.unlink()
+
+
 def clean_runs(
     checkout_root: Path,
     *,
@@ -814,6 +861,8 @@ def clean_runs(
         image_owner_runs = _image_owner_runs(runs_by_name, retained_run_names)
 
         for (run_name, retained_run) in runs_by_name.items():
+            _compact_success_inputs(retained_run)
+
             if run_name in retained_run_names:
                 continue
 
