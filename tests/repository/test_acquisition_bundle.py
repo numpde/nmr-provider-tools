@@ -496,8 +496,21 @@ shift
                 json.dumps(
                     {
                         "services": {
-                            "download": {"image": download_image, "network_mode": "none", "depends_on": {}},
-                            "volume-init": {"image": python_image, "network_mode": "none"},
+                            "download": {
+                                "image": download_image,
+                                "network_mode": "none",
+                                "depends_on": {},
+                                "entrypoint": ["/bin/sh", "/tools/weights.sh"],
+                                "command": ["--transfer", "/checksums.sha256"],
+                                "volumes": [{"type": "volume", "source": "checkpoints", "target": "/fixture weights"}],
+                            },
+                            "volume-init": {
+                                "image": python_image,
+                                "network_mode": "none",
+                                "entrypoint": ["/bin/sh", "-c"],
+                                "command": ["chmod 0700 '/fixture weights'"],
+                                "volumes": [{"type": "volume", "source": "checkpoints", "target": "/fixture weights"}],
+                            },
                         },
                         "volumes": {"checkpoints": {"name": "fixture-checkpoints"}},
                     }
@@ -537,11 +550,23 @@ shift
             self.assertEqual(python_image + "\n", (checkpoint_run / "inputs/base.txt").read_text())
             worker = json.loads((checkpoint_run / "inputs/worker.json").read_text())
 
-            self.assertEqual({"image": download_image}, worker["services"]["worker-online"])
+            transfer_worker = worker["services"]["worker-online"]
+
+            self.assertEqual(download_image, transfer_worker["image"])
+            self.assertEqual(["--transfer", "/checksums.sha256"], transfer_worker["command"])
+            self.assertEqual(["/fixture weights", "/bin/sh", "/tools/weights.sh"], transfer_worker["entrypoint"][-3:])
+            self.assertEqual("/fixture weights", transfer_worker["volumes"][0]["target"])
+            self.assertNotIn("network_mode", transfer_worker)
+            self.assertNotIn("depends_on", transfer_worker)
             self.assertEqual({"external": True, "name": "fixture-checkpoints"}, worker["volumes"]["checkpoints"])
             initialization = json.loads((checkpoint_run / "inputs/initialize.json").read_text())
 
-            self.assertEqual({"image": python_image}, initialization["services"]["worker-offline"])
+            initialization_worker = initialization["services"]["worker-offline"]
+
+            self.assertEqual(python_image, initialization_worker["image"])
+            self.assertEqual(["chmod 0700 '/fixture weights'"], initialization_worker["command"])
+            self.assertEqual(["/fixture weights", "/bin/sh", "-c"], initialization_worker["entrypoint"][-3:])
+            self.assertNotIn("network_mode", initialization_worker)
             self.assertEqual(worker["volumes"], initialization["volumes"])
 
             for shell in (
