@@ -1382,9 +1382,9 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         with self.assertRaisesRegex(ValueError, 'multiple built profiles'):
             image_build.deployment_build_profiles(rendered, declarations)
 
-    def transaction_case(self, fixture, name, **overrides):
-        (project, pool, environment, command) = fixture
-        evidence = self.directory / name
+    def transaction_case(self, fixture, scenario_name, **overrides):
+        (project, _pool, environment, command) = fixture
+        evidence = self.directory / scenario_name
 
         evidence.mkdir()
         prior_runs = set((project / "tmp").glob("*_build*"))
@@ -1456,8 +1456,8 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         private_paths = evidence / "private-paths"
 
         if private_paths.exists():
-            for name in set(private_paths.read_text().splitlines()):
-                owned = pathlib.Path(name)
+            for private_path_text in set(private_paths.read_text().splitlines()):
+                owned = pathlib.Path(private_path_text)
 
                 self.assertEqual(pathlib.Path("/tmp"), owned.parent)
                 self.assertTrue(owned.name.startswith(("nmr-provider-tools.", "nmrnet-docker-client.")))
@@ -1489,7 +1489,8 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                 env=environment | {"PROOF_DIR": str(busy)},
                 capture_output=True,
                 text=True,
-                timeout=10
+                timeout=10,
+                check=False,
             )
 
         self.assertNotEqual(0, rejected.returncode)

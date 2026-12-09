@@ -40,31 +40,31 @@ from acquisition_tool.source_update import capture_source, read_pin
 
 def capture_hub(*, repository_root: Path, operation_run: Path) -> None:
     """Retain the executing dependency once; nested phases reuse that identity."""
-    pin = read_pin(repository_root / 'hub/release.json')
-    running_pin = json.loads(os.environ['HUB_RELEASE_PIN'])
+    selected_release_pin = read_pin(repository_root / 'hub/release.json')
+    executing_release_pin = json.loads(os.environ['HUB_RELEASE_PIN'])
 
-    if pin != running_pin:
+    if selected_release_pin != executing_release_pin:
         raise ValueError(f'Cannot capture shared tools for {repository_root}: its pin differs from the running command; rerun through make.')
 
     request_path = operation_run / 'inputs/request.json'
-    request = read_record(request_path)
-    destination = operation_run / 'inputs/hub'
+    run_request = read_record(request_path)
+    captured_hub_directory = operation_run / 'inputs/hub'
 
-    if destination.exists():
-        if request['hub'] != pin:
+    if captured_hub_directory.exists():
+        if run_request['hub'] != selected_release_pin:
             raise ValueError(f'Cannot reuse shared tools in {operation_run}: the captured dependency has another pin.')
 
         return
 
     capture_source(
         source_dir=Path(os.environ['HUB_RELEASE_ROOT']),
-        destination=destination,
-        expected_manifest_sha256=pin['manifest_sha256'],
+        destination=captured_hub_directory,
+        expected_manifest_sha256=selected_release_pin['manifest_sha256'],
     )
 
-    request['hub'] = pin
+    run_request['hub'] = selected_release_pin
 
-    write_record(request_path, request)
+    write_record(request_path, run_request)
 
 
 def image_id(digest_text: object) -> str:
@@ -240,17 +240,17 @@ def acquired_image(repository_root: Path, engine_endpoint: str, image_reference:
         return image_reference
 
     with run_lock(repository_root) as retained_parent:
-        (retained_entries, _protected) = run_snapshot(retained_parent)
+        (retained_runs, _protected) = run_snapshot(retained_parent)
 
         acquisitions = [
             (completed_at, run_directory.name, selected_image['id'])
-            for (run_directory, request, facts, completed_at) in retained_entries.values()
+            for (run_directory, run_request, output_facts, completed_at) in retained_runs.values()
             if
-            (request['operation'] == 'image-acquire') and
-            (request['engine'] == engine_endpoint) and
-            (facts is not None) and
-            (facts['outcome'] == 'success')
-            for selected_image in facts['images']
+            (run_request['operation'] == 'image-acquire') and
+            (run_request['engine'] == engine_endpoint) and
+            (output_facts is not None) and
+            (output_facts['outcome'] == 'success')
+            for selected_image in output_facts['images']
             if selected_image['reference'] == image_reference
         ]
 
@@ -1837,25 +1837,29 @@ def current_build_image(
     current_recipe = _build_target_inputs(current_target, captured_target, current_capture, selection_inputs / 'hub')
 
     with run_lock(repository_root) as retained_parent:
-        (entries, protected_runs) = run_snapshot(retained_parent)
+        (retained_runs, protected_runs) = run_snapshot(retained_parent)
 
-        candidates = sorted(
+        build_candidates = sorted(
             (
-                entry
-                for entry in entries.values()
+                retained_run
+                for retained_run in retained_runs.values()
                 if
-                (entry[2] is not None) and
-                (entry[2]['outcome'] == 'success') and
+                (retained_run.output_facts is not None) and
+                (retained_run.output_facts['outcome'] == 'success') and
                 (
-                    (entry[1]['operation'], entry[1]['engine'], entry[1]['profile'])
+                    (
+                        retained_run.request_facts['operation'],
+                        retained_run.request_facts['engine'],
+                        retained_run.request_facts['profile'],
+                    )
                     == ('build', engine_endpoint, profile_name)
                 )
             ),
-            key=lambda entry: (entry[3], entry[0].name),
+            key=lambda retained_run: (retained_run.completed_at, retained_run.run_directory.name),
             reverse=True,
         )
 
-        for (build_directory, build_request, build_facts, _completed) in candidates:
+        for (build_directory, build_request, build_facts, _completed) in build_candidates:
             # A retired ID cannot be selected, and released source payload is
             # no longer evidence for this current-input comparison.
             if (build_facts.get('images_retired') is True) or (build_facts.get('inputs_released') is True):
@@ -1934,30 +1938,38 @@ def current_build_image(
             borrowed_matches = True
 
             for (name, producer) in current_service.get('x-build-inputs', {}).items():
-                producers = [
-                    entry
-                    for entry in entries.values()
+                producer_runs = [
+                    retained_run
+                    for retained_run in retained_runs.values()
                     if
-                    (entry[2] is not None) and
-                    (entry[2]['outcome'] == 'success') and
+                    (retained_run.output_facts is not None) and
+                    (retained_run.output_facts['outcome'] == 'success') and
                     (
-                        (entry[1]['operation'], entry[1]['engine'], entry[1]['profile'])
+                        (
+                            retained_run.request_facts['operation'],
+                            retained_run.request_facts['engine'],
+                            retained_run.request_facts['profile'],
+                        )
                         == (producer['operation'], engine_endpoint, producer['profile'])
                     )
                 ]
 
-                if not producers:
+                if not producer_runs:
                     borrowed_matches = False
 
                     break
 
-                selected_producer = max(producers, key=lambda entry: (entry[3], entry[0].name))
+                selected_producer_run = max(
+                    producer_runs,
+                    key=lambda retained_run: (retained_run.completed_at, retained_run.run_directory.name)
+                )
+
                 producer_path = PurePosixPath(producer['path'])
 
                 if producer_path.is_absolute() or ('..' in producer_path.parts):
                     raise ValueError(f'Cannot select borrowed build context {name}: its path escapes the producing run')
 
-                current_borrowed = selected_producer[0] / producer_path
+                current_borrowed = selected_producer_run.run_directory / producer_path
                 prior_borrowed = Path(prior_captured['contexts'][name])
 
                 if not (current_borrowed.is_dir() and prior_borrowed.is_dir()):
@@ -1969,7 +1981,7 @@ def current_build_image(
                     break
 
                 if any(
-                    (prior_captured.get('args', {}).get(argument) != str(selected_producer[2][fact]))
+                    (prior_captured.get('args', {}).get(argument) != str(selected_producer_run.output_facts[fact]))
                     for (argument, fact) in producer.get('args', {}).items()
                 ):
                     borrowed_matches = False
