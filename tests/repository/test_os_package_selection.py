@@ -70,10 +70,6 @@ class OsPackageSelectionTests(unittest.TestCase):
 
         sources_list.write_text(f'deb [trusted=yes] http://127.0.0.1:{package_server.server_port}/ ./\n')
 
-        status_file = self.fixture_root / 'status'
-
-        status_file.touch()
-
         apt_configuration = self.fixture_root / 'apt.conf'
 
         apt_configuration.write_text(
@@ -81,7 +77,6 @@ class OsPackageSelectionTests(unittest.TestCase):
             f'Dir::Etc::parts "-";\n'
             f'Dir::Etc::sourcelist "{sources_list}";\n'
             f'Dir::Etc::sourceparts "-";\n'
-            f'Dir::State::status "{status_file}";\n'
             f'Dir::Cache::pkgcache "";\n'
             f'Dir::Cache::srcpkgcache "";\n'
             f'Acquire::Languages "none";\n'

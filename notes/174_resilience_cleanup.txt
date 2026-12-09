@@ -19,7 +19,7 @@ Checklist
     selection, never from everything accumulated in a shared cache directory.
     Preserve valid cache reuse and the previous selection after failed refresh.
 [x] Review affected cleanup ownership after the cache correction.
-[ ] Review effective container authority after the cache correction.
+[x] Review effective container authority after the cache correction.
 [ ] Review useful operator failure diagnostics and remaining recovery pressure.
 [ ] Run Ruffer on touched modules; adjudicate findings without blanket waivers
     or unrelated style churn. Use focused native container checks.
@@ -119,3 +119,28 @@ container borrowers remain protected.
 NMRNet's ignored .work retains checker cache and qualification evidence. No
 current unbounded disposable producer was established; this data and unrelated
 empty container-owned directories remain untouched.
+
+Container-authority review
+--------------------------
+The APT worker retains the acquisition owner's host-mapped identity, selected
+route and bounded resources. It reads only the OS cache and captured public
+tool bundle; its sole host write is operation-owned downloads. No source-tree,
+credential, device or Docker-socket grant was added. Later installation remains
+inside offline BuildKit. These are source/wiring claims; the focused APT test
+runs the real CLI in the offline checker with loopback HTTP, not a new live
+network-containment proof.
+
+Removing the fixture's private status-file override exposed a real non-root
+failure opening /var/lib/dpkg/lock-frontend in
+20261209-105821-782969_test.failed. The helper now captures the pinned base's
+installed status once into its existing private temporary directory. All APT
+phases use that unchanged copy, so the lock is writable without root elevation
+or disabling locking. The same regression passed without the fixture workaround
+in 20261209-105912-784065_test (1.04 seconds). Independent source review passed;
+Ruffer reports no changed-production finding and only the new test's copyright
+advisory. Private status is container-local and expires with its native owner.
+
+Existing provider retention timers are scheduled on both hosts; existing engine
+cache timer service results are successful. The local science cache owner's
+manual command also succeeded, selecting 0 bytes to reclaim. Disk headroom was
+18 GB before release preparation; no unrelated data was removed to increase it.

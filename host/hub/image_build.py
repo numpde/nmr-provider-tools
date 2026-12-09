@@ -1476,9 +1476,14 @@ def acquire_os_packages(*, os_pool: Path, download_directory: Path, package_spec
     with tempfile.TemporaryDirectory(prefix='os-acquire-') as apt_directory:
         lists_directory = Path(apt_directory) / 'lists'
         plan_archives = Path(apt_directory) / 'plan-archives'
+        installed_status = Path(apt_directory) / 'status'
 
         (lists_directory / 'partial').mkdir(parents=True)
         (plan_archives / 'partial').mkdir(parents=True)
+
+        # The dpkg frontend lock follows its status file. Preserve the base's
+        # installed facts while keeping that lock in caller-owned scratch.
+        copy_input(input_path=Path('/var/lib/dpkg/status'), captured_path=installed_status)
 
         apt_environment = os.environ | {'LC_ALL': 'C'}
 
@@ -1492,6 +1497,8 @@ def acquire_os_packages(*, os_pool: Path, download_directory: Path, package_spec
             'APT::Sandbox::User=root',
             '-o',
             f'Dir::State::lists={lists_directory}',
+            '-o',
+            f'Dir::State::status={installed_status}',
             '-o',
             f'Acquire::http::Proxy={os.environ["http_proxy"]}',
             '-o',
