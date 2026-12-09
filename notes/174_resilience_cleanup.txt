@@ -18,7 +18,8 @@ Checklist
 [x] OS acquisition: derive the offline archive set from the successful APT
     selection, never from everything accumulated in a shared cache directory.
     Preserve valid cache reuse and the previous selection after failed refresh.
-[ ] Review affected cleanup and container authority after the cache correction.
+[x] Review affected cleanup ownership after the cache correction.
+[ ] Review effective container authority after the cache correction.
 [ ] Review useful operator failure diagnostics and remaining recovery pressure.
 [ ] Run Ruffer on touched modules; adjudicate findings without blanket waivers
     or unrelated style churn. Use focused native container checks.
@@ -91,3 +92,30 @@ now name test explicitly. The separate anonymous one-argument scope remains.
 Independent actual-diff review passed. Existing bundle checks (11), log/record
 checks (23) and operation-owner checks (27) passed. Ruffer inspected both touched
 Python fixture modules; their change is confined to the embedded shell call.
+
+Cleanup review
+--------------
+The cache publisher stages atomic writes inside its shared pool filesystem.
+Ordinary Python SIGTERM would skip TemporaryDirectory cleanup outside the
+operation scratch tree. Its call now uses the existing cooperative controller
+and ignores HUP/INT/TERM while the filesystem transaction finishes. A pending
+cancellation is reported afterward; publication may have completed, with a
+valid selected cache. This is not a rollback promise after commit.
+
+A real-callsite one-off probe signalled package_acquire_os while its actual
+.os-publish stage existed. It returned 143 only after stage cleanup, valid
+SHA256 cache publication and operation-scratch removal. Its disposable harness,
+bundle, cache and native scratch were removed. The existing 68 native
+cancellation/controller checks passed in 20261209-104539-596664_test.
+Independent actual-diff review approved the bounded controller change.
+
+Removed NMRPeak's retired deployment package marker in e8b7b6b, plus five orphan
+bytecode files; removed six orphan deployment bytecode files in SECS. Current
+entrypoints use make.deployment. No new tests were added for a docstring-only
+marker with no importers. Guarded image retirement completed in all six local
+provider checkouts, selecting zero obsolete images. Current images, aliases and
+container borrowers remain protected.
+
+NMRNet's ignored .work retains checker cache and qualification evidence. No
+current unbounded disposable producer was established; this data and unrelated
+empty container-owned directories remain untouched.

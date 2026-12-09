@@ -130,7 +130,11 @@ package_acquire_os() {
         bash "$package_tools/acquire.sh" "$NMR_SELECTED_DOCKER_ENDPOINT" "$package_base" "$package_route" \
         --retired-receipt "$package_run/logs/os-packages.retired" "${os_grants[@]}" -- "${os_command[@]}" \
         > "$package_run/logs/os-packages.log" 2>&1
-    package_project os-publish "$package_run" "$os_downloads"
+    # Finish the atomic cache publication and its same-filesystem temporary
+    # cleanup before the operation owner reports a pending cancellation.
+    operation_call --controller 'OS package cache publication' untimed stdio \
+        bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
+        python3 -I -S -B "$package_tools/../hub/image_build.py" os-publish "$package_run" "$os_downloads"
 }
 
 package_resolver() {
