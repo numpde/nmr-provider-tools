@@ -22,6 +22,52 @@ from tests.repository.quality.sources import ROOT
 
 
 class LauncherTests(unittest.TestCase):
+    def test_owned_recipe_shell_does_not_execute_remote_interactive_startup(self) -> None:
+        """SSH metadata cannot make a Make recipe execute the user's bashrc."""
+        (checkout_root, hub_environment) = self._checkout_fixture()
+        home_directory = checkout_root / "fixture-home"
+
+        home_directory.mkdir(mode=0o700)
+        startup_sentinel = home_directory / "startup-executed"
+
+        (home_directory / ".bashrc").write_text('printf unexpected > "$STARTUP_SENTINEL"\n')
+
+        environment = (
+            os.environ
+            | hub_environment
+            | {
+                "HOME": str(home_directory),
+                "SSH_CLIENT": "192.0.2.1 40000 22",
+                "SHLVL": "0",
+                "STARTUP_SENTINEL": str(startup_sentinel),
+            }
+        )
+
+        for startup_variable in ("BASH_ENV", "ENV", "SHELLOPTS"):
+            environment.pop(startup_variable, None)
+
+        recipe = 'printf "%s\\n" recipe-ran'
+
+        result = subprocess.run(
+            [
+                "bash",
+                str(checkout_root / "hub/bootstrap/acquisition_tool/maintain_source.sh"),
+                "shell",
+                str(checkout_root),
+                recipe,
+            ],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+
+        self.assertEqual(0, result.returncode, msg=result.stderr)
+        self.assertEqual("recipe-ran\n", result.stdout)
+        self.assertEqual("", result.stderr)
+        self.assertFalse(startup_sentinel.exists())
+
     def _checkout_fixture(self) -> tuple[pathlib.Path, dict[str, str]]:
         """Give each Make query a private checkout and an installed issued release."""
         fixture_parent = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
