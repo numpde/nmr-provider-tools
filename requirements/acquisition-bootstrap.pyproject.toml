@@ -2,14 +2,14 @@
 name = "provider-acquisition-bootstrap"
 version = "0"
 requires-python = ">=3.14"
-dependencies = ["linux-idmap==0.3.5", "python-socks==3.2.2"]
+dependencies = ["linux-idmap==0.3.6", "python-socks==3.2.2"]
 
 [tool.wheelhouse]
 index = "https://pypi.org/simple"
 
 [tool.wheelhouse.sources.linux-idmap]
-wheel = "https://github.com/numpde/container-tools/releases/download/v0.3.5/linux_idmap-0.3.5-py3-none-any.whl"
-sha256 = "460ebada04f33cfdcfda065b3113553948219cfddfb66002b4b8f57833584674"
+wheel = "https://github.com/numpde/container-tools/releases/download/v0.3.6/linux_idmap-0.3.6-py3-none-any.whl"
+sha256 = "cc03b2a5c6bee9e2b21143d87a43898cf637f4f6f4f607f3c7fa316694d81662"
 
 [tool.wheelhouse.sources.python-socks]
 wheel = "https://files.pythonhosted.org/packages/74/8a/992a5afb92ceec69d29b6b04016e5cad1b119cbe9284b2ffbf42cd4a748d/python_socks-3.2.2-py3-none-any.whl"
