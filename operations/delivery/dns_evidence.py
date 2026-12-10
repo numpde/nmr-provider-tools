@@ -461,5 +461,7 @@ class Evidence:
             record["valid"] = False
             record["error_type"] = type(error).__name__
 
-        exchange.replies.append(timestamp_ns)
+        if transaction == exchange.transaction:
+            exchange.replies.append(timestamp_ns)
+
         self.emit(record)

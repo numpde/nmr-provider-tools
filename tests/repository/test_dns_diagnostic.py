@@ -140,6 +140,28 @@ class DnsEvidenceTests(unittest.TestCase):
         self.assertNotIn(base64.b64encode(other).decode(), self.output.getvalue())
         self.assertNotIn(base64.b64encode(response(other)).decode(), self.output.getvalue())
 
+    def test_reused_port_reply_cannot_reclassify_an_earlier_success(self) -> None:
+        self.evidence.packet(1_000_000_000, udp(self.query))
+        self.evidence.packet(1_001_000_000, udp(response(self.query), reply=True))
+        other = ipv4_query("private-name.invalid", 2)
+
+        self.evidence.packet(180_000_000_000, udp(other))
+        self.evidence.packet(180_001_000_000, udp(response(other), reply=True))
+        self.assertEqual([1_001_000_000], self.evidence.exchanges[0].replies)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "dns.jsonl"
+
+            path.write_text(self.output.getvalue())
+            report = summarize(path, [], capture_complete=True, gaps=set(), observed_until_ns=190_000_000_000)
+
+        observations = report["dns_observations"]
+
+        self.assertEqual(1, observations["reply_observed"])
+        self.assertEqual(0, observations["invalid_reply"])
+        self.assertEqual(0, observations["late_reply"])
+        self.assertEqual(1, observations["unmatched_reply_candidates"])
+
     def test_malformed_response_is_retained_by_target_flow(self) -> None:
         for payload in (b"", b"\x00\x09bad", response(self.query)[:-1]):
             with self.subTest(payload=payload):

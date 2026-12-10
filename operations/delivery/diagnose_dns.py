@@ -433,6 +433,7 @@ def summarize(
         "late_reply": 0,
         "reply_observed": 0,
         "invalid_reply": 0,
+        "unmatched_reply_candidates": 0,
     }
 
     for line in path.read_text().splitlines():
@@ -443,6 +444,11 @@ def summarize(
 
             queries.setdefault(key, {"sends": [], "replies": [], "invalid": False})["sends"].append(event["utc_ns"])
         elif event["kind"] == "reply":
+            if event["transaction"] != event["matched_transaction"]:
+                counts["unmatched_reply_candidates"] += 1
+
+                continue
+
             flow = event["flow"]
             key = ((flow[2], flow[3], flow[0], flow[1]), event["matched_transaction"], event["exchange_started_ns"])
 
