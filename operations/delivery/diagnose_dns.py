@@ -169,10 +169,8 @@ def proxy_route(engine: list[str], identifier: str, user: str) -> dict:
     )
 
 
-def plan_run(engine: list[str], settings: Path, provider_id: str, origin: str, endpoint: str, output: Path) -> dict:
-    (host, port) = origin_authority(origin)
-    policy = public_policy(settings, host, port)
-    project = policy["project"]
+def select_proxy(engine: list[str], project: str) -> dict:
+    """Select the shared proxy under its independently rendered project owner."""
 
     identifiers = command(
         engine
@@ -191,16 +189,26 @@ def plan_run(engine: list[str], settings: Path, provider_id: str, origin: str, e
         raise ValueError(f"Cannot diagnose one running proxy: {project=}, {identifiers=}")
 
     proxy = inspect(engine, identifiers[0])
-    provider = inspect(engine, provider_id)
 
     if not re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", proxy["Config"]["User"]):
         raise ValueError("Cannot sample the proxy through a root or nonnumeric execution identity")
 
-    if proxy["Config"]["Labels"].get("org.nmr-provider-tools.delivery") != project:
+    if proxy["Config"]["Labels"].get("org.nmr-provider-tools.delivery") != (project + "-proxy"):
         raise ValueError("Cannot borrow a proxy belonging to a different delivery owner")
 
     if (not proxy["State"]["Running"]) or (proxy["HostConfig"]["NetworkMode"] != "host"):
         raise ValueError("Cannot use host capture for a stopped or non-host-network proxy")
+
+    return proxy
+
+
+def plan_run(engine: list[str], settings: Path, provider_id: str, origin: str, endpoint: str, output: Path) -> dict:
+    (host, port) = origin_authority(origin)
+    policy = public_policy(settings, host, port)
+    project = policy["project"]
+
+    proxy = select_proxy(engine, project)
+    provider = inspect(engine, provider_id)
 
     if (
         (not provider["State"]["Running"]) or

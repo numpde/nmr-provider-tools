@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import os
+import importlib
 import pathlib
 import subprocess
 import sys
@@ -66,6 +68,68 @@ async def private_dns(responder: FaultDns) -> AsyncIterator[None]:
 
 
 class DnsDiagnosticTests(unittest.IsolatedAsyncioTestCase):
+    def test_diagnostic_admits_the_rendered_proxy_owner_and_refuses_the_outbox(self) -> None:
+        with patch.object(sys, "path", ["/workspace", *sys.path]):
+            renderer = importlib.import_module("operations.delivery.image.delivery_deployment")
+            diagnostic = importlib.import_module("operations.delivery.diagnose_dns")
+
+        for project in ("joint", "another-delivery"):
+            with self.subTest(project=project), tempfile.TemporaryDirectory() as temporary:
+                root = pathlib.Path(temporary)
+                settings = root / "settings.toml"
+
+                settings.write_text(f'''[deployment]
+project="{project}"
+uid={os.geteuid()}
+proxy_uid={os.geteuid() + 1}
+gid={os.getegid()}
+request_seconds=10
+[proxy]
+interface="lo"
+max_connections=32
+log_level="INFO"
+[proxy.destinations."api.example.invalid:443"]
+[outbox]
+provider_items=8
+provider_bytes=8192
+total_items=32
+total_bytes=32768
+retry_initial_seconds=1
+retry_max_seconds=30
+log_level="INFO"
+''')
+
+                resolver = root / "resolv.conf"
+
+                resolver.write_text("nameserver 192.0.2.53\n")
+
+                rendered = renderer.render_shared(
+                    definition_path=settings,
+                    settings_source=settings,
+                    image="sha256:" + "a" * 64,
+                    resolver_file=resolver,
+                )
+
+                proxy = rendered["proxy"]["services"]["proxy"]
+
+                record = {
+                    "Id": "b" * 64,
+                    "Config": {"User": proxy["user"], "Labels": proxy["labels"]},
+                    "State": {"Running": True},
+                    "HostConfig": {"NetworkMode": proxy["network_mode"]},
+                }
+
+                with (
+                    patch.object(diagnostic, "command", return_value=record["Id"]),
+                    patch.object(diagnostic, "inspect", return_value=record),
+                ):
+                    self.assertIs(record, diagnostic.select_proxy(["fixture-engine"], project))
+                    outbox = rendered["outbox"]["services"]["delivery"]
+                    record["Config"]["Labels"] = outbox["labels"]
+
+                    with self.assertRaisesRegex(ValueError, "different delivery owner"):
+                        diagnostic.select_proxy(["fixture-engine"], project)
+
     async def exercise(self, fault: str, *, trust: bool = True) -> tuple[dict, list[bytes]]:
         # Reuse the maintained proxy fixture, including its explicit worker joins.
         fixtures = health_fixtures.SharedProxyHealthTests()
