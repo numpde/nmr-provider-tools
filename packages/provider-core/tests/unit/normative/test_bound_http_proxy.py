@@ -123,30 +123,47 @@ class DNSQueryTests(unittest.TestCase):
     def test_silent_dns_retransmission_keeps_the_original_deadline(self) -> None:
         """A silent DNS server gets two sends within the original three seconds."""
         query_clock = [0.0]
-        dns_socket = MagicMock()
-        dns_socket.__enter__.return_value = dns_socket
+        initial_socket = MagicMock()
+        retry_socket = MagicMock()
 
-        def silence(_size: int) -> bytes:
-            query_clock[0] += dns_socket.settimeout.call_args.args[0]
+        for channel in (initial_socket, retry_socket):
+            channel.__enter__.return_value = channel
+
+        def first_timeout(_size: int) -> bytes:
+            query_clock[0] += initial_socket.settimeout.call_args.args[0]
 
             raise TimeoutError
 
-        dns_socket.recv.side_effect = silence
+        def remaining_timeout(
+            readers: list[MagicMock],
+            _writers: list[object],
+            _errors: list[object],
+            timeout: float,
+        ) -> tuple[list[object], list[object], list[object]]:
+            self.assertEqual([initial_socket, retry_socket], readers)
+            query_clock[0] += timeout
+
+            return ([], [], [])
+
+        initial_socket.recv.side_effect = first_timeout
 
         with (
             patch.object(bound_http_proxy.time, "monotonic", side_effect=lambda: query_clock[0]),
-            patch.object(bound_http_proxy.socket, "socket", return_value=dns_socket),
+            patch.object(bound_http_proxy.socket, "socket", side_effect=[initial_socket, retry_socket]),
+            patch.object(bound_http_proxy.select, "select", side_effect=remaining_timeout),
             self.assertRaises(TimeoutError),
         ):
-            bound_http_proxy._query_ipv4(  # ruffer: ignore[ruff-SLF001] -- Query-deadline boundary.
-                "example.invalid", "203.0.113.53", "eth0", deadline=30
-            )
+            bound_http_proxy._query_ipv4("example.invalid", "203.0.113.53", "eth0", deadline=30)
 
         self.assertEqual(3, query_clock[0])
-        self.assertEqual(2, dns_socket.send.call_count)
-        self.assertEqual(2, dns_socket.recv.call_count)
-        dns_socket.connect.assert_called_once_with(("203.0.113.53", 53))
-        dns_socket.__exit__.assert_called_once()
+
+        for channel in (initial_socket, retry_socket):
+            channel.send.assert_called_once()
+            channel.connect.assert_called_once_with(("203.0.113.53", 53))
+            channel.__exit__.assert_called_once()
+
+        self.assertEqual(initial_socket.send.call_args.args[0], retry_socket.send.call_args.args[0])
+        retry_socket.recv.assert_not_called()
 
 
 class BoundProxyTests(unittest.TestCase):
