@@ -562,7 +562,7 @@ explicit science-engine image-retirement authority; the API timer cleans run fil
 Original unknown/unfinished records and dependency protection remain in force.
 Neither NMRPeak nor NMRNet was restarted, and nmr-vps received no mutations.
 
-Current closure checklist:
+Closure checklist at the handoff before authorized restoration:
 [x] Shared source, immutable releases, all eight host adoptions and 23 runtime locks.
 [x] Sixteen ProArt images built; four provider activations independently verified.
 [x] Both historical holds closed with original exit/effect uncertainty preserved.
@@ -570,4 +570,53 @@ Current closure checklist:
 [x] Full API repository gate, focused proofs and actual finished-payload compaction.
 [x] Five-hour minimum, independent audits and clean/pushed checkout readback.
 [ ] Restore the two stopped provider processes after the pending approval is answered.
-The goal remains active; production restoration is the remaining required action.
+Restoration approval was still pending at this checkpoint; the follow-up below
+records its completion.
+
+2026-12-10 authorized restoration and completed runtime rollout
+--------------------------------------------------------------
+The user's "Go on" resumed the blocked restoration. Existing stopped containers
+were restarted temporarily, then replaced through each repository's normal
+make up DOCKER_CONTEXT=science DEPLOYMENT=nmr-dapp32-com owner. No shutdown proof
+was waived, no failure record was rewritten, and no files were copied between hosts.
+
+Net restoration 20261210-052822-134970_deployment and managed upgrade
+20261210-052912-158360_deployment completed. Peak restoration
+20261210-053008-899440_deployment completed, but its first managed upgrade
+20261210-053033-194539_deployment.failed stopped at the old provider's exit 1.
+A later restoration 20261210-053742-128061_deployment and managed upgrade
+20261210-053901-243343_deployment both completed after route checks succeeded.
+Previous provider logs were preserved in the native restoration records.
+
+An initial Net operational invocation used controller calls with a numeric
+budget. The existing owner refused it before dispatch; its failure record is
+20261210-052745-801931_deployment.failed. Independent $why review supports the
+untimed controller rule: the parent needs the nested owner's completion receipt
+before releasing its lease and inputs. Deadline expiry cannot supply that proof.
+The normal deployment owner already supplies the correct contract. Keeping it
+avoids weakening cleanup; a fixed-signature helper would add call-site churn
+without helping this recovery. No operation-framework source change was made.
+
+Independent actual-interpreter inspection confirms all six providers at SDK
+0.17.17/diagnostics 0.1.3, running with restart count zero and OOM false. Peak's
+HF/CHF runners and Net's three scientific services also report those versions;
+Net's workers are healthy. Peak has no Docker healthcheck. Peak's named-volume
+names, destinations and read/write bindings match the captured pre-upgrade set.
+The read-only API-host transaction returned accepted_at 05:39:30 UTC for Peak
+and 05:39:36 for Net; all six provider rows were present. These timestamps are
+last accepted publications, not process/version proof; runtime checks supply that.
+
+The 05:30 Peak shutdown log reports Hello-withdrawal ApiFailure with CONNECT
+502. At 05:30:47 UTC the shared proxy logged a DNS query timeout to 192.168.8.1.
+Host and proxy both use that current DHCP resolver over wlp10s0;
+there is no evidence of stale capture or a network transition. Eight paired UDP
+and TCP queries to the same resolver subsequently all succeeded in 1-3 ms.
+This does not explain the earlier missing DNS replies or prove a permanent fix.
+SDK 0.17.17's bounded withdrawal retry reduces impact; it does not repair DNS.
+No resolver, route, proxy runtime selection or API-host deployment was changed.
+
+[x] Both previously stopped providers restored and upgraded through native owners.
+[x] All six runtime versions, fresh replacement announcements and Peak volume grants checked.
+The five-hour minimum and required shared-cleanup delivery are satisfied. Retain
+the DNS incident as an unexplained resolution failure, not a claimed
+software root-cause fix. Original failed and unknown evidence remains preserved.
