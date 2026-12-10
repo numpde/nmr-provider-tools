@@ -19,7 +19,7 @@ github_publication_command() {
                 -f owner="${1%/*}" -f name="${1#*/}" -f tag="$2" \
                 -f query='query($owner: String!, $name: String!, $tag: String!) {
                     repository(owner: $owner, name: $name) {
-                        release(tagName: $tag) { databaseId tagName isDraft }
+                        release(tagName: $tag) { databaseId tagName isDraft tagCommit { oid } }
                     }
                 }'
             ;;
@@ -38,10 +38,11 @@ github_publication_command() {
             exec gh api --hostname github.com --method POST -H 'Content-Type: application/octet-stream' \
                 "https://uploads.github.com/repos/$1/releases/$2/assets?name=${3##*/}" --input "$3"
             ;;
-        download-draft|inspect-draft-assets)
+        download-draft|inspect-draft-assets|download-published)
             local repository=$1 release_id=$2 tag=$3 title=$4 notes=$5 directory=$6 name asset_id validation=assets
             shift 6
             if [[ $action == inspect-draft-assets ]]; then validation=resumable-assets; fi
+            if [[ $action == download-published ]]; then validation=published-assets; fi
             mkdir -- "$directory"
             gh api --hostname github.com "repos/$repository/releases/$release_id" > "$directory.json"
             python3 -I -S -B "$(dirname -- "${BASH_SOURCE[0]}")/../validation/upstream/github_release.py" \

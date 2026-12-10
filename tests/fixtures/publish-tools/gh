@@ -17,7 +17,9 @@ case "$1 $2" in
                     else
                         draft=true
                         if [[ $PUBLISH_TEST_MODE == existing || -f $PUBLISH_TEST_TRACE.published ]]; then draft=false; fi
-                        printf '{"data":{"repository":{"release":{"databaseId":1234,"tagName":"%s","isDraft":%s}}}}\n' "$TAG_INPUT" "$draft"
+                        source_revision=$(printf '%040d' 1)
+                        if [[ $PUBLISH_TEST_MODE == wrong-remote-tag || $PUBLISH_TEST_MODE == existing ]]; then source_revision=$(printf '%040d' 2); fi
+                        printf '{"data":{"repository":{"release":{"databaseId":1234,"tagName":"%s","isDraft":%s,"tagCommit":{"oid":"%s"}}}}}\n' "$TAG_INPUT" "$draft" "$source_revision"
                     fi
                 else
                     printf '{"data":{"repository":{"release":null}}}\n'
@@ -25,6 +27,7 @@ case "$1 $2" in
             *'--method PATCH repos/numpde/nmr-provider-tools/releases/1234 -F draft=false')
                 if [[ $PUBLISH_TEST_MODE == publish-error ]]; then exit 1; fi
                 touch "$PUBLISH_TEST_TRACE.published"
+                if [[ $PUBLISH_TEST_MODE == publish-ack-lost ]]; then exit 1; fi
                 printf '{"id":1234,"tag_name":"%s","draft":false}\n' "$TAG_INPUT" ;;
             *'--method POST '*'/releases/1234/assets?name='*)
                 asset_file=${!#}
@@ -49,7 +52,7 @@ from pathlib import Path
 document = {
     "id": 1234,
     "tag_name": os.environ["TAG_INPUT"],
-    "draft": True,
+    "draft": not Path(os.environ["PUBLISH_TEST_TRACE"] + ".published").exists(),
     "assets": [
         {"id": asset_id, "name": asset.name, "state": "uploaded"}
         for asset_id, asset in enumerate(sorted(Path(sys.argv[1]).iterdir()), 1)

@@ -37,16 +37,25 @@ def lookup(*, command_status: str, response_path: str) -> str:
             return "unknown"
 
 
-def draft_id(document: object, tag: str) -> int:
-    """Identify the intended draft without using the published-tag endpoint."""
+def release_identity(document: object, *, tag: str, commit: str) -> tuple[int, str]:
+    """Identify the release state and its qualified source without a write."""
 
     match document:
         case {
-            "data": {"repository": {"release": {"databaseId": identity, "tagName": observed_tag, "isDraft": True}}}
-        } if observed_tag == tag:
-            return database_id(identity)
+            "data": {
+                "repository": {
+                    "release": {
+                        "databaseId": release_id,
+                        "tagName": observed_tag,
+                        "isDraft": bool(is_draft),
+                        "tagCommit": {"oid": source_revision},
+                    }
+                }
+            }
+        } if (observed_tag == tag) and (source_revision == commit):
+            return (database_id(release_id), "draft" if is_draft else "published")
         case _:
-            raise ValueError(f"Cannot identify the GitHub draft for {tag=}; retain the draft and captured response")
+            raise ValueError(f"Cannot identify the GitHub release for {tag=}, {commit=}; retain the captured response")
 
 
 def release(document: object, *, release_id: int, tag: str, draft: bool) -> dict[str, object]:
@@ -71,18 +80,19 @@ def assets(
     title: str,
     notes: Path,
     names: list[str],
-    complete: bool = True
+    complete: bool = True,
+    draft: bool = True,
 ) -> list[tuple[int, str]]:
-    """Admit authored draft metadata and its closed uploaded asset roster."""
-    draft = release(document, release_id=release_id, tag=tag, draft=True)
+    """Admit authored release metadata and its closed uploaded asset roster."""
+    observed_release = release(document, release_id=release_id, tag=tag, draft=draft)
 
-    if not ((draft.get("name") == title) and (draft.get("body") == notes.read_text())):
-        raise ValueError(f"Cannot admit GitHub draft {release_id=}, {tag=}: title and notes must match the qualified release")
+    if not ((observed_release.get("name") == title) and (observed_release.get("body") == notes.read_text())):
+        raise ValueError(f"Cannot admit GitHub release {release_id=}, {tag=}: title and notes must match the qualified release")
 
-    observed = draft.get("assets")
+    observed = observed_release.get("assets")
 
     if not (isinstance(observed, list) and ((not complete) or (len(observed) == len(names)))):
-        raise ValueError(f"Cannot acquire GitHub draft {release_id=}: uploaded roster must match {names=}")
+        raise ValueError(f"Cannot acquire GitHub release {release_id=}: uploaded roster must match {names=}")
 
     identities: dict[str, int] = {}
 
@@ -96,7 +106,7 @@ def assets(
             ):
                 identities[name] = database_id(identity)
             case _:
-                raise ValueError(f"Cannot acquire GitHub draft {release_id=}: each expected asset must be uploaded exactly once")
+                raise ValueError(f"Cannot acquire GitHub release {release_id=}: each expected asset must be uploaded exactly once")
 
     return [(identities[name], name) for name in names if name in identities]
 
@@ -107,9 +117,13 @@ def main() -> None:
     match sys.argv[1:]:
         case ["lookup", command_status, response_path]:
             print(lookup(command_status=command_status, response_path=response_path))
-        case ["draft-id", tag, response_path]:
-            print(draft_id(json.loads(Path(response_path).read_text()), tag))
-        case [mode, release_id, tag, title, notes, response_path, *names] if mode in ("assets", "resumable-assets"):
+        case ["identity", tag, commit, response_path]:
+            print(*release_identity(json.loads(Path(response_path).read_text()), tag=tag, commit=commit))
+        case [mode, release_id, tag, title, notes, response_path, *names] if mode in (
+            "assets",
+            "resumable-assets",
+            "published-assets",
+        ):
             for (identity, name) in assets(
                 json.loads(Path(response_path).read_text()),
                 release_id=int(release_id),
@@ -117,13 +131,14 @@ def main() -> None:
                 title=title,
                 notes=Path(notes),
                 names=names,
-                complete=(mode == "assets"),
+                complete=(mode != "resumable-assets"),
+                draft=(mode != "published-assets"),
             ):
                 print(f"{identity}\t{name}")
         case ["published", release_id, tag, response_path]:
             release(json.loads(Path(response_path).read_text()), release_id=int(release_id), tag=tag, draft=False)
         case _:
-            raise SystemExit("Supply lookup STATUS RESPONSE, draft-id TAG RESPONSE, assets ID TAG TITLE NOTES RESPONSE NAMES..., resumable-assets ID TAG TITLE NOTES RESPONSE NAMES..., or published ID TAG RESPONSE")
+            raise SystemExit("Supply lookup STATUS RESPONSE, identity TAG COMMIT RESPONSE, {assets|resumable-assets|published-assets} ID TAG TITLE NOTES RESPONSE NAMES..., or published ID TAG RESPONSE")
 
 
 if __name__ == "__main__":

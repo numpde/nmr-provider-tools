@@ -24,7 +24,7 @@ from tests.repository.fixtures.hub import issued_hub
 
 
 class PublicationTests(unittest.TestCase):
-    def test_diagnostics_release_uses_its_namespaced_tag_and_exact_closed_assets(self):
+    def test_diagnostics_release_uses_its_namespaced_tag_and_exact_closed_assets(self) -> None:
         self.note.unlink()
         self.note = self.root / "notes/006_release_nmr-diagnostics-v0.1.0.md"
 
@@ -76,7 +76,7 @@ class PublicationTests(unittest.TestCase):
         self.assertIn("--draft", calls)
         self.assertNotIn("provider_core-", calls)
 
-    def test_diagnostics_cannot_publish_with_an_sdk_tag_or_ambient_package_selection(self):
+    def test_diagnostics_cannot_publish_with_an_sdk_tag_or_ambient_package_selection(self) -> None:
         for selection in (
             {"PACKAGE_INPUT_ORIGIN": "command line", "PACKAGE_INPUT": "nmr-diagnostics"},
             {"PACKAGE_INPUT_ORIGIN": "environment", "PACKAGE_INPUT": "nmr-diagnostics"},
@@ -87,7 +87,7 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(2, result.returncode)
                 self.assertFalse(self.trace.exists())
 
-    def setUp(self):
+    def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
 
         self.addCleanup(temporary.cleanup)
@@ -182,7 +182,13 @@ sdk_qualify_artifacts() {
         for fixture_command in pathlib.Path("tests/fixtures/publish-tools").resolve().iterdir():
             (self.bin / fixture_command.name).symlink_to(fixture_command)
 
-    def run_publisher(self, scenario, action, *, environment=None):
+    def run_publisher(
+        self,
+        scenario: str,
+        action: str,
+        *,
+        environment: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
         selected_environment = {}
 
         if environment is not None:
@@ -213,7 +219,7 @@ sdk_qualify_artifacts() {
             check=False,
         )
 
-    def test_prepare_keeps_authored_note_and_qualified_files_without_github_access(self):
+    def test_prepare_keeps_authored_note_and_qualified_files_without_github_access(self) -> None:
         self.note.write_text("# Authored release\n"
             "\n"
             "Wrapped paragraph\n"
@@ -228,7 +234,7 @@ sdk_qualify_artifacts() {
         self.assertEqual(9, len(list((self.root / "prepared/artifacts").iterdir())))
         self.assertNotIn("gh ", self.trace.read_text())
 
-    def test_prepare_requires_nonempty_authored_release_notes(self):
+    def test_prepare_requires_nonempty_authored_release_notes(self) -> None:
         self.note.write_text("")
         publisher_process = self.run_publisher("publish", "prepare")
 
@@ -236,7 +242,7 @@ sdk_qualify_artifacts() {
         self.assertIn("nonempty authored", publisher_process.stderr)
         self.assertNotIn("make ", self.trace.read_text())
 
-    def test_prepare_missing_output_explains_how_to_create_a_private_destination(self):
+    def test_prepare_missing_output_explains_how_to_create_a_private_destination(self) -> None:
         publisher_process = self.run_publisher(
             "publish",
             "prepare",
@@ -253,7 +259,7 @@ sdk_qualify_artifacts() {
         self.assertNotIn("make ", self.trace.read_text())
         self.assertNotIn("gh ", self.trace.read_text())
 
-    def test_prepare_refuses_nonempty_destination_without_erasing_evidence(self):
+    def test_prepare_refuses_nonempty_destination_without_erasing_evidence(self) -> None:
         destination = self.root / "prepared"
 
         destination.mkdir(mode=0o700)
@@ -269,7 +275,7 @@ sdk_qualify_artifacts() {
         self.assertNotIn("make ", self.trace.read_text())
         self.assertNotIn("gh ", self.trace.read_text())
 
-    def test_release_requires_the_reviewed_prepare_directory(self):
+    def test_release_requires_the_reviewed_prepare_directory(self) -> None:
         publisher_process = self.run_publisher(
             "publish",
             "release",
@@ -285,7 +291,7 @@ sdk_qualify_artifacts() {
         self.assertNotIn("make ", self.trace.read_text())
         self.assertNotIn("gh ", self.trace.read_text())
 
-    def test_release_rejects_artifacts_child_before_publication(self):
+    def test_release_rejects_artifacts_child_before_publication(self) -> None:
         selected = self.inputs / "artifacts"
 
         selected.chmod(0o700)
@@ -303,7 +309,7 @@ sdk_qualify_artifacts() {
         self.assertIn("artifacts/ child", publisher_process.stderr)
         self.assertNotIn("gh ", self.trace.read_text())
 
-    def test_failed_release_qualification_prints_a_short_summary_and_retains_evidence(self):
+    def test_failed_release_qualification_prints_a_short_summary_and_retains_evidence(self) -> None:
         (self.root / "prepared").mkdir(mode=0o700)
         (self.root / "pool").mkdir()
         publisher_process = self.run_publisher("failed-qualification", "prepare")
@@ -321,7 +327,7 @@ sdk_qualify_artifacts() {
         self.assertIn("=== END PROVIDER-CORE FAILURE SUMMARY ===", summary.read_text())
         self.assertNotIn("gh ", self.trace.read_text())
 
-    def test_failed_release_build_prints_log_location_and_cause(self):
+    def test_failed_release_build_prints_log_location_and_cause(self) -> None:
         (self.root / "prepared").mkdir(mode=0o700)
         (self.root / "pool").mkdir()
         publisher_process = self.run_publisher("failed-build", "prepare")
@@ -332,7 +338,7 @@ sdk_qualify_artifacts() {
         self.assertTrue((self.root / "prepared/release-build.log").is_file())
         self.assertNotIn("gh ", self.trace.read_text())
 
-    def test_matching_url_rewrite_or_unreadable_configuration_stops_before_github(self):
+    def test_matching_url_rewrite_or_unreadable_configuration_stops_before_github(self) -> None:
         for scenario in ("matching", "config-error"):
             with self.subTest(scenario=scenario):
                 self.trace.unlink(missing_ok=True)
@@ -346,7 +352,7 @@ sdk_qualify_artifacts() {
                 self.assertNotIn("git push", calls)
                 self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
 
-    def test_existing_release_and_uncertain_api_result_never_push(self):
+    def test_existing_release_and_uncertain_api_result_never_push(self) -> None:
         for scenario in ("existing", "api-error", "api-aborted", "malformed"):
             with self.subTest(scenario=scenario):
                 self.trace.unlink(missing_ok=True)
@@ -436,6 +442,83 @@ sdk_qualify_artifacts() {
         self.assertEqual(0, resumed.returncode, msg=resumed.stderr)
         self.assertEqual(10, self.trace.read_text().count("--method POST"))
 
+    def test_publication_with_lost_acknowledgement_repairs_listing_without_remote_writes(self) -> None:
+        listing = self.root / "simple/provider-core.html"
+
+        listing.parent.mkdir()
+        listing.write_bytes(b"previous release")
+        interrupted = self.run_publisher("publish-ack-lost", "release")
+
+        self.assertNotEqual(0, interrupted.returncode)
+        self.assertTrue(pathlib.Path(str(self.trace) + ".published").exists())
+        self.assertEqual(b"previous release", listing.read_bytes())
+        uploaded = pathlib.Path(str(self.trace) + ".uploads")
+        prior_assets = {path.name: path.read_bytes() for path in uploaded.iterdir()}
+
+        self.trace.write_text("")
+        resumed = self.run_publisher("publish", "release")
+
+        self.assertEqual(0, resumed.returncode, msg=resumed.stderr)
+        self.assertEqual((self.inputs / "artifacts/provider_core-0.2.0-simple.html").read_bytes(), listing.read_bytes())
+        self.assertIn("Confirmed already published", resumed.stdout)
+        calls = self.trace.read_text()
+
+        self.assertIn("tagCommit { oid }", calls)
+        self.assertIn("releases/assets/", calls)
+
+        for forbidden in (
+            "git tag",
+            "refs/tags/",
+            "release create",
+            "--method POST",
+            "--method PATCH",
+            "--method DELETE",
+        ):
+            self.assertNotIn(forbidden, calls)
+
+        self.assertEqual(prior_assets, {path.name: path.read_bytes() for path in uploaded.iterdir()})
+
+    def test_public_release_mismatch_preserves_listing_without_remote_writes(self) -> None:
+        listing = self.root / "simple/provider-core.html"
+
+        listing.parent.mkdir()
+        listing.write_bytes(b"previous release")
+
+        for scenario in (
+            "resume-wrong-title",
+            "resume-wrong-notes",
+            "resume-duplicate",
+            "resume-not-uploaded",
+            "unexpected-asset",
+            "resume-wrong-bytes",
+            "wrong-draft-tag",
+            "wrong-remote-tag",
+            "missing-asset",
+        ):
+            with self.subTest(scenario=scenario):
+                self.reset_remote_fixture()
+                self.assertNotEqual(0, self.run_publisher("publish-ack-lost", "release").returncode)
+
+                if scenario == "missing-asset":
+                    (pathlib.Path(str(self.trace) + ".uploads") / "release-test.log").unlink()
+
+                self.trace.write_text("")
+                resumed = self.run_publisher(scenario, "release")
+
+                self.assertNotEqual(0, resumed.returncode)
+                self.assertEqual(b"previous release", listing.read_bytes())
+                calls = self.trace.read_text()
+
+                for forbidden in (
+                    "git tag",
+                    "refs/tags/",
+                    "release create",
+                    "--method POST",
+                    "--method PATCH",
+                    "--method DELETE",
+                ):
+                    self.assertNotIn(forbidden, calls)
+
     def test_draft_metadata_changed_during_resume_is_not_published(self) -> None:
         self.assertNotEqual(0, self.run_publisher("create-ack-lost", "release").returncode)
         self.trace.write_text("")
@@ -447,7 +530,7 @@ sdk_qualify_artifacts() {
         self.assertIn("--method POST", calls)
         self.assertNotIn("--method PATCH", calls)
 
-    def test_duplicate_malformed_or_incomplete_receipts_never_reach_github(self):
+    def test_duplicate_malformed_or_incomplete_receipts_never_reach_github(self) -> None:
         for receipts in (
             self.receipts + self.receipts.splitlines()[0] + "\n",
             self.receipts.replace("QUALIFIED_SHA256 ", "QUALIFIED_SHA256 broken ", 1),
@@ -462,7 +545,7 @@ sdk_qualify_artifacts() {
                 self.assertRegex(publisher_process.stderr, "artifact receipt|artifact name|every artifact hash")
                 self.assertNotIn("gh ", self.trace.read_text())
 
-    def test_downloaded_artifact_change_leaves_the_release_draft(self):
+    def test_downloaded_artifact_change_leaves_the_release_draft(self) -> None:
         publisher_process = self.run_publisher("corrupt", "release")
 
         self.assertEqual(2, publisher_process.returncode, msg=publisher_process.stderr)
@@ -474,7 +557,7 @@ sdk_qualify_artifacts() {
         self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
         self.assertTrue((self.inputs / "artifacts").is_dir())
 
-    def test_uncertain_publication_preserves_previous_listing(self):
+    def test_uncertain_publication_preserves_previous_listing(self) -> None:
         listing = self.root / "simple/provider-core.html"
 
         listing.parent.mkdir()
@@ -486,7 +569,7 @@ sdk_qualify_artifacts() {
         self.assertEqual(b"previous release", listing.read_bytes())
         self.assertEqual([listing], list(listing.parent.iterdir()))
 
-    def test_listing_write_failure_reports_already_public_release(self):
+    def test_listing_write_failure_reports_already_public_release(self) -> None:
         listing = self.root / "simple/provider-core.html"
 
         listing.mkdir(parents=True)
@@ -498,7 +581,15 @@ sdk_qualify_artifacts() {
         self.assertTrue(listing.is_dir())
         self.assertEqual([listing], list(listing.parent.iterdir()))
 
-    def test_only_byte_verified_assets_are_made_public(self):
+        listing.rmdir()
+        self.trace.write_text("")
+        resumed = self.run_publisher("publish", "release")
+
+        self.assertEqual(0, resumed.returncode, msg=resumed.stderr)
+        self.assertEqual((self.inputs / "artifacts/provider_core-0.2.0-simple.html").read_bytes(), listing.read_bytes())
+        self.assertNotIn("--method PATCH", self.trace.read_text())
+
+    def test_only_byte_verified_assets_are_made_public(self) -> None:
         listing = self.root / "simple/provider-core.html"
 
         listing.parent.mkdir()
@@ -523,7 +614,7 @@ sdk_qualify_artifacts() {
         self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
         self.assertTrue((self.inputs / "artifacts").is_dir())
 
-    def test_unidentified_created_draft_stays_unpublished_without_another_create(self):
+    def test_unidentified_created_draft_stays_unpublished_without_another_create(self) -> None:
         publisher_process = self.run_publisher("draft-unknown", "release")
 
         self.assertEqual(2, publisher_process.returncode, msg=publisher_process.stderr)
@@ -534,7 +625,7 @@ sdk_qualify_artifacts() {
         self.assertNotIn("--method PATCH", calls)
         self.assertFalse((self.root / "simple/provider-core.html").exists())
 
-    def test_draft_with_changed_tag_stays_unpublished(self):
+    def test_draft_with_changed_tag_stays_unpublished(self) -> None:
         publisher_process = self.run_publisher("wrong-draft-tag", "release")
 
         self.assertNotEqual(0, publisher_process.returncode, msg=publisher_process.stderr)
@@ -542,7 +633,7 @@ sdk_qualify_artifacts() {
         self.assertNotIn("--method PATCH", self.trace.read_text())
         self.assertFalse((self.root / "simple/provider-core.html").exists())
 
-    def test_unexpected_uploaded_asset_stays_unpublished(self):
+    def test_unexpected_uploaded_asset_stays_unpublished(self) -> None:
         publisher_process = self.run_publisher("unexpected-asset", "release")
 
         self.assertNotEqual(0, publisher_process.returncode, msg=publisher_process.stderr)
@@ -550,7 +641,7 @@ sdk_qualify_artifacts() {
         self.assertNotIn("--method PATCH", self.trace.read_text())
         self.assertFalse((self.root / "simple/provider-core.html").exists())
 
-    def test_unknown_native_retirement_stops_before_any_tag_or_draft_effect(self):
+    def test_unknown_native_retirement_stops_before_any_tag_or_draft_effect(self) -> None:
         # This case substitutes the native boundary in the copied controller;
         # dependency capture still authenticates the independently issued hub.
         with (self.root / "packages/provider-core/sdk_build/provider_core.sh").open("a") as sdk_recipe:
@@ -613,7 +704,7 @@ inference_native() {
         self.addCleanup(shutil.rmtree, retained_control)
         self.assertTrue(retained_control.is_dir())
 
-    def test_failed_git_status_cannot_be_treated_as_clean_source(self):
+    def test_failed_git_status_cannot_be_treated_as_clean_source(self) -> None:
         publisher_process = self.run_publisher("status-error", "release")
 
         self.assertEqual(2, publisher_process.returncode, msg=publisher_process.stderr)

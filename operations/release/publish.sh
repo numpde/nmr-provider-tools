@@ -196,11 +196,15 @@ resource_status=0
 operation_call 'existing GitHub release inspection' 30 stdio bash "$github_publication" inspect-release "$repository" "$tag" \
     > "$scratch/existing-release" 2> "$scratch/existing-release.stderr" || resource_status=$?
 draft_id=
+release_state=absent
 case "$(python3 -I -S -B "$github_validation" lookup "$resource_status" "$scratch/existing-release")" in
     exists)
-        draft_id=$(python3 -I -S -B "$github_validation" draft-id "$tag" "$scratch/existing-release") \
-            || fail 'This release is not an identified unpublished draft; published assets must never be replaced.'
-        operation_call 'inspect resumable GitHub draft assets' 120 stdio bash "$github_publication" inspect-draft-assets \
+        observed_identity=$(python3 -I -S -B "$github_validation" identity "$tag" "$commit" "$scratch/existing-release") \
+            || fail 'Cannot identify the release and its qualified source; no remote writes were attempted.'
+        read -r draft_id release_state <<< "$observed_identity"
+        existing_asset_action=inspect-draft-assets
+        if [[ $release_state == published ]]; then existing_asset_action=download-published; fi
+        operation_call 'inspect existing GitHub release assets' 120 stdio bash "$github_publication" "$existing_asset_action" \
             "$repository" "$draft_id" "$tag" "$package $version" "$scratch/release-notes.md" \
             "$scratch/existing-assets" "${names[@]}" release-build.log release-test.log
         for name in "${names[@]}" release-build.log release-test.log; do
@@ -208,57 +212,64 @@ case "$(python3 -I -S -B "$github_validation" lookup "$resource_status" "$scratc
             if [[ $name == release-build.log || $name == release-test.log ]]; then qualified_file=$scratch/$name; fi
             if [[ -f $scratch/existing-assets/$name ]]; then
                 cmp -- "$qualified_file" "$scratch/existing-assets/$name" \
-                    || fail 'Existing draft bytes differ from the qualified release; no assets were uploaded or replaced.'
+                    || fail 'Existing release bytes differ from the qualified release; no remote writes were attempted.'
             fi
         done
         ;;
     absent) ;;
     *) fail 'Cannot establish release absence; inspect the retained response before retrying.' ;;
 esac
-if git show-ref --verify --quiet "refs/tags/$tag"; then
-    [[ $(git rev-parse "$tag^{}") == "$commit" ]] || fail 'The existing local tag identifies another source commit.'
+if [[ $release_state == published ]]; then
+    require_unchanged_source
+    printf 'Confirmed already published %s\n' "$(github_release_url "$repository" "$tag")"
 else
-    git tag -a "$tag" "$commit" -m "Release $package $version"
-fi
-require_unchanged_source
-operation_call --effect 'release tag push' 120 stdio bash "$github_publication" push-tag "$push_url" "refs/tags/$tag:refs/tags/$tag"
-operation_effect_pending=false
-if [[ -z $draft_id ]]; then
-    operation_call --effect 'draft release creation' 120 stdio bash "$github_publication" create-draft "$repository" "$tag" "$package $version" \
-        "$scratch/release-notes.md" "$scratch/assets/"* "$scratch/release-build.log" "$scratch/release-test.log"
+    if git show-ref --verify --quiet "refs/tags/$tag"; then
+        [[ $(git rev-parse "$tag^{}") == "$commit" ]] || fail 'The existing local tag identifies another source commit.'
+    else
+        git tag -a "$tag" "$commit" -m "Release $package $version"
+    fi
+    require_unchanged_source
+    operation_call --effect 'release tag push' 120 stdio bash "$github_publication" push-tag "$push_url" "refs/tags/$tag:refs/tags/$tag"
     operation_effect_pending=false
-    operation_call 'created draft inspection' 30 stdio bash "$github_publication" inspect-release "$repository" "$tag" > "$scratch/draft-release"
-    draft_id=$(python3 -I -S -B "$github_validation" draft-id "$tag" "$scratch/draft-release") \
-        || fail 'Cannot identify the created draft; retain it and inspect the captured response before continuing.'
-else
-    for name in "${names[@]}" release-build.log release-test.log; do
-        [[ ! -f $scratch/existing-assets/$name ]] || continue
-        qualified_file=$scratch/assets/$name
-        if [[ $name == release-build.log || $name == release-test.log ]]; then qualified_file=$scratch/$name; fi
-        operation_call --effect 'upload missing qualified draft asset' 120 stdio \
-            bash "$github_publication" upload-asset "$repository" "$draft_id" "$qualified_file"
+    if [[ -z $draft_id ]]; then
+        operation_call --effect 'draft release creation' 120 stdio bash "$github_publication" create-draft "$repository" "$tag" "$package $version" \
+            "$scratch/release-notes.md" "$scratch/assets/"* "$scratch/release-build.log" "$scratch/release-test.log"
         operation_effect_pending=false
+        operation_call 'created draft inspection' 30 stdio bash "$github_publication" inspect-release "$repository" "$tag" > "$scratch/draft-release"
+        observed_identity=$(python3 -I -S -B "$github_validation" identity "$tag" "$commit" "$scratch/draft-release") \
+            || fail 'Cannot identify the created draft; retain it and inspect the captured response before continuing.'
+        read -r draft_id release_state <<< "$observed_identity"
+        [[ $release_state == draft ]] || fail 'The created release is already public; retry to verify it without publication writes.'
+    else
+        for name in "${names[@]}" release-build.log release-test.log; do
+            [[ ! -f $scratch/existing-assets/$name ]] || continue
+            qualified_file=$scratch/assets/$name
+            if [[ $name == release-build.log || $name == release-test.log ]]; then qualified_file=$scratch/$name; fi
+            operation_call --effect 'upload missing qualified draft asset' 120 stdio \
+                bash "$github_publication" upload-asset "$repository" "$draft_id" "$qualified_file"
+            operation_effect_pending=false
+        done
+    fi
+    operation_call 'uploaded draft acquisition' 120 stdio bash "$github_publication" download-draft "$repository" "$draft_id" "$tag" "$package $version" "$scratch/release-notes.md" \
+        "$scratch/downloaded" "${names[@]}" release-build.log release-test.log
+    downloaded=("$scratch/downloaded/"*)
+    [[ ${#downloaded[@]} == $((${#names[@]} + 2)) ]] || fail 'Downloaded draft asset set differs from the qualified public files.'
+    for name in "${names[@]}"; do
+        cmp -- "$scratch/assets/$name" "$scratch/downloaded/$name" \
+            || fail 'Downloaded artifact differs from the qualified bytes; retain the draft for inspection.'
     done
+    for name in release-build.log release-test.log; do
+        cmp -- "$scratch/$name" "$scratch/downloaded/$name" \
+            || fail 'Downloaded qualification log differs; retain the draft for inspection.'
+    done
+    if ! operation_call --effect 'verified release publication' 30 stdio bash "$github_publication" publish-draft "$repository" "$draft_id" > "$scratch/published-release"; then
+        fail 'Cannot confirm release publication; inspect the GitHub release before retrying. The checkout listing was not changed.'
+    fi
+    python3 -I -S -B "$github_validation" published "$draft_id" "$tag" "$scratch/published-release" \
+        || fail 'Cannot confirm the verified draft became public; inspect the captured response. The checkout listing was not changed.'
+    operation_effect_pending=false
+    printf 'Published %s\n' "$(github_release_url "$repository" "$tag")"
 fi
-operation_call 'uploaded draft acquisition' 120 stdio bash "$github_publication" download-draft "$repository" "$draft_id" "$tag" "$package $version" "$scratch/release-notes.md" \
-    "$scratch/downloaded" "${names[@]}" release-build.log release-test.log
-downloaded=("$scratch/downloaded/"*)
-[[ ${#downloaded[@]} == $((${#names[@]} + 2)) ]] || fail 'Downloaded draft asset set differs from the qualified public files.'
-for name in "${names[@]}"; do
-    cmp -- "$scratch/assets/$name" "$scratch/downloaded/$name" \
-        || fail 'Downloaded artifact differs from the qualified bytes; retain the draft for inspection.'
-done
-for name in release-build.log release-test.log; do
-    cmp -- "$scratch/$name" "$scratch/downloaded/$name" \
-        || fail 'Downloaded qualification log differs; retain the draft for inspection.'
-done
-if ! operation_call --effect 'verified release publication' 30 stdio bash "$github_publication" publish-draft "$repository" "$draft_id" > "$scratch/published-release"; then
-    fail 'Cannot confirm release publication; inspect the GitHub release before retrying. The checkout listing was not changed.'
-fi
-python3 -I -S -B "$github_validation" published "$draft_id" "$tag" "$scratch/published-release" \
-    || fail 'Cannot confirm the verified draft became public; inspect the captured response. The checkout listing was not changed.'
-operation_effect_pending=false
-printf 'Published %s\n' "$(github_release_url "$repository" "$tag")"
 # Source qualification is finished. The subsequent index commit pins these published bytes.
 update_listing() (
     mkdir -p -- "$root/simple" || exit
@@ -269,7 +280,7 @@ update_listing() (
         mv -T -- "$temporary" "$root/simple/$package.html"
 )
 if ! update_listing; then
-    printf 'The release is public, but updating simple/%s.html failed. Copy %s/artifacts/%s there, then commit and push the listing. Do not repeat release publication.\n' "$package" "$publication_inputs" "$listing" >&2
+    printf 'The release is public, but updating simple/%s.html failed. Copy %s/artifacts/%s there, then commit and push the listing. Retry the same command to verify the public release and repair the listing.\n' "$package" "$publication_inputs" "$listing" >&2
     exit 2
 fi
 printf 'Generated simple/%s.html from the published wheel. Commit and push this file, then pin that commit in the raw package-page URL.\n' "$package"

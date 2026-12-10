@@ -232,8 +232,11 @@ previous release evidence.
 Rerunning publication with the same committed source and qualified `ARTIFACTS`
 can resume a matching unpublished draft. The publisher checks its title, notes
 and existing asset bytes, uploads only missing assets, then verifies the complete
-draft and publishes it. A mismatch or an already published release stops for
-inspection; existing assets are never replaced.
+draft and publishes it. If publication succeeded but its acknowledgement or
+local listing update was lost, the same command verifies the public release's
+source tag, metadata and complete asset bytes without remote writes. In the SDK,
+it also repairs the generated listing. A mismatch stops for inspection; existing
+assets are never replaced.
 
 The release includes the wheel's exact `.metadata` sidecar and a generated
 `provider_core-VERSION-simple.html` listing with wheel and metadata hashes.
