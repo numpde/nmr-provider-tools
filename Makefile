@@ -128,6 +128,13 @@ override DEPLOYMENT_INPUT := $(value DEPLOYMENT)
 export DEPLOYMENT_INPUT
 endif
 
+unexport PROVIDER_CONTAINER PROVIDER_CONTAINER_INPUT PROVIDER_CONTAINER_INPUT_ORIGIN
+override export PROVIDER_CONTAINER_INPUT_ORIGIN := $(origin PROVIDER_CONTAINER)
+ifeq ($(origin PROVIDER_CONTAINER),command line)
+override PROVIDER_CONTAINER_INPUT := $(value PROVIDER_CONTAINER)
+export PROVIDER_CONTAINER_INPUT
+endif
+
 unexport SHARED_SETTINGS
 unexport SHARED_SETTINGS_INPUT
 unexport SHARED_SETTINGS_INPUT_ORIGIN
@@ -307,6 +314,8 @@ help:
 	  'make tests/deployment/proxy-grants Verify host proxy replacement and reuse admission without an Engine.' \
 	  'make delivery/deployment/up DEPLOYMENT=<name> Start or replace the outbox; retain its queue and the running proxy.' \
 	  'make delivery/deployment/update DEPLOYMENT=<name> WHEELHOUSE=<cache-dir> Prepare and apply the outbox release; retain its queue and running proxy.' \
+	  'make delivery/deployment/diagnose-dns DEPLOYMENT=<name> PROVIDER_CONTAINER=<full id> API_ORIGIN=https://host Observe DNS through the existing proxy; requires host tcpdump capture permission.' \
+	  'make delivery/deployment/diagnose-dns/plan Use the same inputs to inspect the plan without capture or probes.' \
 	  'make delivery/deployment/proxy/restart DEPLOYMENT=<name> Replace the proxy; active connections can be interrupted and its socket volume is retained.' \
 	  'make delivery/deployment/down PROJECT=<compose-project> Stop shared delivery and preserve all volumes.' \
 	  'make delivery/deployment/status PROJECT=<compose-project> Inspect installed service state.' \
@@ -482,6 +491,14 @@ delivery/deployment/proxy/restart:
 
 delivery/deployment/down:
 	bash operations/delivery/deploy.sh down
+
+.PHONY: delivery/deployment/diagnose-dns
+delivery/deployment/diagnose-dns:
+	bash operations/delivery/diagnose_dns.sh
+
+.PHONY: delivery/deployment/diagnose-dns/plan
+delivery/deployment/diagnose-dns/plan:
+	bash operations/delivery/diagnose_dns.sh --plan-only
 
 delivery/deployment/status:
 	bash operations/delivery/deploy.sh status
