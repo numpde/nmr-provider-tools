@@ -14,6 +14,7 @@ import asyncio
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from functools import partial
 import reprlib
 import socket
 import time
@@ -848,7 +849,7 @@ class _ProcessOperation:
         while True:
             if (self.observation_task is None) or self.observation_task.done():
                 before = self._barriers()
-                self.observation_task = _start_owned_task(lambda: self._observe_remote(before))
+                self.observation_task = _start_owned_task(partial(self._observe_remote, before))
 
             # Return cached facts when the caller's wait is exhausted. The
             # original remote observation remains owned and will publish later.
@@ -1372,11 +1373,15 @@ class ProcessExecutionHost:
         return hosted
 
     @property
-    def identity(self):
+    def identity(self) -> str:
+        """Return the hosted allocation's SDK owner identity."""
+
         return self.hosted.allocation.host
 
     @property
-    def allocations(self):
+    def allocations(self) -> frozenset[AllocationRef]:
+        """Retain the hosted allocation until its resource retirement is confirmed."""
+
         return frozenset() if ((self.hosted is None) or self.retired) else frozenset({self.hosted.allocation})
 
     def _channel_failure(self, cause):
@@ -1514,14 +1519,14 @@ class ProcessExecutionHost:
         return analysis
 
     @property
-    def _worker_exited(self):
+    def _worker_exited(self) -> bool:
         return (self.session.original_exit is not None) or (self.session.retirement is not None)
 
-    def _release_analysis(self, analysis):
+    def _release_analysis(self, analysis: _ProcessAnalysis) -> None:
         if self.active_analysis is analysis:
             self.active_analysis = None
 
-    def source_workspace(self, *, analysis, expires_at):
+    def source_workspace(self, *, analysis: _ProcessAnalysis, expires_at: float) -> ProcessSourceWorkspace:
         """Retain a client before opening its runner-owned source workspace."""
 
         require_running_loop(self.loop)
@@ -1555,7 +1560,7 @@ class ProcessExecutionHost:
 
         return self.retirement
 
-    async def retire_worker(self, *, deadline):
+    async def retire_worker(self, *, deadline: float) -> CleanupObservation:
         """Stop and confirm this process host by the caller's monotonic deadline.
 
         Unlike retire_readers(), this does not retain a settled warm worker.
@@ -1601,7 +1606,7 @@ class ProcessExecutionHost:
         return observation
 
     @property
-    def reader_retirement_seconds(self):
+    def reader_retirement_seconds(self) -> float:
         """Scientific grace plus this session's aggregate native allowance.
 
         The runner's configured TERM/KILL/reap/scratch envelope must fit its
@@ -1611,7 +1616,7 @@ class ProcessExecutionHost:
 
         return self.retirement_seconds + self.session.retirement_seconds
 
-    async def retire_readers(self, *, analysis, deadline):
+    async def retire_readers(self, *, analysis: _ProcessAnalysis, deadline: float) -> CleanupObservation:
         """Seal one owned analysis, retaining the warm worker when it settles.
 
         Reserve the native allowance before the absolute monotonic deadline.
@@ -1673,10 +1678,109 @@ class ProcessExecutionHost:
 
         return await self.native.observe_exit(wait_seconds=wait_seconds)
 
-    async def _shutdown(self):
+    async def _close_science(
+        self,
+        *,
+        deadline: float,
+        record_failure: Callable[[str, BaseException], None],
+    ) -> None:
+        """Join original startup and scientific cleanup under one captured grace."""
+
+        try:
+            await asyncio.shield(self.start_task)
+        except BaseException as cause:
+            if not self.start_failure_observed:
+                record_failure("initialization", cause)
+
+        if self.channel is None:
+            return
+
+        if self.active_analysis is not None:
+            control = self.active_analysis.close()
+
+            await asyncio.shield(control.task)
+
+            for failure in control.failures:
+                record_failure(failure.phase, failure.cause)
+
+        await _join_originals(tuple(task for task in self.cleanups if task is not self.retirement.task))
+
+        observed = await self._exchange_async(
+            {"action": "retire"},
+            seconds=max(0, deadline - time.monotonic()),
+            accept=_cleanup_observation,
+        )
+
+        self.scientific_retirement = observed
+
+        for failure in observed.failures:
+            record_failure(failure.phase, failure.cause)
+
+        if not (observed.settled):
+            raise RemoteScienceError(f"{observed.settled=} should be True after scientific cleanup")
+
+    async def _retire_native(self, *, record_failure: Callable[[str, BaseException], None]) -> None:
+        """Attempt native retirement without renewing its original allowance."""
+
+        if (self.scientific_retirement is None) or (not self.scientific_retirement.settled):
+            try:
+                # Stop intent is retained even when the original connect has
+                # not begun. A late setup must not acquire an unowned child.
+                self.native.request_stop()
+            except BaseException as cause:
+                record_failure("native_stop", cause)
+
+            if self.channel is not None:
+                try:
+                    self.channel.interrupt()
+                except OSError as cause:
+                    record_failure("channel_stop", cause)
+
+        setup = self.native.setup
+
+        no_worker = (
+            (setup is None) or
+            (
+                (not self.session.control_connected) and
+                isinstance(self.native.setup_failure, (RunnerStartupStopped, RunnerStartupUnavailable))
+            )
+        )
+
+        if not no_worker:
+            try:
+                if (self.scientific_retirement is not None) and self.scientific_retirement.settled:
+                    try:
+                        # Leave half of this original native allowance for
+                        # stop and join if interpreter exit itself stalls.
+                        await self.native.observe_retirement(wait_seconds=self.session.retirement_seconds / 2)
+                    except TimeoutError as observation_timeout:
+                        try:
+                            self.native.request_stop()
+                        except BaseException as cause:
+                            record_failure("native_stop", cause)
+
+                        remaining_retirement_seconds = self.native.retirement_deadline - time.monotonic()
+
+                        if not (0 < remaining_retirement_seconds):
+                            raise TimeoutError(
+                                f"{self.native.retirement_deadline=} expired with {remaining_retirement_seconds=}"
+                            ) from observation_timeout
+
+                        await self.native.join_retirement(wait_seconds=remaining_retirement_seconds)
+                else:
+                    await self.native.observe_retirement(wait_seconds=self.session.retirement_seconds)
+            except BaseException as cause:
+                record_failure("native_retirement", cause)
+
+                try:
+                    self.native.request_stop()
+                except BaseException as stop:
+                    record_failure("native_stop", stop)
+
+    async def _shutdown(self) -> CleanupObservation:
         failures = []
 
-        def record(phase, cause):
+        def record_failure(phase: str, cause: BaseException) -> None:
             if not any((failure.cause is cause) for failure in failures):
                 failures.append(Failure(phase, cause))
 
@@ -1698,41 +1802,9 @@ class ProcessExecutionHost:
         if not self._reader_stop_requested:
             science_deadline += self.retirement_seconds
 
-        async def close_science():
-            try:
-                await asyncio.shield(self.start_task)
-            except BaseException as cause:
-                if not self.start_failure_observed:
-                    record("initialization", cause)
-
-            if self.channel is None:
-                return
-
-            if self.active_analysis is not None:
-                control = self.active_analysis.close()
-
-                await asyncio.shield(control.task)
-
-                for failure in control.failures:
-                    record(failure.phase, failure.cause)
-
-            await _join_originals(tuple(task for task in self.cleanups if task is not self.retirement.task))
-
-            observed = await self._exchange_async(
-                {"action": "retire"},
-                seconds=max(0, science_deadline - time.monotonic()),
-                accept=_cleanup_observation,
-            )
-
-            self.scientific_retirement = observed
-
-            for failure in observed.failures:
-                record(failure.phase, failure.cause)
-
-            if not (observed.settled):
-                raise RemoteScienceError(f"{observed.settled=} should be True after scientific cleanup")
-
-        self.scientific_shutdown_task = _start_owned_task(close_science)
+        self.scientific_shutdown_task = _start_owned_task(
+            partial(self._close_science, deadline=science_deadline, record_failure=record_failure),
+        )
 
         try:
             await asyncio.wait_for(
@@ -1740,62 +1812,11 @@ class ProcessExecutionHost:
                 timeout=max(0, science_deadline - time.monotonic()),
             )
         except BaseException as cause:
-            record("cleanup", cause)
+            record_failure("cleanup", cause)
 
         self.draining = True
 
-        if (self.scientific_retirement is None) or (not self.scientific_retirement.settled):
-            try:
-                # Stop intent is retained even when the original connect has
-                # not begun. A late setup must not acquire an unowned child.
-                self.native.request_stop()
-            except BaseException as cause:
-                record("native_stop", cause)
-
-            if self.channel is not None:
-                try:
-                    self.channel.interrupt()
-                except OSError as cause:
-                    record("channel_stop", cause)
-
-        setup = self.native.setup
-
-        no_worker = (
-            (setup is None) or
-            (
-                (not self.session.control_connected) and
-                isinstance(self.native.setup_failure, (RunnerStartupStopped, RunnerStartupUnavailable))
-            )
-        )
-
-        if not no_worker:
-            try:
-                if (self.scientific_retirement is not None) and self.scientific_retirement.settled:
-                    try:
-                        # Leave half of this original native allowance for
-                        # stop and join if interpreter exit itself stalls.
-                        await self.native.observe_retirement(wait_seconds=self.session.retirement_seconds / 2)
-                    except TimeoutError:
-                        try:
-                            self.native.request_stop()
-                        except BaseException as cause:
-                            record("native_stop", cause)
-
-                        remaining_retirement_seconds = self.native.retirement_deadline - time.monotonic()
-
-                        if not (0 < remaining_retirement_seconds):
-                            raise TimeoutError(f"{self.native.retirement_deadline=} expired with {remaining_retirement_seconds=}")
-
-                        await self.native.join_retirement(wait_seconds=remaining_retirement_seconds)
-                else:
-                    await self.native.observe_retirement(wait_seconds=self.session.retirement_seconds)
-            except BaseException as cause:
-                record("native_retirement", cause)
-
-                try:
-                    self.native.request_stop()
-                except BaseException as stop:
-                    record("native_stop", stop)
+        await self._retire_native(record_failure=record_failure)
 
         # Both control readers retain their own fixed I/O deadlines. Join their
         # originals, including after caller timeout, before closing their FDs.
@@ -1813,13 +1834,13 @@ class ProcessExecutionHost:
                     ):
                         continue
 
-                    record("native_retirement", cause)
+                    record_failure("native_retirement", cause)
 
         if self.native.stop_failure is not None:
-            record("native_stop", self.native.stop_failure)
+            record_failure("native_stop", self.native.stop_failure)
 
         if self.native.exit_failure is not None:
-            record("native_exit_observation", self.native.exit_failure)
+            record_failure("native_exit_observation", self.native.exit_failure)
 
         await _join_originals((self.start_task, self.scientific_shutdown_task))
         await _join_originals(tuple(task for task in self.cleanups if task is not self.retirement.task))
@@ -1841,10 +1862,10 @@ class ProcessExecutionHost:
         self.retired = no_worker or ((receipt is not None) and receipt.scratch_released)
 
         if (receipt is not None) and (receipt.returncode != 0):
-            record("worker", RemoteScienceError(f"Scientific worker exited with {receipt.returncode=}"))
+            record_failure("worker", RemoteScienceError(f"Scientific worker exited with {receipt.returncode=}"))
 
         if not self.retired:
-            record(
+            record_failure(
                 "native_retirement",
                 RemoteScienceError("Scientific worker or scratch retirement remains unconfirmed")
             )
@@ -1854,7 +1875,7 @@ class ProcessExecutionHost:
         except BaseException as cause:
             self.retired = False
 
-            record("channel_cleanup", cause)
+            record_failure("channel_cleanup", cause)
 
         if self.retired:
             self.active_analysis = None
