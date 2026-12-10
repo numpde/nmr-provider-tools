@@ -532,3 +532,42 @@ complete. The goal remains open for the pending restoration decision; do not
 mark all six providers active or the full API gate green. Final checkout and
 push readback follows this note's commit. Failed-check logs, qualified release
 artifacts and original unknown evidence remain available for investigation.
+
+2026-12-10 completion audit: full API gate and eighth retention owner
+-------------------------------------------------------------------
+At API commit 10d8c53d, the unchanged native make check/repository gate passed
+528 cases in fifty modules with four workers (751.181s), followed by all 58
+package repository checks. Both earlier timeout cases passed within that full
+parallel gate; no deadline, worker-count or resource allowance was weakened.
+This proves the current full-gate pass, not the cause of the earlier timeouts.
+The read-only resource samples alone do not establish that contention caused them.
+
+Both real test records, 20261209-235056-941313_test and
+20261210-000331-793574_test, report success/exit zero and exact retired helper
+proof. Their inputs contain only request.json after native compaction. The old
+unknown image intent remains 286 bytes and was not falsely retired.
+
+The completion audit found one remaining automatic-retention gap: API checkouts
+use the shared run records but had no daily record cleanup scheduled. After an
+independent source/authority audit, native make tmp/clean succeeded on both local
+and ProArt API-tools checkouts. Existing make tmp/timer/install then installed
+provider-tmp-e91c8e2772fac203808e on both hosts, enabled and active. It follows the
+checkout's pinned SDK and invokes only work.py clean; it has no engine endpoint
+or image-retirement command. API runtime image lifecycle remains with its own
+owner. Both exact services also ran successfully through systemd with exit zero.
+The timer changes user systemd state, not API application deployment.
+
+There are now eight shared record-retention timers on each host: seven also have
+explicit science-engine image-retirement authority; the API timer cleans run files and payloads only, with no engine authority.
+Original unknown/unfinished records and dependency protection remain in force.
+Neither NMRPeak nor NMRNet was restarted, and nmr-vps received no mutations.
+
+Current closure checklist:
+[x] Shared source, immutable releases, all eight host adoptions and 23 runtime locks.
+[x] Sixteen ProArt images built; four provider activations independently verified.
+[x] Both historical holds closed with original exit/effect uncertainty preserved.
+[x] Common cleanup on both hosts, including the API's separate run-record retention timer.
+[x] Full API repository gate, focused proofs and actual finished-payload compaction.
+[x] Five-hour minimum, independent audits and clean/pushed checkout readback.
+[ ] Restore the two stopped provider processes after the pending approval is answered.
+The goal remains active; production restoration is the remaining required action.
