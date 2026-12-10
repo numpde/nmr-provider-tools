@@ -4,11 +4,59 @@ printf 'gh %s\n' "$*" >> "$PUBLISH_TEST_TRACE"
 case "$1 $2" in
     'repo view') printf 'numpde/nmr-provider-tools\n' ;;
     'api --hostname')
-        case "$PUBLISH_TEST_MODE" in
-            existing) printf 'HTTP/2.0 200 OK\r\n\r\n{}\n' ;;
-            api-error) printf 'HTTP/2.0 503 Unavailable\r\n\r\n{}\n'; exit 1 ;;
-            api-aborted) printf 'HTTP/2.0 404 Not Found\r\n\r\n{}\n'; exit 2 ;;
-            *) printf 'HTTP/2.0 404 Not Found\r\n\r\n{}\n'; exit 1 ;;
+        case "$*" in
+            *' graphql '*)
+                case "$PUBLISH_TEST_MODE" in
+                    api-error) printf '{"errors":[{"message":"Unavailable"}]}\n'; exit 1 ;;
+                    api-aborted) printf '{"data":null}\n'; exit 2 ;;
+                    malformed) printf '{"data":{"repository":{}}}\n'; exit ;;
+                esac
+                if [[ -d $PUBLISH_TEST_TRACE.uploads || $PUBLISH_TEST_MODE == existing || $PUBLISH_TEST_MODE == existing-draft ]]; then
+                    if [[ -d $PUBLISH_TEST_TRACE.uploads && $PUBLISH_TEST_MODE == draft-unknown ]]; then
+                        printf '{"data":{"repository":{"release":null}}}\n'
+                    else
+                        printf '{"data":{"repository":{"release":{"databaseId":1234,"tagName":"%s","isDraft":true}}}}\n' "$TAG_INPUT"
+                    fi
+                else
+                    printf '{"data":{"repository":{"release":null}}}\n'
+                fi ;;
+            *'--method PATCH repos/numpde/nmr-provider-tools/releases/1234 -F draft=false')
+                if [[ $PUBLISH_TEST_MODE == publish-error ]]; then exit 1; fi
+                printf '{"id":1234,"tag_name":"%s","draft":false}\n' "$TAG_INPUT" ;;
+            *'releases/assets/'*)
+                asset_path=${!#}
+                asset_number=${asset_path##*/}
+                uploaded_files=("$PUBLISH_TEST_TRACE.uploads/"*)
+                uploaded_file=${uploaded_files[asset_number-1]}
+                cat -- "$uploaded_file"
+                if [[ $PUBLISH_TEST_MODE == corrupt && $uploaded_file == *-release.json ]]; then printf 'changed\n'; fi ;;
+            *'repos/numpde/nmr-provider-tools/releases/1234')
+                python3 -I -S -B - "$PUBLISH_TEST_TRACE.uploads" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+document = {
+    "id": 1234,
+    "tag_name": os.environ["TAG_INPUT"],
+    "draft": True,
+    "assets": [
+        {"id": asset_id, "name": asset.name, "state": "uploaded"}
+        for asset_id, asset in enumerate(sorted(Path(sys.argv[1]).iterdir()), 1)
+    ],
+}
+if os.environ["PUBLISH_TEST_MODE"] == "wrong-draft-tag":
+    document["tag_name"] = "another-release"
+if os.environ["PUBLISH_TEST_MODE"] == "unexpected-asset":
+    document["assets"][0]["name"] = "unexpected"
+print(json.dumps(document))
+PY
+                ;;
+            *'releases/tags/'*)
+                # Published tag lookup cannot establish a draft's absence.
+                printf 'HTTP/2.0 404 Not Found\r\n\r\n{}\n'; exit 1 ;;
+            *) exit 97 ;;
         esac ;;
     'release create')
         mkdir -- "$PUBLISH_TEST_TRACE.uploads"
@@ -18,19 +66,6 @@ case "$1 $2" in
                     cp -- "$argument" "$PUBLISH_TEST_TRACE.uploads/" ;;
             esac
         done ;;
-    'release download')
-        while [[ $# -gt 0 ]]; do
-            if [[ $1 == --dir ]]; then
-                mkdir -- "$2"
-                cp -- "$PUBLISH_TEST_TRACE.uploads/"* "$2/"
-                if [[ $PUBLISH_TEST_MODE == corrupt ]]; then printf 'changed\n' >> "$2/provider_core-0.2.0-release.json"; fi
-                exit
-            fi
-            shift
-        done
-        exit 97 ;;
-    'release edit')
-        if [[ $PUBLISH_TEST_MODE == publish-error ]]; then exit 1; fi
-        exit 0 ;;
+    'release download'|'release edit') printf 'release not found\n' >&2; exit 1 ;;
     *) exit 97 ;;
 esac

@@ -149,8 +149,8 @@ for name in release-build.log release-test.log release-notes.md; do
     [[ -f $scratch/$name && ! -L $scratch/$name ]] || fail 'Release logs and authored notes must be regular files without links.'
 done
 cmp -s -- "${notes[0]}" "$scratch/release-notes.md" || fail 'Prepared release prose differs from the committed authored note; prepare the intended source again.'
-command -v jq >/dev/null || fail 'Install the jq host prerequisite before publishing.'
-[[ $(jq -er '.source_revision' "$scratch/assets/$record") == "$commit" ]] || fail 'Prepared artifacts must identify the current committed source.'
+[[ $(python3 -I -S -B -c 'import json, pathlib, sys; print(json.loads(pathlib.Path(sys.argv[1]).read_text())["source_revision"])' "$scratch/assets/$record") == "$commit" ]] \
+    || fail 'Prepared artifacts must identify the current committed source.'
 
 verify_qualified_artifacts() {
     local marker checksum name extra
@@ -188,14 +188,14 @@ while IFS= read -r -d '' rule; do
 done < "$scratch/url-rewrites"
 github_publication=$root/host/adapters/github_publication.sh
 source "$github_publication"
-source "$root/host/validation/upstream/github_release.sh"
+github_validation=$root/host/validation/upstream/github_release.py
 operation_call 'GitHub repository inspection' 30 stdio bash "$github_publication" inspect-repository "$push_url" > "$scratch/repository"
 repository=$(cat "$scratch/repository")
 [[ $repository == numpde/nmr-provider-tools ]] || fail 'Origin must identify numpde/nmr-provider-tools.'
 resource_status=0
 operation_call 'existing GitHub release inspection' 30 stdio bash "$github_publication" inspect-release "$repository" "$tag" \
     > "$scratch/existing-release" 2> "$scratch/existing-release.stderr" || resource_status=$?
-case "$(github_release_lookup_result "$resource_status" "$scratch/existing-release")" in
+case "$(python3 -I -S -B "$github_validation" lookup "$resource_status" "$scratch/existing-release")" in
     exists) fail 'This GitHub release already exists; published assets must never be replaced.' ;;
     absent) ;;
     *) fail 'Cannot establish release absence; inspect the retained response before retrying.' ;;
@@ -211,7 +211,11 @@ operation_effect_pending=false
 operation_call --effect 'draft release creation' 120 stdio bash "$github_publication" create-draft "$repository" "$tag" "$package $version" \
     "$scratch/release-notes.md" "$scratch/assets/"* "$scratch/release-build.log" "$scratch/release-test.log"
 operation_effect_pending=false
-operation_call 'uploaded draft acquisition' 120 stdio bash "$github_publication" download-draft "$repository" "$tag" "$scratch/downloaded"
+operation_call 'created draft inspection' 30 stdio bash "$github_publication" inspect-release "$repository" "$tag" > "$scratch/draft-release"
+draft_id=$(python3 -I -S -B "$github_validation" draft-id "$tag" "$scratch/draft-release") \
+    || fail 'Cannot identify the created draft; retain it and inspect the captured response before continuing.'
+operation_call 'uploaded draft acquisition' 120 stdio bash "$github_publication" download-draft "$repository" "$draft_id" "$tag" \
+    "$scratch/downloaded" "${names[@]}" release-build.log release-test.log
 downloaded=("$scratch/downloaded/"*)
 [[ ${#downloaded[@]} == $((${#names[@]} + 2)) ]] || fail 'Downloaded draft asset set differs from the qualified public files.'
 for name in "${names[@]}"; do
@@ -222,9 +226,11 @@ for name in release-build.log release-test.log; do
     cmp -- "$scratch/$name" "$scratch/downloaded/$name" \
         || fail 'Downloaded qualification log differs; retain the draft for inspection.'
 done
-if ! operation_call --effect 'verified release publication' 30 stdio bash "$github_publication" publish-draft "$repository" "$tag"; then
+if ! operation_call --effect 'verified release publication' 30 stdio bash "$github_publication" publish-draft "$repository" "$draft_id" > "$scratch/published-release"; then
     fail 'Cannot confirm release publication; inspect the GitHub release before retrying. The checkout listing was not changed.'
 fi
+python3 -I -S -B "$github_validation" published "$draft_id" "$tag" "$scratch/published-release" \
+    || fail 'Cannot confirm the verified draft became public; inspect the captured response. The checkout listing was not changed.'
 operation_effect_pending=false
 printf 'Published %s\n' "$(github_release_url "$repository" "$tag")"
 # Source qualification is finished. The subsequent index commit pins these published bytes.

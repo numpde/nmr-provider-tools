@@ -13,7 +13,15 @@ github_publication_command() {
             exec gh repo view "$1" --json nameWithOwner --jq .nameWithOwner
             ;;
         inspect-release)
-            exec gh api --hostname github.com --include "repos/$1/releases/tags/$2"
+            # REST's tag endpoint only finds published releases; drafts must
+            # participate in the same preflight absence decision.
+            exec gh api --hostname github.com graphql \
+                -f owner="${1%/*}" -f name="${1#*/}" -f tag="$2" \
+                -f query='query($owner: String!, $name: String!, $tag: String!) {
+                    repository(owner: $owner, name: $name) {
+                        release(tagName: $tag) { databaseId tagName isDraft }
+                    }
+                }'
             ;;
         push-tag)
             # Use the CLI identity for this push without changing host credential configuration
@@ -25,10 +33,21 @@ github_publication_command() {
             exec gh release create "$tag" --repo "$repository" --verify-tag --draft --title "$title" --notes-file "$notes" "$@"
             ;;
         download-draft)
-            exec gh release download "$2" --repo "$1" --dir "$3"
+            local repository=$1 release_id=$2 tag=$3 directory=$4 name asset_id
+            shift 4
+            mkdir -- "$directory"
+            gh api --hostname github.com "repos/$repository/releases/$release_id" > "$directory.json"
+            python3 -I -S -B "$(dirname -- "${BASH_SOURCE[0]}")/../validation/upstream/github_release.py" \
+                assets "$release_id" "$tag" "$directory.json" "$@" > "$directory.assets"
+            # Download only the caller's closed roster; remote names never
+            # select a destination path or an arbitrary acquisition URL.
+            while IFS=$'\t' read -r asset_id name; do
+                gh api --hostname github.com -H 'Accept: application/octet-stream' \
+                    "repos/$repository/releases/assets/$asset_id" > "$directory/$name"
+            done < "$directory.assets"
             ;;
         publish-draft)
-            exec gh release edit "$2" --repo "$1" --draft=false
+            exec gh api --hostname github.com --method PATCH "repos/$1/releases/$2" -F draft=false
             ;;
         *) return 2 ;;
     esac

@@ -98,7 +98,7 @@ class PublicationTests(unittest.TestCase):
             "operations/release/publish.sh",
             "packages/provider-core/sdk_build/provider_core.sh",
             "host/adapters/github_publication.sh",
-            "host/validation/upstream/github_release.sh",
+            "host/validation/upstream/github_release.py",
         ):
             target = self.root / name
 
@@ -213,7 +213,11 @@ class PublicationTests(unittest.TestCase):
         )
 
     def test_prepare_keeps_authored_note_and_qualified_files_without_github_access(self):
-        self.note.write_text("# Authored release\n\nWrapped paragraph\ncontinued unchanged.\n")
+        self.note.write_text("# Authored release\n"
+            "\n"
+            "Wrapped paragraph\n"
+            "continued unchanged.\n")
+
         (self.root / "prepared").mkdir(mode=0o700)
         (self.root / "pool").mkdir()
         publisher_process = self.run_publisher("publish", "prepare")
@@ -226,6 +230,7 @@ class PublicationTests(unittest.TestCase):
     def test_prepare_requires_nonempty_authored_release_notes(self):
         self.note.write_text("")
         publisher_process = self.run_publisher("publish", "prepare")
+
         self.assertNotEqual(0, publisher_process.returncode)
         self.assertIn("nonempty authored", publisher_process.stderr)
         self.assertNotIn("make ", self.trace.read_text())
@@ -341,7 +346,7 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
 
     def test_existing_release_and_uncertain_api_result_never_push(self):
-        for scenario in ("existing", "api-error", "api-aborted"):
+        for scenario in ("existing", "existing-draft", "api-error", "api-aborted", "malformed"):
             with self.subTest(scenario=scenario):
                 self.trace.unlink(missing_ok=True)
                 publisher_process = self.run_publisher(scenario, "release")
@@ -349,7 +354,7 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(2, publisher_process.returncode, msg=publisher_process.stderr)
                 calls = self.trace.read_text()
 
-                self.assertIn("gh api --hostname github.com --include", calls)
+                self.assertIn("gh api --hostname github.com graphql", calls)
                 self.assertNotIn("git tag", calls)
                 self.assertNotIn("refs/tags/v0.2.0:refs/tags/v0.2.0", calls)
                 self.assertNotIn("gh release create", calls)
@@ -375,8 +380,8 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(2, publisher_process.returncode, msg=publisher_process.stderr)
         calls = self.trace.read_text()
 
-        self.assertIn("gh release download", calls)
-        self.assertNotIn("gh release edit", calls)
+        self.assertIn("releases/assets/", calls)
+        self.assertNotIn("--method PATCH", calls)
         self.assertFalse((self.root / "simple/provider-core.html").exists())
         self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
         self.assertTrue((self.inputs / "artifacts").is_dir())
@@ -415,10 +420,12 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(0, publisher_process.returncode, msg=publisher_process.stderr)
         calls = self.trace.read_text()
 
-        self.assertLess(calls.index("gh release download"), calls.index("gh release edit"))
+        self.assertLess(calls.index("releases/assets/"), calls.index("--method PATCH"))
         self.assertEqual(11, len(list(pathlib.Path(str(self.trace) + ".uploads").iterdir())))
         self.assertEqual(b"package listing", (self.root / "simple/provider-core.html").read_bytes())
-        self.assertIn("--draft=false", calls)
+        self.assertIn("--method PATCH repos/numpde/nmr-provider-tools/releases/1234 -F draft=false", calls)
+        self.assertNotIn("releases/tags/", calls)
+        self.assertNotIn("gh release download", calls)
 
         self.assertIn(
             "make hub/update VERSION=0.2.0 NETWORK_INTERFACE=<host-network-device>",
@@ -427,6 +434,33 @@ class PublicationTests(unittest.TestCase):
 
         self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
         self.assertTrue((self.inputs / "artifacts").is_dir())
+
+    def test_unidentified_created_draft_stays_unpublished_without_another_create(self):
+        publisher_process = self.run_publisher("draft-unknown", "release")
+
+        self.assertEqual(2, publisher_process.returncode, msg=publisher_process.stderr)
+        calls = self.trace.read_text()
+
+        self.assertEqual(1, calls.count("gh release create"))
+        self.assertNotIn("releases/assets/", calls)
+        self.assertNotIn("--method PATCH", calls)
+        self.assertFalse((self.root / "simple/provider-core.html").exists())
+
+    def test_draft_with_changed_tag_stays_unpublished(self):
+        publisher_process = self.run_publisher("wrong-draft-tag", "release")
+
+        self.assertNotEqual(0, publisher_process.returncode, msg=publisher_process.stderr)
+        self.assertNotIn("releases/assets/", self.trace.read_text())
+        self.assertNotIn("--method PATCH", self.trace.read_text())
+        self.assertFalse((self.root / "simple/provider-core.html").exists())
+
+    def test_unexpected_uploaded_asset_stays_unpublished(self):
+        publisher_process = self.run_publisher("unexpected-asset", "release")
+
+        self.assertNotEqual(0, publisher_process.returncode, msg=publisher_process.stderr)
+        self.assertNotIn("releases/assets/", self.trace.read_text())
+        self.assertNotIn("--method PATCH", self.trace.read_text())
+        self.assertFalse((self.root / "simple/provider-core.html").exists())
 
     def test_unknown_native_retirement_stops_before_any_tag_or_draft_effect(self):
         # This case substitutes the native boundary in the copied controller;
@@ -480,7 +514,7 @@ inference_native() {
             msg=publisher_process.stderr + "\n" + calls + "\n" + operation_evidence,
         )
 
-        self.assertIn("gh api --hostname github.com --include", calls)
+        self.assertIn("gh api --hostname github.com graphql", calls)
         self.assertNotIn("continued after unknown retirement", calls)
         self.assertNotIn("gh release create", calls)
         self.assertNotIn("refs/tags/v0.2.0:refs/tags/v0.2.0", calls)
