@@ -285,6 +285,19 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, self.counts()["constructed"])
         self.assertLessEqual(self.counts()["closed"], 1)
 
+        async with self.configured_call(runner=runner, scenario="healthy") as calculate:
+            prediction = await calculate(scientific_input=Number(value=20))
+
+            self.assertEqual(21, prediction.value)
+            self.assertNotEqual(session.operation, calculate.host.session.operation)
+            self.assertEqual(2, self.counts()["constructed"])
+            self.assertEqual(1, self.counts()["calculation_started"])
+            self.assertIs(cause, host.native.retirement_failure)
+            self.assertTrue((await retirement.observe(after=None, wait_seconds=0)).allowance_expired)
+
+        self.assertEqual([], list(runner.scratch.iterdir()))
+        self.assertEqual(2, self.counts()["closed"])
+
     async def test_configured_call_owns_startup_and_retirement_after_caller_failure(self) -> None:
         runner = self.make_runner()
         caller_failure = OSError("Provider request handling failed")
