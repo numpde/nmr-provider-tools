@@ -347,7 +347,7 @@ sdk_qualify_artifacts() {
                 self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
 
     def test_existing_release_and_uncertain_api_result_never_push(self):
-        for scenario in ("existing", "existing-draft", "api-error", "api-aborted", "malformed"):
+        for scenario in ("existing", "api-error", "api-aborted", "malformed"):
             with self.subTest(scenario=scenario):
                 self.trace.unlink(missing_ok=True)
                 publisher_process = self.run_publisher(scenario, "release")
@@ -359,6 +359,93 @@ sdk_qualify_artifacts() {
                 self.assertNotIn("git tag", calls)
                 self.assertNotIn("refs/tags/v0.2.0:refs/tags/v0.2.0", calls)
                 self.assertNotIn("gh release create", calls)
+
+    def reset_remote_fixture(self) -> None:
+        """Reset only the fake GitHub service between independent scenarios."""
+        uploaded = pathlib.Path(str(self.trace) + ".uploads")
+
+        if uploaded.exists():
+            shutil.rmtree(uploaded)
+
+        for suffix in (".metadata", ".published"):
+            pathlib.Path(str(self.trace) + suffix).unlink(missing_ok=True)
+
+        self.trace.unlink(missing_ok=True)
+
+    def test_lost_draft_or_upload_acknowledgement_resumes_without_replacement(self) -> None:
+        for interrupted_phase in ("create-ack-lost", "partial-upload-ack-lost", "all-upload-ack-lost"):
+            with self.subTest(interrupted_phase=interrupted_phase):
+                self.reset_remote_fixture()
+                interrupted = self.run_publisher(interrupted_phase, "release")
+
+                self.assertNotEqual(0, interrupted.returncode)
+                uploaded = pathlib.Path(str(self.trace) + ".uploads")
+                prior_assets = {path.name: path.read_bytes() for path in uploaded.iterdir()}
+
+                self.trace.write_text("")
+                resumed = self.run_publisher("publish", "release")
+
+                self.assertEqual(0, resumed.returncode, msg=resumed.stderr)
+                calls = self.trace.read_text()
+
+                self.assertNotIn("gh release create", calls)
+                self.assertNotIn("--method DELETE", calls)
+                self.assertEqual(11 - len(prior_assets), calls.count("--method POST"))
+
+                for (name, content) in prior_assets.items():
+                    self.assertEqual(content, (uploaded / name).read_bytes())
+
+                self.assertLess(calls.index("releases/assets/"), calls.index("--method PATCH"))
+
+    def test_resume_refuses_changed_metadata_or_unqualified_assets_before_writes(self) -> None:
+        for scenario in (
+            "resume-wrong-title",
+            "resume-wrong-notes",
+            "resume-duplicate",
+            "resume-not-uploaded",
+            "resume-corrupt",
+            "unexpected-asset",
+            "resume-wrong-bytes",
+            "wrong-draft-tag",
+        ):
+            with self.subTest(scenario=scenario):
+                self.reset_remote_fixture()
+                interrupted = self.run_publisher("partial-upload-ack-lost", "release")
+
+                self.assertNotEqual(0, interrupted.returncode)
+                self.trace.write_text("")
+                resumed = self.run_publisher(scenario, "release")
+
+                self.assertNotEqual(0, resumed.returncode)
+                calls = self.trace.read_text()
+
+                self.assertNotIn("refs/tags/v0.2.0:refs/tags/v0.2.0", calls)
+                self.assertNotIn("--method POST", calls)
+                self.assertNotIn("--method PATCH", calls)
+                self.assertNotIn("--method DELETE", calls)
+
+    def test_resume_retains_an_upload_with_lost_acknowledgement_for_the_next_retry(self) -> None:
+        self.assertNotEqual(0, self.run_publisher("create-ack-lost", "release").returncode)
+        self.assertNotEqual(0, self.run_publisher("resume-upload-ack-lost", "release").returncode)
+        uploaded = pathlib.Path(str(self.trace) + ".uploads")
+
+        self.assertEqual(1, len(list(uploaded.iterdir())))
+        self.trace.write_text("")
+        resumed = self.run_publisher("publish", "release")
+
+        self.assertEqual(0, resumed.returncode, msg=resumed.stderr)
+        self.assertEqual(10, self.trace.read_text().count("--method POST"))
+
+    def test_draft_metadata_changed_during_resume_is_not_published(self) -> None:
+        self.assertNotEqual(0, self.run_publisher("create-ack-lost", "release").returncode)
+        self.trace.write_text("")
+        resumed = self.run_publisher("metadata-changed-during-upload", "release")
+
+        self.assertNotEqual(0, resumed.returncode)
+        calls = self.trace.read_text()
+
+        self.assertIn("--method POST", calls)
+        self.assertNotIn("--method PATCH", calls)
 
     def test_duplicate_malformed_or_incomplete_receipts_never_reach_github(self):
         for receipts in (

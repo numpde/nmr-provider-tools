@@ -15,21 +15,30 @@ case "$1 $2" in
                     if [[ -d $PUBLISH_TEST_TRACE.uploads && $PUBLISH_TEST_MODE == draft-unknown ]]; then
                         printf '{"data":{"repository":{"release":null}}}\n'
                     else
-                        printf '{"data":{"repository":{"release":{"databaseId":1234,"tagName":"%s","isDraft":true}}}}\n' "$TAG_INPUT"
+                        draft=true
+                        if [[ $PUBLISH_TEST_MODE == existing || -f $PUBLISH_TEST_TRACE.published ]]; then draft=false; fi
+                        printf '{"data":{"repository":{"release":{"databaseId":1234,"tagName":"%s","isDraft":%s}}}}\n' "$TAG_INPUT" "$draft"
                     fi
                 else
                     printf '{"data":{"repository":{"release":null}}}\n'
                 fi ;;
             *'--method PATCH repos/numpde/nmr-provider-tools/releases/1234 -F draft=false')
                 if [[ $PUBLISH_TEST_MODE == publish-error ]]; then exit 1; fi
+                touch "$PUBLISH_TEST_TRACE.published"
                 printf '{"id":1234,"tag_name":"%s","draft":false}\n' "$TAG_INPUT" ;;
+            *'--method POST '*'/releases/1234/assets?name='*)
+                asset_file=${!#}
+                [[ ! -e $PUBLISH_TEST_TRACE.uploads/${asset_file##*/} ]] || exit 96
+                cp -- "$asset_file" "$PUBLISH_TEST_TRACE.uploads/"
+                if [[ $PUBLISH_TEST_MODE == resume-upload-ack-lost ]]; then exit 1; fi
+                ;;
             *'releases/assets/'*)
                 asset_path=${!#}
                 asset_number=${asset_path##*/}
                 uploaded_files=("$PUBLISH_TEST_TRACE.uploads/"*)
                 uploaded_file=${uploaded_files[asset_number-1]}
                 cat -- "$uploaded_file"
-                if [[ $PUBLISH_TEST_MODE == corrupt && $uploaded_file == *-release.json ]]; then printf 'changed\n'; fi ;;
+                if [[ $PUBLISH_TEST_MODE == resume-wrong-bytes || $PUBLISH_TEST_MODE == corrupt && $uploaded_file == *-release.json ]]; then printf 'changed\n'; fi ;;
             *'repos/numpde/nmr-provider-tools/releases/1234')
                 python3 -I -S -B - "$PUBLISH_TEST_TRACE.uploads" <<'PY'
 import json
@@ -46,6 +55,23 @@ document = {
         for asset_id, asset in enumerate(sorted(Path(sys.argv[1]).iterdir()), 1)
     ],
 }
+metadata = Path(os.environ["PUBLISH_TEST_TRACE"] + ".metadata")
+if metadata.exists():
+    document.update(json.loads(metadata.read_text()))
+if os.environ["PUBLISH_TEST_MODE"] == "resume-wrong-title":
+    document["name"] = "another title"
+if os.environ["PUBLISH_TEST_MODE"] == "resume-wrong-notes":
+    document["body"] = "another release"
+if os.environ["PUBLISH_TEST_MODE"] == "resume-duplicate":
+    document["assets"].append(document["assets"][0])
+if os.environ["PUBLISH_TEST_MODE"] == "resume-not-uploaded":
+    document["assets"][0]["state"] = "starter"
+if os.environ["PUBLISH_TEST_MODE"] == "resume-corrupt":
+    document["assets"][0]["name"] = "../outside"
+if os.environ["PUBLISH_TEST_MODE"] == "metadata-changed-during-upload":
+    trace = Path(os.environ["PUBLISH_TEST_TRACE"]).read_text()
+    if "--method POST" in trace:
+        document["body"] = "changed during upload"
 if os.environ["PUBLISH_TEST_MODE"] == "wrong-draft-tag":
     document["tag_name"] = "another-release"
 if os.environ["PUBLISH_TEST_MODE"] == "unexpected-asset":
@@ -60,12 +86,27 @@ PY
         esac ;;
     'release create')
         mkdir -- "$PUBLISH_TEST_TRACE.uploads"
+        python3 -I -S -B - "$@" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+arguments = sys.argv[1:]
+Path(os.environ["PUBLISH_TEST_TRACE"] + ".metadata").write_text(json.dumps({
+    "name": arguments[arguments.index("--title") + 1],
+    "body": Path(arguments[arguments.index("--notes-file") + 1]).read_text(),
+}))
+PY
+        if [[ $PUBLISH_TEST_MODE == create-ack-lost ]]; then exit 1; fi
         for argument in "$@"; do
             case "$argument" in
                 */provider_core-0.2.0-*|*/provider_core-0.2.0.tar.gz|*/nmr_diagnostics-0.1.0-*|*/nmr_diagnostics-0.1.0.tar.gz|*/acquisition-owner-0.2.0.tar.gz|*/release-build.log|*/release-test.log)
-                    cp -- "$argument" "$PUBLISH_TEST_TRACE.uploads/" ;;
+                    cp -- "$argument" "$PUBLISH_TEST_TRACE.uploads/"
+                    if [[ $PUBLISH_TEST_MODE == partial-upload-ack-lost ]]; then exit 1; fi ;;
             esac
-        done ;;
+        done
+        if [[ $PUBLISH_TEST_MODE == all-upload-ack-lost ]]; then exit 1; fi
+        ;;
     'release download'|'release edit') printf 'release not found\n' >&2; exit 1 ;;
     *) exit 97 ;;
 esac

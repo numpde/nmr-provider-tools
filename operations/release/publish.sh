@@ -195,8 +195,23 @@ repository=$(cat "$scratch/repository")
 resource_status=0
 operation_call 'existing GitHub release inspection' 30 stdio bash "$github_publication" inspect-release "$repository" "$tag" \
     > "$scratch/existing-release" 2> "$scratch/existing-release.stderr" || resource_status=$?
+draft_id=
 case "$(python3 -I -S -B "$github_validation" lookup "$resource_status" "$scratch/existing-release")" in
-    exists) fail 'This GitHub release already exists; published assets must never be replaced.' ;;
+    exists)
+        draft_id=$(python3 -I -S -B "$github_validation" draft-id "$tag" "$scratch/existing-release") \
+            || fail 'This release is not an identified unpublished draft; published assets must never be replaced.'
+        operation_call 'inspect resumable GitHub draft assets' 120 stdio bash "$github_publication" inspect-draft-assets \
+            "$repository" "$draft_id" "$tag" "$package $version" "$scratch/release-notes.md" \
+            "$scratch/existing-assets" "${names[@]}" release-build.log release-test.log
+        for name in "${names[@]}" release-build.log release-test.log; do
+            qualified_file=$scratch/assets/$name
+            if [[ $name == release-build.log || $name == release-test.log ]]; then qualified_file=$scratch/$name; fi
+            if [[ -f $scratch/existing-assets/$name ]]; then
+                cmp -- "$qualified_file" "$scratch/existing-assets/$name" \
+                    || fail 'Existing draft bytes differ from the qualified release; no assets were uploaded or replaced.'
+            fi
+        done
+        ;;
     absent) ;;
     *) fail 'Cannot establish release absence; inspect the retained response before retrying.' ;;
 esac
@@ -208,13 +223,24 @@ fi
 require_unchanged_source
 operation_call --effect 'release tag push' 120 stdio bash "$github_publication" push-tag "$push_url" "refs/tags/$tag:refs/tags/$tag"
 operation_effect_pending=false
-operation_call --effect 'draft release creation' 120 stdio bash "$github_publication" create-draft "$repository" "$tag" "$package $version" \
-    "$scratch/release-notes.md" "$scratch/assets/"* "$scratch/release-build.log" "$scratch/release-test.log"
-operation_effect_pending=false
-operation_call 'created draft inspection' 30 stdio bash "$github_publication" inspect-release "$repository" "$tag" > "$scratch/draft-release"
-draft_id=$(python3 -I -S -B "$github_validation" draft-id "$tag" "$scratch/draft-release") \
-    || fail 'Cannot identify the created draft; retain it and inspect the captured response before continuing.'
-operation_call 'uploaded draft acquisition' 120 stdio bash "$github_publication" download-draft "$repository" "$draft_id" "$tag" \
+if [[ -z $draft_id ]]; then
+    operation_call --effect 'draft release creation' 120 stdio bash "$github_publication" create-draft "$repository" "$tag" "$package $version" \
+        "$scratch/release-notes.md" "$scratch/assets/"* "$scratch/release-build.log" "$scratch/release-test.log"
+    operation_effect_pending=false
+    operation_call 'created draft inspection' 30 stdio bash "$github_publication" inspect-release "$repository" "$tag" > "$scratch/draft-release"
+    draft_id=$(python3 -I -S -B "$github_validation" draft-id "$tag" "$scratch/draft-release") \
+        || fail 'Cannot identify the created draft; retain it and inspect the captured response before continuing.'
+else
+    for name in "${names[@]}" release-build.log release-test.log; do
+        [[ ! -f $scratch/existing-assets/$name ]] || continue
+        qualified_file=$scratch/assets/$name
+        if [[ $name == release-build.log || $name == release-test.log ]]; then qualified_file=$scratch/$name; fi
+        operation_call --effect 'upload missing qualified draft asset' 120 stdio \
+            bash "$github_publication" upload-asset "$repository" "$draft_id" "$qualified_file"
+        operation_effect_pending=false
+    done
+fi
+operation_call 'uploaded draft acquisition' 120 stdio bash "$github_publication" download-draft "$repository" "$draft_id" "$tag" "$package $version" "$scratch/release-notes.md" \
     "$scratch/downloaded" "${names[@]}" release-build.log release-test.log
 downloaded=("$scratch/downloaded/"*)
 [[ ${#downloaded[@]} == $((${#names[@]} + 2)) ]] || fail 'Downloaded draft asset set differs from the qualified public files.'

@@ -32,13 +32,20 @@ github_publication_command() {
             shift 4
             exec gh release create "$tag" --repo "$repository" --verify-tag --draft --title "$title" --notes-file "$notes" "$@"
             ;;
-        download-draft)
-            local repository=$1 release_id=$2 tag=$3 directory=$4 name asset_id
-            shift 4
+        upload-asset)
+            # Names come from the caller's closed roster; existing assets
+            # are never replaced and the admitted release ID stays fixed.
+            exec gh api --hostname github.com --method POST -H 'Content-Type: application/octet-stream' \
+                "https://uploads.github.com/repos/$1/releases/$2/assets?name=${3##*/}" --input "$3"
+            ;;
+        download-draft|inspect-draft-assets)
+            local repository=$1 release_id=$2 tag=$3 title=$4 notes=$5 directory=$6 name asset_id validation=assets
+            shift 6
+            if [[ $action == inspect-draft-assets ]]; then validation=resumable-assets; fi
             mkdir -- "$directory"
             gh api --hostname github.com "repos/$repository/releases/$release_id" > "$directory.json"
             python3 -I -S -B "$(dirname -- "${BASH_SOURCE[0]}")/../validation/upstream/github_release.py" \
-                assets "$release_id" "$tag" "$directory.json" "$@" > "$directory.assets"
+                "$validation" "$release_id" "$tag" "$title" "$notes" "$directory.json" "$@" > "$directory.assets"
             # Download only the caller's closed roster; remote names never
             # select a destination path or an arbitrary acquisition URL.
             while IFS=$'\t' read -r asset_id name; do

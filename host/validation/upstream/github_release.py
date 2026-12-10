@@ -38,7 +38,7 @@ def lookup(*, command_status: str, response_path: str) -> str:
 
 
 def draft_id(document: object, tag: str) -> int:
-    """Identify the newly created draft without using the published-tag endpoint."""
+    """Identify the intended draft without using the published-tag endpoint."""
 
     match document:
         case {
@@ -46,7 +46,7 @@ def draft_id(document: object, tag: str) -> int:
         } if observed_tag == tag:
             return database_id(identity)
         case _:
-            raise ValueError(f"Cannot identify the created GitHub draft for {tag=}; retain the draft and captured response")
+            raise ValueError(f"Cannot identify the GitHub draft for {tag=}; retain the draft and captured response")
 
 
 def release(document: object, *, release_id: int, tag: str, draft: bool) -> dict[str, object]:
@@ -63,11 +63,25 @@ def release(document: object, *, release_id: int, tag: str, draft: bool) -> dict
     return document
 
 
-def assets(document: object, *, release_id: int, tag: str, names: list[str]) -> list[tuple[int, str]]:
-    """Project the exact uploaded roster onto caller-owned destination names."""
-    observed = release(document, release_id=release_id, tag=tag, draft=True).get("assets")
+def assets(
+    document: object,
+    *,
+    release_id: int,
+    tag: str,
+    title: str,
+    notes: Path,
+    names: list[str],
+    complete: bool = True
+) -> list[tuple[int, str]]:
+    """Admit authored draft metadata and its closed uploaded asset roster."""
+    draft = release(document, release_id=release_id, tag=tag, draft=True)
 
-    if not (isinstance(observed, list) and (len(observed) == len(names))):
+    if not ((draft.get("name") == title) and (draft.get("body") == notes.read_text())):
+        raise ValueError(f"Cannot admit GitHub draft {release_id=}, {tag=}: title and notes must match the qualified release")
+
+    observed = draft.get("assets")
+
+    if not (isinstance(observed, list) and ((not complete) or (len(observed) == len(names)))):
         raise ValueError(f"Cannot acquire GitHub draft {release_id=}: uploaded roster must match {names=}")
 
     identities: dict[str, int] = {}
@@ -84,7 +98,7 @@ def assets(document: object, *, release_id: int, tag: str, names: list[str]) -> 
             case _:
                 raise ValueError(f"Cannot acquire GitHub draft {release_id=}: each expected asset must be uploaded exactly once")
 
-    return [(identities[name], name) for name in names]
+    return [(identities[name], name) for name in names if name in identities]
 
 
 def main() -> None:
@@ -95,18 +109,21 @@ def main() -> None:
             print(lookup(command_status=command_status, response_path=response_path))
         case ["draft-id", tag, response_path]:
             print(draft_id(json.loads(Path(response_path).read_text()), tag))
-        case ["assets", release_id, tag, response_path, *names]:
+        case [mode, release_id, tag, title, notes, response_path, *names] if mode in ("assets", "resumable-assets"):
             for (identity, name) in assets(
                 json.loads(Path(response_path).read_text()),
                 release_id=int(release_id),
                 tag=tag,
-                names=names
+                title=title,
+                notes=Path(notes),
+                names=names,
+                complete=(mode == "assets"),
             ):
                 print(f"{identity}\t{name}")
         case ["published", release_id, tag, response_path]:
             release(json.loads(Path(response_path).read_text()), release_id=int(release_id), tag=tag, draft=False)
         case _:
-            raise SystemExit("Supply lookup STATUS RESPONSE, draft-id TAG RESPONSE, assets ID TAG RESPONSE NAMES..., or published ID TAG RESPONSE")
+            raise SystemExit("Supply lookup STATUS RESPONSE, draft-id TAG RESPONSE, assets ID TAG TITLE NOTES RESPONSE NAMES..., resumable-assets ID TAG TITLE NOTES RESPONSE NAMES..., or published ID TAG RESPONSE")
 
 
 if __name__ == "__main__":
