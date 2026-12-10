@@ -11,7 +11,7 @@ from provider_core.container_guard import require_container
 require_container()
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import partial
@@ -19,6 +19,7 @@ import reprlib
 import socket
 import time
 from threading import Lock
+from types import TracebackType
 from uuid import uuid4
 
 from provider_core._embedded_support import EMBEDDED_CAPABILITIES, _CleanupState, _require_supported_binding
@@ -582,14 +583,14 @@ class ProcessSourceFileWriter:
         )
 
 
-async def _join_originals(tasks):
+async def _join_originals(tasks: Sequence[Awaitable[object]]) -> None:
     if tasks:
         # Independent earlier failures retain their own owners. They do not
         # prevent this cleanup from making its own attempt.
         await asyncio.gather(*(asyncio.shield(task) for task in tasks), return_exceptions=True)
 
 
-def _same_failure_evidence(first, second):
+def _same_failure_evidence(first: Failure, second: Failure) -> bool:
     if first.phase != second.phase:
         return False
 
@@ -604,7 +605,14 @@ def _same_failure_evidence(first, second):
 class _ProcessCleanup(_CleanupState):
     """Start cleanup now; callers only observe this original retained action."""
 
-    def __init__(self, host, action, *, seconds, before=()):
+    def __init__(
+        self,
+        host: ProcessExecutionHost,
+        action: Callable[[], Awaitable[CleanupObservation]],
+        *,
+        seconds: float,
+        before: tuple[asyncio.Task, ...] = (),
+    ) -> None:
         super().__init__(seconds)
         self.action = action
         self.before = before
@@ -613,7 +621,7 @@ class _ProcessCleanup(_CleanupState):
         host.cleanups.add(self.task)
         self.task.add_done_callback(host.cleanups.discard)
 
-    async def _run_cleanup(self):
+    async def _run_cleanup(self) -> None:
         timer = self.loop.call_later(self.seconds, self._expire)
 
         try:
@@ -664,7 +672,7 @@ class _ProcessOperation:
     def _message(self, action, **extra):
         return {"action": action, "analysis": self.analysis.identity, "operation": self.reference.operation_id, **extra}
 
-    def _snapshot(self):
+    def _snapshot(self) -> Observation:
         """Combine scientific facts with already known transport/native evidence.
 
         The child owns its scientific revision. This handle owns the published
@@ -747,13 +755,13 @@ class _ProcessOperation:
 
         return self.observation
 
-    def _unavailable(self, cause):
+    def _unavailable(self, cause: BaseException) -> Observation:
         if self.communication_failure is None:
             self.communication_failure = self.analysis.host._channel_failure(cause)
 
         return self._snapshot()
 
-    def _accept_observation(self, observed):
+    def _accept_observation(self, observed: Observation) -> Observation:
         require_type(observed, Observation)
 
         if not (observed.operation == self.reference):
@@ -764,7 +772,7 @@ class _ProcessOperation:
 
         return observed
 
-    async def _peek_remote(self):
+    async def _peek_remote(self) -> Observation:
         if self.detached or self.analysis.host._worker_exited:
             return self._snapshot()
 
@@ -777,7 +785,7 @@ class _ProcessOperation:
         # waiting before the reply arrived.
         return self._publish(observed)
 
-    def _publish(self, observed):
+    def _publish(self, observed: Observation) -> Observation:
         if (self.remote_observation is None) or (self.remote_observation.revision <= observed.revision):
             if self.remote_observation is not None:
                 # Scientific fields can advance before the child's completion
@@ -799,13 +807,13 @@ class _ProcessOperation:
 
         return self._snapshot()
 
-    def _barriers(self):
+    def _barriers(self) -> tuple[asyncio.Task, ...]:
         return tuple(control.task for control in (self.analysis.cleanup, self.release) if control is not None)
 
-    def _pending(self):
+    def _pending(self) -> tuple[asyncio.Task, ...]:
         return (*self.read_tasks, *((self.observation_task,) if self.observation_task is not None else ()))
 
-    async def _observe_remote(self, before):
+    async def _observe_remote(self, before: tuple[asyncio.Task, ...]) -> Observation:
         await _join_originals(before)
 
         try:
@@ -819,7 +827,7 @@ class _ProcessOperation:
 
             return observed
 
-    async def observe(self, *, after, wait_seconds):
+    async def observe(self, *, after: int | None, wait_seconds: float) -> Observation:
         require_running_loop(self.analysis.host.loop)
         require_nonnegative_number(wait_seconds)
         current = self._snapshot()
@@ -867,7 +875,7 @@ class _ProcessOperation:
 
             await asyncio.sleep(min(0.1, max(0, deadline - loop.time())))
 
-    def request_stop(self):
+    def request_stop(self) -> None:
         require_running_loop(self.analysis.host.loop)
 
         if self.stop_requested_at is None:
@@ -924,7 +932,7 @@ class _ProcessOperation:
         if not (observed.result_state is ResultState.AVAILABLE):
             raise ValueError(f"{reprlib.repr(observed.result_state)=} should be {ResultState.AVAILABLE=}")
 
-    def release_result(self, result: ResultRef):
+    def release_result(self, result: ResultRef) -> _ProcessCleanup:
         require_running_loop(self.analysis.host.loop)
         require_type(result, ResultRef)
 
@@ -959,7 +967,7 @@ class _ProcessOperation:
 
         return release_observation
 
-    async def _release_remote(self, result_ref):
+    async def _release_remote(self, result_ref: ResultRef) -> CleanupObservation:
         release_observation = await self.analysis.host._exchange_async(
             self._message("release_result", result=result_ref),
             accept=self._accept_release,
@@ -1000,7 +1008,7 @@ class _ProcessAnalysis:
 
         return self.reservation_ref
 
-    def submit(self, invocation: Invocation):
+    def submit(self, invocation: Invocation) -> _ProcessOperation | NotAdmitted:
         require_running_loop(self.host.loop)
         require_type(invocation, Invocation)
 
@@ -1091,7 +1099,7 @@ class _ProcessAnalysis:
 
         return operation
 
-    def request_stop(self):
+    def request_stop(self) -> None:
         require_running_loop(self.host.loop)
 
         if not self.closed:
@@ -1099,7 +1107,7 @@ class _ProcessAnalysis:
 
             self.host._exchange({"action": "stop_analysis", "analysis": self.identity}, accept=_acknowledged)
 
-    def close(self):
+    def close(self) -> _ProcessCleanup:
         require_running_loop(self.host.loop)
 
         if self.cleanup is None:
@@ -1125,7 +1133,7 @@ class _ProcessAnalysis:
 
         return self.cleanup
 
-    async def _close_remote(self):
+    async def _close_remote(self) -> CleanupObservation:
         observed = await self.host._exchange_async(
             {"action": "close_analysis", "analysis": self.identity},
             accept=_cleanup_observation,
@@ -1230,12 +1238,17 @@ class ProcessExecutionHost:
         self.exchanges = set()
         self.exchange_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="science-channel")
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> ProcessExecutionHost:
         require_running_loop(self.loop)
 
         return self
 
-    async def __aexit__(self, exception_type, exception, traceback):
+    async def __aexit__(
+        self,
+        exception_type: type[BaseException] | None,
+        exception: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         try:
             await settle_cleanup(control=self.retire())
         except BaseException as cleanup:
