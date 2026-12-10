@@ -572,7 +572,7 @@ class AttemptExecutor:
         if not (self.delivery_accepted):
             raise ExecutionRefused(f"{self.delivery_accepted=} should be True before releasing report capacity")
 
-    async def run(self, acknowledged):
+    async def run(self, acknowledged: AcknowledgedAttempt) -> DeliveryAcceptedCheckpoint:
         if self._started:
             raise ExecutionRefused(f"{self._started=} should be False before accepting a run")
 
@@ -1599,8 +1599,12 @@ class AttemptExecutor:
         if self.api.pending_owner is self:
             await self.api.retire(owner=self)
 
-    async def settle(self):
-        """Retire work and observe original I/O; never invoke a prepared handle."""
+    async def settle(self) -> DeliveryAcceptedCheckpoint | None:
+        """Retire science, delivery and API work; return only confirmed delivery acceptance.
+
+        Successful settlement without an accepted terminal body returns None. It
+        joins original I/O and never invokes a prepared handle.
+        """
 
         if not self._active:
             raise ExecutionRefused(f"{self._active=} should be True before settlement")
