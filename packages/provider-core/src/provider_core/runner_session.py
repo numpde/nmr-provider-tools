@@ -14,6 +14,7 @@ import errno
 import threading
 from dataclasses import dataclass
 
+from provider_core.failure_collection import FailureCollector
 from provider_core.runner_protocol import LifecycleRejected, receive_document, receive_greeting
 from provider_core.tools import require_positive_number
 from provider_core.type_requirements import require_type
@@ -268,6 +269,7 @@ class RunnerSession:
             try:
                 phase_deadline = time.monotonic() + self._cleanup
                 effective = phase_deadline if deadline is None else min(deadline, phase_deadline)
+
                 while self.retirement is None:
                     lifecycle = self._receive_lifecycle(effective)
 
@@ -281,16 +283,27 @@ class RunnerSession:
                             if not self._local_interruption:
                                 self._original_exit = lifecycle
                         else:
-                            if (self._worker_exit is not None) and (
-                                (lifecycle.reason != "exited") or
-                                (lifecycle.returncode != self._worker_exit.returncode)
+                            if (
+                                (self._worker_exit is not None) and
+                                (
+                                    (lifecycle.reason != "exited") or (lifecycle.returncode != self._worker_exit.returncode)
+                                )
                             ):
                                 raise LifecycleRejected(f"{lifecycle=} should agree with {self._worker_exit=}")
 
                             self.retirement = lifecycle
 
-                            if (lifecycle.reason == "exited") and (not self._local_interruption) and (self._original_exit is None):
-                                self._original_exit = OriginalWorkerExit(self.role, self.generation, self.operation, lifecycle.returncode)
+                            if (
+                                (lifecycle.reason == "exited") and
+                                (not self._local_interruption) and
+                                (self._original_exit is None)
+                            ):
+                                self._original_exit = OriginalWorkerExit(
+                                    self.role,
+                                    self.generation,
+                                    self.operation,
+                                    lifecycle.returncode
+                                )
 
                     if (not until_retirement) and ((self._original_exit is not None) or (self.retirement is not None)):
                         break
@@ -305,7 +318,7 @@ class RunnerSession:
             raise LifecycleRejected(
                 f"{self.retirement.scratch_released=} should be True after the child stops",
                 returncode=self.retirement.returncode,
-                scratch_released=False
+                scratch_released=False,
             )
 
     def _receive_lifecycle(self, deadline):
@@ -344,15 +357,28 @@ class RunnerSession:
 
         require_type(retirement_message["scratch_released"], bool, error_factory=LifecycleRejected)
 
-        if not (retirement_message["reason"] in (expected_reasons := ("exited", "owner_lost", "deadline", "source_deadline", "shutdown"))):
+        if not (
+            retirement_message["reason"]
+            in (expected_reasons := ("exited", "owner_lost", "deadline", "source_deadline", "shutdown"))
+        ):
             raise LifecycleRejected(f"{retirement_message['reason']=} should be one of {expected_reasons=}")
 
-        return Retirement(retirement_message["returncode"], retirement_message["scratch_released"], retirement_message["reason"])
+        return Retirement(
+            retirement_message["returncode"],
+            retirement_message["scratch_released"],
+            retirement_message["reason"]
+        )
 
-    def close(self):
+    def close(self) -> None:
+        """Attempt both endpoint closes before reporting their original failures."""
         self.mark_interruption()
+        failures = FailureCollector(message="Runner session socket cleanup failed")
 
-        if self.science is not None:
-            self.science.close()
+        with failures.capture():
+            if self.science is not None:
+                self.science.close()
 
-        self.control.close()
+        with failures.capture():
+            self.control.close()
+
+        failures.raise_if_any()

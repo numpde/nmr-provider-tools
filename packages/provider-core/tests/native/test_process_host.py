@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 import socket
 import tempfile
 import time
 import traceback
 import unittest
+from unittest.mock import patch
 
 from provider_core.hosting import (
     AcceptanceState,
@@ -82,6 +84,75 @@ class ProcessChannelTests(unittest.TestCase):
 
         with self.assertRaises(expected_exception=TimeoutError):
             peer_science_socket.recv(1)
+
+
+class RunnerSessionCleanupTests(unittest.TestCase):
+    def test_socket_cleanup_attempts_each_endpoint_and_keeps_independent_failures(self) -> None:
+        """One endpoint's failure cannot skip another close or hide its failure."""
+        close_socket = socket.socket.close
+
+        def close_with_failure(
+            channel: socket.socket,
+            *,
+            close_failures: dict[socket.socket, BaseException],
+        ) -> None:
+            close_socket(channel)
+
+            if channel in close_failures:
+                raise close_failures[channel]
+
+        for error_types in (
+            (OSError, None),
+            (None, OSError),
+            (OSError, OSError),
+            (asyncio.CancelledError, OSError),
+        ):
+            with self.subTest(error_types=error_types):
+                session = RunnerSession(
+                    "unused.sock",
+                    role="scientific-test",
+                    expected_lock_identity=(0, 0),
+                    startup_seconds=2,
+                    retirement_seconds=2,
+                )
+
+                session.science = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+
+                self.addCleanup(session.control.close)
+                self.addCleanup(session.science.close)
+                endpoints = {"science": session.science, "control": session.control}
+
+                close_failures = {
+                    channel: error_type(f"{endpoint_name=} close failed after releasing its descriptor")
+                    for ((endpoint_name, channel), error_type) in zip(endpoints.items(), error_types, strict=True)
+                    if error_type is not None
+                }
+
+                with (
+                    patch.object(
+                        socket.socket,
+                        "close",
+                        autospec=True,
+                        side_effect=partial(close_with_failure, close_failures=close_failures),
+                    ),
+                    self.assertRaises(BaseException) as raised,
+                ):
+                    session.close()
+
+                for (endpoint_name, channel) in endpoints.items():
+                    self.assertEqual(
+                        -1,
+                        channel.fileno(),
+                        f"{endpoint_name=} should release its descriptor despite an independent close failure",
+                    )
+
+                expected_causes = tuple(close_failures.values())
+
+                if len(expected_causes) == 1:
+                    self.assertIs(expected_causes[0], raised.exception)
+                else:
+                    self.assertIsInstance(raised.exception, BaseExceptionGroup)
+                    self.assertEqual(expected_causes, raised.exception.exceptions)
 
 
 class ProcessHostTests(unittest.IsolatedAsyncioTestCase):
