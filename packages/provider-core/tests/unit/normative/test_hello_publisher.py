@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 import httpcore
 
 from provider_core.api_errors import ApiFailure
-from provider_core.hello_publisher import HelloPublisher
+from provider_core.hello_publisher import HelloPublisher, fixed_hello_retry_policy
 from provider_core.transport import ExchangeFailed
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.api import Transport, api, reply, response_headers
@@ -16,6 +16,26 @@ from tests.fakes.hello import receipt
 
 
 class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
+    def test_fixed_retry_policy_uses_bound_api_permission_and_keeps_the_original_refusal(self) -> None:
+        hello_api = api(Transport(), "https://api.example")
+        failure = ApiFailure("publish Hello", "Fixture refusal")
+        retry = fixed_hello_retry_policy(hello_api, retry_seconds=0.037)
+
+        for authorized in (False, True):
+            with (
+                self.subTest(authorized=authorized),
+                patch.object(hello_api, "can_refresh_hello", return_value=authorized) as permission,
+            ):
+                if authorized:
+                    self.assertEqual(0.037, retry(failure))
+                else:
+                    with self.assertRaises(ApiFailure) as caught:
+                        retry(failure)
+
+                    self.assertIs(caught.exception, failure)
+
+                permission.assert_called_once_with(failure)
+
     def publisher(self, transport, offerings, stopping, **policy):
         return HelloPublisher(
             api(transport, "https://api.example"),

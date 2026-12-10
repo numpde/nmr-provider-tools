@@ -27,6 +27,18 @@ if TYPE_CHECKING:
     from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering, HelloAccepted
 
 
+def fixed_hello_retry_policy(api: ProviderAPI, *, retry_seconds: float) -> Callable[[ApiFailure], float]:
+    """Use the configured delay only when this API authorizes a fresh Hello."""
+
+    def retry(failure: ApiFailure) -> float:
+        if api.can_refresh_hello(failure):
+            return retry_seconds
+
+        raise failure
+
+    return retry
+
+
 class HelloPublisher:
     """Own publication ordering without deciding which offerings are usable.
 
