@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from textwrap import dedent
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
@@ -247,8 +248,14 @@ class DnsEvidenceTests(unittest.TestCase):
             # A private exec-port fixture forwards only the Python role used by
             # finish(); no engine, production namespace or route is contacted.
             engine.write_text(
-                'import os,sys\n'
-                'a=sys.argv[1:];i=a.index("/usr/local/bin/python");os.execv(sys.executable,[sys.executable,*a[i+1:]])\n'
+                dedent("""
+                import os
+                import sys
+
+                arguments = sys.argv[1:]
+                python_position = arguments.index("/usr/local/bin/python")
+                os.execv(sys.executable, [sys.executable, *arguments[python_position + 1:]])
+                """)
             )
 
             experiment = diagnose_dns.Experiment(
@@ -260,19 +267,34 @@ class DnsEvidenceTests(unittest.TestCase):
 
             receipt = root / "logs/probe-0.retired"
 
-            primary_code = (
-                'import pathlib,signal,sys,time\n'
-                'def stop(*_):\n'
-                ' pathlib.Path(sys.argv[1]).write_text("retired\\n");sys.exit(0)\n'
-                'signal.signal(signal.SIGTERM,stop);print("ready",flush=True);time.sleep(30)'
-            )
+            primary_code = dedent(r"""
+                import pathlib
+                import signal
+                import sys
+                import time
 
-            capture_code = (
-                'import signal,sys,time\n'
-                'def stop(*_):\n'
-                ' print("0 packets captured\\n0 packets dropped by kernel",file=sys.stderr,flush=True);sys.exit(0)\n'
-                'signal.signal(signal.SIGINT,stop);print("ready",flush=True);time.sleep(30)'
-            )
+                def stop(*_):
+                    pathlib.Path(sys.argv[1]).write_text("retired\n")
+                    sys.exit(0)
+
+                signal.signal(signal.SIGTERM, stop)
+                print("ready", flush=True)
+                time.sleep(30)
+                """)
+
+            capture_code = dedent(r"""
+                import signal
+                import sys
+                import time
+
+                def stop(*_):
+                    print("0 packets captured\n0 packets dropped by kernel", file=sys.stderr, flush=True)
+                    sys.exit(0)
+
+                signal.signal(signal.SIGINT, stop)
+                print("ready", flush=True)
+                time.sleep(30)
+                """)
 
             children = []
 

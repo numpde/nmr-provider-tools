@@ -546,16 +546,15 @@ def source_git(root, *arguments):
 
         committed_sources = {
             "hub/release.json": (project / "hub/release.json").read_text(),
-            "compose/images.yaml": (
-                f"x-build-targets: &build-targets\n"
-                f"  provider:\n"
-                f"    build: {{context: ., dockerfile: Dockerfile}}\n"
-                f"    x-package:\n"
-                f"      project: ../pyproject.toml\n"
-                f"      lock: ../pylock.toml\n"
-                f"      base: {base}\n"
-                f"services: *build-targets\n"
-            ),
+            "compose/images.yaml": f"""x-build-targets: &build-targets
+  provider:
+    build: {{context: ., dockerfile: Dockerfile}}
+    x-package:
+      project: ../pyproject.toml
+      lock: ../pylock.toml
+      base: {base}
+services: *build-targets
+""",
             "Dockerfile": "FROM environment\n"
                 "COPY payload.py /payload.py\n",
             "payload.py": 'VALUE = "committed"\n',

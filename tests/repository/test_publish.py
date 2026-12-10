@@ -119,20 +119,21 @@ class PublicationTests(unittest.TestCase):
 
         with sdk_recipe.open("a") as recipe:
             recipe.write(
-                '\n'
-                '# Replace only domain environment capture/build/qualification.\n'
-                'sdk_begin() {\n'
-                '  source "$sdk_tools/container_operation.sh"\n'
-                '  operation_begin --exclusive --host "$sdk_root" "$1" "$2" result.json\n'
-                '  sdk_source=$sdk_root\n'
-                '  sdk_revision=$operation_source_revision\n'
-                '}\n'
-                'sdk_build_artifacts() {\n'
-                '  make --no-print-directory package/build "WHEELHOUSE=$WHEELHOUSE_INPUT" "OUTPUT=$sdk_artifacts"\n'
-                '}\n'
-                'sdk_qualify_artifacts() {\n'
-                '  make --no-print-directory tests/package "WHEELHOUSE=$WHEELHOUSE_INPUT" "ARTIFACTS=$sdk_artifacts"\n'
-                '}\n'
+                """
+# Replace only domain environment capture/build/qualification.
+sdk_begin() {
+  source "$sdk_tools/container_operation.sh"
+  operation_begin --exclusive --host "$sdk_root" "$1" "$2" result.json
+  sdk_source=$sdk_root
+  sdk_revision=$operation_source_revision
+}
+sdk_build_artifacts() {
+  make --no-print-directory package/build "WHEELHOUSE=$WHEELHOUSE_INPUT" "OUTPUT=$sdk_artifacts"
+}
+sdk_qualify_artifacts() {
+  make --no-print-directory tests/package "WHEELHOUSE=$WHEELHOUSE_INPUT" "ARTIFACTS=$sdk_artifacts"
+}
+"""
             )
 
         self.note = self.root / "notes/005_release_v0.2.0.md"
@@ -466,8 +467,9 @@ class PublicationTests(unittest.TestCase):
         # This case substitutes the native boundary in the copied controller;
         # dependency capture still authenticates the independently issued hub.
         with (self.root / "packages/provider-core/sdk_build/provider_core.sh").open("a") as sdk_recipe:
-            sdk_recipe.write('\n'
-                'sdk_tools=$sdk_root/bootstrap/acquisition/tools\n')
+            sdk_recipe.write("""
+sdk_tools=$sdk_root/bootstrap/acquisition/tools
+""")
 
         with (self.root / "bootstrap/acquisition/tools/inference_native.sh").open("a") as native_control:
             native_control.write(
