@@ -1,0 +1,114 @@
+Shared-proxy DNS diagnostics and recovery
+=========================================
+
+The provider uses a networkless container and connects through the shared
+proxy's Unix socket. The proxy resolves the destination on its configured
+interface, then opens the destination TCP/TLS connection. Diagnose those
+stages separately: CONNECT 502 alone does not identify a DNS failure.
+
+Resolver contract
+-----------------
+The DNS exchange shares an absolute deadline with its caller and has a
+three-second ceiling. After an unanswered first attempt, it retries once on
+a fresh UDP socket using the same interface, resolver, question and transaction
+identifier. Keep the first socket bound while allocating the retry so the ports
+are distinct, then wait on both sockets so a late original reply can succeed.
+Both sockets close on success or failure. Retry setup and waiting consume the
+original budget; there is no deadline reset or alternate resolver/route.
+
+A fresh port can recover from a port-specific receive failure. A filter covering
+an entire port range can still affect both attempts. Host input policies must
+admit established return traffic while preserving their restrictions on new
+unsolicited traffic. A DNS reply visible at the network interface does not
+establish delivery to the querying socket.
+
+Operator diagnostic
+--------------------
+Run on the selected engine's host, using an existing provider and its configured
+shared delivery deployment. Replace the placeholders with that deployment's
+values:
+
+  make delivery/deployment/diagnose-dns DOCKER_CONTEXT=<context> \
+    DEPLOYMENT=<deployment> PROVIDER_CONTAINER=<full-running-provider-id> \
+    API_ORIGIN=https://<api-host>
+
+Use delivery/deployment/diagnose-dns/plan with the same inputs to inspect the
+participants, configuration and grants before collecting traffic. Plan mode
+creates a native operation record without starting capture or network probes.
+The live lane needs the host's ip/tcpdump tools and an existing capture grant;
+it does not grant privileges or change infrastructure. The ordinary repository
+owner runs it. Deployment settings and any public trust are host-owned inputs.
+
+The diagnostic collects three observations:
+* A short-lived networkless worker uses the admitted provider identity and
+  read-only route socket. It opens CONNECT, checks the original TLS identity,
+  then closes without sending application/API HTTP requests through the tunnel,
+  Hellos or credentials. Each probe has a ten-second budget. It exercises
+  reachability, not signed API behavior or scientific execution.
+* Passive capture observes the selected interface/resolvers and relevant ICMP.
+  It retains target-question/CNAME evidence, tuple/transaction identifiers,
+  timestamps, header/content verdicts and capture counters. Its shared 16 MiB
+  evidence budget bounds retained context; exhaustion invalidates measurement.
+  It does not retain raw host pcaps or unrelated DNS payloads.
+* A read-only helper in the proxy's UID/PID context samples socket ownership at
+  250 ms. PID/start-tick and FD checks bracket each sample. Missed or raced
+  sockets remain unattributed; they are not evidence that no query occurred.
+  Ownership does not identify which CONNECT initiated an exchange.
+
+The window is fifteen minutes: two minutes of passive observation, then one
+probe every thirty seconds after the previous probe settles, and ten seconds
+of tail capture. A proxy-owned failure candidate retains up to sixty seconds
+of follow-up evidence within that window. Normal provider traffic continues;
+there is no load ramp, cache flush or resolver substitution.
+
+The native operation owner coordinates capture, observer and probe retirement.
+Policy, route and participant checks run before probes, every thirty seconds
+and at the end. Coverage gaps, lost capture, participant/configuration drift
+or UTC/monotonic offset steps over 100 ms invalidate affected claims. Sampled
+checks cannot exclude a transient change entirely between observations.
+
+Evidence and interpretation
+----------------------------
+The dated native record owns diagnostic.json, bounded private logs, DNS and
+ownership observations, per-probe results, capture counters and retirement
+receipts. Keep host-specific invocations and incident evidence in those records.
+
+A matching, valid wire reply before the DNS ceiling excludes wire nonresponse
+for that exchange; socket delivery, decoding and the caller's shorter deadline
+still need evidence. Missing replies require complete capture and an adequate
+observation interval. Interface capture cannot establish which link or resolver
+lost a packet. A later successful probe cannot explain an earlier failure.
+
+Treat unmatched transaction-ID candidates separately: reuse of a UDP tuple
+must not turn an earlier valid reply into a DNS decoding error. Current evidence
+does not provide CONNECT-to-DNS request correlation; timestamp proximity alone
+cannot establish that causal association.
+
+Exit zero means sampling settled, not that an intermittent fault was disproved.
+No reproduced failure yields an inconclusive diagnosis. Exit two covers setup,
+measurement or retirement failure. Failed evidence stays with its native owner;
+unconfirmed helpers receive no retirement receipt. Ctrl-C retires only this
+diagnostic's own children. This explicit live lane is excluded from ordinary CI.
+
+Regression coverage
+--------------------
+The maintained DNS fixtures cover a dropped first query, two unanswered
+attempts under one deadline, distinct automatically allocated source ports and
+a late reply to the original socket. The normative clock test checks the exact
+shared budget. Diagnostic fixtures cover absent, late and invalid DNS replies,
+TLS failure after DNS success, unrelated traffic and capture/ownership gaps.
+
+operations/delivery/qualify_udp_firewall.py separately qualifies a candidate
+UDP input policy in a disposable Linux network namespace:
+
+  sudo timeout 10 unshare --net --fork python3 -I -B \
+    operations/delivery/qualify_udp_firewall.py --rules <candidate.nft> \
+    --reply-port <protected-client-port> --allowed-port <allowed-service-port> \
+    --denied-port <denied-service-port> --peer-port <fixture-peer-port>
+
+The five fixture ports, including peer-port + 1, must be distinct unprivileged
+ports. The test checks established return traffic, allowed new traffic and
+denied new traffic. It refuses the inherited host network namespace. Loading
+and testing the candidate changes only the disposable namespace; applying a
+host policy remains an explicit operator action. This kernel qualification
+needs privileges and is excluded from ordinary offline tests.
