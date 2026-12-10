@@ -27,7 +27,7 @@ from provider_core.hosting import (
     _start_owned_task,
 )
 
-from provider_core.process_host import ProcessExecutionHost
+from provider_core.process_host import ProcessExecutionHost, ProcessSourceWorkspace
 from provider_core.scientific import HostedContribution
 from provider_core.scientific_call import AdmissionRejected
 from provider_core.state_slots import state_references
@@ -95,7 +95,7 @@ class AnalysisCalls:
         self._retirement: asyncio.Task[CleanupObservation] | None = None
         self._worker_retirement: asyncio.Task[CleanupObservation] | None = None
 
-    def source_workspace(self, *, expires_at: float):
+    def source_workspace(self, *, expires_at: float) -> ProcessSourceWorkspace:
         """Retain native source custody under this original analysis."""
 
         if not (self._closed is False):

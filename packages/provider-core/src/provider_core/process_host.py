@@ -194,19 +194,15 @@ class ProcessSourceWorkspace:
         return self.host.retired and (receipt is not None) and receipt.scratch_released
 
     @property
-    def has_pending(self) -> bool:
-        return (self._pending_task is not None)
-
-    @property
     def pending(self) -> bool:
-        return self.has_pending
+        return (self._pending_task is not None)
 
     @property
     def directory(self) -> str | None:
         return self._directory
 
     async def _request(self, message, *, accept=None, on_success=None):
-        if not ((self.uncertain is False) and (self.has_pending is False)):
+        if not ((self.uncertain is False) and (self.pending is False)):
             raise RemoteScienceError("Source operation is unresolved; do not repeat it")
 
         if message["action"] == "source_close":
@@ -349,7 +345,7 @@ class ProcessSourceWorkspace:
         return incoming
 
     async def close(self) -> None:
-        if self.has_pending:
+        if self.pending:
             await self.settle()
 
         if self.closed:
