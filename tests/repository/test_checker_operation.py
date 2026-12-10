@@ -90,6 +90,10 @@ class CheckerOperationTests(unittest.TestCase):
 printf '%s\n' "$1" >> "$PROBE_CALLS"
 identifier=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 case "$1" in
+    image)
+        printf 'PRIVATE_INSPECT_CAUSE\n' >&2
+        exit 31
+        ;;
     create)
         shift
         # Retain the engine's created label for the owner's removal admission.
@@ -164,6 +168,57 @@ if operation_run "$budget" inert-image; then exit 0; else exit "$?"; fi
 '''
 
         return (["bash", "-c", script, "bash", str(ROOT)], self.environment | {"PROBE_SCENARIO": scenario})
+
+    def test_checker_inspection_failure_retains_private_cause_before_worker_creation(self) -> None:
+        selector = self.directory / "selector/hub"
+
+        selector.mkdir(parents=True)
+
+        (selector / "image_build.py").write_text("""
+import os
+print(os.environ["PROBE_CHECKER_IMAGE"])
+""")
+
+        image_reference = "sha256:" + "b" * 64
+        retained_logs = self.directory / "logs"
+
+        retained_logs.mkdir()
+
+        script = r"""
+set -euo pipefail
+source "$1/host/tools/container_operation.sh"
+operation_begin "$2"
+printf '%s\n' "$operation_directory" "$docker_client_directory" > "$PROBE_REPORT"
+engine=(bash "$PROBE_ENGINE")
+root=$2
+operation_log_root=$2/logs
+HUB_RELEASE_ROOT=$2/selector
+source "$1/operations/checker/image_identity.sh"
+checker_admit_tools
+operation_run 1 inert-image
+"""
+
+        result = subprocess.run(
+            ["bash", "-c", script, "bash", str(ROOT), str(self.directory)],
+            env=self.environment
+            | {"PROBE_CHECKER_IMAGE": image_reference, "PROBE_SCENARIO": "checker-inspect-failure"},
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+
+        self.assertEqual(31, result.returncode, msg=result.stderr)
+        self.assertIn(image_reference, result.stderr)
+        self.assertIn(self.environment["NMR_SELECTED_DOCKER_ENDPOINT"], result.stderr)
+        self.assertIn("make checks/prepare", result.stderr)
+        self.assertIn("logs/checker-image.stderr", result.stderr)
+        self.assertNotIn("PRIVATE_INSPECT_CAUSE", result.stderr)
+        self.assertEqual("PRIVATE_INSPECT_CAUSE\n", (retained_logs / "checker-image.stderr").read_text())
+        self.assertNotIn("create", (self.directory / "calls").read_text().splitlines())
+
+        for private_path in self.owned_paths():
+            self.assertFalse(private_path.exists())
 
     def owned_paths(self):
         operation_directories = [pathlib.Path(line) for line in (self.directory / "report").read_text().splitlines()]
