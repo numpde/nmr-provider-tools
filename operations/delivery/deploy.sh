@@ -262,9 +262,8 @@ select_shared_definition() {
         fi
         return
     fi
-    operation_call 'select shared proxy interface' 10 stdio python3 -I -S -B -c \
-        'import pathlib, sys, tomllib; print(tomllib.loads(pathlib.Path(sys.argv[1]).read_text())["proxy"]["interface"])' \
-        "$operation_directory/shared.toml" > "$operation_directory/interface"
+    helper /opt/provider-tools/delivery_deployment.py shared-interface --definition /input/shared.toml \
+        > "$operation_directory/interface"
     IFS= read -r proxy_interface < "$operation_directory/interface"
     operation_call 'capture shared proxy resolvers' 10 stdio python3 -I -S -B \
         "$HUB_RELEASE_ROOT/acquisition_tool/dns.py" --interface "$proxy_interface" --output "$operation_directory/resolv.conf"

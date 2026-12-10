@@ -697,6 +697,10 @@ def main():
 
     shared_project_parser.add_argument("--definition", type=pathlib.Path, required=True)
 
+    shared_interface_parser = commands.add_parser("shared-interface")
+
+    shared_interface_parser.add_argument("--definition", type=pathlib.Path, required=True)
+
     for name in ("run", "operator", "health"):
         operation_parser = commands.add_parser(name)
 
@@ -720,6 +724,8 @@ def main():
         operator_definition = tomllib.loads(read_startup_file(options.definition, maximum_bytes=65536).decode("utf-8"))
 
         print(_shared_project(operator_definition))
+    elif options.command == "shared-interface":
+        print(LiveProxyConfiguration(options.definition).read().interface)
     elif options.command == "render":
         (definition, checksum) = read_definition(options.definition)
         compose_plan = render(definition, options.source, options.image, checksum)

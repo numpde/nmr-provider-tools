@@ -5,13 +5,16 @@ from provider_core.container_guard import require_container
 require_container()
 
 import importlib.util
+from contextlib import redirect_stdout
 from copy import deepcopy
 from dataclasses import replace
+import io
 import json
 import os
 import tempfile
 import unittest
 import pathlib
+from unittest.mock import patch
 from provider_core.shared_grants import shared_grants
 from nmr_diagnostics import DiagnosticError, Sensitivity, sensitivity, snapshot
 from provider_core.adapters.nmr.v1.attempt_request import fail_body
@@ -19,6 +22,7 @@ from provider_core.attempt_record import TerminalOperation, acknowledge_start
 from provider_core.delivery_store import DeliveryOutcome, DeliveryQueue, QueueLimits
 from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
 from provider_core.response_json import ResponseRejected
+from provider_core.provider_proxy import ServiceRefused
 from tests.fakes.attempt_store import admission, record
 
 specification = importlib.util.spec_from_file_location(
@@ -343,6 +347,45 @@ class SharedDeploymentTests(unittest.TestCase):
             deployment.sys.argv = original_argv
 
         self.assertEqual(2, refusal.exception.code)
+
+    def test_shared_interface_cli_admits_route_without_dns_or_rendering(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            (settings_path, resolver_path, *_) = self._shared_inputs(
+                temporary_root=directory,
+                interface_name="system",
+                resolver_contents="nameserver 192.0.2.53\n",
+            )
+
+            resolver_path.unlink()
+            settings = settings_path.read_text()
+
+            arguments = [
+                "delivery_deployment.py",
+                "shared-interface",
+                "--definition",
+                str(settings_path),
+            ]
+
+            output = io.StringIO()
+
+            with (
+                patch.object(deployment.sys, "argv", arguments),
+                redirect_stdout(output),
+            ):
+                deployment.main()
+
+                self.assertEqual("system\n", output.getvalue())
+
+                for interface_field in ("", "interface = 4\n", 'interface = "bad interface"\n'):
+                    with self.subTest(interface_field=interface_field):
+                        settings_path.write_text(settings.replace('interface = "system"\n', interface_field))
+                        output.seek(0)
+                        output.truncate()
+
+                        with self.assertRaisesRegex(ServiceRefused, "proxy.interface"):
+                            deployment.main()
+
+                        self.assertEqual("", output.getvalue())
 
     def test_shared_project_cli_reads_project_identity_without_proxy_or_dns_policy(self) -> None:
         """Held-queue inspection needs only the project identity from operator settings."""
