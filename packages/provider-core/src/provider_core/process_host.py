@@ -71,12 +71,12 @@ from provider_core.upload_file import UploadFileReadFailed
 class _Channel:
     """One bounded request/reply at a time; a lost reply retires the channel."""
 
-    def __init__(self, sock: socket.socket):
+    def __init__(self, sock: socket.socket) -> None:
         self.sock = sock
         self.lock = Lock()
         self.failure = None
 
-    def fail(self, cause):
+    def fail(self, cause: BaseException) -> RemoteScienceError:
         if self.failure is None:
             self.failure = cause
 
@@ -139,10 +139,7 @@ class _Channel:
         finally:
             self.lock.release()
 
-    def close(self):
-        self.sock.close()
-
-    def interrupt(self):
+    def interrupt(self) -> None:
         """Wake owned I/O without closing or reusing its descriptor."""
         self.fail(RemoteScienceError("Scientific communication was interrupted during retirement"))
         self.sock.shutdown(socket.SHUT_RDWR)
@@ -1393,7 +1390,7 @@ class ProcessExecutionHost:
 
         return frozenset() if ((self.hosted is None) or self.retired) else frozenset({self.hosted.allocation})
 
-    def _channel_failure(self, cause):
+    def _channel_failure(self, cause: BaseException) -> RemoteScienceError:
         if isinstance(cause, RemoteScienceError):
             failure = cause
         else:
