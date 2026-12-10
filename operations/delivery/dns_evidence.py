@@ -259,13 +259,11 @@ class Evidence:
         output: TextIO,
         *,
         byte_limit: int = 16 * 1024 * 1024,
-        transaction_limit: int = 1024,
     ) -> None:
         self.target = target.rstrip(".").encode("idna").decode("ascii").lower()
         self.resolvers = resolvers
         self.output = output
         self.names = {self.target}
-        self.transaction_limit = transaction_limit
         self.byte_limit = byte_limit
         self.bytes_written = 0
         self.exchanges: list[Exchange] = []
@@ -381,11 +379,8 @@ class Evidence:
         )
 
         if exchange is None:
-            if len(self.exchanges) >= self.transaction_limit:
-                self.gaps.add("transaction-table-full")
-
-                return
-
+            # Every retained exchange emits a query record. The shared byte
+            # budget bounds context without rejecting normal traffic by count.
             exchange = Exchange(datagram.flow, transaction, timestamp_ns, name)
 
             self.exchanges.append(exchange)

@@ -330,17 +330,29 @@ class DnsEvidenceTests(unittest.TestCase):
         self.evidence.packet(3, udp(alias_query, port=40001))
         self.assertEqual("canonical.example.invalid", self.records()[-1]["question"])
 
-    def test_fragments_truncation_and_table_overflow_are_coverage_gaps(self) -> None:
+    def test_fragments_and_truncation_are_coverage_gaps(self) -> None:
         self.evidence.packet(1, udp(self.query, flags=0x2000))
         self.assertTrue(self.evidence.gaps)
-        bounded = Evidence(TARGET, {RESOLVER}, io.StringIO(), transaction_limit=1)
-
-        bounded.packet(1, udp(self.query))
-        bounded.packet(2, udp(ipv4_query(TARGET, 2), port=40001))
-        self.assertIn("transaction-table-full", bounded.gaps)
 
         with self.assertRaises(ValueError):
             ipv4_datagram(udp(self.query)[:-1])
+
+    def test_full_window_traffic_retains_every_exchange_within_the_byte_budget(self) -> None:
+        # Four queries per second gives the six-provider window headroom over
+        # the observed live rate, without injecting load into production.
+        exchanges = 4 * 15 * 60
+
+        for transaction in range(exchanges):
+            question = ipv4_query(TARGET, transaction)
+            sent = transaction * 250_000_000
+
+            self.evidence.packet(sent, udp(question))
+            self.evidence.packet(sent + 1_000_000, udp(response(question), reply=True))
+
+        self.assertEqual(exchanges, len(self.evidence.exchanges))
+        self.assertEqual(exchanges * 2, len(self.records()))
+        self.assertEqual(set(), self.evidence.gaps)
+        self.assertLess(self.evidence.bytes_written, self.evidence.byte_limit)
 
     def test_icmp_only_retains_a_tracked_target_quote(self) -> None:
         self.evidence.packet(1, udp(self.query))
