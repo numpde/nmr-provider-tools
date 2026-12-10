@@ -1853,6 +1853,17 @@ class ProcessExecutionHost:
         await _join_originals(tuple(self.exchanges))
         self.exchange_executor.shutdown(wait=True)
 
+        if self.session.lifecycle_reconcilable:
+            try:
+                # The original native allowance has expired, and stop was
+                # already requested. Keep only the original control cursor for
+                # late resource proof; no science or cleanup action is retried.
+                self.session.close_science()
+
+                await self.native.reconcile_retirement()
+            except BaseException as cause:
+                record_failure("native_reconciliation", cause)
+
         receipt = self.session.retirement
 
         # Stop can prove non-acquisition while the retained setup is joining.

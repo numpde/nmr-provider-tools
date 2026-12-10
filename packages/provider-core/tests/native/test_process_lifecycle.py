@@ -17,6 +17,7 @@ from pathlib import Path
 import signal
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 import time
 import traceback
 import unittest
@@ -24,6 +25,7 @@ from unittest.mock import patch
 
 from provider_core.contribution import ref
 from provider_core.execution_setup import ExecutionSettings
+
 from provider_core.hosting import (
     AcceptanceState,
     AdmissionCode,
@@ -38,6 +40,8 @@ from provider_core.hosting import (
     StartDeadlineExpired,
     observe_completion,
 )
+
+import provider_core.runner_protocol as runner_protocol
 from provider_core.process_host import ProcessExecutionHost
 from provider_core.scientific_call import ErrorPolicy, ScientificCall
 from provider_core.runner import LOCK_NAME
@@ -47,7 +51,7 @@ from tests.fakes.scientific_process import Number, WitnessedScience, construct_s
 
 
 class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+    async def asyncSetUp(self) -> None:
         self.root = Path(self.enterContext(TemporaryDirectory(prefix="science-witness-")))
         self.unrelated = self.enterContext((self.root / "unrelated-handle").open(mode="wb"))
 
@@ -74,9 +78,21 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         return runner
 
     # silent-defaults: allow-contract -- Ordinary proofs use five seconds; specific lifetime witnesses shorten the scientific or native allowance
-    def make_host(self, *, scientific_retirement_seconds=5, native_retirement_seconds=5, startup_not_after=None, ignore_term=False):
+    def make_host(
+        self,
+        *,
+        scientific_retirement_seconds=5,
+        native_retirement_seconds=5,
+        startup_not_after=None,
+        ignore_term=False
+    ):
         runner = self.make_runner(ignore_term=ignore_term)
-        session = runner.session(startup_seconds=5, retirement_seconds=native_retirement_seconds, startup_not_after=startup_not_after)
+
+        session = runner.session(
+            startup_seconds=5,
+            retirement_seconds=native_retirement_seconds,
+            startup_not_after=startup_not_after
+        )
 
         host = ProcessExecutionHost(
             session=session,
@@ -121,7 +137,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
             error_policy=ErrorPolicy(max_attempts=3),
         )
 
-    async def test_managed_calls_release_scopes_and_reuse_the_loaded_model(self):
+    async def test_managed_calls_release_scopes_and_reuse_the_loaded_model(self) -> None:
         (host, _, _) = self.make_host()
         hosted = await self.start(host, scenario="healthy")
         calculate = self.managed_call(host=host, hosted=hosted)
@@ -136,7 +152,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(first=1, second=self.counts()["initialized"])
 
-    async def test_managed_cancellation_finishes_cleanup_before_the_next_call(self):
+    async def test_managed_cancellation_finishes_cleanup_before_the_next_call(self) -> None:
         (host, _, _) = self.make_host()
         hosted = await self.start(host, scenario="active-kill")
         calculate = self.managed_call(host=host, hosted=hosted)
@@ -204,7 +220,72 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
             identity_method=WitnessedScience.runtime,
         )
 
-    async def test_configured_call_owns_startup_and_retirement_after_caller_failure(self):
+    async def test_late_native_receipt_releases_allocation_and_keeps_original_timeout(self) -> None:
+        (host, runner, session) = self.make_host(scientific_retirement_seconds=0.02, native_retirement_seconds=2)
+
+        await self.start(host, scenario="healthy")
+        remaining = runner_protocol._remaining
+        reads = []
+        reading_body = Event()
+        release_read = Event()
+
+        def expire_after_header(connection, deadline):
+            if connection is session.control:
+                reads.append(deadline)
+
+                if len(reads) == 2:
+                    # Stall only observation on its original dedicated reader.
+                    # Native work and stop retain their unchanged allowances.
+                    reading_body.set()
+
+                    release_read.wait(timeout=2)
+                    time.sleep(max(0, deadline - time.monotonic()) + 0.01)
+
+            return remaining(connection, deadline)
+
+        with patch.object(runner_protocol, "_remaining", side_effect=expire_after_header):
+            retirement = host.retire()
+
+            try:
+                async with asyncio.timeout(2):
+                    while not (reading_body.is_set() and retirement.expired):
+                        await asyncio.sleep(0.001)
+
+                observer = asyncio.create_task(retirement.observe(after=retirement.revision, wait_seconds=1))
+
+                await asyncio.sleep(0)
+                observer.cancel()
+
+                with self.assertRaises(asyncio.CancelledError):
+                    await observer
+
+                self.assertFalse(retirement.task.done())
+                self.assertFalse(retirement.task.cancelled())
+            finally:
+                release_read.set()
+
+            async with asyncio.timeout(5):
+                await asyncio.shield(retirement.task)
+
+        observed = await retirement.observe(after=None, wait_seconds=0)
+        cause = host.native.retirement_failure
+
+        self.assertIsInstance(cause, TimeoutError)
+        self.assertTrue(observed.allowance_expired)
+        self.assertGreaterEqual(time.monotonic(), reads[-1])
+        self.assertTrue(observed.settled)
+        self.assertTrue(host.retired)
+        self.assertIsNone(host.active_analysis)
+        self.assertTrue(any((failure.cause is cause) for failure in observed.failures))
+        self.assertIs(cause, host.native.retirement_failure)
+        self.assertIs(cause, session._observation_failure)
+        self.assertEqual(reads[-1], host.native.retirement_deadline)
+        self.assertIs(retirement, host.retire())
+        self.assertEqual([], list(runner.scratch.iterdir()))
+        self.assertEqual(1, self.counts()["constructed"])
+        self.assertLessEqual(self.counts()["closed"], 1)
+
+    async def test_configured_call_owns_startup_and_retirement_after_caller_failure(self) -> None:
         runner = self.make_runner()
         caller_failure = OSError("Provider request handling failed")
 
@@ -220,7 +301,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assert_native_retirement(calculate.host, runner, calculate.host.session)
         self.assertEqual(first=1, second=self.counts()["closed"])
 
-    async def test_configured_call_cleans_up_partial_model_initialization(self):
+    async def test_configured_call_cleans_up_partial_model_initialization(self) -> None:
         runner = self.make_runner()
 
         with self.assertRaises(expected_exception=ExceptionGroup) as raised:
@@ -234,7 +315,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=[], second=list(runner.scratch.iterdir()))
         self.assertFalse(expr=(self.root / "partial-resource").exists())
 
-    async def test_explicit_owner_closes_startup_before_a_callable_can_escape(self):
+    async def test_explicit_owner_closes_startup_before_a_callable_can_escape(self) -> None:
         runner = self.make_runner()
         calculate = self.configured_call(runner=runner, scenario="cancel-start")
 
@@ -262,7 +343,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assert_native_retirement(calculate.host, runner, calculate.host.session)
         self.assertEqual(first=0, second=self.counts()["calculation_started"])
 
-    async def test_repeated_close_does_not_forget_an_unconfirmed_scientific_retirement(self):
+    async def test_repeated_close_does_not_forget_an_unconfirmed_scientific_retirement(self) -> None:
         runner = self.make_runner()
         calculate = self.configured_call(runner=runner, scenario="independent-failures")
 
@@ -280,7 +361,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=1, second=self.counts()["close_entered"])
         self.assertEqual(first=[], second=list(runner.scratch.iterdir()))
 
-    async def test_configured_retry_retires_before_replacement_and_reuses_exact_input(self):
+    async def test_configured_retry_retires_before_replacement_and_reuses_exact_input(self) -> None:
         runner = self.make_runner()
 
         async with self.configured_call(
@@ -309,12 +390,14 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         events = witness_events(self.root)
         calculations = [event for event in events if event["event"] == "calculation_started"]
+
         self.assertEqual(first=[10, 10], second=[event["value"] for event in calculations])
         names = [event["event"] for event in events]
+
         self.assertLess(a=names.index("closed"), b=names.index("constructed", names.index("constructed") + 1))
         self.assertEqual(first=2, second=self.counts()["closed"])
 
-    async def test_changed_replacement_runtime_preserves_first_failure_without_redispatch(self):
+    async def test_changed_replacement_runtime_preserves_first_failure_without_redispatch(self) -> None:
         runner = self.make_runner()
 
         with self.assertRaises(expected_exception=ValueError) as raised:
@@ -331,7 +414,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=2, second=self.counts()["closed"])
         self.assertEqual(first=[], second=list(runner.scratch.iterdir()))
 
-    async def test_concurrent_call_waits_until_replacement_has_finished(self):
+    async def test_concurrent_call_waits_until_replacement_has_finished(self) -> None:
         runner = self.make_runner()
 
         async with self.configured_call(
@@ -358,7 +441,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(first=[11, 22], second=[result.value for result in results])
             self.assertEqual(first=results[0].process_id, second=results[1].process_id)
 
-    async def test_cancelled_recovery_joins_retirement_and_never_acquires_a_replacement(self):
+    async def test_cancelled_recovery_joins_retirement_and_never_acquires_a_replacement(self) -> None:
         runner = self.make_runner()
 
         async with self.configured_call(
@@ -387,7 +470,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(first=1, second=self.counts()["constructed"])
             self.assert_native_retirement(calculate.host, runner, calculate.host.session)
 
-    async def test_deferred_start_cannot_renew_the_native_setup_cap(self):
+    async def test_deferred_start_cannot_renew_the_native_setup_cap(self) -> None:
         (host, _, session) = self.make_host(startup_not_after=time.monotonic() - 1)
 
         with self.assertRaises(RunnerStartupUnavailable):
@@ -397,7 +480,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(session.operation)
         self.assertEqual(0, self.counts()["initialization_acquired"])
 
-    async def test_native_setup_cap_does_not_expire_scientific_initialization(self):
+    async def test_native_setup_cap_does_not_expire_scientific_initialization(self) -> None:
         cap = time.monotonic() + 2
         (host, _, _) = self.make_host(startup_not_after=cap)
         original = asyncio.create_task(self.start(host, scenario="cancel-start"))
@@ -458,13 +541,15 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=frozenset(), second=host.allocations)
         self.assertEqual(first=[], second=list(runner.scratch.iterdir()))
 
-    async def test_unrelated_exec_cannot_retain_the_scientific_workers_lifetime_lease(self):
+    async def test_unrelated_exec_cannot_retain_the_scientific_workers_lifetime_lease(self) -> None:
         (host, runner, session) = self.make_host()
         probe_started = False
+
         try:
             await self.start(host, scenario="exec-lease")
             probe = await asyncio.to_thread(wait_for_event, self.root, "exec_probe_started")
             probe_started = True
+
             self.assertFalse(expr=probe["lease_present"])
             await self.successful_cleanup(host.retire())
             self.assert_native_retirement(host, runner, session)
@@ -472,21 +557,24 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
             # The supervisor also owns the lease while accepting sessions.
             # Reap it without waiting for the probe's inherited stderr pipe.
             runner.supervisor_process.terminate()
+
             await asyncio.to_thread(runner.supervisor_process.wait, timeout=3)
 
             (self.root / "worker-retired").touch()
             await asyncio.to_thread(wait_for_event, self.root, "exec_survived_retirement")
             descriptor = os.open(runner.endpoint / LOCK_NAME, os.O_RDWR | os.O_CLOEXEC)
+
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             finally:
                 os.close(descriptor)
         finally:
             (self.root / "release-exec-probe").touch()
+
             if probe_started:
                 await asyncio.to_thread(wait_for_event, self.root, "exec_probe_done")
 
-    async def test_two_analyses_construct_and_initialize_once_with_explicit_child_grants(self):
+    async def test_two_analyses_construct_and_initialize_once_with_explicit_child_grants(self) -> None:
         (host, runner, session) = self.make_host()
         hosted = await self.start(host, scenario="reuse")
 
@@ -549,7 +637,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=0, second=session.retirement.returncode)
         self.assert_native_retirement(host, runner, session)
 
-    async def test_cancelled_startup_waiter_keeps_original_load_and_partial_cleanup(self):
+    async def test_cancelled_startup_waiter_keeps_original_load_and_partial_cleanup(self) -> None:
         (host, runner, session) = self.make_host()
         waiter = asyncio.create_task(self.start(host, scenario="cancel-start"))
         release = self.root / "release-initialization"
@@ -585,7 +673,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
             release.touch(exist_ok=True)
             await asyncio.gather(waiter, return_exceptions=True)
 
-    async def test_independent_initialization_and_close_failures_retain_both_messages(self):
+    async def test_independent_initialization_and_close_failures_retain_both_messages(self) -> None:
         (host, runner, session) = self.make_host()
 
         with self.assertRaises(expected_exception=ExceptionGroup) as raised:
@@ -603,7 +691,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(expr=(await self.retire_host(host)).failures)
         self.assert_native_retirement(host, runner, session)
 
-    async def test_idle_observers_do_not_spend_retirement_allowance_or_prevent_science(self):
+    async def test_idle_observers_do_not_spend_retirement_allowance_or_prevent_science(self) -> None:
         native_retirement_seconds = 0.5
         (host, runner, session) = self.make_host(native_retirement_seconds=native_retirement_seconds)
         hosted = await self.start(host, scenario="healthy")
@@ -640,13 +728,13 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
             thread.join(1)
             self.assertFalse(thread.is_alive())
 
-    async def test_idle_worker_exit_is_shared_and_retained_before_host_retirement(self):
+    async def test_idle_worker_exit_is_shared_and_retained_before_host_retirement(self) -> None:
         (host, runner, session) = self.make_host()
         hosted = await self.start(host, scenario="healthy")
         observers = [asyncio.create_task(host.observe_exit(wait_seconds=2)) for _ in range(2)]
 
         os.kill(host.process_id, signal.SIGKILL)
-        first, second = await asyncio.gather(*observers)
+        (first, second) = await asyncio.gather(*observers)
 
         self.assertIs(first, second)
         self.assertIs(first, session.original_exit)
@@ -669,7 +757,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(first, await host.observe_exit(wait_seconds=1))
         self.assert_native_retirement(host, runner, session)
 
-    async def test_worker_killed_during_active_science_retains_original_operation_and_retirement(self):
+    async def test_worker_killed_during_active_science_retains_original_operation_and_retirement(self) -> None:
         (host, runner, session) = self.make_host()
         hosted = await self.start(host, scenario="active-kill")
 
@@ -726,7 +814,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=0, second=self.counts()["effect"])
         self.assertEqual(first=0, second=self.counts()["close_entered"])
 
-    async def test_effect_before_lost_reply_is_not_replayed_by_submission_or_observation(self):
+    async def test_effect_before_lost_reply_is_not_replayed_by_submission_or_observation(self) -> None:
         (host, runner, session) = self.make_host()
         hosted = await self.start(host, scenario="lost-reply")
         analysis = host.open_analysis(allocations=frozenset({hosted.allocation}))
@@ -778,7 +866,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=1, second=self.counts()["reply_dropped"])
         self.assert_native_retirement(host, runner, session)
 
-    async def test_retirement_expires_original_science_grace_before_native_stop(self):
+    async def test_retirement_expires_original_science_grace_before_native_stop(self) -> None:
         (host, runner, session) = self.make_host(scientific_retirement_seconds=0.2)
         hosted = await self.start(host, scenario="active-kill")
 
@@ -799,6 +887,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(expr=cleanup.settled)
         self.assertTrue(expr=cleanup.allowance_expired)
+
         self.assertTrue(
             expr=any(
                 ((failure.phase == "cleanup") and isinstance(failure.cause, TimeoutError))
@@ -847,7 +936,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=0, second=self.counts()["effect"])
         self.assertEqual(first=0, second=self.counts()["close_entered"])
 
-    async def test_child_refuses_expired_start_and_accepts_valid_original_identity(self):
+    async def test_child_refuses_expired_start_and_accepts_valid_original_identity(self) -> None:
         (host, runner, session) = self.make_host()
         hosted = await self.start(host, scenario="expired-start")
         analysis = host.open_analysis(allocations=frozenset({hosted.allocation}))
@@ -882,30 +971,42 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=0, second=session.retirement.returncode)
         self.assert_native_retirement(host, runner, session)
 
-    async def test_reader_retirement_keeps_a_quiescent_warm_worker_usable(self):
-        host, runner, session = self.make_host()
+    async def test_reader_retirement_keeps_a_quiescent_warm_worker_usable(self) -> None:
+        (host, runner, session) = self.make_host()
         hosted = await self.start(host, scenario="healthy")
         analysis = host.open_analysis(allocations=frozenset({hosted.allocation}))
         original_pid = host.process_id
+
         observation = await host.retire_readers(
-            analysis=analysis, deadline=time.monotonic() + host.reader_retirement_seconds,
+            analysis=analysis,
+            deadline=time.monotonic() + host.reader_retirement_seconds,
         )
+
         self.assertTrue(observation.settled)
         self.assertFalse(host.retiring)
         prediction = await self.managed_call(host=host, hosted=hosted)(scientific_input=Number(value=20))
+
         self.assertEqual(original_pid, prediction.process_id)
         self.assertEqual(21, prediction.value)
         self.assertEqual(1, self.counts()["initialized"])
 
-    async def test_reader_deadline_kills_and_reaps_a_term_ignoring_active_worker(self):
-        host, runner, session = self.make_host(scientific_retirement_seconds=30, native_retirement_seconds=5, ignore_term=True)
+    async def test_reader_deadline_kills_and_reaps_a_term_ignoring_active_worker(self) -> None:
+        (host, runner, session) = self.make_host(
+            scientific_retirement_seconds=30,
+            native_retirement_seconds=5,
+            ignore_term=True
+        )
+
         hosted = await self.start(host, scenario="active-kill")
+
         self.addCleanup((self.root / "release-calculation").touch)
         analysis = host.open_analysis(allocations=frozenset({hosted.allocation}))
         original = analysis.submit(self.invocation(hosted, analysis))
+
         await asyncio.to_thread(wait_for_event, self.root, "calculation_started")
         deadline = time.monotonic() + 6
         retired = await host.retire_readers(analysis=analysis, deadline=deadline)
+
         self.assertTrue(retired.settled)
         self.assertLess(time.monotonic(), deadline)
         self.assertEqual(-signal.SIGKILL, session.retirement.returncode)
@@ -914,6 +1015,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(0, self.counts()["effect"])
         self.assertFalse((self.root / "effect").exists())
         state = await original.observe(after=None, wait_seconds=0)
+
         self.assertTrue(state.finished)
         self.assertIsNone(state.outcome)
         self.assertIsNone(state.result)
@@ -922,6 +1024,7 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         control = host.retirement
         native_deadline = host.native.retirement_deadline
         again = await host.retire_readers(analysis=analysis, deadline=time.monotonic() + 6)
+
         self.assertTrue(again.settled)
         self.assertIs(control, host.retirement)
         self.assertIs(receipt, session.retirement)

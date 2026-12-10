@@ -1131,6 +1131,14 @@ termination configuration or establish death when a wait times out.
 
 The enclosing supervisor must settle failed cleanup. Later cleanup can be joined
 again, but cannot turn a missed deadline into a successful expiry observation.
+A timed-out control reader retains its exact partial greeting or lifecycle frame.
+After original readers and scientific endpoints settle, the same cleanup owner
+watches that cursor for late, identity-matched retirement evidence. It does not
+replay science, restart framing, adopt late scientific endpoints or renew setup,
+stop or cleanup allowances. Valid late proof can release the allocation while
+its original timeout and expiry remain failures. A malformed, mismatched or
+closed incomplete stream remains unconfirmed; an open incomplete stream retains
+its owner without a blocked executor thread until proof or terminal failure.
 An uncertain descriptor close requires enclosing-process retirement before
 external cleanup. An existing directory is never adopted or deleted.
 

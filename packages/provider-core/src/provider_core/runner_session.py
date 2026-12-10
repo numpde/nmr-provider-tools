@@ -4,7 +4,7 @@ from provider_core.container_guard import require_container
 
 require_container()
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import os
 import socket
 import stat
@@ -15,7 +15,7 @@ import threading
 from dataclasses import dataclass
 
 from provider_core.failure_collection import FailureCollector
-from provider_core.runner_protocol import LifecycleRejected, receive_document, receive_greeting
+from provider_core.runner_protocol import DocumentReader, GreetingReader, LifecycleRejected
 from provider_core.tools import require_positive_number
 from provider_core.type_requirements import require_type
 
@@ -58,14 +58,14 @@ class RunnerSession:
 
     def __init__(
         self,
-        path,
+        path: str | os.PathLike[str],
         *,
-        role,
-        expected_lock_identity,
-        startup_seconds,
-        retirement_seconds,
-        startup_not_after=None,
-    ):
+        role: str,
+        expected_lock_identity: Sequence[int],
+        startup_seconds: float,
+        retirement_seconds: float,
+        startup_not_after: float | None = None,
+    ) -> None:
         require_positive_number(startup_seconds)
         require_positive_number(retirement_seconds)
 
@@ -88,10 +88,13 @@ class RunnerSession:
         self._worker_exit = None
         self._connected = False
         self._observation_failure = None
+        self._reconciliation_failure = None
+        self._greeting_reader = GreetingReader()
+        self._lifecycle_reader = DocumentReader()
         self._connect_started = False
 
     @classmethod
-    def from_config(cls, configuration: Mapping) -> "RunnerSession":
+    def from_config(cls, configuration: Mapping[str, object]) -> "RunnerSession":
         """Bind a session to the configured runner's private lease identity."""
         lease_path = configuration["lease_file"]
         lease_fd = os.open(lease_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
@@ -117,13 +120,13 @@ class RunnerSession:
         )
 
     @property
-    def retirement_seconds(self):
+    def retirement_seconds(self) -> float:
         """Return the configured aggregate allowance for native observation and stop."""
 
         return self._cleanup
 
     @property
-    def control_connected(self):
+    def control_connected(self) -> bool:
         """Record successful control connect after setup joins, even after close.
 
         This proves neither greeting nor retirement. False does not exclude an
@@ -132,7 +135,7 @@ class RunnerSession:
 
         return self._connected
 
-    def connect(self, *, deadline=None):
+    def connect(self, *, deadline: float | None = None) -> None:
         if self._connect_started:
             raise ValueError(f"{self._connect_started=} should be False before starting control setup")
 
@@ -146,32 +149,42 @@ class RunnerSession:
 
         self._connect_control(deadline)
 
-        try:
-            with self._control_state:
-                self._connected = True
+        with self._retirement_reader:
+            try:
+                with self._control_state:
+                    self._connected = True
 
-                if self._stop_requested.is_set():
-                    self.control.shutdown(socket.SHUT_WR)
+                    if self._stop_requested.is_set():
+                        self.control.shutdown(socket.SHUT_WR)
 
-            (greeting, self.science) = receive_greeting(self.control, deadline=deadline)
+                greeting = self._greeting_reader.receive(self.control, deadline=deadline)
 
-            if (greeting["role"] != self.role) or (tuple(greeting["lock"]) != self.expected_lock_identity):
-                self.science.close()
-                self.science = None
+                self._accept_greeting(greeting)
+                self.science = self._greeting_reader.take_science()
+            except BaseException as cause:
+                self._observation_failure = cause
 
-                raise LifecycleRejected(
-                    f"{greeting['role']=} should match {self.role=} and "
-                    f"{tuple(greeting['lock'])=} should match {self.expected_lock_identity=}"
-                )
+                try:
+                    self._greeting_reader.close_science()
+                except BaseException as cleanup:
+                    raise BaseExceptionGroup(
+                        "Runner setup and science endpoint cleanup failed",
+                        [cause, cleanup]
+                    ) from None
 
-            (self.generation, self.operation) = (greeting["generation"], greeting["operation"])
-            self.lock_identity = tuple(greeting["lock"])
-        except BaseException as cause:
-            self._observation_failure = cause
+                raise
 
-            raise
+    def _accept_greeting(self, greeting: dict[str, object]) -> None:
+        if (greeting["role"] != self.role) or (tuple(greeting["lock"]) != self.expected_lock_identity):
+            raise LifecycleRejected(
+                f"{greeting['role']=} should match {self.role=} and "
+                f"{tuple(greeting['lock'])=} should match {self.expected_lock_identity=}"
+            )
 
-    def _connect_control(self, deadline):
+        (self.generation, self.operation) = (greeting["generation"], greeting["operation"])
+        self.lock_identity = tuple(greeting["lock"])
+
+    def _connect_control(self, deadline: float) -> None:
         while True:
             startup_stopped = self._stop_requested.is_set()
 
@@ -195,7 +208,7 @@ class RunnerSession:
 
                 self._stop_requested.wait(min(0.02, max(0, deadline - time.monotonic())))
 
-    def request_stop(self):
+    def request_stop(self) -> None:
         with self._control_state:
             self._local_interruption = True
 
@@ -205,7 +218,7 @@ class RunnerSession:
                 if self._connected:
                     self.control.shutdown(socket.SHUT_WR)
 
-    def mark_interruption(self):
+    def mark_interruption(self) -> None:
         """Call before the first deliberate science/control close, stop or kill.
 
         Bindings must also call this before their own internal transport cleanup.
@@ -216,24 +229,24 @@ class RunnerSession:
             self._local_interruption = True
 
     @property
-    def original_exit(self):
+    def original_exit(self) -> OriginalWorkerExit | None:
         """Return the original exit fact; later cleanup cannot establish its cause."""
 
         with self._control_state:
             return self._original_exit
 
-    def retire(self, *, deadline=None):
+    def retire(self, *, deadline: float | None = None) -> None:
         if self.retirement is None:
             self.request_stop()
 
         self.observe_retirement(deadline=deadline)
 
-    def observe_retirement(self, *, deadline=None):
+    def observe_retirement(self, *, deadline: float | None = None) -> Retirement | None:
         """Receive cleanup facts without causing retirement (including cap expiry)."""
 
         self._observe_lifecycle(deadline, until_retirement=True)
 
-    def observe_exit(self, *, deadline):
+    def observe_exit(self, *, deadline: float) -> OriginalWorkerExit | None:
         """Read confirmed worker exit or final retirement, without requesting stop.
 
         The async owner waits for readability before starting this bounded frame
@@ -244,7 +257,7 @@ class RunnerSession:
 
         return self.original_exit
 
-    def _observe_lifecycle(self, deadline, *, until_retirement):
+    def _observe_lifecycle(self, deadline: float | None, *, until_retirement: bool) -> None:
 
         retirement_reader_acquired = self._retirement_reader.acquire(blocking=False)
 
@@ -256,11 +269,12 @@ class RunnerSession:
         finally:
             self._retirement_reader.release()
 
-    def _observe_retirement(self, deadline, *, until_retirement):
-        # repo-check: allow-literal-guard-error -- The chained original failure supplies evidence; another frame read cannot recover a partial read
+    def _observe_retirement(self, deadline: float | None, *, until_retirement: bool) -> None:
+        # The original read remains failed. Only explicit continuation of its
+        # retained cursor may later establish resource retirement.
         if not (self._observation_failure is None):
             raise LifecycleRejected(
-                "Original runner control setup or lifecycle read failed; preserve its cause and use bounded lifecycle recovery, not a second frame read."
+                "Original runner control setup or lifecycle read failed; preserve its cause and reconcile the original cursor without replaying a frame."
             ) from self._observation_failure
 
         if (self.retirement is None) and (until_retirement or (self._original_exit is None)):
@@ -273,47 +287,49 @@ class RunnerSession:
                 while self.retirement is None:
                     lifecycle = self._receive_lifecycle(effective)
 
-                    with self._control_state:
-                        if isinstance(lifecycle, OriginalWorkerExit):
-                            if self._worker_exit is not None:
-                                raise LifecycleRejected(f"{self._worker_exit=} should be reported only once")
-
-                            self._worker_exit = lifecycle
-
-                            if not self._local_interruption:
-                                self._original_exit = lifecycle
-                        else:
-                            if (
-                                (self._worker_exit is not None) and
-                                (
-                                    (lifecycle.reason != "exited") or (lifecycle.returncode != self._worker_exit.returncode)
-                                )
-                            ):
-                                raise LifecycleRejected(f"{lifecycle=} should agree with {self._worker_exit=}")
-
-                            self.retirement = lifecycle
-
-                            if (
-                                (lifecycle.reason == "exited") and
-                                (not self._local_interruption) and
-                                (self._original_exit is None)
-                            ):
-                                self._original_exit = OriginalWorkerExit(
-                                    self.role,
-                                    self.generation,
-                                    self.operation,
-                                    lifecycle.returncode
-                                )
+                    self._retain_lifecycle(lifecycle)
 
                     if (not until_retirement) and ((self._original_exit is not None) or (self.retirement is not None)):
                         break
             except Exception as cause:
-                # A partial frame cannot restart at its remaining bytes.
-                # Retain this owner until the binding's proof session settles it.
+                # Keep the failed read and its cursor. Reconciliation may consume
+                # late bytes, but cannot turn this deadline into on-time success.
                 self._observation_failure = cause
 
                 raise
 
+        self._retirement_observation()
+
+    def _retain_lifecycle(self, lifecycle: OriginalWorkerExit | Retirement) -> None:
+        with self._control_state:
+            if isinstance(lifecycle, OriginalWorkerExit):
+                if self._worker_exit is not None:
+                    raise LifecycleRejected(f"{self._worker_exit=} should be reported only once")
+
+                self._worker_exit = lifecycle
+
+                if not self._local_interruption:
+                    self._original_exit = lifecycle
+            else:
+                if (
+                    (self._worker_exit is not None) and
+                    (
+                        (lifecycle.reason != "exited") or (lifecycle.returncode != self._worker_exit.returncode)
+                    )
+                ):
+                    raise LifecycleRejected(f"{lifecycle=} should agree with {self._worker_exit=}")
+
+                self.retirement = lifecycle
+
+                if (lifecycle.reason == "exited") and (not self._local_interruption) and (self._original_exit is None):
+                    self._original_exit = OriginalWorkerExit(
+                        self.role,
+                        self.generation,
+                        self.operation,
+                        lifecycle.returncode
+                    )
+
+    def _retirement_observation(self) -> Retirement | None:
         if (self.retirement is not None) and (not self.retirement.scratch_released):
             raise LifecycleRejected(
                 f"{self.retirement.scratch_released=} should be True after the child stops",
@@ -321,8 +337,16 @@ class RunnerSession:
                 scratch_released=False,
             )
 
-    def _receive_lifecycle(self, deadline):
-        retirement_message = receive_document(self.control, deadline=deadline)
+        return self.retirement
+
+    def _receive_lifecycle(self, deadline: float | None) -> OriginalWorkerExit | Retirement:
+        retirement_message = self._lifecycle_reader.receive(self.control, deadline=deadline)
+        lifecycle = self._decode_lifecycle(retirement_message)
+        self._lifecycle_reader = DocumentReader()
+
+        return lifecycle
+
+    def _decode_lifecycle(self, retirement_message: dict[str, object]) -> OriginalWorkerExit | Retirement:
         retirement_fields = set(retirement_message)
         expected_fields = {"kind", "generation", "operation", "returncode"}
 
@@ -369,14 +393,82 @@ class RunnerSession:
             retirement_message["reason"]
         )
 
+    @property
+    def lifecycle_reconcilable(self) -> bool:
+        """Identify an expired original reader whose stream cursor remains owned."""
+
+        return (
+            isinstance(self._observation_failure, TimeoutError) and
+            (self._reconciliation_failure is None) and
+            self._connected and
+            (self.control.fileno() >= 0)
+        )
+
+    def reconcile_retirement(self) -> Retirement | None:
+        """Poll late bytes on the original cursor without replay or a new budget.
+
+        Call only after the original readers have finished. A valid receipt is
+        current resource proof; the original read failure remains unchanged.
+        Late greeting recovery never adopts its scientific endpoint.
+        """
+
+        if self._reconciliation_failure is not None:
+            raise LifecycleRejected("Runner lifecycle continuation already failed") from self._reconciliation_failure
+
+        if not self.lifecycle_reconcilable:
+            return self._retirement_observation()
+
+        acquired = self._retirement_reader.acquire(blocking=False)
+
+        if not acquired:
+            raise LifecycleRejected(f"Cannot reconcile runner lifecycle with {acquired=}; the original reader still owns the stream")
+
+        try:
+            if self.generation is None:
+                try:
+                    greeting = self._greeting_reader.poll(self.control)
+                finally:
+                    self._greeting_reader.close_science()
+
+                if greeting is None:
+                    return None
+
+                self._accept_greeting(greeting)
+
+            while self.retirement is None:
+                retirement_message = self._lifecycle_reader.poll(self.control)
+
+                if retirement_message is None:
+                    return None
+
+                lifecycle = self._decode_lifecycle(retirement_message)
+                self._lifecycle_reader = DocumentReader()
+
+                self._retain_lifecycle(lifecycle)
+
+            return self._retirement_observation()
+        except Exception as cause:
+            self._reconciliation_failure = cause
+
+            raise
+        finally:
+            self._retirement_reader.release()
+
+    def close_science(self) -> None:
+        """Release scientific endpoints while retaining only lifecycle evidence."""
+
+        if self.science is not None:
+            self.science.close()
+
+        self._greeting_reader.close_science()
+
     def close(self) -> None:
         """Attempt both endpoint closes before reporting their original failures."""
         self.mark_interruption()
         failures = FailureCollector(message="Runner session socket cleanup failed")
 
         with failures.capture():
-            if self.science is not None:
-                self.science.close()
+            self.close_science()
 
         with failures.capture():
             self.control.close()

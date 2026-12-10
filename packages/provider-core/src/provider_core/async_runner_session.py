@@ -5,21 +5,27 @@ from provider_core.container_guard import require_container
 require_container()
 
 import asyncio
+from collections.abc import Callable
 from concurrent.futures import CancelledError as FutureCancelledError, Future, ThreadPoolExecutor
 import time
+from typing import TypeVar
 
 from provider_core.runner_protocol import LifecycleRejected
+from provider_core.runner_session import OriginalWorkerExit, Retirement, RunnerSession
 from provider_core.task_boundary import contain_task_exit
 from provider_core.tools import require_positive_number
 from provider_core.type_requirements import require_instance
 
 
-def _observe_completion(wrapped):
+_OriginalResult = TypeVar("_OriginalResult")
+
+
+def _observe_completion(wrapped: asyncio.Future[_OriginalResult]) -> None:
     if not wrapped.cancelled():
         wrapped.exception()
 
 
-async def await_original(original, *, deadline):
+async def await_original(original: Future[_OriginalResult], *, deadline: float | None) -> _OriginalResult:
     """Observe caller-owned thread work, preserving its exact result or failure.
 
     deadline is an absolute monotonic cap, or explicit None to join without a
@@ -72,7 +78,13 @@ class AsyncRunnerSession:
     before reading the final retirement receipt.
     """
 
-    def __init__(self, session, *, not_after=None, setup_not_after=None):
+    def __init__(
+        self,
+        session: RunnerSession,
+        *,
+        not_after: float | None = None,
+        setup_not_after: float | None = None
+    ) -> None:
         if not_after is not None:
             require_positive_number(not_after)
 
@@ -89,39 +101,41 @@ class AsyncRunnerSession:
         else:
             self._setup_not_after = min(not_after, setup_not_after)
 
-        self._setup = self._reader = None
-        self._exit_task = self._exit_reader = None
+        self._setup: Future[None] | None = None
+        self._reader: Future[Retirement | None] | None = None
+        self._exit_task: asyncio.Task[None] | None = None
+        self._exit_reader: Future[OriginalWorkerExit | None] | None = None
         self._exit_wakeup = asyncio.Event()
-        self._deadline = None
-        self._stop_failure = None
+        self._deadline: float | None = None
+        self._stop_failure: BaseException | None = None
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="runner-control")
 
     @property
-    def setup(self):
+    def setup(self) -> Future[None] | None:
         return self._setup
 
     @property
-    def reader(self):
+    def reader(self) -> Future[Retirement | None] | None:
         return self._reader
 
     @property
-    def exit_reader(self):
+    def exit_reader(self) -> Future[OriginalWorkerExit | None] | None:
         return self._exit_reader
 
     @property
-    def setup_failure(self):
+    def setup_failure(self) -> BaseException | None:
         return self._failure(self._setup)
 
     @property
-    def retirement_failure(self):
+    def retirement_failure(self) -> BaseException | None:
         return self._failure(self._reader)
 
     @property
-    def exit_failure(self):
+    def exit_failure(self) -> BaseException | None:
         return self._failure(self._exit_task) or self._failure(self._exit_reader)
 
     @staticmethod
-    def _failure(original):
+    def _failure(original: Future[_OriginalResult] | asyncio.Future[_OriginalResult] | None) -> BaseException | None:
         if original is None:
             return None
 
@@ -129,28 +143,35 @@ class AsyncRunnerSession:
             return None
 
         if original.cancelled():
-            return LifecycleRejected("Original native control operation was cancelled; native completion remains unconfirmed.")
+            return LifecycleRejected(
+                "Original native control operation was cancelled; native completion remains unconfirmed."
+            )
 
         return original.exception()
 
     @property
-    def stop_failure(self):
+    def stop_failure(self) -> BaseException | None:
         return self._stop_failure
 
     @property
-    def retirement_deadline(self):
+    def retirement_deadline(self) -> float | None:
         """Share the actual aggregate deadline with provider-owned recovery."""
 
         return self._deadline
 
-    def _release(self, original):
+    def _release(self, original: Future[_OriginalResult]) -> None:
         self._executor.shutdown(wait=False)
 
-    def _setup_completed(self, original):
+    def _setup_completed(self, original: Future[None]) -> None:
         if self._failure(original) is not None:
             self._release(original)
 
-    def _start(self, operation, completed, **kwargs):
+    def _start(
+        self,
+        operation: Callable[..., _OriginalResult],
+        completed: Callable[[Future[_OriginalResult]], None],
+        **kwargs: object,
+    ) -> Future[_OriginalResult]:
         try:
             original = self._executor.submit(operation, **kwargs)
         except BaseException:
@@ -161,7 +182,7 @@ class AsyncRunnerSession:
 
         return original
 
-    async def _wait(self, original, deadline):
+    async def _wait(self, original: Future[_OriginalResult], deadline: float | None) -> _OriginalResult:
         try:
             return await await_original(original, deadline=deadline)
         except FutureCancelledError:
@@ -170,7 +191,7 @@ class AsyncRunnerSession:
 
             raise self._failure(original) from None
 
-    def _retirement_deadline(self):
+    def _retirement_deadline(self) -> float:
         if self._deadline is None:
             self._deadline = time.monotonic() + self.session.retirement_seconds
 
@@ -179,7 +200,7 @@ class AsyncRunnerSession:
 
         return self._deadline
 
-    async def connect(self, *, wait_seconds):
+    async def connect(self, *, wait_seconds: float) -> None:
         """Start or join the original setup without replacing its startup cap."""
         require_positive_number(wait_seconds)
 
@@ -193,7 +214,7 @@ class AsyncRunnerSession:
 
         return await self._wait(self._setup, deadline)
 
-    async def observe_retirement(self, *, wait_seconds):
+    async def observe_retirement(self, *, wait_seconds: float) -> Retirement | None:
         """Observe without stopping; wait expiry leaves the original read active."""
         require_positive_number(wait_seconds)
 
@@ -207,6 +228,7 @@ class AsyncRunnerSession:
         if self._exit_task is not None:
             # Switch the passive readiness wait to the fixed cleanup deadline
             self._exit_wakeup.set()
+
             try:
                 await self._join_exit_reader(deadline)
             except BaseException as cause:
@@ -225,7 +247,7 @@ class AsyncRunnerSession:
 
         return await self._wait(self._reader, deadline)
 
-    async def _watch_exit(self):
+    async def _watch_exit(self) -> None:
         loop = asyncio.get_running_loop()
         descriptor = self.session.control.fileno()
 
@@ -247,11 +269,11 @@ class AsyncRunnerSession:
 
         self._exit_reader = self._start(self.session.observe_exit, self._exit_completed, deadline=frame_deadline)
 
-    def _exit_completed(self, original):
+    def _exit_completed(self, original: Future[OriginalWorkerExit | None]) -> None:
         if self._failure(original) is not None:
             self._release(original)
 
-    async def _join_exit_reader(self, deadline):
+    async def _join_exit_reader(self, deadline: float | None) -> OriginalWorkerExit | None:
         seconds = None if deadline is None else max(0, deadline - time.monotonic())
 
         async with asyncio.timeout(seconds):
@@ -259,7 +281,7 @@ class AsyncRunnerSession:
 
         return await self._wait(self._exit_reader, deadline)
 
-    async def observe_exit(self, *, wait_seconds):
+    async def observe_exit(self, *, wait_seconds: float) -> OriginalWorkerExit | None:
         """Wait for original exit evidence without starting retirement.
 
         Caller timeout or cancellation leaves the single passive monitor owned.
@@ -292,14 +314,21 @@ class AsyncRunnerSession:
         except TimeoutError as cause:
             # Caller expiry grants another wait; a consumed partial frame does not
             for original in (self._exit_reader, self._reader):
-                if (original is not None) and original.done() and (not original.cancelled()) and (original.exception() is cause):
-                    raise LifecycleRejected(f"Cannot observe {self.session.operation=}: its lifecycle frame read expired") from cause
+                if (
+                    (original is not None) and
+                    original.done() and
+                    (not original.cancelled()) and
+                    (original.exception() is cause)
+                ):
+                    raise LifecycleRejected(
+                        f"Cannot observe {self.session.operation=}: its lifecycle frame read expired"
+                    ) from cause
 
             raise
 
         return self.session.original_exit
 
-    def request_stop(self):
+    def request_stop(self) -> None:
         """Record native interruption before stop; retain its first failure."""
         self._retirement_deadline()
         self._exit_wakeup.set()
@@ -312,7 +341,41 @@ class AsyncRunnerSession:
 
             raise
 
-    async def join_retirement(self, *, wait_seconds):
+    async def join_retirement(self, *, wait_seconds: float) -> Retirement | None:
         """Join the same reader; a previous stop failure does not prevent joining."""
 
         return await self.observe_retirement(wait_seconds=wait_seconds)
+
+    async def reconcile_retirement(self) -> Retirement | None:
+        """Await late resource evidence on the original expired frame cursor.
+
+        Original readers must have finished. This passive readiness watch grants
+        no new setup, stop or cleanup allowance and never retries their work.
+        The original Future and timeout remain failed even if retirement is now
+        confirmed. No executor thread remains blocked waiting for late bytes.
+        """
+
+        for original in (self._setup, self._exit_task, self._exit_reader, self._reader):
+            if (original is not None) and not original.done():
+                raise LifecycleRejected(f"Cannot reconcile lifecycle bytes with {original.done()=}; join the original reader first")
+
+        if not self.session.lifecycle_reconcilable:
+            return self.session.retirement
+
+        loop = asyncio.get_running_loop()
+        descriptor = self.session.control.fileno()
+        readable = asyncio.Event()
+
+        loop.add_reader(descriptor, readable.set)
+
+        try:
+            while True:
+                readable.clear()
+                retirement = self.session.reconcile_retirement()
+
+                if retirement is not None:
+                    return retirement
+
+                await readable.wait()
+        finally:
+            loop.remove_reader(descriptor)
