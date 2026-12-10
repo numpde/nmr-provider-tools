@@ -22,15 +22,21 @@ from tests.repository.quality.sources import ROOT
 
 
 class LauncherTests(unittest.TestCase):
-    def test_owned_recipe_shell_does_not_execute_remote_interactive_startup(self) -> None:
-        """SSH metadata cannot make a Make recipe execute the user's bashrc."""
+    def test_make_shells_skip_unrequested_startup_files(self) -> None:
+        """Ordinary and maintenance recipes ignore automatic Bash startup hooks."""
         (checkout_root, hub_environment) = self._checkout_fixture()
         home_directory = checkout_root / "fixture-home"
 
         home_directory.mkdir(mode=0o700)
         startup_sentinel = home_directory / "startup-executed"
+        startup_file = home_directory / ".bashrc"
 
-        (home_directory / ".bashrc").write_text('printf unexpected > "$STARTUP_SENTINEL"\n')
+        startup_file.write_text('printf unexpected > "$STARTUP_SENTINEL"\n')
+
+        shutil.copyfile(
+            ROOT / "tests/repository/fixtures/shell-startup/Makefile",
+            checkout_root / "Makefile",
+        )
 
         environment = (
             os.environ
@@ -46,27 +52,32 @@ class LauncherTests(unittest.TestCase):
         for startup_variable in ("BASH_ENV", "ENV", "SHELLOPTS"):
             environment.pop(startup_variable, None)
 
-        recipe = 'printf "%s\\n" recipe-ran'
+        for startup_source in ("ssh_rc", "environment_rc"):
+            selected_environment = environment.copy()
 
-        result = subprocess.run(
-            [
-                "bash",
-                str(checkout_root / "hub/bootstrap/acquisition_tool/maintain_source.sh"),
-                "shell",
-                str(checkout_root),
-                recipe,
-            ],
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=20,
-        )
+            if startup_source == "environment_rc":
+                selected_environment["BASH_ENV"] = str(startup_file)
 
-        self.assertEqual(0, result.returncode, msg=result.stderr)
-        self.assertEqual("recipe-ran\n", result.stdout)
-        self.assertEqual("", result.stderr)
-        self.assertFalse(startup_sentinel.exists())
+            for goal in ("show-discovery", "hub/verify"):
+                with self.subTest(startup_source=startup_source, goal=goal):
+                    startup_sentinel.unlink(missing_ok=True)
+
+                    result = subprocess.run(
+                        ["make", "--no-print-directory", goal],
+                        cwd=checkout_root,
+                        env=selected_environment,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=20,
+                    )
+
+                    self.assertEqual(0, result.returncode, msg=result.stderr)
+                    self.assertEqual("", result.stderr)
+                    self.assertFalse(startup_sentinel.exists())
+
+                    if goal == "show-discovery":
+                        self.assertEqual("discovery-ran\n", result.stdout)
 
     def _checkout_fixture(self) -> tuple[pathlib.Path, dict[str, str]]:
         """Give each Make query a private checkout and an installed issued release."""
