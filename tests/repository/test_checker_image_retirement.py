@@ -252,13 +252,27 @@ class ImageRetirementOwnerTests(unittest.TestCase):
         """A successful exact-ID removal publishes a successful terminal record."""
         self._assert_retirement_scenario('normal')
 
-    def test_lost_ack_records_confirmed_absence_and_preserves_failure(self) -> None:
-        """A deleted image is recorded even when its client exits unsuccessfully."""
+    def test_lost_ack_confirms_retirement_and_retains_command_failure(self) -> None:
+        """Confirmed absence completes cleanup while preserving the failed command."""
         self._assert_retirement_scenario('lost-ack')
+
+    def test_concurrent_disappearance_needs_no_repeated_removal(self) -> None:
+        """Exact absence settles stale inventory, recheck and removal observations."""
+
+        for disappearance_phase in ('initial-inspect', 'recheck-inspect', 'raced-rm'):
+            with self.subTest(disappearance_phase=disappearance_phase):
+                self._assert_retirement_scenario(disappearance_phase)
 
     def test_present_image_keeps_the_effect_unresolved(self) -> None:
         """A failed rm with a still-present ID retains the unfinished operation."""
         self._assert_retirement_scenario('fail-present')
+
+    def test_cancellation_survives_absence_reconciliation(self) -> None:
+        """Interruption stops later work even when the image is already absent."""
+
+        for interrupted_phase in ('cancel-inspect', 'cancel-rm'):
+            with self.subTest(interrupted_phase=interrupted_phase):
+                self._assert_retirement_scenario(interrupted_phase)
 
     def test_failed_followup_inventory_keeps_the_effect_unresolved(self) -> None:
         """A failed absence query cannot manufacture a removal receipt."""
@@ -379,6 +393,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             import json
             import os
             import pathlib
+            import signal
             import sys
 
             arguments = sys.argv[1:]
@@ -407,6 +422,23 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                     if image_id == os.environ['RETIREMENT_FOREIGN_ID']:
                         print('foreign metadata must not be inspected', file=sys.stderr)
                         raise SystemExit(91)
+                    if image_id == os.environ['RETIREMENT_OLD_ID']:
+                        state['old_inspections'] = state.get('old_inspections', 0) + 1
+                        if mode == 'cancel-inspect' and state['old_inspections'] == 2:
+                            state['images'].remove(image_id)
+                            state_path.write_text(json.dumps(state))
+                            os.kill(int(os.environ['RETIREMENT_PARENT']), signal.SIGTERM)
+                            signal.pause()
+                        if (
+                            (mode == 'initial-inspect' and state['old_inspections'] == 1)
+                            or (mode == 'recheck-inspect' and state['old_inspections'] == 2)
+                        ):
+                            state['images'].remove(image_id)
+                            state['external_removals'] = [image_id]
+                            state_path.write_text(json.dumps(state))
+                            print('No such image: ' + image_id, file=sys.stderr)
+                            raise SystemExit(1)
+                        state_path.write_text(json.dumps(state))
                     print(json.dumps({
                         'Id': image_id,
                         'Labels': {},
@@ -424,7 +456,15 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                     raise SystemExit('owner attempted to remove a noncandidate image')
                 if mode != 'fail-present':
                     state['images'].remove(image_id)
+                    if mode == 'raced-rm':
+                        state['external_removals'] = [image_id]
                     state_path.write_text(json.dumps(state))
+                if mode == 'cancel-rm':
+                    os.kill(int(os.environ['RETIREMENT_PARENT']), signal.SIGTERM)
+                    signal.pause()
+                if mode == 'raced-rm':
+                    print('No such image: ' + image_id, file=sys.stderr)
+                    raise SystemExit(1)
                 if mode in ('lost-ack', 'fail-present', 'query-fail'):
                     raise SystemExit(7)
             else:
@@ -458,7 +498,12 @@ class ImageRetirementOwnerTests(unittest.TestCase):
 
         expected_results = {
             'normal': (0, 'success', False),
-            'lost-ack': (7, 'failure', False),
+            'lost-ack': (0, 'success', False),
+            'initial-inspect': (0, 'success', False),
+            'recheck-inspect': (0, 'success', False),
+            'raced-rm': (0, 'success', False),
+            'cancel-inspect': (143, 'failure', False),
+            'cancel-rm': (143, 'failure', False),
             'fail-present': (7, None, True),
             'query-fail': (7, None, False),
             'partial-inspect': (19, 'failure', True),
@@ -500,6 +545,7 @@ git() {
     printf 'a%.0s' {1..40}; printf '\\n'
 }
 export -f git
+export RETIREMENT_PARENT=$BASHPID
 exec bash "$@"
 ''',
                     'bash',
@@ -536,15 +582,34 @@ exec bash "$@"
                 if engine_arguments[:2] == ['image', 'rm']
             ]
 
-            expected_removed_ids = [] if scenario_name == 'partial-inspect' else [old_id]
+            expected_removed_ids = (
+                []
+                if scenario_name in ('partial-inspect', 'initial-inspect', 'recheck-inspect', 'cancel-inspect')
+                else [old_id]
+            )
 
-            self.assertEqual([old_id, current_id, *expected_removed_ids], inspected_ids)
+            expected_inspected_ids = [old_id, current_id, old_id]
+
+            if scenario_name == 'partial-inspect':
+                expected_inspected_ids = [old_id]
+            elif scenario_name == 'initial-inspect':
+                expected_inspected_ids = [old_id, current_id]
+
+            self.assertEqual(expected_inspected_ids, inspected_ids)
             self.assertEqual(expected_removed_ids, removed_ids)
             engine_state = json.loads(state_path.read_text())
 
             self.assertIn(current_id, engine_state['images'])
             self.assertIn(foreign_id, engine_state['images'])
             self.assertEqual(old_remains, old_id in engine_state['images'])
+
+            if scenario_name in ('initial-inspect', 'recheck-inspect', 'raced-rm'):
+                self.assertEqual([old_id], engine_state['external_removals'])
+
+            if scenario_name == 'cancel-inspect':
+                self.assertEqual(1, engine_state['list_calls'])
+            elif scenario_name == 'cancel-rm':
+                self.assertEqual(2, engine_state['list_calls'])
 
             build_records = [
                 work.read_record(run_directory / 'images.json')
@@ -590,3 +655,11 @@ exec bash "$@"
                 self.assertEqual(expected_outcome, retirement_facts['outcome'])
                 self.assertEqual(expected_exit_status, retirement_facts['exit_status'])
                 self.assertEqual(expected_removed_ids, retirement_facts.get('removed', []))
+
+                if scenario_name in ('lost-ack', 'raced-rm', 'cancel-rm'):
+                    original_status = {'lost-ack': 7, 'raced-rm': 1, 'cancel-rm': 143}[scenario_name]
+
+                    self.assertIn(
+                        f'image removal exited with status {original_status}',
+                        (retirement_run / 'logs/image-commands.log').read_text(),
+                    )

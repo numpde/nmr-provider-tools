@@ -288,10 +288,10 @@ def main() -> None:
         case 'absent':
             (image_id,) = command_options.arguments
             image_id = image_identity(image_id)
-            image_is_absent = (image_id not in engine_image_ids((captured_inputs / 'removal-image-ids').read_text()))
+            image_is_absent = (image_id not in engine_image_ids((captured_inputs / 'absence-image-ids').read_text()))
 
             if not image_is_absent:
-                raise ValueError(f'Cannot confirm removal of {image_id}: the engine still lists the image')
+                raise ValueError(f'Cannot confirm absence of {image_id=}: the engine still lists the image')
         case 'mark-retired':
             (repository_directory, engine_endpoint, inventory_filename) = command_options.arguments
 
