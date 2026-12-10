@@ -14,6 +14,7 @@ case "$1" in
             config-error) exit 3 ;;
             *) exit 1 ;;
         esac ;;
+    show) cat -- "$PUBLISH_TEST_POLICY_PIN" ;;
     show-ref) exit 1 ;;
     tag|push) exit 0 ;;
     *) exit 97 ;;

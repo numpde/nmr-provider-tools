@@ -9,6 +9,11 @@ github_publication_command() {
     local action=$1
     shift
     case "$action" in
+        acquire-validation)
+            # Source is immutable; the controller admits its captured digest before execution.
+            exec gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' \
+                "repos/numpde/container-tools/contents/tools/github_release.py?ref=$1"
+            ;;
         inspect-repository)
             exec gh repo view "$1" --json nameWithOwner --jq .nameWithOwner
             ;;
@@ -39,13 +44,15 @@ github_publication_command() {
                 "https://uploads.github.com/repos/$1/releases/$2/assets?name=${3##*/}" --input "$3"
             ;;
         download-draft|inspect-draft-assets|download-published)
+            local validation_script=$1
+            shift
             local repository=$1 release_id=$2 tag=$3 title=$4 notes=$5 directory=$6 name asset_id validation=assets
             shift 6
             if [[ $action == inspect-draft-assets ]]; then validation=resumable-assets; fi
             if [[ $action == download-published ]]; then validation=published-assets; fi
             mkdir -- "$directory"
             gh api --hostname github.com "repos/$repository/releases/$release_id" > "$directory.json"
-            python3 -I -S -B "$(dirname -- "${BASH_SOURCE[0]}")/../validation/upstream/github_release.py" \
+            python3 -I -S -B "$validation_script" \
                 "$validation" "$release_id" "$tag" "$title" "$notes" "$directory.json" "$@" > "$directory.assets"
             # Download only the caller's closed roster; remote names never
             # select a destination path or an arbitrary acquisition URL.

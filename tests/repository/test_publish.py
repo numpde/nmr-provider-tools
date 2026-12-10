@@ -98,7 +98,8 @@ class PublicationTests(unittest.TestCase):
             "operations/release/publish.sh",
             "packages/provider-core/sdk_build/provider_core.sh",
             "host/adapters/github_publication.sh",
-            "host/validation/upstream/github_release.py",
+            "operations/release/github_release.source",
+            "tests/fixtures/github_release.response",
         ):
             target = self.root / name
 
@@ -211,6 +212,8 @@ sdk_qualify_artifacts() {
                 "WHEELHOUSE_INPUT": str(self.root / "pool"),
                 "PUBLISH_TEST_MODE": scenario,
                 "PUBLISH_TEST_TRACE": str(self.trace),
+                "PUBLISH_TEST_POLICY_PIN": str(self.root / "operations/release/github_release.source"),
+                "PUBLISH_TEST_POLICY_RESPONSE": str(self.root / "tests/fixtures/github_release.response"),
                 **selected_environment,
             },
             capture_output=True,
@@ -351,6 +354,33 @@ sdk_qualify_artifacts() {
                 self.assertNotIn("gh ", calls)
                 self.assertNotIn("git push", calls)
                 self.assertEqual([], list(self.root.glob("tmp/*_release-publish.in-progress")))
+
+    def test_unadmitted_publication_policy_never_executes_or_writes_a_release(self) -> None:
+        for scenario in ("policy-unavailable", "policy-corrupt", "policy-empty", "policy-truncated", "policy-json"):
+            with self.subTest(scenario=scenario):
+                self.trace.unlink(missing_ok=True)
+                result = self.run_publisher(scenario, "release")
+
+                self.assertNotEqual(0, result.returncode)
+                self.assertFalse(pathlib.Path(str(self.trace) + ".executed").exists())
+                self.assertFalse((self.root / "simple/provider-core.html").exists())
+                calls = self.trace.read_text()
+
+                self.assertIn("repos/numpde/container-tools/contents/tools/github_release.py?ref=", calls)
+
+                for forbidden in (
+                    "graphql",
+                    "git tag",
+                    "refs/tags/",
+                    "release create",
+                    "--method POST",
+                    "--method PATCH",
+                    "--method DELETE",
+                ):
+                    self.assertNotIn(forbidden, calls)
+
+                if scenario != "policy-unavailable":
+                    self.assertIn("committed SHA-256 pin", result.stderr)
 
     def test_existing_release_and_uncertain_api_result_never_push(self) -> None:
         for scenario in ("existing", "api-error", "api-aborted", "malformed"):
@@ -598,6 +628,9 @@ sdk_qualify_artifacts() {
 
         self.assertEqual(0, publisher_process.returncode, msg=publisher_process.stderr)
         calls = self.trace.read_text()
+        policy_revision = (self.root / "operations/release/github_release.source").read_text().split()[0]
+
+        self.assertIn(f"repos/numpde/container-tools/contents/tools/github_release.py?ref={policy_revision}", calls)
 
         self.assertLess(calls.index("releases/assets/"), calls.index("--method PATCH"))
         self.assertEqual(11, len(list(pathlib.Path(str(self.trace) + ".uploads").iterdir())))

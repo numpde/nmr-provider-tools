@@ -5,6 +5,16 @@ case "$1 $2" in
     'repo view') printf 'numpde/nmr-provider-tools\n' ;;
     'api --hostname')
         case "$*" in
+            *'repos/numpde/container-tools/contents/tools/github_release.py?ref='*)
+                [[ $* == *'Accept: application/vnd.github.raw+json'* ]] || exit 95
+                case "$PUBLISH_TEST_MODE" in
+                    policy-unavailable) exit 1 ;;
+                    policy-corrupt) printf '%s\n' 'import os; open(os.environ["PUBLISH_TEST_TRACE"] + ".executed", "w").write("unadmitted")' ;;
+                    policy-empty) ;;
+                    policy-truncated) head -c 31 -- "$PUBLISH_TEST_POLICY_RESPONSE" ;;
+                    policy-json) printf '%s\n' '{"content":"not raw source"}' ;;
+                    *) cat -- "$PUBLISH_TEST_POLICY_RESPONSE" ;;
+                esac ;;
             *' graphql '*)
                 case "$PUBLISH_TEST_MODE" in
                     api-error) printf '{"errors":[{"message":"Unavailable"}]}\n'; exit 1 ;;

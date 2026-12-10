@@ -188,7 +188,14 @@ while IFS= read -r -d '' rule; do
 done < "$scratch/url-rewrites"
 github_publication=$root/host/adapters/github_publication.sh
 source "$github_publication"
-github_validation=$root/host/validation/upstream/github_release.py
+operation_call 'capture committed publication policy pin' 30 stdio git show "$commit:operations/release/github_release.source" \
+    > "$scratch/github_release.source"
+read -r validation_revision validation_checksum < "$scratch/github_release.source"
+github_validation=$scratch/github_release.py
+operation_call 'acquire pinned publication policy' 30 stdio bash "$github_publication" acquire-validation "$validation_revision" \
+    > "$github_validation"
+[[ $(sha256sum "$github_validation" | cut -d ' ' -f1) == "$validation_checksum" ]] \
+    || fail 'Cannot admit the publication policy: captured source bytes differ from the committed SHA-256 pin; no release writes were attempted.'
 operation_call 'GitHub repository inspection' 30 stdio bash "$github_publication" inspect-repository "$push_url" > "$scratch/repository"
 repository=$(cat "$scratch/repository")
 [[ $repository == numpde/nmr-provider-tools ]] || fail 'Origin must identify numpde/nmr-provider-tools.'
@@ -204,7 +211,7 @@ case "$(python3 -I -S -B "$github_validation" lookup "$resource_status" "$scratc
         read -r draft_id release_state <<< "$observed_identity"
         existing_asset_action=inspect-draft-assets
         if [[ $release_state == published ]]; then existing_asset_action=download-published; fi
-        operation_call 'inspect existing GitHub release assets' 120 stdio bash "$github_publication" "$existing_asset_action" \
+        operation_call 'inspect existing GitHub release assets' 120 stdio bash "$github_publication" "$existing_asset_action" "$github_validation" \
             "$repository" "$draft_id" "$tag" "$package $version" "$scratch/release-notes.md" \
             "$scratch/existing-assets" "${names[@]}" release-build.log release-test.log
         for name in "${names[@]}" release-build.log release-test.log; do
@@ -250,7 +257,7 @@ else
             operation_effect_pending=false
         done
     fi
-    operation_call 'uploaded draft acquisition' 120 stdio bash "$github_publication" download-draft "$repository" "$draft_id" "$tag" "$package $version" "$scratch/release-notes.md" \
+    operation_call 'uploaded draft acquisition' 120 stdio bash "$github_publication" download-draft "$github_validation" "$repository" "$draft_id" "$tag" "$package $version" "$scratch/release-notes.md" \
         "$scratch/downloaded" "${names[@]}" release-build.log release-test.log
     downloaded=("$scratch/downloaded/"*)
     [[ ${#downloaded[@]} == $((${#names[@]} + 2)) ]] || fail 'Downloaded draft asset set differs from the qualified public files.'

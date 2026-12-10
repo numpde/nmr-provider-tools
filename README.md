@@ -238,6 +238,21 @@ source tag, metadata and complete asset bytes without remote writes. In the SDK,
 it also repairs the generated listing. A mismatch stops for inspection; existing
 assets are never replaced.
 
+GitHub release admission has one authored implementation in
+`numpde/container-tools:tools/github_release.py`. Before publication writes,
+the SDK publisher fetches the immutable commit in
+`operations/release/github_release.source` and checks its SHA-256 before
+executing the captured file. Fetch or digest failure stops publication; there
+is no fallback implementation. The source pin and exact bytes are retained
+with the publication inputs. This adds a GitHub source read to each publication.
+
+When adopting a reviewed foundation change, update that commit/digest pin and
+`tests/fixtures/github_release.response` together. The fixture is the frozen raw
+API response, not another implementation to edit. The native publisher tests
+execute its admitted bytes and reject unavailable, corrupt, empty, truncated or
+JSON-wrapped responses before policy execution or release writes. Run
+`make tests/repository DOCKER_CONTEXT=<context> TEST_PATTERN=test_publish.py`.
+
 The release includes the wheel's exact `.metadata` sidecar and a generated
 `provider_core-VERSION-simple.html` listing with wheel and metadata hashes.
 After verified publication, the publisher copies that listing into
