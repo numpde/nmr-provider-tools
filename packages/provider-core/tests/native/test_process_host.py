@@ -33,12 +33,9 @@ from provider_core.hosting import (
     observe_completion,
 )
 
-from provider_core.process_host import (
-    ProcessExecutionHost,
-    _Channel,
-    _ProcessAnalysis,
-    _ProcessOperation,
-)
+from provider_core._process_analysis import _ProcessAnalysis, _ProcessOperation
+from provider_core._process_channel import _Channel
+from provider_core.process_host import ProcessExecutionHost
 
 from provider_core.process_wire import (
     MAX_PAYLOAD_BYTES,

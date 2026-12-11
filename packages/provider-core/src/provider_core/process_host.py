@@ -1,7 +1,8 @@
-"""One installed scientific process per allocation, with retained SDK owners.
+"""Own one installed scientific process through its native runner session.
 
-The application uses the existing AnalysisExecution/Operation contracts. Worker
-loss is never non-admission or permission to run the original science again.
+The host orchestrates startup and retirement. Channel exchange, analysis evidence
+and source-file clients retain their own original actions; losing a waiter never
+grants permission to repeat scientific work.
 """
 
 from __future__ import annotations
@@ -11,49 +12,38 @@ from provider_core.container_guard import require_container
 require_container()
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from functools import partial
 import reprlib
-import socket
 import time
-from threading import Lock
 from types import TracebackType
 from uuid import uuid4
 
-from provider_core._embedded_support import EMBEDDED_CAPABILITIES, _CleanupState, _require_supported_binding
+from provider_core._embedded_support import EMBEDDED_CAPABILITIES, _require_supported_binding
+from provider_core._process_analysis import _ProcessAnalysis
+from provider_core._process_channel import _Channel
+from provider_core._process_cleanup import _ProcessCleanup, _cleanup_observation, _join_originals
+from provider_core._process_source import ProcessSourceFileWriter as ProcessSourceFileWriter
+from provider_core._process_source import ProcessSourceWorkspace as ProcessSourceWorkspace
 from provider_core.async_runner_session import AsyncRunnerSession, await_original
 from provider_core.contribution import ResourceRequirement
 from provider_core.diagnostic_reporting import ReportingSettings
 
 from provider_core.hosting import (
-    _require_positive_capacity,
-    AcceptanceState,
-    AdmissionCode,
     AllocationRef,
     AnalysisExecution,
     CapacityUnavailable,
     CleanupObservation,
-    DispatchState,
     Failure,
-    Invocation,
     InstanceRetirement,
-    NotAdmitted,
-    Observation,
-    OperationRef,
-    RequestConflict,
-    ReservationRef,
-    ResourceState,
-    ResultRef,
-    ResultState,
-    StartDeadlineExpired,
     _raise_context_failure,
+    _require_positive_capacity,
     _start_owned_task,
     settle_cleanup,
 )
 
-from provider_core.process_wire import MAX_PAYLOAD_BYTES, RemoteScienceError, decoded_error_evidence, frame, receive
+from provider_core.process_wire import RemoteScienceError, frame
 
 from provider_core.runner_session import (
     OriginalWorkerExit,
@@ -63,1100 +53,8 @@ from provider_core.runner_session import (
 )
 
 from provider_core.scientific import Contribution, HostedContribution
-from provider_core.tools import require_nonnegative_number, require_positive_number, require_running_loop
-from provider_core.type_requirements import require_instance, require_type
-from provider_core.upload_file import UploadFileReadFailed
-
-
-class _Channel:
-    """One bounded request/reply at a time; a lost reply retires the channel."""
-
-    def __init__(self, sock: socket.socket) -> None:
-        self.sock = sock
-        self.lock = Lock()
-        self.failure = None
-
-    def fail(self, cause: BaseException) -> RemoteScienceError:
-        if self.failure is None:
-            self.failure = cause
-
-        return RemoteScienceError("Scientific process reply is unknown; retain its original work")
-
-    def exchange(self, message, seconds=2, *, accept=None):
-        # Framing is a local refusal. Once bytes may have been sent, all
-        # failures belong to the original retained request.
-        request_frame = frame(message)
-
-        return self.exchange_frame(request_frame, deadline=time.monotonic() + seconds, accept=accept)
-
-    def exchange_frame(self, request_frame, *, deadline, accept=None):
-        remaining = max(0, deadline - time.monotonic())
-
-        if not self.lock.acquire(timeout=remaining):
-            raise TimeoutError(f"Scientific channel remained occupied through {deadline=}; no request bytes were sent")
-
-        try:
-            if not (self.failure is None):
-                raise RemoteScienceError(
-                    f"Cannot reuse the scientific channel after {type(self.failure)=}"
-                ) from self.failure
-
-            remaining = deadline - time.monotonic()
-
-            if not (0 < remaining):
-                raise TimeoutError(f"{deadline=} expired with {remaining=}; no request bytes were sent")
-
-            try:
-                self.sock.settimeout(remaining)
-                self.sock.sendall(request_frame)
-                response_envelope = receive(self.sock, deadline=deadline)
-
-                require_type(response_envelope, dict, error_factory=ValueError)
-                require_type(response_envelope.get("ok"), bool, error_factory=ValueError)
-
-                if response_envelope["ok"]:
-                    if not (set(response_envelope) == (expected_response_fields := {"ok", "value"})):
-                        raise ValueError(f"{reprlib.repr(set(response_envelope))=} ≠ {expected_response_fields=}")
-
-                    return response_envelope["value"] if accept is None else accept(response_envelope["value"])
-
-                if not (set(response_envelope) == (expected_response_fields := {"ok", "error"})):
-                    raise ValueError(f"{reprlib.repr(set(response_envelope))=} ≠ {expected_response_fields=}")
-
-                require_instance(response_envelope["error"], BaseException, error_factory=ValueError)
-            except BaseException as cause:
-                failure = self.fail(cause)
-
-                if not isinstance(cause, Exception):
-                    raise
-
-                raise failure from cause
-
-            # A well-formed remote failure is evidence, not a corrupt frame.
-            # Mutating callers decide whether their request is now uncertain.
-            if not (response_envelope["ok"]):
-                raise response_envelope["error"]
-        finally:
-            self.lock.release()
-
-    def interrupt(self) -> None:
-        """Wake owned I/O without closing or reusing its descriptor."""
-        self.fail(RemoteScienceError("Scientific communication was interrupted during retirement"))
-        self.sock.shutdown(socket.SHUT_RDWR)
-
-
-def _cleanup_observation(observation):
-    require_type(observation, CleanupObservation)
-
-    return observation
-
-
-def _acknowledged(acknowledgement):
-    require_type(acknowledgement, type(None), error_factory=ValueError)
-
-
-class ProcessSourceWorkspace:
-    """Client for one runner-granted file workspace in the native child."""
-
-    def __init__(self, host: ProcessExecutionHost, analysis: _ProcessAnalysis, *, expires_at: float) -> None:
-        require_type(host, ProcessExecutionHost)
-        require_type(analysis, _ProcessAnalysis)
-        require_positive_number(expires_at)
-
-        if not ((analysis.host is host) and (host.active_analysis is analysis)):
-            raise ValueError("Source workspace requires this host's active analysis")
-
-        if not (analysis.closed is False):
-            raise CapacityUnavailable("Source workspace requires an open analysis")
-
-        if not (host.source_cache_available):
-            raise CapacityUnavailable("The installed worker was not started with source-cache support")
-
-        self.host = host
-        self.analysis = analysis
-        self.expires_at = expires_at
-        self.workspace: str | None = None
-        self._directory: str | None = None
-        self.incoming: ProcessSourceFileWriter | None = None
-        self._pending_task: asyncio.Task | None = None
-        self.uncertain = False
-        self.closed = False
-        self.failure: BaseException | None = None
-
-        host.source_workspaces.add(self)
-
-    @property
-    def scratch_released(self) -> bool:
-        receipt = self.host.session.retirement
-
-        return self.host.retired and (receipt is not None) and receipt.scratch_released
-
-    @property
-    def pending(self) -> bool:
-        return (self._pending_task is not None)
-
-    @property
-    def directory(self) -> str | None:
-        return self._directory
-
-    async def _request(self, message, *, accept=None, on_success=None):
-        if not ((self.uncertain is False) and (self.pending is False)):
-            raise RemoteScienceError("Source operation is unresolved; do not repeat it")
-
-        if message["action"] == "source_close":
-            if not (self.analysis.closed and self.analysis.forgotten and (self.host.active_analysis is None)):
-                raise CapacityUnavailable("Source workspace closes only after its analysis is forgotten")
-        elif (
-            (message["action"] == "source_abort") and
-            self.analysis.closed and
-            self.analysis.forgotten and
-            (self.host.active_analysis is None)
-        ):
-            pass  # Original-file cleanup remains available after reader retirement.
-        elif not ((self.analysis.closed is False) and (self.host.active_analysis is self.analysis)):
-            raise CapacityUnavailable("Source operation requires its original open analysis")
-
-        remaining = self.expires_at - time.monotonic()
-
-        if not (remaining > 0):
-            self.uncertain = True
-
-            raise TimeoutError("Source workspace reached its fixed expiry before the next request")
-
-        async def exchange_and_retain():
-            try:
-                result = await self.host._exchange_async(message, seconds=remaining, accept=accept)
-
-                if (on_success is not None) and (not self.closed):
-                    on_success(result)
-            except BaseException as cause:
-                self.failure = cause
-
-                raise
-
-            return result
-
-        task = _start_owned_task(exchange_and_retain)
-        self._pending_task = task
-
-        task.add_done_callback(self._retain_task_failure)
-
-        try:
-            result = await asyncio.shield(task)
-        except asyncio.CancelledError:
-            raise
-        except BaseException:
-            if self._pending_task is task:
-                self._pending_task = None
-
-            self.uncertain = True
-
-            raise
-        else:
-            if self._pending_task is task:
-                self._pending_task = None
-
-            return result
-
-    def _retain_task_failure(self, task):
-        if not task.cancelled():
-            failure = task.exception()
-
-            if (failure is not None) and (self.failure is None):
-                self.failure = failure
-
-    async def settle(self) -> object | None:
-        task = self._pending_task
-
-        if task is None:
-            return None
-
-        try:
-            result = await asyncio.shield(task)
-        except asyncio.CancelledError:
-            raise
-        except BaseException:
-            if self._pending_task is task:
-                self._pending_task = None
-
-            self.uncertain = True
-
-            if self.scratch_released:
-                return None
-
-            raise
-        else:
-            if self._pending_task is task:
-                self._pending_task = None
-
-            return result
-
-    async def open(self) -> ProcessSourceWorkspace:
-        if not ((self.workspace is None) and (self.closed is False)):
-            raise RuntimeError("Source workspace open is a single operation")
-
-        def accepted(value):
-            if not (set(value) == {'workspace', 'directory', 'expires_at'}):
-                raise ValueError("Source workspace grant has an unexpected shape")
-
-            require_type(value["workspace"], str, error_factory=ValueError)
-            require_type(value["directory"], str, error_factory=ValueError)
-            require_positive_number(value["expires_at"])
-
-            if not (value['expires_at'] == self.expires_at):
-                raise ValueError("Source workspace grant changed the requested expiry")
-
-            return value
-
-        def retain_workspace(opened):
-            self.workspace = opened["workspace"]
-            self._directory = opened["directory"]
-
-        await self._request(
-            {
-                "action": "source_open",
-                "analysis": self.analysis.identity,
-                "expires_at": self.expires_at,
-            },
-            accept=accepted,
-            on_success=retain_workspace,
-        )
-
-        return self
-
-    def incoming_file(self, *, expected_bytes: int, expected_hash: str) -> ProcessSourceFileWriter:
-        require_type(expected_bytes, int)
-        require_type(expected_hash, str)
-
-        if not (expected_bytes >= 0):
-            raise ValueError(f"Source file length must be nonnegative; {expected_bytes=}")
-
-        if not ((self.workspace is not None) and (self.closed is False) and (self.uncertain is False)):
-            raise RuntimeError("An open, resolved source workspace is required")
-
-        if not (self.incoming is None):
-            raise CapacityUnavailable("The source workspace already owns an unfinished file")
-
-        incoming = ProcessSourceFileWriter(self, expected_bytes=expected_bytes, expected_hash=expected_hash)
-        self.incoming = incoming
-
-        return incoming
-
-    async def close(self) -> None:
-        if self.pending:
-            await self.settle()
-
-        if self.closed:
-            self.host.source_workspaces.discard(self)
-
-            return
-
-        if self.scratch_released:
-            self.closed = True
-            self.incoming = None
-
-            self.host.source_workspaces.discard(self)
-
-            return
-
-        if (self.workspace is None) and (self.incoming is None) and (not self.uncertain):
-            # No native grant exists and any attempted open has settled above.
-            # Release the local registration when admission stopped before open.
-            self.closed = True
-
-            self.host.source_workspaces.discard(self)
-
-            return
-
-        if not ((self.workspace is not None) and (self.incoming is None) and (self.uncertain is False)):
-            raise RemoteScienceError("Source workspace cannot be closed after uncertain or unfinished work")
-
-        if not (self.analysis.closed and self.analysis.forgotten and (self.host.active_analysis is None)):
-            raise CapacityUnavailable("Close the source workspace after the original analysis is forgotten")
-
-        def retain_closed(_):
-            self.closed = True
-
-            self.host.source_workspaces.remove(self)
-
-        await self._request(
-            {
-                "action": "source_close",
-                "analysis": self.analysis.identity,
-                "workspace": self.workspace,
-            },
-            accept=_acknowledged,
-            on_success=retain_closed,
-        )
-
-
-class ProcessSourceFileWriter:
-    """One non-replayable file writer whose descriptor stays in the child."""
-
-    def __init__(self, workspace: ProcessSourceWorkspace, *, expected_bytes: int, expected_hash: str) -> None:
-        self.workspace = workspace
-        self.expected_bytes = expected_bytes
-        self.expected_hash = expected_hash
-        self.name: str | None = None
-        self.receipt: dict[str, str | int] | None = None
-        self.finished = False
-
-    @property
-    def pending(self) -> bool:
-        return self.workspace.pending
-
-    async def settle(self) -> object | None:
-        result = await self.workspace.settle()
-
-        if self.workspace.scratch_released:
-            self.finished = True
-
-            self.workspace.incoming = None
-
-            return None
-
-        return result
-
-    async def create(self) -> ProcessSourceFileWriter:
-        if not ((self.name is None) and (self.finished is False)):
-            raise RuntimeError("Source file creation is a single operation")
-
-        def accepted(value):
-            if not (set(value) == {'name'}):
-                raise ValueError("Source file creation receipt has an unexpected shape")
-
-            require_type(value["name"], str, error_factory=ValueError)
-
-            return value
-
-        def retain_name(created):
-            self.name = created["name"]
-
-        await self.workspace._request(
-            {
-                "action": "source_create",
-                "analysis": self.workspace.analysis.identity,
-                "workspace": self.workspace.workspace,
-                "expected_bytes": self.expected_bytes,
-                "expected_hash": self.expected_hash,
-            },
-            accept=accepted,
-            on_success=retain_name,
-        )
-
-        return self
-
-    async def validate(self) -> None:
-        """Admit this original created writer before any store request starts."""
-
-        if not (self.pending is False):
-            raise RemoteScienceError("The original source request must settle before another file operation")
-
-        if not (
-            (self.name is not None) and
-            (self.finished is False) and
-            (self.workspace.closed is False) and
-            (self.workspace.uncertain is False)
-        ):
-            raise RemoteScienceError("The native source writer is not available for a store response")
-
-        if not (
-            (self.workspace.analysis.closed is False) and
-            (self.workspace.host.active_analysis is self.workspace.analysis)
-        ):
-            raise CapacityUnavailable("The native source writer requires its original open analysis")
-
-        if not (time.monotonic() < self.workspace.expires_at):
-            raise TimeoutError("Native source lifetime expired before the store request")
-
-    async def write(self, chunk: bytes) -> dict[str, int]:
-        await self.validate()
-        require_type(chunk, bytes)
-
-        if not (0 < len(chunk) <= 65536):
-            raise ValueError(f"Source chunk must contain 1 through 65536 bytes; {len(chunk)=}")
-
-        if not ((self.name is not None) and (self.finished is False)):
-            raise RuntimeError("Source file must be created and unfinished before writing")
-
-        def accepted(value):
-            if not (value == {'written': len(chunk)}):
-                raise ValueError("Source worker did not acknowledge the exact chunk length")
-
-            return value
-
-        return await self.workspace._request(
-            {
-                "action": "source_write",
-                "analysis": self.workspace.analysis.identity,
-                "workspace": self.workspace.workspace,
-                "name": self.name,
-                "chunk": chunk,
-            },
-            accept=accepted,
-        )
-
-    async def finish(
-        self,
-        *,
-        on_finished: Callable[[dict[str, str | int]], None] | None = None
-    ) -> dict[str, str | int]:
-        await self.validate()
-
-        if not ((self.name is not None) and (self.finished is False)):
-            raise RuntimeError("Source file must be created and unfinished before finishing")
-
-        def accepted(value):
-            if not (set(value) == {'name', 'byte_length', 'content_hash'}):
-                raise ValueError("Source file receipt has an unexpected shape")
-
-            require_type(value["name"], str, error_factory=ValueError)
-            require_type(value["byte_length"], int, error_factory=ValueError)
-            require_type(value["content_hash"], str, error_factory=ValueError)
-
-            if not (
-                (value['name'] == self.name) and
-                (value['byte_length'] == self.expected_bytes) and
-                (value['content_hash'] == self.expected_hash)
-            ):
-                raise ValueError("Source file receipt differs from its admitted identity")
-
-            return value
-
-        def retain_receipt(receipt):
-            self.receipt = receipt
-            self.finished = True
-
-            self.workspace.incoming = None
-
-            if on_finished is not None:
-                on_finished(receipt)
-
-        return await self.workspace._request(
-            {
-                "action": "source_finish",
-                "analysis": self.workspace.analysis.identity,
-                "workspace": self.workspace.workspace,
-                "name": self.name,
-            },
-            accept=accepted,
-            on_success=retain_receipt,
-        )
-
-    async def abort(self) -> None:
-        if self.workspace.pending:
-            await self.settle()
-
-        if self.workspace.scratch_released:
-            self.finished = True
-
-            self.workspace.incoming = None
-
-            return
-
-        if self.finished:
-            if not (self.receipt is None):
-                raise UploadFileReadFailed("A finished source file cannot be aborted")
-
-            return
-
-        if not ((self.name is not None) and (self.finished is False)):
-            raise RuntimeError("Only an unfinished created source file can be aborted")
-
-        def retain_abort(_):
-            self.finished = True
-
-            self.workspace.incoming = None
-
-        await self.workspace._request(
-            {
-                "action": "source_abort",
-                "analysis": self.workspace.analysis.identity,
-                "workspace": self.workspace.workspace,
-                "name": self.name,
-            },
-            accept=_acknowledged,
-            on_success=retain_abort,
-        )
-
-
-async def _join_originals(tasks: Sequence[Awaitable[object]]) -> None:
-    if tasks:
-        # Independent earlier failures retain their own owners. They do not
-        # prevent this cleanup from making its own attempt.
-        await asyncio.gather(*(asyncio.shield(task) for task in tasks), return_exceptions=True)
-
-
-def _same_failure_evidence(first: Failure, second: Failure) -> bool:
-    if first.phase != second.phase:
-        return False
-
-    if first.cause is second.cause:
-        return True
-
-    first_evidence = decoded_error_evidence(first.cause)
-
-    return (first_evidence is not None) and (first_evidence == decoded_error_evidence(second.cause))
-
-
-class _ProcessCleanup(_CleanupState):
-    """Start cleanup now; callers only observe this original retained action."""
-
-    def __init__(
-        self,
-        host: ProcessExecutionHost,
-        action: Callable[[], Awaitable[CleanupObservation]],
-        *,
-        seconds: float,
-        before: tuple[asyncio.Task, ...] = (),
-    ) -> None:
-        super().__init__(seconds)
-        self.action = action
-        self.before = before
-        self.task = _start_owned_task(self._run_cleanup)
-
-        host.cleanups.add(self.task)
-        self.task.add_done_callback(host.cleanups.discard)
-
-    async def _run_cleanup(self) -> None:
-        timer = self.loop.call_later(self.seconds, self._expire)
-
-        try:
-            await _join_originals(self.before)
-
-            while True:
-                observed = await self.action()
-                self.settled = observed.settled
-                self.expired = self.expired or observed.allowance_expired
-                self.failures = observed.failures
-
-                self.changed()
-
-                if self.settled or self.failures:
-                    return
-
-                await asyncio.sleep(0.05)
-        except BaseException as cause:
-            self.failures = (*self.failures, Failure("cleanup", cause))
-
-            self.changed()
-        finally:
-            timer.cancel()
-
-
-class _ProcessOperation:
-    def __init__(self, analysis: _ProcessAnalysis, invocation: Invocation, acknowledged: bool) -> None:
-        self.analysis = analysis
-        self.invocation = invocation
-        self.acknowledged = acknowledged
-
-        self.reference = OperationRef(
-            host=analysis.host.identity,
-            analysis=analysis.identity,
-            operation_id=invocation.operation_id,
-        )
-
-        self.remote_observation = None
-        self.observation = None
-        self.communication_failure = None
-        self.stop_requested_at = None
-        self.observation_task = None
-        self.read_tasks = set()
-        self.release = None
-        self.released_result = None
-        self.detached = False
-
-    def _message(self, action, **extra):
-        return {"action": action, "analysis": self.analysis.identity, "operation": self.reference.operation_id, **extra}
-
-    def _snapshot(self) -> Observation:
-        """Combine scientific facts with already known transport/native evidence.
-
-        The child owns its scientific revision. This handle owns the published
-        revision, including later stop, communication and native-retirement facts.
-        Reconciliation performs no I/O and never retracts an observed failure.
-        """
-        host = self.analysis.host
-        observed = self.remote_observation
-
-        if observed is None:
-            observed = Observation(
-                operation=self.reference,
-                target=self.invocation.target,
-                revision=0,
-                acceptance=AcceptanceState.OWNED if self.acknowledged else AcceptanceState.UNCERTAIN,
-                dispatch=DispatchState.UNKNOWN,
-                finished=False,
-                outcome=None,
-                result_state=ResultState.NONE,
-                result=None,
-                states=(),
-                progress=(),
-                progress_dropped=0,
-                failures=(),
-                stop_requested=False,
-                allowance_expired=False,
-                resources=ResourceState.UNKNOWN,
-            )
-
-        if (
-            (self.communication_failure is None) and
-            (not self.detached) and
-            (host.channel is not None) and
-            (host.channel.failure is not None)
-        ):
-            self.communication_failure = host._channel_failure(host.channel.failure)
-
-        if self.communication_failure is not None:
-            observed = replace(
-                observed,
-                failures=(*observed.failures, Failure("backend", self.communication_failure)),
-                resources=ResourceState.RELEASED
-                if observed.resources is ResourceState.RELEASED
-                else ResourceState.UNKNOWN,
-            )
-
-        exited = host._worker_exited
-
-        if exited:
-            # The bytes lived only in this child. Its death proves their loss,
-            # not a successful scientific disposer or a particular work outcome.
-            observed = replace(
-                observed,
-                finished=True,
-                result_state=ResultState.RELEASED
-                if observed.result_state is ResultState.AVAILABLE
-                else observed.result_state,
-                resources=ResourceState.RELEASED
-                if (host.retired or (observed.resources is ResourceState.RELEASED))
-                else ResourceState.UNKNOWN,
-            )
-
-        if (
-            (self.stop_requested_at is not None) and
-            (
-                (observed.stop_requested_at is None) or (self.stop_requested_at < observed.stop_requested_at)
-            )
-        ):
-            observed = replace(observed, stop_requested=True, stop_requested_at=self.stop_requested_at)
-
-        if self.observation is None:
-            self.observation = observed
-        elif (
-            (replace(observed, revision=self.observation.revision) != self.observation) or
-            (
-                self.observation.revision < observed.revision
-            )
-        ):
-            self.observation = replace(observed, revision=max(observed.revision, self.observation.revision + 1))
-
-        return self.observation
-
-    def _unavailable(self, cause: BaseException) -> Observation:
-        if self.communication_failure is None:
-            self.communication_failure = self.analysis.host._channel_failure(cause)
-
-        return self._snapshot()
-
-    def _accept_observation(self, observed: Observation) -> Observation:
-        require_type(observed, Observation)
-
-        if not (observed.operation == self.reference):
-            raise ValueError(f"{reprlib.repr(observed.operation)=} ≠ {self.reference=}")
-
-        if not (observed.target == self.invocation.target):
-            raise ValueError(f"{reprlib.repr(observed.target)=} ≠ {reprlib.repr(self.invocation.target)=}")
-
-        return observed
-
-    async def _peek_remote(self) -> Observation:
-        if self.detached or self.analysis.host._worker_exited:
-            return self._snapshot()
-
-        observed = await self.analysis.host._exchange_async(
-            self._message("observe"),
-            accept=self._accept_observation,
-        )
-
-        # The original task publishes its evidence even when its caller stopped
-        # waiting before the reply arrived.
-        return self._publish(observed)
-
-    def _publish(self, observed: Observation) -> Observation:
-        if (self.remote_observation is None) or (self.remote_observation.revision <= observed.revision):
-            if self.remote_observation is not None:
-                # Scientific fields can advance before the child's completion
-                # callback increments its revision. Accept those facts, while
-                # retaining identical remote failures as their original owners.
-                previous_failures = self.remote_observation.failures
-
-                failures = []
-
-                for (index, failure) in enumerate(observed.failures):
-                    if (index < len(previous_failures)) and _same_failure_evidence(previous_failures[index], failure):
-                        failure = previous_failures[index]
-
-                    failures.append(failure)
-
-                observed = replace(observed, failures=tuple(failures))
-
-            self.remote_observation = observed
-
-        return self._snapshot()
-
-    def _barriers(self) -> tuple[asyncio.Task, ...]:
-        return tuple(control.task for control in (self.analysis.cleanup, self.release) if control is not None)
-
-    def _pending(self) -> tuple[asyncio.Task, ...]:
-        return (*self.read_tasks, *((self.observation_task,) if self.observation_task is not None else ()))
-
-    async def _observe_remote(self, before: tuple[asyncio.Task, ...]) -> Observation:
-        await _join_originals(before)
-
-        try:
-            return await self._peek_remote()
-        except (RemoteScienceError, LookupError) as cause:
-            # Original I/O publishes failure even if its observer left first.
-            observed = self._unavailable(cause)
-
-            if not (observed.finished):
-                raise self.communication_failure
-
-            return observed
-
-    async def observe(self, *, after: int | None, wait_seconds: float) -> Observation:
-        require_running_loop(self.analysis.host.loop)
-        require_nonnegative_number(wait_seconds)
-        current = self._snapshot()
-
-        if after is not None:
-            require_type(after, int)
-
-            if not (0 <= after <= current.revision):
-                raise ValueError(f"Observation cursor {after=} should be nonnegative and not exceed {current.revision=}")
-
-        if self.communication_failure is not None:
-            if current.finished or (wait_seconds == 0):
-                return current
-
-            raise self.communication_failure
-
-        if self.detached or self.analysis.host._worker_exited or (current.finished and (wait_seconds == 0)):
-            return current
-
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + wait_seconds
-
-        while True:
-            if (self.observation_task is None) or self.observation_task.done():
-                before = self._barriers()
-                self.observation_task = _start_owned_task(partial(self._observe_remote, before))
-
-            # Return cached facts when the caller's wait is exhausted. The
-            # original remote observation remains owned and will publish later.
-            if (wait_seconds == 0) or ((after is not None) and (after != current.revision)):
-                return current
-
-            try:
-                observed = await asyncio.wait_for(
-                    asyncio.shield(self.observation_task),
-                    timeout=max(0, deadline - loop.time()),
-                )
-            except TimeoutError:
-                return self._snapshot()
-
-            if (after is None) or (after != observed.revision) or observed.finished or (loop.time() >= deadline):
-                return observed
-
-            current = observed
-
-            await asyncio.sleep(min(0.1, max(0, deadline - loop.time())))
-
-    def request_stop(self) -> None:
-        require_running_loop(self.analysis.host.loop)
-
-        if self.stop_requested_at is None:
-            self.stop_requested_at = self.analysis.host.loop.time()
-
-            if (not self.analysis.closed) and (not self._snapshot().finished):
-                self.analysis.host._exchange(self._message("stop_operation"), accept=_acknowledged)
-
-    async def read_result(self, result: ResultRef) -> bytes:
-        require_running_loop(self.analysis.host.loop)
-        self._require_result(result)
-
-        require_type(self.release, type(None), error_factory=ValueError)
-
-        before = self._barriers()
-
-        async def read():
-            await _join_originals(before)
-
-            return await self.analysis.host._exchange_async(
-                self._message("read_result", result=result),
-                accept=self._accept_result,
-            )
-
-        task = _start_owned_task(read)
-
-        self.read_tasks.add(task)
-        task.add_done_callback(self.read_tasks.discard)
-
-        return await asyncio.shield(task)
-
-    def _accept_result(self, payload):
-        require_type(payload, bytes)
-
-        if not (len(payload) <= self.invocation.policy.reject_encoded_result_over_bytes):
-            raise ValueError(f"{len(payload)=} should not exceed {self.invocation.policy.reject_encoded_result_over_bytes=}")
-
-        return payload
-
-    def _require_result(self, result_ref):
-        require_type(result_ref, ResultRef)
-
-        observed = self._snapshot()
-
-        if not (result_ref.operation == self.reference):
-            raise ValueError(f"{reprlib.repr(result_ref.operation)=} ≠ {self.reference=}")
-
-        if not (result_ref == observed.result):
-            raise ValueError(f"{reprlib.repr(result_ref)=} ≠ {reprlib.repr(observed.result)=}")
-
-        if not (observed.finished):
-            raise ValueError(f"{observed.finished=} should be True before using {reprlib.repr(result_ref)=}")
-
-        if not (observed.result_state is ResultState.AVAILABLE):
-            raise ValueError(f"{reprlib.repr(observed.result_state)=} should be {ResultState.AVAILABLE=}")
-
-    def release_result(self, result: ResultRef) -> _ProcessCleanup:
-        require_running_loop(self.analysis.host.loop)
-        require_type(result, ResultRef)
-
-        if self.release is None:
-            self._require_result(result)
-
-            if not (self.analysis.host.retiring is False):
-                raise ValueError(f"{self.analysis.host.retiring=} assigns remaining result disposal to the host")
-
-            before = (*self.analysis.host.exchanges, *self._pending(), *self._barriers())
-            self.released_result = result
-
-            self.release = _ProcessCleanup(
-                self.analysis.host,
-                lambda: self._release_remote(result),
-                seconds=self.invocation.policy.cleanup_overdue_flag_seconds,
-                before=before,
-            )
-        elif not (self.released_result == result):
-            raise ValueError(f"{reprlib.repr(result)=} ≠ {reprlib.repr(self.released_result)=}")
-
-        return self.release
-
-    def _accept_release(self, release_observation):
-        require_type(release_observation, dict, error_factory=ValueError)
-
-        if not (set(release_observation) == (expected_release_fields := {"cleanup", "operation"})):
-            raise ValueError(f"{reprlib.repr(set(release_observation))=} ≠ {expected_release_fields=}")
-
-        _cleanup_observation(release_observation["cleanup"])
-        self._accept_observation(release_observation["operation"])
-
-        return release_observation
-
-    async def _release_remote(self, result_ref: ResultRef) -> CleanupObservation:
-        release_observation = await self.analysis.host._exchange_async(
-            self._message("release_result", result=result_ref),
-            accept=self._accept_release,
-        )
-
-        self._publish(release_observation["operation"])
-
-        if release_observation["cleanup"].settled and self.analysis.forgotten:
-            self.detached = True
-
-        return release_observation["cleanup"]
-
-
-class _ProcessAnalysis:
-    def __init__(self, host: ProcessExecutionHost, *, reporting: ReportingSettings) -> None:
-        self.host = host
-        self.identity = uuid4().hex
-        self.reporting = reporting
-
-        self.reservation_ref = ReservationRef(
-            host=host.identity,
-            analysis=self.identity,
-            allocation=host.hosted.allocation.allocation,
-            binding_id=host.hosted.description.binding_id,
-            binding_revision=host.hosted.description.binding_revision,
-        )
-
-        self.closed = False
-        self.forgotten = False
-        self.operations = {}
-        self.cleanup = None
-
-    def reservation(self, *, allocation: AllocationRef) -> ReservationRef:
-        require_running_loop(self.host.loop)
-
-        if not (allocation == self.host.hosted.allocation):
-            raise ValueError(f"{reprlib.repr(allocation)=} ≠ {reprlib.repr(self.host.hosted.allocation)=}")
-
-        return self.reservation_ref
-
-    def submit(self, invocation: Invocation) -> _ProcessOperation | NotAdmitted:
-        require_running_loop(self.host.loop)
-        require_type(invocation, Invocation)
-
-        if self.closed or self.host.retiring:
-            return NotAdmitted(AdmissionCode.CLOSED, f"Cannot submit with {self.closed=} or {self.host.retiring=}")
-
-        if invocation.reservation != self.reservation_ref:
-            return NotAdmitted(
-                AdmissionCode.INVALID_REFERENCE,
-                f"{reprlib.repr(invocation.reservation)=} ≠ {self.reservation_ref=}"
-            )
-
-        if (invocation.target.binding_id, invocation.target.binding_revision) != (
-            self.reservation_ref.binding_id,
-            self.reservation_ref.binding_revision,
-        ):
-            return NotAdmitted(
-                AdmissionCode.INVALID_REQUEST,
-                f"Binding of {reprlib.repr(invocation.target)=} should match {self.reservation_ref=}",
-            )
-
-        existing = self.operations.get(invocation.operation_id)
-
-        if existing is not None:
-            if not (existing.invocation == invocation):
-                raise RequestConflict(f"{reprlib.repr(invocation.operation_id)=} already identifies another invocation")
-
-            return existing
-
-        if self.host._worker_exited:
-            return NotAdmitted(
-                AdmissionCode.CLOSED,
-                f"{self.host._worker_exited=} prevents admitting {invocation.operation_id=}"
-            )
-
-        largest_payload_byte_requirement = max(
-            invocation.policy.reject_encoded_input_over_bytes,
-            invocation.policy.reject_encoded_result_over_bytes,
-            len(invocation.payload),
-        )
-
-        if not (largest_payload_byte_requirement <= MAX_PAYLOAD_BYTES):
-            return NotAdmitted(
-                AdmissionCode.UNSUPPORTED,
-                f"{largest_payload_byte_requirement=} should not exceed {MAX_PAYLOAD_BYTES=}"
-            )
-
-        request_frame = frame({"action": "submit", "invocation": invocation})
-        operation = _ProcessOperation(self, invocation, acknowledged=False)
-        self.operations[invocation.operation_id] = operation
-
-        def accept(admission_response):
-            if (type(admission_response) is dict) and (set(admission_response) == {"refusal"}):
-                require_type(admission_response["refusal"], NotAdmitted)
-
-                return admission_response["refusal"]
-
-            require_type(admission_response, dict, error_factory=ValueError)
-
-            if not (set(admission_response) == (expected_admission_fields := {"operation"})):
-                raise ValueError(f"{reprlib.repr(set(admission_response))=} ≠ {expected_admission_fields=}")
-
-            if not (admission_response["operation"] == operation.reference):
-                raise ValueError(f"{reprlib.repr(admission_response['operation'])=} ≠ {operation.reference=}")
-
-            return operation
-
-        try:
-            admitted_operation = self.host._exchange_frame(request_frame, accept=accept)
-        except StartDeadlineExpired:
-            # The worker raises this SDK outcome before creating an operation.
-            # A received refusal proves non-admission; transport loss does not.
-            del self.operations[invocation.operation_id]
-
-            raise
-        except BaseException as cause:
-            operation.communication_failure = self.host._channel_failure(cause)
-
-            if not isinstance(cause, Exception):
-                raise
-        else:
-            if isinstance(admitted_operation, NotAdmitted):
-                del self.operations[invocation.operation_id]
-
-                return admitted_operation
-
-            operation.acknowledged = True
-
-        return operation
-
-    def request_stop(self) -> None:
-        require_running_loop(self.host.loop)
-
-        if not self.closed:
-            self.closed = True
-
-            self.host._exchange({"action": "stop_analysis", "analysis": self.identity}, accept=_acknowledged)
-
-    def close(self) -> _ProcessCleanup:
-        require_running_loop(self.host.loop)
-
-        if self.cleanup is None:
-            self.closed = True
-
-            seconds = min(
-                (
-                    operation.invocation.policy.cleanup_overdue_flag_seconds
-                    for operation in self.operations.values()
-                ),
-                default=self.host.retirement_seconds,
-            )
-
-            before = list(self.host.exchanges)
-
-            for operation in self.operations.values():
-                before.extend(operation._pending())
-
-                if operation.release is not None:
-                    before.append(operation.release.task)
-
-            self.cleanup = _ProcessCleanup(self.host, self._close_remote, seconds=seconds, before=tuple(before))
-
-        return self.cleanup
-
-    async def _close_remote(self) -> CleanupObservation:
-        observed = await self.host._exchange_async(
-            {"action": "close_analysis", "analysis": self.identity},
-            accept=_cleanup_observation,
-        )
-
-        if (not observed.settled) or observed.failures:
-            return observed
-
-        # Each reply is independently bounded. New public reads/releases wait
-        # for this original task; earlier ones were joined before close began.
-        for operation in self.operations.values():
-            await operation._peek_remote()
-
-        await self.host._exchange_async(
-            {"action": "forget_analysis", "analysis": self.identity},
-            accept=_acknowledged,
-        )
-
-        self.forgotten = True
-
-        for operation in self.operations.values():
-            operation.detached = (operation._snapshot().result_state is not ResultState.AVAILABLE)
-
-        self.host._release_analysis(self)
-
-        return observed
+from provider_core.tools import require_positive_number, require_running_loop
+from provider_core.type_requirements import require_type
 
 
 class ProcessExecutionHost:
@@ -1167,6 +65,13 @@ class ProcessExecutionHost:
     the native runner owns child termination, reaping and scratch cleanup.
     Load settings at worker startup and again when each analysis starts. Each
     analysis keeps its copy, even if the configuration changes while it runs.
+
+    Analysis/result controls own their cleanup actions; ``cleanups`` retains
+    their tasks until completion so host shutdown can join them. Shutdown seals
+    the active analysis, joins earlier controls, then asks science to retire.
+    Those phases share one scientific grace interval. AsyncRunnerSession owns
+    the separate original native allowance and the runner's stop/reap/scratch
+    proof; scientific failure cannot renew that allowance or negate a receipt.
     """
 
     # The child executes through the embedded host and uses its admission rules.
@@ -1215,24 +120,24 @@ class ProcessExecutionHost:
         self.retirement_seconds = retirement_seconds
         self.loop = asyncio.get_running_loop()
         self.session = session
-        self.native = None
-        self.channel = None
-        self.process_id = None
-        self.start_task = None
+        self.native: AsyncRunnerSession | None = None
+        self.channel: _Channel | None = None
+        self.process_id: int | None = None
+        self.start_task: asyncio.Task[HostedContribution] | None = None
         self.start_failure_observed = False
-        self.hosted = None
-        self.active_analysis = None
+        self.hosted: HostedContribution | None = None
+        self.active_analysis: _ProcessAnalysis | None = None
         self.source_cache_available = False
-        self.source_workspaces = set()
-        self.retirement = None
+        self.source_workspaces: set[ProcessSourceWorkspace] = set()
+        self.retirement: _ProcessCleanup | None = None
         self.retiring = False
         self._reader_stop_requested = False
         self.retired = False
         self.draining = False
-        self.scientific_retirement = None
-        self.scientific_shutdown_task = None
-        self.cleanups = set()
-        self.exchanges = set()
+        self.scientific_retirement: CleanupObservation | None = None
+        self.scientific_shutdown_task: asyncio.Task[None] | None = None
+        self.cleanups: set[asyncio.Task[None]] = set()
+        self.exchanges: set[asyncio.Task[object]] = set()
         self.exchange_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="science-channel")
 
     async def __aenter__(self) -> ProcessExecutionHost:
@@ -1725,16 +630,33 @@ class ProcessExecutionHost:
         if not (observed.settled):
             raise RemoteScienceError(f"{observed.settled=} should be True after scientific cleanup")
 
+    def _request_native_stop(self, *, record_failure: Callable[[str, BaseException], None]) -> None:
+        """Record stop failure without skipping the original native reader."""
+
+        try:
+            self.native.request_stop()
+        except BaseException as cause:
+            record_failure("native_stop", cause)
+
+    @property
+    def _no_native_worker(self) -> bool:
+        """Only absent setup or confirmed pre-acquisition refusal proves this."""
+
+        return (
+            (self.native.setup is None) or
+            (
+                (not self.session.control_connected) and
+                isinstance(self.native.setup_failure, (RunnerStartupStopped, RunnerStartupUnavailable))
+            )
+        )
+
     async def _retire_native(self, *, record_failure: Callable[[str, BaseException], None]) -> None:
         """Attempt native retirement without renewing its original allowance."""
 
         if (self.scientific_retirement is None) or (not self.scientific_retirement.settled):
-            try:
-                # Stop intent is retained even when the original connect has
-                # not begun. A late setup must not acquire an unowned child.
-                self.native.request_stop()
-            except BaseException as cause:
-                record_failure("native_stop", cause)
+            # Stop intent is retained even before connect starts; late setup
+            # must not acquire an unowned child.
+            self._request_native_stop(record_failure=record_failure)
 
             if self.channel is not None:
                 try:
@@ -1742,17 +664,7 @@ class ProcessExecutionHost:
                 except OSError as cause:
                     record_failure("channel_stop", cause)
 
-        setup = self.native.setup
-
-        no_worker = (
-            (setup is None) or
-            (
-                (not self.session.control_connected) and
-                isinstance(self.native.setup_failure, (RunnerStartupStopped, RunnerStartupUnavailable))
-            )
-        )
-
-        if not no_worker:
+        if not self._no_native_worker:
             try:
                 if (self.scientific_retirement is not None) and self.scientific_retirement.settled:
                     try:
@@ -1760,10 +672,7 @@ class ProcessExecutionHost:
                         # stop and join if interpreter exit itself stalls.
                         await self.native.observe_retirement(wait_seconds=self.session.retirement_seconds / 2)
                     except TimeoutError as observation_timeout:
-                        try:
-                            self.native.request_stop()
-                        except BaseException as cause:
-                            record_failure("native_stop", cause)
+                        self._request_native_stop(record_failure=record_failure)
 
                         remaining_retirement_seconds = self.native.retirement_deadline - time.monotonic()
 
@@ -1778,13 +687,10 @@ class ProcessExecutionHost:
             except BaseException as cause:
                 record_failure("native_retirement", cause)
 
-                try:
-                    self.native.request_stop()
-                except BaseException as stop:
-                    record_failure("native_stop", stop)
+                self._request_native_stop(record_failure=record_failure)
 
     async def _shutdown(self) -> CleanupObservation:
-        failures = []
+        failures: list[Failure] = []
 
         def record_failure(phase: str, cause: BaseException) -> None:
             if not any((failure.cause is cause) for failure in failures):
@@ -1868,15 +774,7 @@ class ProcessExecutionHost:
 
         # Stop can prove non-acquisition while the retained setup is joining.
         # Classify its terminal evidence, not the earlier pending snapshot.
-        no_worker = (
-            (self.native.setup is None) or
-            (
-                (not self.session.control_connected) and
-                isinstance(self.native.setup_failure, (RunnerStartupStopped, RunnerStartupUnavailable))
-            )
-        )
-
-        self.retired = no_worker or ((receipt is not None) and receipt.scratch_released)
+        self.retired = self._no_native_worker or ((receipt is not None) and receipt.scratch_released)
 
         if (receipt is not None) and (receipt.returncode != 0):
             record_failure("worker", RemoteScienceError(f"Scientific worker exited with {receipt.returncode=}"))

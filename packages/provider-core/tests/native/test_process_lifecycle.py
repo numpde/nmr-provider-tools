@@ -949,6 +949,60 @@ class ProcessLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=0, second=self.counts()["effect"])
         self.assertEqual(first=0, second=self.counts()["close_entered"])
 
+    async def test_uncertain_native_stop_keeps_failure_and_joins_original_retirement(self) -> None:
+        """A control error after stop takes effect cannot lose its cleanup owner."""
+        (host, runner, session) = self.make_host(scientific_retirement_seconds=0.2)
+        hosted = await self.start(host, scenario="active-kill")
+
+        self.addCleanup((self.root / "release-calculation").touch)
+        analysis = host.open_analysis(allocations=frozenset({hosted.allocation}))
+        original = analysis.submit(self.invocation(hosted, analysis))
+
+        await asyncio.to_thread(wait_for_event, self.root, "calculation_started")
+
+        stop = session.request_stop
+        stop_failure = OSError("Native stop reply was lost after the stop took effect")
+
+        def stop_then_lose_reply() -> None:
+            stop()
+            raise stop_failure
+
+        with patch.object(session, "request_stop", side_effect=stop_then_lose_reply):
+            retirement = host.retire()
+            cleanup = await self.cleanup_observation(retirement)
+
+        self.assertTrue(cleanup.settled)
+        self.assertIs(stop_failure, host.native.stop_failure)
+
+        self.assertEqual(
+            [stop_failure],
+            [
+                failure.cause
+                for failure in cleanup.failures
+                if failure.phase == "native_stop"
+            ],
+        )
+
+        self.assert_native_retirement(host, runner, session)
+        observed = await original.observe(after=None, wait_seconds=0)
+
+        self.assertTrue(observed.finished)
+        self.assertIsNone(observed.outcome)
+        self.assertIs(ResourceState.RELEASED, observed.resources)
+        self.assertEqual(1, self.counts()["submit_received"])
+        self.assertEqual(1, self.counts()["calculation_started"])
+        self.assertEqual(0, self.counts()["effect"])
+
+        native_reader = host.native.reader
+        native_deadline = host.native.retirement_deadline
+        native_receipt = session.retirement
+
+        self.assertIs(retirement, host.retire())
+        self.assertEqual(cleanup, await retirement.observe(after=None, wait_seconds=0))
+        self.assertIs(native_reader, host.native.reader)
+        self.assertEqual(native_deadline, host.native.retirement_deadline)
+        self.assertIs(native_receipt, session.retirement)
+
     async def test_child_refuses_expired_start_and_accepts_valid_original_identity(self) -> None:
         (host, runner, session) = self.make_host()
         hosted = await self.start(host, scenario="expired-start")
