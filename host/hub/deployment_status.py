@@ -13,34 +13,59 @@ from hub.work import read_record, write_record
 STATUS_LABEL = 'io.nmr-provider-tools.status'
 
 
+class StatusRejectedError(ValueError):
+    """A host-authored rejection reason safe for the public status report."""
+
+
 def status_request(value: str | None) -> dict:
     """Admit the small declarative probe contract before container execution."""
     request = json.loads(value) if value else {}
 
-    if not isinstance(request, dict) or (request.keys() - {'worker', 'provider'}):
-        raise ValueError('Cannot observe readiness: declare only worker or provider status inputs')
+    if not isinstance(request, dict):
+        raise StatusRejectedError(f'Cannot observe readiness: {type(request)=} must be a JSON object containing worker or provider status inputs')
+
+    unexpected_section_count = len(request.keys() - {'worker', 'provider'})
+
+    if unexpected_section_count:
+        raise StatusRejectedError(f'Cannot observe readiness: {unexpected_section_count=}; only worker and provider status sections are supported')
 
     for (kind, settings) in request.items():
         required = {'path', 'role'} if kind == 'worker' else {'config'}
         optional = set() if kind == 'worker' else {'clients_factory', 'proxy_socket'}
 
-        if (
-            not isinstance(settings, dict) or
-            (not (required <= settings.keys())) or
-            (settings.keys() - (required | optional))
-        ):
-            raise ValueError(f'Cannot observe {kind=}: its status inputs do not match the declared contract')
+        if not isinstance(settings, dict):
+            raise StatusRejectedError(f'Cannot observe {kind=}: {type(settings)=} must be a status-settings object')
 
-        if not all((isinstance(item, str) and item and ('\0' not in item)) for item in settings.values()):
-            raise ValueError(f'Cannot observe {kind=}: status inputs must be nonempty literal strings')
+        missing_status_fields = sorted(required - settings.keys())
+        unexpected_status_field_count = len(settings.keys() - (required | optional))
 
-        file_name = 'path' if kind == 'worker' else 'config'
+        if missing_status_fields or unexpected_status_field_count:
+            allowed_status_fields = sorted(required | optional)
 
-        if not settings[file_name].startswith('/'):
-            raise ValueError(f'Cannot observe {kind=}: its configuration/status path must be absolute')
+            raise StatusRejectedError(
+                f'Cannot observe {kind=}: {missing_status_fields=}, {unexpected_status_field_count=}; '
+                f'use only {allowed_status_fields=} with every required field present'
+            )
+
+        for (input_field, input_value) in settings.items():
+            if not isinstance(input_value, str):
+                raise StatusRejectedError(f'Cannot observe {kind=}: {input_field=}, {type(input_value)=}; status inputs must be literal strings')
+
+            if (not input_value) or ('\0' in input_value):
+                raise StatusRejectedError(f'Cannot observe {kind=}: {input_field=} must be a nonempty literal string without NUL')
+
+        path_field = 'path' if kind == 'worker' else 'config'
+
+        if not settings[path_field].startswith('/'):
+            raise StatusRejectedError(f'Cannot observe {kind=}: {path_field=} must name an absolute container path')
 
         if (kind == 'provider') and (bool('clients_factory' in settings) != bool('proxy_socket' in settings)):
-            raise ValueError('Cannot observe provider connectivity: a product clients factory needs its explicit proxy grant')
+            missing_proxy_field = 'proxy_socket' if 'clients_factory' in settings else 'clients_factory'
+
+            raise StatusRejectedError(
+                f'Cannot observe provider connectivity: {missing_proxy_field=} is required; '
+                f'clients_factory and proxy_socket must be supplied together'
+            )
 
         if (
             ('clients_factory' in settings) and
@@ -48,7 +73,7 @@ def status_request(value: str | None) -> dict:
                 re.fullmatch(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*', settings['clients_factory']) is None
             )
         ):
-            raise ValueError('Cannot observe provider connectivity: select a literal module:function clients factory')
+            raise StatusRejectedError('Cannot observe provider connectivity: select a literal module:function clients factory')
 
     return request
 
@@ -80,8 +105,14 @@ def prepare(rendered: dict, observations: list[dict], directory: Path, *, checko
                 planned['readiness'] = 'declaration-mismatch'
 
                 continue
-        except (TypeError, ValueError):
+        except StatusRejectedError as rejection:
             planned['readiness'] = 'invalid-declaration'
+            planned['readiness_detail'] = str(rejection)
+
+            continue
+        except (TypeError, ValueError, RecursionError):
+            planned['readiness'] = 'invalid-declaration'
+            planned['readiness_detail'] = 'Cannot read the status declaration as a valid JSON object'
 
             continue
 
@@ -103,16 +134,16 @@ def prepare(rendered: dict, observations: list[dict], directory: Path, *, checko
 
 def _public_sdk(sdk: object) -> dict:
     if not isinstance(sdk, dict) or (set(sdk) != {'version', 'content_sha256', 'files'}):
-        raise ValueError('Operational probe returned an incomplete SDK identity')
+        raise StatusRejectedError('Cannot admit SDK identity: version, content_sha256 and files must be the only fields')
 
     if not isinstance(sdk['version'], str) or (re.fullmatch(r'[A-Za-z0-9.!+_-]{1,128}', sdk['version']) is None):
-        raise ValueError('Operational probe returned an invalid SDK version')
+        raise StatusRejectedError('Cannot admit SDK version: use 1 to 128 letters, digits or .!+_- characters')
 
     if not isinstance(sdk['content_sha256'], str) or (re.fullmatch(r'[0-9a-f]{64}', sdk['content_sha256']) is None):
-        raise ValueError('Operational probe returned an invalid SDK content identity')
+        raise StatusRejectedError('Cannot admit SDK content_sha256: use exactly 64 lowercase hexadecimal characters')
 
     if (type(sdk['files']) is not int) or (sdk['files'] < 1):
-        raise ValueError('Operational probe returned an invalid SDK file count')
+        raise StatusRejectedError('Cannot admit SDK files: the count must be a positive integer, excluding bool')
 
     return sdk
 
@@ -124,37 +155,38 @@ def _public_worker(worker: object, expected_role: str) -> dict:
             set(worker) != {'status', 'role', 'phase', 'pid', 'start_ticks', 'observation_age_seconds'}
         )
     ):
-        raise ValueError('Operational probe returned an incomplete worker observation')
+        raise StatusRejectedError('Cannot admit worker observation: status, role, phase, pid, start_ticks and observation_age_seconds must be the only fields')
 
     if (worker['status'] != 'ready') or (worker['role'] != expected_role):
-        raise ValueError('Operational probe returned an uncorrelated worker observation')
+        raise StatusRejectedError('Cannot admit worker observation: status must be ready and role must match the requested worker')
 
     if not isinstance(worker['phase'], str) or (re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,31}', worker['phase']) is None):
-        raise ValueError('Operational probe returned an invalid worker phase')
+        raise StatusRejectedError('Cannot admit worker phase: use 1 to 32 letters, digits, underscores or hyphens, starting with a letter')
 
-    if any(((type(worker[key]) is not int) or (worker[key] < 1)) for key in ('pid', 'start_ticks')):
-        raise ValueError('Operational probe returned an invalid worker process identity')
+    for identity_field in ('pid', 'start_ticks'):
+        if (type(worker[identity_field]) is not int) or (worker[identity_field] < 1):
+            raise StatusRejectedError(f'Cannot admit worker process identity: {identity_field=} must be a positive integer, excluding bool')
 
     age = worker['observation_age_seconds']
 
     # The installed SDK owns phase/freshness policy. The host only admits the
     # public scalar shape, retaining compatibility with that SDK's limits.
-    if (type(age) not in (int, float)) or not math.isfinite(age) or (age < 0):
-        raise ValueError('Operational probe returned an invalid observation age')
+    if (type(age) not in (int, float)) or ((type(age) is float) and not math.isfinite(age)) or (age < 0):
+        raise StatusRejectedError('Cannot admit worker observation_age_seconds: use a finite nonnegative int or float, excluding bool')
 
     return worker
 
 
 def _public_provider(provider: object) -> dict:
     if not isinstance(provider, dict) or (set(provider) != {'status', 'provider_ref'}):
-        raise ValueError('Operational probe returned an incomplete provider observation')
+        raise StatusRejectedError('Cannot admit provider observation: status and provider_ref must be the only fields')
 
     if (
         (provider['status'] != 'connected') or
         not isinstance(provider['provider_ref'], str) or
         (re.fullmatch(r'provider:[A-Za-z0-9_.:-]{1,128}', provider['provider_ref']) is None)
     ):
-        raise ValueError('Operational probe returned an invalid provider identity')
+        raise StatusRejectedError('Cannot admit provider identity: status must be connected and provider_ref must be a provider: identity token')
 
     return provider
 
@@ -166,7 +198,7 @@ def _public_failure(failure: object) -> dict:
         not isinstance(failure['exception_type'], str) or
         (re.fullmatch(r'[A-Za-z_]\w{0,127}', failure['exception_type']) is None)
     ):
-        raise ValueError('Operational probe returned an invalid failure identity')
+        raise StatusRejectedError('Cannot admit probe failure: exception_type must be the only field and contain a class-name token up to 128 characters')
 
     return failure
 
@@ -175,7 +207,7 @@ def public_probe(value: object, request: dict, exit_status: int) -> dict:
     """Project public fields while retaining truthful partial failure evidence."""
 
     if not isinstance(value, dict) or (value.keys() - {'sdk', 'failure', *request}):
-        raise ValueError('Operational probe returned an unsupported result')
+        raise StatusRejectedError('Cannot admit probe output: use an object containing only SDK identity, failure and the requested observations')
 
     result = {}
 
@@ -192,7 +224,7 @@ def public_probe(value: object, request: dict, exit_status: int) -> dict:
         result['failure'] = _public_failure(value['failure'])
 
     if (exit_status == 0) and (('failure' in result) or (not ({'sdk', *request} <= result.keys()))):
-        raise ValueError('Operational probe did not confirm all requested observations')
+        raise StatusRejectedError('Cannot admit successful probe output: SDK identity and every requested observation must be present without a failure')
 
     return result
 
@@ -219,6 +251,9 @@ def report(rendered: dict, directory: Path) -> dict:
             'readiness': planned['readiness'],
         }
 
+        if 'readiness_detail' in planned:
+            observation['readiness_detail'] = planned['readiness_detail']
+
         if (planned['readiness'] == 'unsupported') and (len(members) == 1) and members[0]['running']:
             # Older and non-provider images need no new SDK monitoring module.
             # Their image/process state remains observable; readiness is unknown.
@@ -227,8 +262,11 @@ def report(rendered: dict, directory: Path) -> dict:
         if 'probe' in planned:
             probe = planned['probe']
 
+            probe_stage = 'exit-status'
+
             try:
                 exit_status = int((directory / (probe + '.exit-status')).read_text())
+                probe_stage = 'output'
 
                 observation['probe'] = public_probe(
                     read_record(directory / (probe + '.json')),
@@ -238,9 +276,17 @@ def report(rendered: dict, directory: Path) -> dict:
 
                 observation['status'] = 'observed' if exit_status == 0 else 'failed'
                 observation['exit_status'] = exit_status
-            except (OSError, TypeError, ValueError, KeyError):
+            except StatusRejectedError as rejection:
                 observation['status'] = 'failed'
                 observation['failure'] = 'invalid-probe-output'
+                observation['failure_detail'] = str(rejection)
+            except (OSError, TypeError, ValueError, KeyError, RecursionError):
+                observation['status'] = 'failed'
+                observation['failure'] = 'invalid-probe-output'
+
+                observation['failure_detail'] = (
+                    f'Cannot read the probe {probe_stage} record: it is unavailable or malformed'
+                )
 
         services[service] = observation
 

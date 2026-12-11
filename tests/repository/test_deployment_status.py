@@ -5,10 +5,189 @@ from tools.container_guard import require_container
 require_container()
 
 import json
+from pathlib import Path
 import subprocess
+import sys
+import tempfile
 import unittest
 
+from hub.deployment_status import STATUS_LABEL, prepare, report
 from tests.repository import test_deployment
+
+
+class StatusDiagnosticTests(unittest.TestCase):
+    """Only host-authored reasons cross the public status boundary."""
+
+    def setUp(self) -> None:
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.output_path = self.directory / 'probe-0.json'
+        self.exit_path = self.directory / 'probe-0.exit-status'
+        self.sdk = {'version': '0.17.25', 'content_sha256': 'a' * 64, 'files': 1}
+
+        self.worker = {
+            'status': 'ready',
+            'role': 'science',
+            'phase': 'ready',
+            'pid': 7,
+            'start_ticks': 11,
+            'observation_age_seconds': 1,
+        }
+
+        self.rendered = {'name': 'fixture'}
+
+        self.plan = {
+            'services': {
+                'worker': {
+                    'containers': [{'id': 'selected', 'service': 'worker'}],
+                    'readiness': 'declared',
+                    'request': {'worker': {'path': '/status.json', 'role': 'science'}},
+                    'probe': 'probe-0',
+                },
+            },
+            'unexpected': [],
+        }
+
+        (self.directory / 'plan.json').write_text(json.dumps(self.plan))
+
+    def observe(self, payload: dict, exit_status: str = '0') -> dict:
+        """Render the actual report from owned probe and status records."""
+        self.output_path.write_text(json.dumps(payload))
+        self.exit_path.write_text(exit_status)
+
+        return report(self.rendered, self.directory)
+
+    def test_rejections_name_the_field_without_echoing_untrusted_probe_values(self) -> None:
+        secret = 'PRIVATE-PROBE-PAYLOAD-CANARY'
+
+        for (payload, expected_fact) in (
+            ({'sdk': {'version': secret}, 'worker': self.worker}, 'SDK identity'),
+            ({'sdk': self.sdk | {'version': {secret: secret}}, 'worker': self.worker}, 'SDK version'),
+            ({'sdk': self.sdk, 'worker': self.worker | {'pid': secret}}, "identity_field='pid'"),
+            ({'sdk': self.sdk, 'worker': self.worker | {'role': secret}}, 'requested worker'),
+            ({'sdk': self.sdk, 'worker': self.worker | {'observation_age_seconds': secret}}, 'observation_age_seconds'),
+            ({'sdk': self.sdk, 'worker': self.worker, secret: secret}, 'only SDK identity'),
+        ):
+            with self.subTest(expected_fact=expected_fact):
+                observed = self.observe(payload)
+                worker = observed['services']['worker']
+
+                self.assertEqual('degraded', observed['status'])
+                self.assertEqual('failed', worker['status'])
+                self.assertEqual('invalid-probe-output', worker['failure'])
+                self.assertIn(expected_fact, worker['failure_detail'])
+                self.assertNotIn(secret, json.dumps(observed, allow_nan=False))
+
+    def test_read_and_parse_failures_identify_the_record_without_echoing_its_contents(self) -> None:
+        secret = 'PRIVATE-RECORD-CANARY'
+        valid_output = json.dumps({'sdk': self.sdk, 'worker': self.worker})
+        nesting_depth = sys.getrecursionlimit() + 100
+        nested_output = '[' * nesting_depth + json.dumps(secret) + ']' * nesting_depth
+
+        for (raw_status, raw_output, expected_stage) in (
+            (secret, valid_output, 'exit-status'),
+            ('0', 'not-json-' + secret, 'output'),
+            ('0', nested_output, 'output'),
+            (None, valid_output, 'exit-status'),
+            ('0', None, 'output'),
+        ):
+            with self.subTest(expected_stage=expected_stage, missing=(raw_status is None) or (raw_output is None)):
+                self.exit_path.unlink(missing_ok=True)
+                self.output_path.unlink(missing_ok=True)
+
+                if raw_status is not None:
+                    self.exit_path.write_text(raw_status)
+
+                if raw_output is not None:
+                    self.output_path.write_text(raw_output)
+
+                observed = report(self.rendered, self.directory)
+                worker = observed['services']['worker']
+
+                self.assertEqual('degraded', observed['status'])
+                self.assertEqual('invalid-probe-output', worker['failure'])
+                self.assertIn(expected_stage, worker['failure_detail'])
+                self.assertNotIn(secret, json.dumps(observed, allow_nan=False))
+
+    def test_integer_ages_do_not_overflow_float_checks_and_bad_ages_stay_failed(self) -> None:
+        large_age = 10**400
+        observed = self.observe({'sdk': self.sdk, 'worker': self.worker | {'observation_age_seconds': large_age}})
+
+        self.assertEqual('observed', observed['status'])
+        self.assertEqual(large_age, observed['services']['worker']['probe']['worker']['observation_age_seconds'])
+
+        for age in (True, -large_age, float('nan'), float('inf'), float('-inf')):
+            with self.subTest(age_type=type(age)):
+                observed = self.observe({'sdk': self.sdk, 'worker': self.worker | {'observation_age_seconds': age}})
+
+                self.assertEqual('degraded', observed['status'])
+                self.assertIn('observation_age_seconds', observed['services']['worker']['failure_detail'])
+                json.dumps(observed, allow_nan=False)
+
+    def test_valid_partial_failure_keeps_evidence_without_claiming_readiness(self) -> None:
+        observed = self.observe({'sdk': self.sdk, 'failure': {'exception_type': 'OSError'}}, '1')
+        worker = observed['services']['worker']
+
+        self.assertEqual('degraded', observed['status'])
+        self.assertEqual('failed', worker['status'])
+        self.assertEqual(self.sdk, worker['probe']['sdk'])
+        self.assertEqual('OSError', worker['probe']['failure']['exception_type'])
+        self.assertNotIn('worker', worker['probe'])
+        self.assertNotIn('failure_detail', worker)
+
+    def test_declaration_failures_explain_the_contract_without_echoing_labels(self) -> None:
+        secret = 'PRIVATE-DECLARATION-CANARY'
+        nesting_depth = sys.getrecursionlimit() + 100
+        nested_declaration = '[' * nesting_depth + json.dumps(secret) + ']' * nesting_depth
+
+        for (case_index, (declaration, expected_fact)) in enumerate(
+            (
+                (secret, 'valid JSON object'),
+                (nested_declaration, 'JSON object'),
+                (json.dumps({secret: secret}), 'unexpected_section_count=1'),
+                (json.dumps({'worker': {'path': secret, 'role': 'science'}}), "path_field='path'"),
+                (json.dumps({'worker': None}), 'type(settings)'),
+                (json.dumps({'worker': {'path': '/status.json', 'role': None}}), "input_field='role'"),
+                (
+                    json.dumps({'worker': {'path': '/status.json', 'role': 'science', secret: secret}}),
+                    'unexpected_status_field_count=1',
+                ),
+                (
+                    json.dumps({'provider': {'config': '/config.toml', 'proxy_socket': secret}}),
+                    "missing_proxy_field='clients_factory'",
+                ),
+                (
+                    json.dumps({'provider': {'config': '/config.toml', 'clients_factory': secret}}),
+                    "missing_proxy_field='proxy_socket'",
+                ),
+                (
+                    json.dumps(
+                        {
+                            'provider': {
+                                'config': '/config.toml',
+                                'clients_factory': secret,
+                                'proxy_socket': '/proxy.sock',
+                            }
+                        }
+                    ),
+                    'module:function',
+                ),
+            )
+        ):
+            with self.subTest(case_index=case_index):
+                directory = self.directory / str(case_index)
+
+                directory.mkdir()
+                rendered = {'name': 'fixture', 'services': {'worker': {'labels': {STATUS_LABEL: declaration}}}}
+
+                prepare(rendered, [], directory, checkout_root=self.directory)
+                observed = report(rendered, directory)
+                worker = observed['services']['worker']
+
+                self.assertEqual('degraded', observed['status'])
+                self.assertEqual('invalid-declaration', worker['readiness'])
+                self.assertIn('Cannot', worker['readiness_detail'])
+                self.assertIn(expected_fact, worker['readiness_detail'])
+                self.assertNotIn(secret, json.dumps(observed, allow_nan=False))
 
 
 class StructuredStatusTests(unittest.TestCase):
