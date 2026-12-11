@@ -10,7 +10,7 @@ from tools.container_guard import require_container
 
 require_container()
 
-from hub import deployment_intent  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub import deployment_intent, deployment_status  # ruffer: ignore[ruff-E402] -- Container admission.
 from hub.work import read_record, write_record  # ruffer: ignore[ruff-E402] -- Container admission.
 
 
@@ -69,6 +69,48 @@ class DeploymentIntentTests(unittest.TestCase):
             }
             for (role, facts) in desired['services'].items()
         ]
+
+    def test_map_and_list_labels_have_the_same_status_and_deployment_intent(self) -> None:
+        """Nested Compose inheritance cannot change the monitoring input contract."""
+        self.model['services']['provider']['labels']['example.literal'] = 'a=b'
+        self.model['services']['provider']['labels']['example.flag'] = ''
+
+        write_record(self.run / 'inputs/rendered.json', self.model)
+        mapped = deployment_intent.prepare(self.run)
+        labels = self.model['services']['provider']['labels']
+        observations = self.observations(mapped)
+
+        for observed in observations:
+            observed.update(
+                id='fixture-' + observed['service'],
+                working_dir=str(self.run),
+                status_descriptor=labels[deployment_intent.STATUS_LABEL] if observed['service'] == 'provider' else None,
+            )
+
+        expected = None
+
+        for representation in (labels, [(key + '=' + value) for (key, value) in labels.items()]):
+            self.model['services']['provider']['labels'] = representation
+
+            write_record(self.run / 'inputs/rendered.json', self.model)
+            self.assertEqual(mapped, deployment_intent.prepare(self.run))
+            directory = self.run / ('map-status' if isinstance(representation, dict) else 'list-status')
+
+            directory.mkdir()
+            deployment_status.prepare(self.model, observations, directory, checkout_root=self.run)
+            actual = read_record(directory / 'plan.json')
+
+            if expected is None:
+                expected = actual
+            else:
+                self.assertEqual(expected, actual)
+
+        deployment_intent.startup_requests(self.run)
+
+        self.assertEqual(
+            '/config.toml',
+            read_record(self.run / 'inputs/startup-plan.json')['provider']['config_source']
+        )
 
     def test_provider_bootstrap_change_leaves_worker_intent_stable(self) -> None:
         """Credential rotation invalidates the provider without recreating workers."""

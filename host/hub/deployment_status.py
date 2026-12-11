@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 import re
 
-from hub.deployment import write_argv
+from hub.deployment import service_labels, write_argv
 from hub.work import read_record, write_record
 
 STATUS_LABEL = 'io.nmr-provider-tools.status'
@@ -73,7 +73,7 @@ def prepare(rendered: dict, observations: list[dict], directory: Path, *, checko
             continue
 
         try:
-            declared = declaration.get('labels', {}).get(STATUS_LABEL)
+            declared = service_labels(declaration).get(STATUS_LABEL)
             request = status_request(declared)
 
             if (len(members) == 1) and ((members[0].get('status_descriptor') or None) != (declared or None)):

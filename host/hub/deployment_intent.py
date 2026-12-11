@@ -12,7 +12,7 @@ import os
 from copy import deepcopy
 from pathlib import Path
 
-from hub.deployment import service_probe, write_argv
+from hub.deployment import service_labels, service_probe, write_argv
 from hub.deployment_status import STATUS_LABEL, status_request
 from hub.work import read_record, run_snapshot, write_record
 
@@ -49,7 +49,7 @@ def startup_requests(operation_run: Path) -> None:
 
             paths.extend(binding['target'] for binding in mounts)
 
-        descriptor = status_request(service.get('labels', {}).get(STATUS_LABEL))
+        descriptor = status_request(service_labels(service).get(STATUS_LABEL))
         config_source = descriptor.get('provider', {}).get('config')
 
         file_identity_required = bool(paths)
@@ -154,7 +154,7 @@ def prepare(operation_run: Path) -> dict:
     for (role, declaration) in rendered['services'].items():
         model = dict(declaration)
         model['image'] = admitted[role]['image'] if role in admitted else declaration['image']
-        model['labels'] = {key: value for (key, value) in declaration.get('labels', {}).items() if key != INTENT_LABEL}
+        model['labels'] = {key: value for (key, value) in service_labels(declaration).items() if key != INTENT_LABEL}
         startup_plan = startup_plans[role]
 
         startup = (

@@ -39,7 +39,7 @@ if port == 'git':
     elif arguments == ['ls-tree', '0' * 40, '--', 'provider/Dockerfile.dockerignore']:
         pass
     elif arguments == ['ls-tree', '-r', '-z', '0' * 40, '--', 'provider', 'provider/Dockerfile']:
-        for (identity, (_name, content)) in sorted(blobs.items(), key=lambda item: item[1][0]):
+        for (identity, (name, _content)) in sorted(blobs.items(), key=lambda item: item[1][0]):
             sys.stdout.buffer.write(f'100644 blob {identity}\t{name}\0'.encode())
     else:
         assert arguments[:2] == ['cat-file', 'blob']

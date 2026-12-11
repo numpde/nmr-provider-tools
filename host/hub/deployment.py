@@ -25,6 +25,22 @@ def write_argv(path, arguments):
             stream.write(os.fsencode(value) + b"\0")
 
 
+def service_labels(service: dict) -> dict[str, str]:
+    """Read either Compose label representation without changing literal values."""
+    labels = service.get('labels', {})
+
+    if labels is None:
+        return {}
+
+    if isinstance(labels, dict):
+        return labels
+
+    if isinstance(labels, list) and all(isinstance(label, str) for label in labels):
+        return {name: value for (name, _, value) in (label.partition('=') for label in labels)}
+
+    raise ValueError(f'{type(labels)=} must describe a Compose label mapping or list of literal strings')
+
+
 def inventory(root, project, inspect_path, output):
     root = str(Path(root).resolve(strict=True))
 
