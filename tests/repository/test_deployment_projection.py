@@ -11,7 +11,49 @@ import sys
 import tempfile
 import unittest
 
-from hub.deployment import capacity_probe, service_probe
+from hub.deployment import capacity_probe, service_probe, write_argv
+
+
+class ArgvPlanTests(unittest.TestCase):
+    """Rejected literal arguments never create or replace plan artifacts."""
+
+    def test_bad_arguments_identify_the_plan_and_position_without_echoing_values(self) -> None:
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        secret = 'PRIVATE-ARGUMENT-CANARY'
+
+        for (case_index, argument) in enumerate(({secret: secret}, secret + '\0')):
+            with self.subTest(case_index=case_index):
+                destination = directory / str(case_index) / 'probe.argv'
+
+                with self.assertRaises(ValueError) as refusal:
+                    write_argv(destination, ['literal', argument])
+
+                self.assertIn('argv_path=', str(refusal.exception))
+                self.assertIn(str(destination), str(refusal.exception))
+                self.assertIn('argument_index=1', str(refusal.exception))
+                self.assertNotIn(secret, str(refusal.exception))
+                self.assertFalse(destination.parent.exists())
+
+                destination.parent.mkdir()
+                destination.write_bytes(b'original')
+
+                with self.assertRaises(ValueError):
+                    write_argv(destination, ['literal', argument])
+
+                self.assertEqual(b'original', destination.read_bytes())
+
+    def test_empty_and_literal_arguments_keep_private_nul_separated_encoding(self) -> None:
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        destination = directory / 'probe.argv'
+        arguments = ['', 'literal $$ $() quote', 'snow 雪']
+
+        write_argv(destination, arguments)
+
+        self.assertEqual(b'\0literal $$ $() quote\0snow \xe9\x9b\xaa\0', destination.read_bytes())
+        self.assertEqual(0o600, destination.stat().st_mode & 0o777)
+
+        with self.assertRaises(FileExistsError):
+            write_argv(destination, ['replacement'])
 
 
 class CapacityProbeTests(unittest.TestCase):
@@ -143,9 +185,10 @@ class CapacityProbeTests(unittest.TestCase):
     def test_mount_delimiter_refusal_precedes_request_capture(self) -> None:
         probe_prefix = self.capture_directory / 'ambiguous,path'
 
-        with self.assertRaisesRegex(ValueError, 'comma or NUL'):
+        with self.assertRaisesRegex(ValueError, 'comma') as refusal:
             capacity_probe(probe_prefix, ('image', b'private'), 'print(1)')
 
+        self.assertIn("mount_field='source'", str(refusal.exception))
         self.assertEqual([], list(self.capture_directory.iterdir()))
 
     def test_existing_image_plan_is_preserved_when_capture_cannot_publish(self) -> None:
@@ -363,22 +406,31 @@ class ServiceProbeTests(unittest.TestCase):
         self.assertFalse(any(('private-session' in argument) for argument in self.arguments('.grants')))
 
     def test_unsupported_or_unresolved_execution_settings_fail_before_probe_files(self):
-        for fields in (
-            {'devices': ['/dev/gpu']},
-            {'deploy': {'resources': {'reservations': {'devices': [{'driver': 'nvidia', 'capabilities': ['gpu']}]}}}},
-            {'deploy': {'placement': {}, 'resources': {'limits': {'memory': 268435456}}}},
-            {'privileged': True},
-            {'user': 'named-user'},
-            {'environment': {'UNRESOLVED': None}},
+        for (fields, expected_fact) in (
+            ({'devices': ['/dev/gpu']}, "unsupported_settings=['devices']"),
+            (
+                {
+                    'deploy': {
+                        'resources': {'reservations': {'devices': [{'driver': 'nvidia', 'capabilities': ['gpu']}]}}
+                    }
+                },
+                'include_devices=False',
+            ),
+            ({'deploy': {'placement': {}, 'resources': {'limits': {'memory': 268435456}}}}, 'include_devices=False'),
+            ({'privileged': True}, "unsupported_settings=['privileged']"),
+            ({'user': 'named-user'}, "user='named-user'"),
+            ({'environment': {'UNRESOLVED': None}}, "environment_name='UNRESOLVED'"),
         ):
             with self.subTest(fields=fields):
                 original = copy.deepcopy(self.service)
 
                 self.service.update(fields)
 
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ValueError) as refusal:
                     self.capture()
 
+                self.assertIn("role='provider'", str(refusal.exception))
+                self.assertIn(expected_fact, str(refusal.exception))
                 self.assertFalse(self.prefix.with_suffix('.image').exists())
                 self.service.clear()
                 self.service.update(original)
@@ -525,4 +577,57 @@ class ServiceProbeTests(unittest.TestCase):
 
                 self.assertIn("unsupported_mount_fields=['unexpected']", str(refusal.exception))
                 self.assertNotIn('private-option-value', str(refusal.exception))
+                self.assertFalse(self.prefix.with_suffix('.image').exists())
+
+    def test_mount_component_refusals_name_the_field_without_copying_path_values(self) -> None:
+        """Literal option delimiters fail before any probe plan is written."""
+        secret = 'PRIVATE-MOUNT-CANARY'
+
+        for (mount_field, invalid_value, expected_reason) in (
+            ('source', None, 'type(mount_path)'),
+            ('target', '', 'nonempty path'),
+            ('source', secret + ',option', 'comma'),
+            ('target', secret + '\0', 'NUL'),
+        ):
+            with self.subTest(mount_field=mount_field, expected_reason=expected_reason):
+                original_binding = dict(self.binding)
+                self.binding[mount_field] = invalid_value
+
+                try:
+                    with self.assertRaises(ValueError) as refusal:
+                        self.capture()
+
+                    self.assertIn(f'{mount_field=}', str(refusal.exception))
+                    self.assertIn(expected_reason, str(refusal.exception))
+                    self.assertNotIn(secret, str(refusal.exception))
+                    self.assertFalse(self.prefix.with_suffix('.image').exists())
+                finally:
+                    self.binding.clear()
+                    self.binding.update(original_binding)
+
+    def test_device_refusals_identify_the_request_without_copying_private_values(self) -> None:
+        """A bad later request cannot publish the earlier partial grant vector."""
+        secret = 'PRIVATE-DEVICE-CANARY'
+        valid_request = {'driver': 'nvidia', 'capabilities': ['gpu'], 'device_ids': ['GPU-selected']}
+
+        for (changes, expected_reason) in (
+            ({'unexpected': secret}, 'device_request_fields='),
+            ({'driver': secret}, 'driver must select nvidia'),
+            ({'capabilities': [secret]}, 'capabilities must select only gpu'),
+            ({'device_ids': []}, 'device_ids must explicitly select'),
+            ({'device_ids': [None]}, 'type(device_identifier)'),
+            ({'device_ids': [secret + ',option']}, 'device_identifier_index=0'),
+        ):
+            with self.subTest(expected_reason=expected_reason):
+                self.service['deploy'] = {
+                    'resources': {'reservations': {'devices': [valid_request, valid_request | changes]}},
+                }
+
+                with self.assertRaises(ValueError) as refusal:
+                    self.capture(include_devices=True)
+
+                self.assertIn("role='provider'", str(refusal.exception))
+                self.assertIn('device_request_index=1', str(refusal.exception))
+                self.assertIn(expected_reason, str(refusal.exception))
+                self.assertNotIn(secret, str(refusal.exception))
                 self.assertFalse(self.prefix.with_suffix('.image').exists())

@@ -1,6 +1,7 @@
 """Project checked container membership and retirement into deployment decisions."""
 
 import argparse
+from collections.abc import Sequence
 from contextlib import ExitStack
 import json
 import os
@@ -10,19 +11,29 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 
-def write_argv(path, arguments):
+def write_argv(path: str | Path, arguments: Sequence[str]) -> None:
     """Write literal argv as NUL-separated bytes; the caller never evaluates text."""
-    destination = Path(path)
+    argv_path = Path(path)
 
-    if not all((isinstance(value, str) and ("\0" not in value)) for value in arguments):
-        raise ValueError("Deployment plan contains a non-text argument")
+    for (argument_index, argument) in enumerate(arguments):
+        if not isinstance(argument, str):
+            raise ValueError(
+                f'Cannot write deployment argv to {argv_path=}: {argument_index=}, {type(argument)=}; '
+                f'literal arguments must be strings.'
+            )
 
-    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        if '\0' in argument:
+            raise ValueError(
+                f'Cannot write deployment argv to {argv_path=}: {argument_index=} contains NUL; '
+                f'NUL separates arguments in the retained plan.'
+            )
+
+    argv_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor = os.open(argv_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
 
     with os.fdopen(descriptor, "wb") as stream:
-        for value in arguments:
-            stream.write(os.fsencode(value) + b"\0")
+        for argument in arguments:
+            stream.write(os.fsencode(argument) + b"\0")
 
 
 def service_labels(service: dict) -> dict[str, str]:
@@ -81,26 +92,26 @@ def _service_file_binding(rendered, role, container_path):
     """
     context = f'Cannot resolve configuration for {role=}, {container_path=}'
 
-    def absolute_path(value, description):
-        if not isinstance(value, str):
-            raise ValueError(f'{context}: {description} must be an absolute canonical path')
+    def absolute_path(path_text: object, path_role: str) -> PurePosixPath:
+        if not isinstance(path_text, str):
+            raise ValueError(f'{context}: {path_role} with {type(path_text)=} must be an absolute canonical path')
 
-        parsed = PurePosixPath(value)
+        parsed_path = PurePosixPath(path_text)
 
         if (
-            not value.startswith('/') or
-            value.startswith('//') or
-            (str(parsed) != value) or
-            ('..' in parsed.parts) or
-            ('\\' in value) or
+            not path_text.startswith('/') or
+            path_text.startswith('//') or
+            (str(parsed_path) != path_text) or
+            ('..' in parsed_path.parts) or
+            ('\\' in path_text) or
             any(
                 ((ord(character) < 32) or (ord(character) == 127))
-                for character in value
+                for character in path_text
             )
         ):
-            raise ValueError(f'{context}: {description} must be an absolute canonical path')
+            raise ValueError(f'{context}: {path_role} with {path_text=} must be an absolute canonical path')
 
-        return parsed
+        return parsed_path
 
     requested = absolute_path(container_path, 'container path')
 
@@ -112,11 +123,11 @@ def _service_file_binding(rendered, role, container_path):
     candidates = []
 
     for binding in service.get('configs', []):
-        target = PurePosixPath(binding['target'])
+        configuration_target = PurePosixPath(binding['target'])
 
-        if target != requested:
-            if target in requested.parents:
-                raise ValueError(f'{context}: a configuration file covers a parent of the requested path')
+        if configuration_target != requested:
+            if configuration_target in requested.parents:
+                raise ValueError(f'{context}: {configuration_target=} grants a file, so it cannot supply a descendant path')
 
             continue
 
@@ -131,36 +142,38 @@ def _service_file_binding(rendered, role, container_path):
         candidates.append((Path(absolute_path(definition['file'], 'configuration source')), None))
 
     for binding in service.get('volumes', []):
-        target = PurePosixPath(binding['target'])
+        mount_target = PurePosixPath(binding['target'])
 
-        if (target != requested) and (target not in requested.parents):
+        if (mount_target != requested) and (mount_target not in requested.parents):
             continue
 
         if (binding.get('type') != 'bind') or (binding.get('read_only') is not True):
-            raise ValueError(f'{context}: the covering mount must be an ordinary read-only host bind')
+            raise ValueError(f'{context}: covering {mount_target=} must be an ordinary read-only host bind')
 
         source = absolute_path(binding.get('source'), 'bind source')
 
-        suffix = requested.relative_to(target) if requested != target else None
+        suffix = requested.relative_to(mount_target) if requested != mount_target else None
 
         candidates.append((Path(source), suffix))
 
     for binding in service.get('secrets', []):
-        target = PurePosixPath(binding['target'])
+        secret_target = PurePosixPath(binding['target'])
 
-        if (target == requested) or (target in requested.parents):
-            raise ValueError(f'{context}: secret grants are not configuration sources')
+        if (secret_target == requested) or (secret_target in requested.parents):
+            raise ValueError(f'{context}: {secret_target=} is a secret grant, not a configuration source')
 
     temporary_mounts = service.get('tmpfs', [])
 
     for binding in temporary_mounts:
-        target = PurePosixPath(binding.split(':', 1)[0])
+        temporary_target = PurePosixPath(binding.split(':', 1)[0])
 
-        if (target == requested) or (target in requested.parents):
-            raise ValueError(f'{context}: a temporary mount covers the requested file')
+        if (temporary_target == requested) or (temporary_target in requested.parents):
+            raise ValueError(f'{context}: {temporary_target=} is a temporary mount covering the requested file')
 
-    if len(candidates) != 1:
-        raise ValueError(f'{context}: expected one host source, found {len(candidates)}')
+    source_count = len(candidates)
+
+    if source_count != 1:
+        raise ValueError(f'{context}: {source_count=} must identify exactly one declared host source')
 
     return candidates[0]
 
@@ -181,8 +194,11 @@ def read_service_file(rendered, role, container_path, *, maximum_bytes):
     """
     context = f'Cannot capture configuration for {role=}, {container_path=}'
 
-    if (type(maximum_bytes) is not int) or (maximum_bytes < 1):
-        raise ValueError(f'{context}: maximum_bytes must be a positive integer')
+    if type(maximum_bytes) is not int:
+        raise ValueError(f'{context}: {type(maximum_bytes)=} must be int to bound captured bytes')
+
+    if maximum_bytes < 1:
+        raise ValueError(f'{context}: {maximum_bytes=} must be positive to bound captured bytes')
 
     (source, suffix) = _service_file_binding(rendered, role, container_path)
 
@@ -210,13 +226,19 @@ def read_service_file(rendered, role, container_path, *, maximum_bytes):
                 if not stat.S_ISREG(metadata.st_mode):
                     raise ValueError(f'{context}: the selected source is not a regular file')
 
-                if metadata.st_size > maximum_bytes:
-                    raise ValueError(f'{context}: source size {metadata.st_size} exceeds {maximum_bytes}')
+                source_size_bytes = metadata.st_size
+
+                if source_size_bytes > maximum_bytes:
+                    raise ValueError(f'{context}: {source_size_bytes=} exceeds {maximum_bytes=}')
 
                 contents = stream.read(maximum_bytes + 1)
+                captured_size_bytes = len(contents)
 
-                if (len(contents) != metadata.st_size) or (len(contents) > maximum_bytes):
-                    raise ValueError(f'{context}: source size changed or exceeds {maximum_bytes}')
+                if (captured_size_bytes != source_size_bytes) or (captured_size_bytes > maximum_bytes):
+                    raise ValueError(
+                        f'{context}: {captured_size_bytes=} must match {source_size_bytes=} and stay within {maximum_bytes=}; '
+                        f'the source changed during capture or exceeded its byte allowance'
+                    )
 
                 return contents
     except OSError as cause:
@@ -470,18 +492,24 @@ def service_probe(
         'deploy',
     }
 
-    unsupported = service.keys() - supported
+    unsupported_settings = sorted(service.keys() - supported)
 
-    if unsupported:
-        raise ValueError(f'Cannot project {role=} configuration probe: unrepresented settings {sorted(unsupported)=}')
+    if unsupported_settings:
+        raise ValueError(f'Cannot project {role=} configuration probe: {unsupported_settings=} cannot be represented')
 
     if (application is not None) and (not isinstance(application, (list, tuple))):
-        raise TypeError('Configuration probe application must be a literal argument list')
+        raise TypeError(
+            f'Cannot project {role=} application override: {type(application)=} must be list or tuple '
+            f'to preserve literal arguments.'
+        )
 
     user = service.get('user') or image['user']
 
-    if not isinstance(user, str) or (re.fullmatch(r'[0-9]+:[0-9]+', user) is None):
-        raise ValueError(f'Cannot project {role=} configuration probe: select a numeric UID:GID')
+    if not isinstance(user, str):
+        raise ValueError(f'Cannot project {role=} container identity: {type(user)=} must be str naming a numeric UID:GID')
+
+    if re.fullmatch(r'[0-9]+:[0-9]+', user) is None:
+        raise ValueError(f'Cannot project {role=} container identity: {user=} must name a numeric UID:GID')
 
     grants = []
 
@@ -490,29 +518,55 @@ def service_probe(
     declared_resources = service.get('deploy', {}).get('resources', {})
 
     if declared_resources:
-        if not (
-            (include_devices) and
-            (set(declared_resources) == {'reservations'}) and
-            (set(declared_resources['reservations']) == {'devices'})
-        ):
-            raise ValueError(f'Cannot project {role}: deployment resources require explicit scientific device admission')
+        if not include_devices:
+            raise ValueError(
+                f'Cannot project {role=} device resources: {include_devices=} must be True '
+                f'before the probe may borrow scientific devices.'
+            )
 
-        for device_request in declared_resources['reservations']['devices']:
-            if not (
-                (set(device_request) == {'driver', 'device_ids', 'capabilities'}) and
-                (device_request['driver'] == 'nvidia') and
-                (device_request['capabilities'] == ['gpu']) and
-                (device_request['device_ids'])
-            ):
-                raise ValueError(f'Cannot project {role}: declare explicit NVIDIA GPU device IDs and gpu capability')
+        resource_fields = sorted(declared_resources)
+
+        if set(declared_resources) != {'reservations'}:
+            raise ValueError(f'Cannot project {role=} device resources: {resource_fields=} must contain only reservations')
+
+        reservation_fields = sorted(declared_resources['reservations'])
+
+        if set(declared_resources['reservations']) != {'devices'}:
+            raise ValueError(f'Cannot project {role=} device reservations: {reservation_fields=} must contain only devices')
+
+        for (device_request_index, device_request) in enumerate(declared_resources['reservations']['devices']):
+            device_context = f'Cannot project {role=} device request with {device_request_index=}'
+            device_request_fields = sorted(device_request)
+
+            if set(device_request) != {'driver', 'device_ids', 'capabilities'}:
+                raise ValueError(
+                    f'{device_context}: {device_request_fields=} must contain '
+                    f'exactly driver, device_ids and capabilities.'
+                )
+
+            if device_request['driver'] != 'nvidia':
+                raise ValueError(f'{device_context}: driver must select nvidia')
+
+            if device_request['capabilities'] != ['gpu']:
+                raise ValueError(f'{device_context}: capabilities must select only gpu')
 
             device_identifiers = device_request['device_ids']
 
-            if not all(
-                (isinstance(device_identifier, str) and re.fullmatch(r'[A-Za-z0-9_./-]+', device_identifier))
-                for device_identifier in device_identifiers
-            ):
-                raise ValueError(f'Cannot project {role}: GPU device identifiers contain unsupported characters')
+            if not device_identifiers:
+                raise ValueError(f'{device_context}: device_ids must explicitly select at least one GPU')
+
+            for (device_identifier_index, device_identifier) in enumerate(device_identifiers):
+                if not isinstance(device_identifier, str):
+                    raise ValueError(
+                        f'{device_context}: {device_identifier_index=}, {type(device_identifier)=}; '
+                        f'each GPU identifier must be a literal string.'
+                    )
+
+                if re.fullmatch(r'[A-Za-z0-9_./-]+', device_identifier) is None:
+                    raise ValueError(
+                        f'{device_context}: {device_identifier_index=} must use only '
+                        f'ASCII letters, digits, underscore, dot, slash or hyphen.'
+                    )
 
             grants.extend(['--gpus', '"device=' + ','.join(device_identifiers) + '"'])
 
@@ -545,14 +599,20 @@ def service_probe(
 
     environment = service.get('environment', {}) | (environment_overrides or {})
 
-    for (name, value) in environment.items():
-        if not isinstance(name, str) or not isinstance(value, str):
-            raise ValueError(f'Cannot project {role=} configuration probe: environment entries must be resolved strings')
+    for (environment_name, environment_value) in environment.items():
+        if not isinstance(environment_name, str):
+            raise ValueError(f'Cannot project {role=} environment: {type(environment_name)=} must be str naming an environment variable')
 
-        if name not in (environment_overrides or {}):
-            value = value.replace('$$', '$')
+        if not isinstance(environment_value, str):
+            raise ValueError(
+                f'Cannot project {role=} environment with {environment_name=}: {type(environment_value)=} must be str; '
+                f'Compose must resolve the value before the probe runs.'
+            )
 
-        grants.extend(['--env', f'{name}={value}'])
+        if environment_name not in (environment_overrides or {}):
+            environment_value = environment_value.replace('$$', '$')
+
+        grants.extend(['--env', f'{environment_name}={environment_value}'])
 
     (filesystem_grants, volume_names) = _probe_filesystem_grants(
         rendered,
@@ -584,14 +644,15 @@ def service_probe(
 def _launcher_option(*, launcher_arguments: object, option: str) -> str:
     """Read a launcher option without mistaking scientific child arguments for it."""
 
-    if not (
-        isinstance(launcher_arguments, list) and
-        all(
-            isinstance(launcher_argument, str)
-            for launcher_argument in launcher_arguments
-        )
-    ):
-        raise ValueError('Capacity preflight requires a literal Compose argument list')
+    if not isinstance(launcher_arguments, list):
+        raise ValueError(f'Cannot read {option=} for capacity preflight: {type(launcher_arguments)=} must be a literal Compose argument list')
+
+    for (argument_index, launcher_argument) in enumerate(launcher_arguments):
+        if not isinstance(launcher_argument, str):
+            raise ValueError(
+                f'Cannot read {option=} for capacity preflight: {argument_index=}, {type(launcher_argument)=}; '
+                f'launcher arguments must be literal strings.'
+            )
 
     launcher = (
         launcher_arguments[: launcher_arguments.index('--')] if '--' in launcher_arguments else launcher_arguments
@@ -603,8 +664,13 @@ def _launcher_option(*, launcher_arguments: object, option: str) -> str:
         if launcher_argument == option
     ]
 
-    if not ((len(option_positions) == 1) and ((option_positions[0] + 1) < len(launcher))):
-        raise ValueError(f'Cannot prepare capacity preflight: launcher must supply {option} exactly once with its value')
+    launcher_argument_count = len(launcher)
+
+    if not ((len(option_positions) == 1) and ((option_positions[0] + 1) < launcher_argument_count)):
+        raise ValueError(
+            f'Cannot read {option=} for capacity preflight: {option_positions=}, {launcher_argument_count=}; '
+            f'supply the option exactly once with its value before the scientific child separator.'
+        )
 
     return launcher[option_positions[0] + 1]
 
@@ -777,19 +843,37 @@ def capacity_probe(
     write_argv(probe_prefix.with_suffix('.application'), ['-B', '-c', application_program, '/request.json'])
 
 
-def _probe_mount(kind, source, target, *, readonly=True):
-    if not all(
-        (isinstance(value, str) and value and (',' not in value) and ('\0' not in value))
-        for value in (source, target)
-    ):
-        raise ValueError('Configuration probe mount names must be literal nonempty paths without comma or NUL')
+def _probe_mount(mount_kind: str, source: str, target: str, *, readonly: bool = True) -> list[str]:
+    """Encode one native mount without interpreting delimiters as new options."""
 
-    options = f'type={kind},src={source},dst={target}'
+    for (mount_field, mount_path) in (('source', source), ('target', target)):
+        if not isinstance(mount_path, str):
+            raise ValueError(
+                f'Cannot project {mount_kind=} mount: {mount_field=}, {type(mount_path)=}; '
+                f'mount paths must be literal strings.'
+            )
+
+        if not mount_path:
+            raise ValueError(f'Cannot project {mount_kind=} mount: {mount_field=} must name a nonempty path.')
+
+        if ',' in mount_path:
+            raise ValueError(
+                f'Cannot project {mount_kind=} mount: {mount_field=} contains a comma; '
+                f'commas delimit Docker mount options.'
+            )
+
+        if '\0' in mount_path:
+            raise ValueError(
+                f'Cannot project {mount_kind=} mount: {mount_field=} contains NUL; '
+                f'NUL cannot occur inside a literal native argument.'
+            )
+
+    options = f'type={mount_kind},src={source},dst={target}'
 
     if readonly:
         options += ',readonly'
 
-    if kind == 'volume':
+    if mount_kind == 'volume':
         options += ',volume-nocopy'
 
     return ['--mount', options]

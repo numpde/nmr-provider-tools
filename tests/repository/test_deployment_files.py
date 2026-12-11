@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hub.deployment import read_service_file, resolve_service_file
+from hub.deployment import capacity_projection_request, read_service_file, resolve_service_file
 
 
 class ServiceFileTests(unittest.TestCase):
@@ -175,13 +175,38 @@ class ServiceFileTests(unittest.TestCase):
         self.source.unlink()
         self.source.write_bytes(b'x' * 17)
 
-        with self.assertRaisesRegex(ValueError, 'exceeds 16'):
+        with self.assertRaisesRegex(ValueError, 'source_size_bytes=17 exceeds maximum_bytes=16'):
             read_service_file(self.rendered, 'provider', '/config/provider.toml', maximum_bytes=16)
 
         for bound in (0, -1, True, 1.5):
             with self.subTest(bound=bound):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ValueError) as refusal:
                     read_service_file(self.rendered, 'provider', '/config/provider.toml', maximum_bytes=bound)
+
+                self.assertIn('maximum_bytes', str(refusal.exception))
+
+    def test_changed_source_reports_observed_sizes_without_copying_contents(self) -> None:
+        """A real truncate between fstat and read leaves no accepted capture."""
+        private_contents = b'PRIVATE-CONFIGURATION-CANARY'
+
+        self.source.write_bytes(private_contents)
+        original_fstat = os.fstat
+
+        def truncate_after_metadata(descriptor):
+            metadata = original_fstat(descriptor)
+
+            self.source.write_bytes(b'')
+
+            return metadata
+
+        with patch('hub.deployment.os.fstat', side_effect=truncate_after_metadata):
+            with self.assertRaises(ValueError) as refusal:
+                read_service_file(self.rendered, 'provider', '/config/provider.toml', maximum_bytes=65536)
+
+        self.assertIn('captured_size_bytes=0', str(refusal.exception))
+        self.assertIn(f'source_size_bytes={len(private_contents)}', str(refusal.exception))
+        self.assertIn('maximum_bytes=65536', str(refusal.exception))
+        self.assertNotIn(private_contents.decode(), str(refusal.exception))
 
     def test_fifo_refusal_is_bounded_in_a_separate_caller(self):
         self.source.unlink()
@@ -281,3 +306,32 @@ print(captured)
                 read_service_file(self.rendered, 'provider', '/config/provider.toml', maximum_bytes=65536)
 
         self.assertIs(close_failure, failed.exception.__cause__)
+
+    def test_launcher_refusals_locate_the_option_without_copying_argument_values(self) -> None:
+        """Launcher-owned flags stay separate from the scientific child argv."""
+        secret = 'PRIVATE-LAUNCHER-CANARY'
+        provider = self.rendered['services']['provider']
+        provider['image'] = 'fixture:local'
+
+        for (command, expected_fact) in (
+            (secret, 'type(launcher_arguments)'),
+            ([{secret: secret}], 'argument_index=0'),
+            (['--config', secret, '--config', secret], 'option_positions=[0, 2]'),
+            (['--', '--config', secret], 'option_positions=[]'),
+            (['--config'], 'launcher_argument_count=1'),
+        ):
+            with self.subTest(expected_fact=expected_fact):
+                provider['command'] = command
+
+                with self.assertRaises(ValueError) as refusal:
+                    capacity_projection_request(self.rendered)
+
+                self.assertIn("option='--config'", str(refusal.exception))
+                self.assertIn(expected_fact, str(refusal.exception))
+                self.assertNotIn(secret, str(refusal.exception))
+
+        provider['command'] = ['--config', '/config/provider.toml', '--', '--config', secret]
+        (image, request) = capacity_projection_request(self.rendered)
+
+        self.assertEqual('fixture:local', image)
+        self.assertEqual(self.source.read_text(), json.loads(request)['configuration'])
