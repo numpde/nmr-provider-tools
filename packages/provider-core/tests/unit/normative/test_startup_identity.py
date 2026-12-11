@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from provider_core.startup_identity import observe
+from provider_core.startup_file import StartupFileRejected
 
 
 class StartupIdentityTests(unittest.TestCase):
@@ -39,7 +40,7 @@ class StartupIdentityTests(unittest.TestCase):
 
         with patch(
             'provider_core.configuration.ConfigurationSnapshot.load',
-            return_value=SimpleNamespace(revision_bytes=b'first-db-revision'),
+            return_value=SimpleNamespace(revision_bytes=b'first-db-revision', bootstrap_generation=None),
         ) as capture:
             first = observe([configuration], config_source=configuration)
 
@@ -47,7 +48,7 @@ class StartupIdentityTests(unittest.TestCase):
 
         with patch(
             'provider_core.configuration.ConfigurationSnapshot.load',
-            return_value=SimpleNamespace(revision_bytes=b'next-db-revision'),
+            return_value=SimpleNamespace(revision_bytes=b'next-db-revision', bootstrap_generation=None),
         ):
             second = observe([configuration], config_source=configuration)
 
@@ -67,6 +68,64 @@ class StartupIdentityTests(unittest.TestCase):
 
             self.assertNotEqual(first['sha256'], second['sha256'])
             self.assertNotIn('private-', repr(first) + repr(second))
+
+    def test_restoring_bytes_cannot_restore_an_old_grant_generation(self) -> None:
+        """In-place edits and atomic replacements stay visible after rollback."""
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            for is_configuration in (False, True):
+                with self.subTest(is_configuration=is_configuration):
+                    selected = root / ('settings.toml' if is_configuration else 'credential')
+
+                    original_bytes = (b'[service]\n'
+                        b'limit=1\n') if is_configuration else b'original-private-credential'
+
+                    changed_bytes = (b'[service]\n'
+                        b'limit=2\n') if is_configuration else b'changed-private-credential'
+
+                    selected.write_bytes(original_bytes)
+                    source = str(selected) if is_configuration else None
+                    first = observe([str(selected)], config_source=source)
+
+                    self.assertEqual(first, observe([str(selected)], config_source=source))
+                    selected.write_bytes(changed_bytes)
+                    selected.write_bytes(original_bytes)
+                    restored = observe([str(selected)], config_source=source)
+
+                    self.assertNotEqual(first['sha256'], restored['sha256'])
+                    replacement = selected.with_suffix('.replacement')
+
+                    replacement.write_bytes(original_bytes)
+                    replacement.replace(selected)
+                    replaced = observe([str(selected)], config_source=source)
+
+                    self.assertNotEqual(restored['sha256'], replaced['sha256'])
+                    self.assertNotIn('private-credential', repr(first) + repr(restored) + repr(replaced))
+                    saved = selected.with_suffix('.saved')
+
+                    selected.rename(saved)
+                    selected.write_bytes(changed_bytes)
+                    saved.replace(selected)
+                    returned = observe([str(selected)], config_source=source)
+
+                    self.assertNotEqual(replaced['sha256'], returned['sha256'])
+
+    def test_configuration_read_race_disables_skip_without_publishing_a_token(self) -> None:
+        """A source-owner admission refusal remains unavailable optional evidence."""
+
+        with (
+            patch(
+                'provider_core.configuration.ConfigurationSnapshot.load',
+                side_effect=StartupFileRejected('configuration changed during capture'),
+            ),
+            redirect_stderr(io.StringIO()),
+        ):
+            identity = observe(['/selected/configuration'], config_source='/selected/configuration')
+
+        self.assertEqual('unavailable', identity['status'])
+        self.assertNotIn('sha256', identity)
 
     def test_symlink_or_bounded_inventory_refusal_never_supplies_a_convergence_token(self) -> None:
         with TemporaryDirectory() as directory:

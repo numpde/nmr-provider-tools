@@ -7,6 +7,7 @@ from pathlib import Path
 import stat
 
 from provider_core.container_guard import require_container
+from provider_core.startup_file import StartupFileRejected, file_generation
 
 require_container()
 
@@ -28,12 +29,43 @@ def digest(value: object) -> str:
     )
 
 
-def _grant_digest(path: Path, budget: list[int], *, configuration_source: Path | None) -> str:
+def _file_digest(descriptor: int, budget: list[int], expected_bytes: int) -> str:
+    """Stream one regular grant within the shared byte allowance."""
+    checksum = hashlib.sha256()
+    observed_bytes = 0
+
+    while True:
+        chunk = os.read(descriptor, min(65536, budget[1] + 1))
+
+        if not chunk:
+            break
+
+        observed_bytes += len(chunk)
+        budget[1] -= len(chunk)
+
+        if budget[1] < 0:
+            raise IntentUnavailable('Cannot identify provider startup inputs: the bounded byte inventory is exceeded')
+
+        checksum.update(chunk)
+
+    if observed_bytes != expected_bytes:
+        raise IntentUnavailable('Cannot identify provider startup inputs: a selected file changed during observation')
+
+    return checksum.hexdigest()
+
+
+def _grant_digest(
+    path: Path,
+    budget: list[int],
+    *,
+    configuration_source: Path | None,
+    configuration_generation: tuple[int, int, int, int] | None,
+) -> str:
     """Hash one granted file/tree without following links or retaining contents."""
 
     def visit(name: str, parent: int | None, selected: Path) -> str:
         if selected == configuration_source:
-            return digest(['configuration-snapshot'])
+            return digest(['configuration-snapshot', configuration_generation])
 
         descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
 
@@ -45,30 +77,11 @@ def _grant_digest(path: Path, budget: list[int], *, configuration_source: Path |
                 raise IntentUnavailable('Cannot identify provider startup inputs: the bounded file inventory is exceeded')
 
             if stat.S_ISREG(before.st_mode):
-                checksum = hashlib.sha256()
-                observed_bytes = 0
-
-                while True:
-                    chunk = os.read(descriptor, min(65536, budget[1] + 1))
-
-                    if not chunk:
-                        break
-
-                    observed_bytes += len(chunk)
-                    budget[1] -= len(chunk)
-
-                    if budget[1] < 0:
-                        raise IntentUnavailable('Cannot identify provider startup inputs: the bounded byte inventory is exceeded')
-
-                    checksum.update(chunk)
-
-                if observed_bytes != before.st_size:
-                    raise IntentUnavailable('Cannot identify provider startup inputs: a selected file changed during observation')
-
-                captured = ['file', checksum.hexdigest()]
+                captured = ['file', file_generation(before), _file_digest(descriptor, budget, before.st_size)]
             elif stat.S_ISDIR(before.st_mode):
                 captured = [
                     'directory',
+                    file_generation(before),
                     [
                         (leaf, visit(leaf, descriptor, selected / leaf))
                         for leaf in sorted(os.listdir(descriptor))
@@ -100,6 +113,7 @@ def observe(paths: list[str], *, config_source: str | None = None) -> dict[str, 
     try:
         configuration_source = Path(config_source) if config_source is not None else None
         revision = None
+        configuration_generation = None
 
         if configuration_source is not None:
             from provider_core.configuration import ConfigurationSnapshot
@@ -109,12 +123,18 @@ def observe(paths: list[str], *, config_source: str | None = None) -> dict[str, 
             configuration = ConfigurationSnapshot.load(configuration_source)
 
             revision = hashlib.sha256(configuration.revision_bytes).hexdigest()
+            configuration_generation = configuration.bootstrap_generation
 
         fingerprints = {
-            path: _grant_digest(Path(path), budget, configuration_source=configuration_source)
+            path: _grant_digest(
+                Path(path),
+                budget,
+                configuration_source=configuration_source,
+                configuration_generation=configuration_generation,
+            )
             for path in sorted(set(paths))
         }
-    except (OSError, IntentUnavailable) as cause:
+    except (OSError, IntentUnavailable, StartupFileRejected) as cause:
         from provider_core.diagnostics import failure_evidence, failure_evidence_json
         import sys
 

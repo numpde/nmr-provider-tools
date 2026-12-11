@@ -347,8 +347,10 @@ they retain hashes, never credential contents. The configuration snapshot owns
 its backend revision. Unsupported fingerprint grants disable the shortcut and
 leave ordinary deployment behavior available. Mutable scientific volumes keep
 their existing model-update owners; deployment convergence does not claim their
-contents were reloaded. Operators must serialize startup-file edits with the
-existing deployment lease, just as Compose expects stable file grants during up.
+contents were reloaded. Local file generations accompany content hashes, so
+settled replacements and edits restoring old bytes remain visible on the next
+up. Like the container snapshot, this is a point-in-time observation; an edit
+after sampling may require another ordinary up, without a separate repair flow.
 
 A retry also asks the existing recovery owner to close older unfinished wrappers
 for the same deployment and engine. It requires complete current container and

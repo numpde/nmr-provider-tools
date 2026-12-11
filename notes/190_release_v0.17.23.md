@@ -15,7 +15,8 @@ borrowers and clients; its original exit status and effect outcome stay unknown.
 Cleanly stopped providers can resume without another stop command.
 
 Startup identities use the configuration snapshot's backend revision and the
-service's ordinary file grants. Scientific data volumes keep their existing
+service's ordinary file grants. Local file generations distinguish replacements
+and edits that restore old bytes, without another content read. Scientific data volumes keep their existing
 update owners. No scientific requests, model changes, new concurrency settings
 or unrelated dependency upgrades are introduced. Declared probes require both
 the updated host tools and runtime; older undeclared services remain supported
