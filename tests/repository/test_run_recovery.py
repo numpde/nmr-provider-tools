@@ -44,6 +44,31 @@ class RunRecoveryTests(unittest.TestCase):
             recovery_run=self.recovery,
         )
 
+    def test_deployment_recovery_requires_same_up_profile_and_engine(self) -> None:
+        """Only the matching native retry may recover an earlier deployment."""
+        original = self.allocate('deployment', 'deployment.json')
+        retry = self.allocate('deployment', 'deployment.json')
+
+        for run in (original, retry):
+            request = work.read_record(run / 'inputs/request.json')
+
+            work.write_record(run / 'inputs/request.json', request | {'profile': 'fixture/up'})
+
+        for profile in ('other/up', 'fixture/down'):
+            request = work.read_record(retry / 'inputs/request.json')
+
+            work.write_record(retry / 'inputs/request.json', request | {'profile': profile})
+
+            with self.assertRaisesRegex(ValueError, 'exact engine'):
+                work.abandon_run(self.checkout, original, engine_endpoint=self.endpoint, recovery_run=retry)
+
+        request = work.read_record(retry / 'inputs/request.json')
+
+        work.write_record(retry / 'inputs/request.json', request | {'profile': 'fixture/up'})
+        closed = work.abandon_run(self.checkout, original, engine_endpoint=self.endpoint, recovery_run=retry)
+
+        self.assertEqual('unknown', work.read_record(closed / 'deployment.json')['original_effect_outcome'])
+
     def test_recovery_cli_preserves_partial_bytes_and_unknown_original_result(self) -> None:
         """A partial domain result survives without becoming admitted image output."""
         original_bytes = b'{"images":[{"id":"partial"}],"compose_completed":true}\n'
@@ -222,6 +247,29 @@ class RunRecoveryTests(unittest.TestCase):
             inventory=container_id + '\n',
             observations=json.dumps(base | {'Mounts': [{'Source': '/unrelated'}, {'Source': ''}]}),
         )
+
+    def test_compose_provenance_is_not_a_mount_and_duplicate_inventory_is_incomplete(self) -> None:
+        """Descriptive labels cannot retain inputs; duplicate IDs cannot prove coverage."""
+        identifier = 'a' * 64
+
+        observed = {
+            'Id': identifier,
+            'Mounts': [],
+            'Labels': {'com.docker.compose.project.config_files': str(self.original / 'inputs/images.override.json')},
+        }
+
+        run_recovery.require_no_input_borrowers(
+            run_directory=self.original,
+            inventory=identifier + '\n',
+            observations=json.dumps(observed)
+        )
+
+        with self.assertRaisesRegex(ValueError, 'complete engine inventory'):
+            run_recovery.require_no_input_borrowers(
+                run_directory=self.original,
+                inventory=(identifier + '\n') * 2,
+                observations=json.dumps(observed)
+            )
 
     def test_incomplete_or_changed_container_evidence_refuses_publication(self) -> None:
         """Partial inspect output and a changing inventory cannot prove no borrowers."""

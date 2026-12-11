@@ -678,10 +678,19 @@ def main():
     stopped = commands.add_parser("require-stopped")
 
     stopped.add_argument("state")
+    current = commands.add_parser("is-stopped")
+
+    current.add_argument("snapshot")
+    current.add_argument("provider")
     args = parser.parse_args()
 
     if args.action == "inventory":
         inventory(args.root, json.loads(Path(args.rendered).read_text())["name"], args.inspect, args.output)
+    elif args.action == "is-stopped":
+        states = [json.loads(line) for line in Path(args.snapshot).read_text().splitlines()]
+        selected = [state for state in states if state['id'] == args.provider]
+
+        raise SystemExit(0 if (len(selected) == 1) and (selected[0]['running'] is False) else 1)
     else:
         require_stopped(args.state)
 

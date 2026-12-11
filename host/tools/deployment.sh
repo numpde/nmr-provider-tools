@@ -77,7 +77,7 @@ _deployment_snapshot() {
     mapfile -t selected < "$prefix.ids"
     if [[ ${#selected[@]} != 0 ]]; then
         _deployment_client container inspect --format \
-            '{"id":{{json .Id}},"working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Image}},"status":{{json .State.Status}},"running":{{json .State.Running}},"exit_code":{{json .State.ExitCode}},"restarts":{{json .RestartCount}},"started_at":{{json .State.StartedAt}},"health":{{with (index .State "Health")}}{{json .Status}}{{else}}null{{end}},"status_descriptor":{{json (index .Config.Labels "io.nmr-provider-tools.status")}}}' \
+            '{"id":{{json .Id}},"working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Image}},"status":{{json .State.Status}},"running":{{json .State.Running}},"exit_code":{{json .State.ExitCode}},"restarts":{{json .RestartCount}},"started_at":{{json .State.StartedAt}},"health":{{with (index .State "Health")}}{{json .Status}}{{else}}null{{end}},"intent":{{json (index .Config.Labels "io.nmr-provider-tools.deployment-intent")}},"status_descriptor":{{json (index .Config.Labels "io.nmr-provider-tools.status")}}}' \
             "${selected[@]}" > "$prefix.jsonl.partial" 2> "$prefix.inspect.log"
     else
         : > "$prefix.jsonl.partial"
@@ -119,7 +119,8 @@ deployment_run() {
     set -euo pipefail
     umask 077
     local root operation endpoint deployment bundle run revision provider
-    local -a compose=() providers=()
+    local -a compose=() providers=() startup_images=() startup_probes=() pending_runs=()
+    local probe pending_run evidence_directory
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
     case "$operation" in up|down|config|status|logs) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
@@ -162,13 +163,46 @@ deployment_run() {
         source "$deployment_tools/image_build.sh"
         image_select_deployment
         deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
-        compose+=(-f "$run/inputs/images.override.json")
+        deployment_plan python3 -B -m hub.deployment_intent startup-requests "$run"
+        mapfile -d '' -t startup_images < "$run/inputs/startup-images.argv"
+        : > "$run/inputs/startup-images.jsonl"
+        if [[ ${#startup_images[@]} != 0 ]]; then
+            deployment_images "$run/inputs/startup-images.jsonl" "${startup_images[@]}"
+        fi
+        deployment_plan python3 -B -m hub.deployment_intent startup-probes "$run"
+        mapfile -d '' -t startup_probes < "$run/inputs/startup-probes.argv"
+        for probe in "${startup_probes[@]}"; do deployment_probe "$probe"; done
+        deployment_plan python3 -B -m hub.deployment_intent prepare "$run"
+        compose+=(-f "$run/inputs/images.override.json" -f "$run/inputs/intent.override.json")
     fi
 
     _deployment_snapshot before
     _deployment_facts inventory "$root" "$run/inputs/rendered.json" "$run/logs/containers.before.jsonl" "$run/inputs/provider.argv"
     mapfile -d '' -t providers < "$run/inputs/provider.argv"
+    if [[ $operation == up ]]; then
+        deployment_plan python3 -B -m hub.deployment_intent pending "$run" --root "$root" > "$run/inputs/pending-deployments"
+        mapfile -t pending_runs < "$run/inputs/pending-deployments"
+        source "$deployment_tools/run_recovery.sh"
+        if [[ ${#pending_runs[@]} != 0 ]]; then mkdir -m 700 -- "$run/inputs/recovery"; fi
+        for pending_run in "${pending_runs[@]}"; do
+            # Names come from the native dated-run owner, never operator paths.
+            evidence_directory="$run/inputs/recovery/$pending_run"
+            mkdir -m 700 -- "$evidence_directory"
+            recovery_abandon_wrapper "$root" "$endpoint" "$pending_run" "$evidence_directory"
+        done
+        if deployment_plan python3 -B -m hub.deployment_intent converged "$run" --snapshot "$run/logs/containers.before.jsonl"; then
+            printf '%s\n' '{"operation":"up","converged":true,"mutation_attempted":false}' > "$run/deployment.json"
+            operation_success='Deployment already matches its declared images and startup inputs; no stop or Compose up was repeated.'
+            exit 0
+        fi
+    fi
     for provider in "${providers[@]}"; do
+        if _deployment_facts is-stopped "$run/logs/containers.before.jsonl" "$provider"; then
+            _deployment_client container inspect --format '{"Running":{{json .State.Running}},"ExitCode":{{json .State.ExitCode}}}' \
+                "$provider" > "$run/inputs/provider-state.json" 2> "$run/logs/state.log"
+            _deployment_facts require-stopped "$run/inputs/provider-state.json"
+            continue
+        fi
         _deployment_client --effect stop --signal SIGTERM --timeout -1 "$provider" > "$run/logs/stop.log" 2>&1
         # Docker acknowledged the stop. Admitting a clean SDK exit below is a
         # separate decision; its refusal must not make this mutation uncertain.

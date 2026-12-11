@@ -211,7 +211,7 @@ def report(rendered: dict, directory: Path) -> dict:
                 {
                     key: value
                     for (key, value) in member.items()
-                    if key != 'status_descriptor'
+                    if key not in ('status_descriptor', 'intent')
                 }
                 for member in members
             ],
@@ -264,7 +264,7 @@ def report(rendered: dict, directory: Path) -> dict:
             {
                 key: value
                 for (key, value) in member.items()
-                if key != 'status_descriptor'
+                if key not in ('status_descriptor', 'intent')
             }
             for member in plan['unexpected']
         ],

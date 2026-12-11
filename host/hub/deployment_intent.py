@@ -1,0 +1,320 @@
+"""Bind native deployment reconciliation to declared inputs and live services.
+
+Provider bootstrap files are read only to compute digests. Worker data volumes
+and scientific dependency directories retain their existing model-update owners;
+this does not infer their contents or promise a model reload from Compose up.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+from copy import deepcopy
+from pathlib import Path
+
+from hub.deployment import service_probe, write_argv
+from hub.deployment_status import STATUS_LABEL, status_request
+from hub.work import read_record, run_snapshot, write_record
+
+INTENT_LABEL = 'io.nmr-provider-tools.deployment-intent'
+
+
+def digest(value: object) -> str:
+    """Hash canonical declarative inputs without preserving their bytes."""
+
+    return (
+        hashlib
+        .sha256(
+            json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+        )
+        .hexdigest()
+    )
+
+
+def startup_requests(operation_run: Path) -> None:
+    """Project only file grants, using their normal in-container owner identity."""
+    inputs = operation_run / 'inputs'
+    rendered = read_record(inputs / 'rendered.json')
+    admitted = read_record(inputs / 'image-selection/deployment.json')['services']
+    plans = {}
+    images = []
+    roles = []
+
+    for (role, service) in rendered['services'].items():
+        paths = [binding['target'] for table in ('configs', 'secrets') for binding in service.get(table, [])]
+        mounts = []
+
+        if role == 'provider':
+            mounts = [binding for binding in service.get('volumes', []) if binding['type'] == 'bind']
+
+            paths.extend(binding['target'] for binding in mounts)
+
+        descriptor = status_request(service.get('labels', {}).get(STATUS_LABEL))
+        config_source = descriptor.get('provider', {}).get('config')
+
+        file_identity_required = bool(paths)
+
+        if not descriptor:
+            paths = []
+            mounts = []
+
+        plans[role] = {'paths': sorted(set(paths)), 'mounts': mounts, 'config_source': config_source}
+
+        if file_identity_required and (not descriptor):
+            # Legacy images have no declared installed digest port. Missing
+            # capability disables skipping; file paths alone prove no contents.
+            plans[role]['unavailable'] = 'undeclared-sdk'
+
+        if paths:
+            roles.append(role)
+            images.append(admitted[role]['image'] if role in admitted else service['image'])
+
+    write_record(inputs / 'startup-plan.json', plans)
+    write_argv(inputs / 'startup-roles.argv', roles)
+    write_argv(inputs / 'startup-images.argv', images)
+
+
+def startup_probes(operation_run: Path) -> None:
+    """Describe isolated SDK digest probes; scientific devices stay unborrowed."""
+    inputs = operation_run / 'inputs'
+    plans = read_record(inputs / 'startup-plan.json')
+    roles = [os.fsdecode(role) for role in (inputs / 'startup-roles.argv').read_bytes().split(b'\0')[:-1]]
+    images = [json.loads(line) for line in (inputs / 'startup-images.jsonl').read_text().splitlines()]
+    rendered = read_record(inputs / 'rendered.json')
+    prefixes = []
+
+    for (index, (role, image)) in enumerate(zip(roles, images, strict=True)):
+        projected = deepcopy(rendered)
+
+        # A configuration digest needs no model accelerator. Other declared
+        # limits and file grants remain with the existing projector.
+        projected['services'][role].get('deploy', {}).pop('resources', None)
+
+        # The digest program needs file grants, not application environment.
+        projected['services'][role]['environment'] = {'PROVIDER_CORE_IN_CONTAINER': '1', 'PYTHONDONTWRITEBYTECODE': '1'}
+
+        prefix = 'startup-' + str(index)
+        plan = plans[role]
+        request = {'startup': {'paths': plan['paths'], 'config_source': plan['config_source']}}
+
+        try:
+            service_probe(
+                projected,
+                role,
+                image,
+                inputs / prefix,
+                ['-I', '-B', '-m', 'provider_core.operational_status', json.dumps(request, separators=(',', ':'))],
+                plan['mounts'],
+                entrypoint='python',
+            )
+        except (ValueError, TypeError) as unsupported_projection:
+            # Identity is optional evidence. Ordinary domain admission still
+            # owns whether Compose may start services using these grants.
+            plan['unavailable'] = type(unsupported_projection).__name__
+
+            continue
+
+        plan['probe'] = prefix
+
+        prefixes.append(prefix)
+
+    write_record(inputs / 'startup-plan.json', plans)
+    write_argv(inputs / 'startup-probes.argv', prefixes)
+
+
+def _resources(*, rendered: dict, service: dict) -> dict:
+    volumes = {
+        binding['source']
+        for binding in service.get('volumes', [])
+        if (binding['type'] == 'volume') and binding.get('source')
+    }
+
+    networks = service.get('networks', {})
+
+    return {
+        'volumes': {
+            name: rendered.get('volumes', {}).get(name)
+            for name in sorted(volumes)
+        },
+        'networks': {
+            name: rendered.get('networks', {}).get(name)
+            for name in sorted(networks)
+        },
+    }
+
+
+def prepare(operation_run: Path) -> dict:
+    """Capture per-service intent before mutation, using admitted immutable images."""
+    inputs = operation_run / 'inputs'
+    rendered = read_record(inputs / 'rendered.json')
+    admitted = read_record(inputs / 'image-selection/deployment.json')['services']
+    startup_plans = read_record(inputs / 'startup-plan.json')
+    services = {}
+
+    for (role, declaration) in rendered['services'].items():
+        model = dict(declaration)
+        model['image'] = admitted[role]['image'] if role in admitted else declaration['image']
+        model['labels'] = {key: value for (key, value) in declaration.get('labels', {}).items() if key != INTENT_LABEL}
+        startup_plan = startup_plans[role]
+
+        startup = (
+            {'status': 'unavailable'}
+            if startup_plan.get('unavailable') or startup_plan.get('paths')
+            else {'status': 'observed', 'sha256': digest({})}
+        )
+
+        if 'probe' in startup_plan:
+            observed = read_record(operation_run / 'logs' / (startup_plan['probe'] + '.stdout'))
+            startup = observed.get('startup') if isinstance(observed, dict) else None
+
+            if not isinstance(startup, dict):
+                startup = {'status': 'unavailable'}
+
+        file_definitions = {
+            table: {
+                binding['source']: rendered[table][binding['source']]
+                for binding in declaration.get(table, [])
+            }
+            for table in ('configs', 'secrets')
+        }
+
+        token = None
+
+        if (
+            (not ((role == 'provider') and (startup_plan['config_source'] is None))) and
+            (startup.get('status') == 'observed') and
+            isinstance(startup.get('sha256'), str) and
+            (len(startup['sha256']) == 64) and
+            all(
+                (character in '0123456789abcdef')
+                for character in startup['sha256']
+            )
+        ):
+            token = digest(
+                {
+                    'project': rendered['name'],
+                    'service': model,
+                    'resources': _resources(rendered=rendered, service=model),
+                    'file_definitions': file_definitions,
+                    'startup': startup['sha256'],
+                }
+            )
+
+        services[role] = {
+            'image': model['image'],
+            'intent': token,
+            'health_required': bool(model.get('healthcheck')) and not model['healthcheck'].get('disable', False),
+        }
+
+    if 'provider' in services:
+        dependencies = {role: facts['intent'] for (role, facts) in services.items()}
+
+        if all(dependencies.values()):
+            services['provider']['intent'] = digest(dependencies)
+        else:
+            services['provider']['intent'] = None
+
+    desired = {'project': rendered['name'], 'services': services}
+
+    override = {
+        'services': {
+            role: {'labels': {INTENT_LABEL: facts['intent']}}
+            for (role, facts) in services.items()
+            if facts['intent'] is not None
+        }
+    }
+
+    write_record(inputs / 'desired-deployment.json', desired)
+    write_record(inputs / 'intent.override.json', override)
+
+    return desired
+
+
+def converged(desired: dict, observations: list[dict]) -> bool:
+    """Require complete per-service live evidence; one provider token is insufficient."""
+    services = desired['services']
+
+    if len(observations) != len(services):
+        return False
+
+    for (role, expected) in services.items():
+        members = [container for container in observations if container['service'] == role]
+
+        if (len(members) != 1) or (expected['intent'] is None):
+            return False
+
+        current = members[0]
+
+        if not (
+            (current['project'] == desired['project']) and
+            (current['image'] == expected['image']) and
+            (current.get('intent') == expected['intent']) and
+            (current['running'] is True) and
+            (current['status'] == 'running') and
+            (
+                current['health'] == 'healthy'
+                if expected['health_required']
+                else current['health'] in (None, 'healthy')
+            )
+        ):
+            return False
+
+    return True
+
+
+def pending(*, checkout_root: Path, operation_run: Path) -> list[str]:
+    """Select only earlier unfinished deployments of this exact profile and engine."""
+    current = read_record(operation_run / 'inputs/request.json')
+    selected = []
+
+    (retained, _) = run_snapshot(checkout_root / 'tmp')
+
+    for candidate in sorted(retained.values(), key=lambda item: item.run_directory.name):
+        if (
+            (candidate.run_directory == operation_run) or
+            not candidate.run_directory.name.endswith(
+                '_deployment.in-progress'
+            )
+        ):
+            continue
+
+        request = candidate.request_facts
+
+        if (
+            (request['operation'] == 'deployment') and
+            (request['profile'] == current['profile']) and
+            (request['engine'] == current['engine'])
+        ):
+            selected.append(candidate.run_directory.name)
+
+    return selected
+
+
+def main() -> None:
+    """Run one native planning phase without generating executable source."""
+    parser = argparse.ArgumentParser(description=__doc__)
+
+    parser.add_argument('action', choices=('startup-requests', 'startup-probes', 'prepare', 'converged', 'pending'))
+    parser.add_argument('run', type=Path)
+    parser.add_argument('--root', type=Path)
+    parser.add_argument('--snapshot', type=Path)
+    arguments = parser.parse_args()
+
+    match arguments.action:
+        case 'startup-requests':
+            startup_requests(arguments.run)
+        case 'startup-probes':
+            startup_probes(arguments.run)
+        case 'prepare':
+            prepare(arguments.run)
+        case 'pending':
+            for name in pending(checkout_root=arguments.root, operation_run=arguments.run):
+                print(name)
+        case 'converged':
+            observations = [json.loads(line) for line in arguments.snapshot.read_text().splitlines()]
+
+            raise SystemExit(0 if converged(read_record(arguments.run / 'inputs/desired-deployment.json'), observations) else 1)
+
+
+if __name__ == '__main__':
+    main()

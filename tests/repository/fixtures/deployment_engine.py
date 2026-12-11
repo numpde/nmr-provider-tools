@@ -39,7 +39,7 @@ if port == 'git':
     elif arguments == ['ls-tree', '0' * 40, '--', 'provider/Dockerfile.dockerignore']:
         pass
     elif arguments == ['ls-tree', '-r', '-z', '0' * 40, '--', 'provider', 'provider/Dockerfile']:
-        for (identity, (name, content)) in sorted(blobs.items(), key=lambda item: item[1][0]):
+        for (identity, (_name, content)) in sorted(blobs.items(), key=lambda item: item[1][0]):
             sys.stdout.buffer.write(f'100644 blob {identity}\t{name}\0'.encode())
     else:
         assert arguments[:2] == ['cat-file', 'blob']
@@ -87,7 +87,29 @@ if args[0] == 'create':
 
     counter.write_text(str(sequence))
     identifier = f'{sequence:064x}'
-    record = {'name': args[-1], 'label': args[args.index('--label') + 1], 'running': False, 'exit': 0}
+
+    record = {
+        'name': 'startup' if 'provider_core.operational_status' in args else args[-1],
+        'label': args[args.index('--label') + 1],
+        'running': False,
+        'exit': 0,
+    }
+
+    if record['name'] == 'startup':
+        request = json.loads(args[-1])['startup']
+        grants = [value for (index, value) in enumerate(args) if index and (args[index - 1] == '--mount')]
+        payload = []
+
+        for requested in request['paths']:
+            for grant in grants:
+                fields = dict(field.split('=', 1) for field in grant.split(',') if '=' in field)
+
+                if fields.get('dst') == requested:
+                    source = pathlib.Path(fields['src'])
+
+                    payload.append(source.read_bytes())
+
+        record['startup_sha256'] = hashlib.sha256(b''.join(payload)).hexdigest()
 
     (workers / (identifier + '.json')).write_text(json.dumps(record))
     cid = pathlib.Path(args[args.index('--cidfile') + 1])
@@ -120,6 +142,8 @@ elif args[0] == 'start':
         print('null')
     elif name == 'projection':
         print('{"service":"input-worker","retained_bytes":64,"working_bytes":64}')
+    elif name == 'startup':
+        print(json.dumps({'startup': {'status': 'observed', 'sha256': record['startup_sha256']}}))
     elif name == 'native':
         print('true')
 
@@ -147,6 +171,14 @@ elif args[0] in ('inspect', 'logs', 'kill', 'wait'):
 
     sys.exit(0)
 elif args[0] == 'ps':
+    if '--filter' not in args:
+        print(os.environ.get('TEST_CONTAINERS', ''), end='')
+
+        for path in sorted(workers.glob('*.json')):
+            print(path.stem)
+
+        sys.exit(0)
+
     selected = args[args.index('--filter') + 1]
 
     assert selected.startswith(('label=org.nmr-provider-tools.operation=', 'id='))
@@ -200,18 +232,47 @@ if args[0] == 'compose':
             if os.environ.get('TEST_MOVE_ALIAS'):
                 assert (root / 'alias-moved').exists()
 
+        if 'up' in args:
+            applied = json.loads((root / 'rendered.json').read_text())
+
+            for (index, argument) in enumerate(args):
+                if argument == '-f':
+                    override = json.loads(pathlib.Path(args[index + 1]).read_text())
+
+                    for (role, changes) in override['services'].items():
+                        for (key, value) in changes.items():
+                            if isinstance(value, dict):
+                                applied['services'][role].setdefault(key, {}).update(value)
+                            else:
+                                applied['services'][role][key] = value
+
+            (root / 'project.applied.json').write_text(json.dumps(applied))
+            (root / 'compose.provenance').write_text(args[len(args) - 1 - args[::-1].index('-f') + 1])
+            (root / 'provider.stopped').unlink(missing_ok=True)
+
         (root / 'compose.completed').write_text('up' if 'up' in args else 'down')
+
+        if failure == 'compose-ack-lost':
+            sys.exit(7)
 elif args[:2] == ['buildx', 'bake']:
     assert ('--print' in args) and (args[-1] == 'provider')
     print(json.dumps({'target': {'provider': json.loads(os.environ['TEST_BUILD_TARGET'])}}))
+elif args[:2] == ['image', 'ls']:
+    print('sha256:' + 'b' * 64)
+    print('sha256:' + 'c' * 64)
 elif args[:2] == ['image', 'inspect']:
     for ref in args[4:]:
         identity = (
             ref if ref.startswith('sha256:') else 'sha256:' + ('d' if (root / 'alias-moved').exists() else 'b') * 64
         )
 
-        print(json.dumps({'id': identity, 'user': '65532:65532'}))
+        if args[3].startswith('{"Id":'):
+            print(json.dumps({'Id': identity, 'Labels': {}, 'RepoTags': ['provider:fixture'], 'RepoDigests': []}))
+        else:
+            print(json.dumps({'id': identity, 'user': '65532:65532'}))
 elif args[0] == 'stop':
+    (root / 'provider.stopped').touch()
+
     if failure == 'stop':
         sys.exit(7)
 elif args[0] == 'exec':
@@ -261,7 +322,33 @@ elif args[:2] == ['container', 'inspect']:
                 )
             )
 
-            declaration = json.loads((root / 'rendered.json').read_text())['services'].get(service, {})
+            model = root / 'project.applied.json'
+
+            declaration = json.loads((model if model.exists() else root / 'rendered.json').read_text())['services'].get(
+                service,
+                {}
+            )
+
+            if args[3] == '{"Id":{{json .Id}},"Labels":{{json .Config.Labels}},"Mounts":{{json .Mounts}}}':
+                mounts = (
+                    [{'Source': str(root / 'tmp' / os.environ['TEST_BORROWED_RUN'] / 'inputs')}]
+                    if os.environ.get('TEST_BORROWED_RUN')
+                    else []
+                )
+
+                labels = (
+                    {'com.docker.compose.project.config_files': (root / 'compose.provenance').read_text()}
+                    if (root / 'compose.provenance').exists()
+                    else {}
+                )
+
+                if (workers / (identifier + '.json')).exists():
+                    owner = json.loads((workers / (identifier + '.json')).read_text())['label']
+                    (label_name, label_value) = owner.split('=', 1)
+                    labels[label_name] = label_value
+
+                print(json.dumps({'Id': identifier, 'Labels': labels, 'Mounts': mounts}))
+                continue
 
             print(
                 json.dumps(
@@ -271,9 +358,11 @@ elif args[:2] == ['container', 'inspect']:
                         'project': os.environ.get('TEST_PROJECT', 'fixture'),
                         'service': service,
                         'name': '/' + identifier,
-                        'image': 'sha256:' + ('b' if (root / 'compose.completed').exists() else 'a') * 64,
-                        'status': 'running',
-                        'running': True,
+                        'image': declaration.get('image') if model.exists() else 'sha256:' + 'a' * 64,
+                        'status': 'exited'
+                        if (service == 'provider') and (root / 'provider.stopped').exists()
+                        else 'running',
+                        'running': not ((service == 'provider') and (root / 'provider.stopped').exists()),
                         'exit_code': 0,
                         'restarts': 0,
                         'started_at': '2026-12-04T00:01:00Z'
@@ -281,6 +370,7 @@ elif args[:2] == ['container', 'inspect']:
                         else '2026-12-04T00:00:00Z',
                         'health': 'healthy' if identifier == 'worker' else None,
                         'status_descriptor': declaration.get('labels', {}).get('io.nmr-provider-tools.status'),
+                        'intent': declaration.get('labels', {}).get('io.nmr-provider-tools.deployment-intent'),
                     }
                 )
             )
@@ -288,3 +378,6 @@ elif args[:2] == ['container', 'inspect']:
             if (root / 'compose.completed').exists() and (failure == 'after-inspect'):
                 sys.stderr.write('Fixture cannot finish the resulting container inspection.\n')
                 sys.exit(7)
+
+else:
+    raise SystemExit(f'Unsupported fixture Engine command: {args=}')

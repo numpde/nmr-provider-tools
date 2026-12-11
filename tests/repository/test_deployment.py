@@ -189,6 +189,110 @@ printf 'unreachable\n' > "$root/after-owner"
 
         return [json.loads(container_json) for container_json in snapshot_path.read_text().splitlines()]
 
+    def enable_declared_recovery(self):
+        """Give the Engine fixture complete identities and a declared SDK port."""
+        model = read_record(self.root / 'rendered.json')
+
+        model['services']['provider']['labels'] = {
+            'io.nmr-provider-tools.status': json.dumps({'provider': {'config': '/config.toml'}}),
+        }
+
+        write_record(self.root / 'rendered.json', model)
+        (provider, worker) = ('1' * 64, '2' * 64)
+
+        self.environment.update(
+            TEST_CONTAINERS=provider + '\n' + worker + '\n',
+            TEST_ROLES=json.dumps({provider: 'provider', worker: 'input-worker'}),
+        )
+
+    def test_repeat_up_and_atomic_startup_change_use_current_evidence(self):
+        """Identical up is read-only; replaced credentials force owned convergence."""
+        self.enable_declared_recovery()
+        first = self.execute()
+
+        self.assertEqual(0, first.returncode, first.stderr)
+        self.reset_commands()
+        repeated = self.execute()
+
+        self.assertEqual(0, repeated.returncode, repeated.stderr)
+
+        self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
+        receipt = read_record(self.run_directory() / 'deployment.json')
+
+        self.assertTrue(receipt['converged'])
+        self.assertFalse(receipt['mutation_attempted'])
+        self.assertNotIn('compose_completed', receipt)
+        replacement = self.root / 'provider.replacement'
+
+        replacement.write_text('[provider]\n'
+            'revision = 2\n')
+
+        replacement.replace(self.root / 'provider.toml')
+        self.reset_commands()
+        changed = self.execute()
+
+        self.assertEqual(0, changed.returncode, changed.stderr)
+        self.assertTrue(any(('stop' in command) for command in self.commands()))
+        self.assertTrue(any(('up' in command) for command in self.commands()))
+
+    def test_lost_up_ack_retries_without_repeating_effect_or_inventing_outcome(self):
+        """A normal retry observes applied state and closes only the abandoned wrapper."""
+        self.enable_declared_recovery()
+        failed = self.execute(TEST_FAILURE='compose-ack-lost')
+
+        self.assertEqual(7, failed.returncode, failed.stderr)
+        old = self.run_directory()
+
+        self.assertTrue(old.name.endswith('.in-progress'))
+        self.reset_commands()
+        recovered = self.execute()
+
+        self.assertEqual(0, recovered.returncode, recovered.stderr)
+        self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
+        archived = old.with_name(old.name.removesuffix('.in-progress') + '.failed')
+        facts = read_record(archived / 'deployment.json')
+
+        self.assertEqual('abandoned', facts['wrapper_state'])
+        self.assertEqual('unknown', facts['original_effect_outcome'])
+        self.assertIsNone(facts['original_exit_status'])
+
+    def test_changed_worker_declaration_and_borrowed_wrapper_never_false_converge(self):
+        """Per-service intent rejects partial apply; live borrowers prevent recovery."""
+        self.enable_declared_recovery()
+        first = self.execute()
+
+        self.assertEqual(0, first.returncode, first.stderr)
+        model = read_record(self.root / 'rendered.json')
+        model['services']['input-worker']['environment'] = {'REVISION': 'changed'}
+
+        write_record(self.root / 'rendered.json', model)
+        self.reset_commands()
+        changed = self.execute(TEST_FAILURE='compose-ack-lost')
+
+        self.assertEqual(7, changed.returncode, changed.stderr)
+        self.assertTrue(any(('up' in command) for command in self.commands()))
+        old = self.run_directory()
+
+        self.reset_commands()
+        blocked = self.execute(TEST_BORROWED_RUN=old.name)
+
+        self.assertNotEqual(0, blocked.returncode)
+        self.assertTrue(old.exists())
+        self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
+
+    def test_lost_stop_ack_skips_confirmed_stopped_provider_on_retry(self):
+        """An already cleanly stopped provider needs no second stop command."""
+        self.enable_declared_recovery()
+        stopped = self.execute(TEST_FAILURE='stop')
+
+        self.assertEqual(7, stopped.returncode, stopped.stderr)
+        self.reset_commands()
+        retried = self.execute()
+
+        self.assertEqual(0, retried.returncode, retried.stderr)
+        self.assertFalse(any(('stop' in command) for command in self.commands()))
+        self.assertTrue(any(('up' in command) for command in self.commands()))
+
     def test_up_preserves_exact_start_options_and_terminal_receipt(self) -> None:
         result = self.execute(TEST_CONTAINERS='provider\n', TEST_MOVE_ALIAS='1')
 
@@ -258,6 +362,7 @@ printf 'unreachable\n' > "$root/after-owner"
             'started_at',
             'health',
             'status_descriptor',
+            'intent',
         }
 
         self.assertEqual(['provider', 'worker'], [container_state['id'] for container_state in before_snapshot])
@@ -344,13 +449,15 @@ printf 'unreachable\n' > "$root/after-owner"
                 self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
 
     def test_failed_retirement_or_mutation_is_not_declared_settled(self) -> None:
+        self.enable_declared_recovery()
+
         for failure_phase in ('stop', 'compose'):
             with self.subTest(failure_phase=failure_phase):
-                command_result = self.execute(TEST_FAILURE=failure_phase, TEST_CONTAINERS='provider\n')
+                command_result = self.execute(TEST_FAILURE=failure_phase)
 
                 self.assertEqual(7, command_result.returncode, command_result.stderr)
 
-        self.assertTrue(all(path.name.endswith('.in-progress') for path in self.deployment_runs()))
+        self.assertTrue(self.run_directory().name.endswith('.in-progress'))
 
         for run in self.deployment_runs():
             self.assertFalse((run / 'logs/containers.after.jsonl').exists())
@@ -366,6 +473,7 @@ printf 'unreachable\n' > "$root/after-owner"
         ):
             with self.subTest(refusal_inputs=refusal_inputs):
                 self.reset_commands()
+                (self.root / 'provider.stopped').unlink(missing_ok=True)
                 command_result = self.execute(TEST_CONTAINERS='provider\n', **refusal_inputs)
 
                 self.assertNotEqual(0, command_result.returncode)

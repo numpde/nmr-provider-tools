@@ -57,7 +57,11 @@ def require_no_input_borrowers(*, run_directory: Path, inventory: str, observati
     observed_containers = [json.loads(observed_line) for observed_line in observations.splitlines()]
     observed_ids = [container['Id'] for container in observed_containers]
 
-    if not ((len(observed_ids) == len(set(observed_ids))) and (set(observed_ids) == set(container_ids))):
+    if not (
+        (len(container_ids) == len(set(container_ids))) and
+        (len(observed_ids) == len(set(observed_ids))) and
+        (set(observed_ids) == set(container_ids))
+    ):
         raise ValueError('Cannot reconcile a wrapper: container inspection does not cover the complete engine inventory')
 
     retained_inputs = (run_directory / 'inputs').resolve(strict=True)
@@ -69,7 +73,14 @@ def require_no_input_borrowers(*, run_directory: Path, inventory: str, observati
         if not (((labels is None) or isinstance(labels, dict)) and isinstance(mounts, list)):
             raise ValueError('Cannot reconcile a wrapper: container labels or mounts are not native metadata')
 
-        if any((run_directory.name in str(label_value)) for label_value in (labels or {}).values()):
+        # Compose retains override filenames as provenance after consuming the
+        # model. That label is not a live file grant; actual mounts below and
+        # operation ownership labels still prevent retirement.
+        if any(
+            (run_directory.name in str(label_value))
+            for (label_name, label_value) in (labels or {}).items()
+            if label_name != 'com.docker.compose.project.config_files'
+        ):
             raise RuntimeError(f'Cannot reconcile {run_directory.name}: container {container["Id"]} still labels this run')
 
         for mount in mounts:
@@ -92,14 +103,25 @@ def require_no_input_borrowers(*, run_directory: Path, inventory: str, observati
                 raise RuntimeError(f'Cannot reconcile {run_directory.name}: container {container["Id"]} still mounts its retained inputs')
 
 
-def reconcile(*, recovery_run: Path, checkout_root: Path, engine_endpoint: str, run_name: str) -> Path:
+def reconcile(
+    *,
+    recovery_run: Path,
+    checkout_root: Path,
+    engine_endpoint: str,
+    run_name: str,
+    evidence_directory: Path | None = None,
+) -> Path:
     """Check current borrowers, then publish only the abandoned wrapper state."""
 
     if not ((RUN_NAME.fullmatch(run_name) is not None) and run_name.endswith('.in-progress')):
         raise ValueError('Cannot reconcile a wrapper: RUN must name one dated .in-progress directory in this checkout')
 
     run_directory = checkout_root / 'tmp' / run_name
-    captured_inputs = recovery_run / 'inputs'
+    captured_inputs = evidence_directory or (recovery_run / 'inputs')
+
+    if not captured_inputs.resolve().is_relative_to((recovery_run / 'inputs').resolve()):
+        raise ValueError(f'Cannot reconcile: {evidence_directory=} must remain inside the current operation inputs')
+
     inventory_before = (captured_inputs / 'container-ids').read_text()
     inventory_after = (captured_inputs / 'container-ids-after').read_text()
 
@@ -122,7 +144,9 @@ def reconcile(*, recovery_run: Path, checkout_root: Path, engine_endpoint: str, 
     )
 
     write_record(
-        recovery_run / 'reconciliation.json',
+        (recovery_run / 'reconciliation.json')
+        if captured_inputs == (recovery_run / 'inputs')
+        else captured_inputs / 'reconciliation.json',
         {
             'reconciled_run': reconciled_run.name,
             'original_effect_outcome': 'unknown',
@@ -135,7 +159,7 @@ def reconcile(*, recovery_run: Path, checkout_root: Path, engine_endpoint: str, 
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 5:
+    if len(sys.argv) not in (5, 6):
         raise ValueError('Supply RECOVERY_RUN ROOT ENDPOINT RUN to reconcile one wrapper')
 
     print(
@@ -144,5 +168,6 @@ if __name__ == '__main__':
             checkout_root=Path(sys.argv[2]),
             engine_endpoint=sys.argv[3],
             run_name=sys.argv[4],
+            evidence_directory=Path(sys.argv[5]) if len(sys.argv) == 6 else None,
         )
     )

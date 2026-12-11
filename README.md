@@ -335,6 +335,28 @@ produce a degraded report and a nonzero exit status; raw configuration, API
 bodies and arbitrary probe output never enter the public report. Their bounded
 diagnostics stay with the operation record.
 
+Normal `make up` keeps domain admission, then compares complete service
+membership, selected immutable images, declarations and bounded startup-file
+identities. An identical deployment returns without another provider stop or
+Compose up. Declared healthchecks must still report healthy. API connectivity
+and worker readiness remain separate `status` observations, so a transient
+remote outage does not by itself trigger a deployment restart.
+
+Startup identities run offline under the service's ordinary UID and file grants;
+they retain hashes, never credential contents. The configuration snapshot owns
+its backend revision. Unsupported fingerprint grants disable the shortcut and
+leave ordinary deployment behavior available. Mutable scientific volumes keep
+their existing model-update owners; deployment convergence does not claim their
+contents were reloaded. Operators must serialize startup-file edits with the
+existing deployment lease, just as Compose expects stable file grants during up.
+
+A retry also asks the existing recovery owner to close older unfinished wrappers
+for the same deployment and engine. It requires complete current container and
+native-client evidence and refuses active input borrowers. Closing a wrapper
+preserves its original exit status and effect outcome as unknown; observed
+current convergence never fabricates an earlier acknowledgement. A cleanly
+stopped provider resumes without a second stop command.
+
 Host commands require Bash, Python, GNU coreutils and util-linux `flock`.
 Minimal checker images need those utilities too: BusyBox `timeout` lacks the
 foreground deadline policy, and BusyBox `flock` lacks the shared lease's wait

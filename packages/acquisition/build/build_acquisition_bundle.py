@@ -66,6 +66,7 @@ SOURCE_FILES = MappingProxyType(
         "tools/deployment.sh": False,
         "hub/deployment.py": False,
         "hub/deployment_status.py": False,
+        "hub/deployment_intent.py": False,
     }
 )
 
