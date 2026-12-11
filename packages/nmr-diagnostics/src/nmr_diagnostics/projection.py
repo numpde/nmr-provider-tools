@@ -121,13 +121,25 @@ def project(
     """
 
     if type(captured) is not DiagnosticSnapshot:
-        raise TypeError("Structured projection requires a captured diagnostic")
+        raise TypeError(
+            f"Cannot project diagnostic facts: {type(captured)=} must be DiagnosticSnapshot; "
+            f"capture the diagnostic before selecting facts for export."
+        )
 
     if not allowed.issubset({Sensitivity.PUBLIC, Sensitivity.INPUT}):
-        raise ValueError("Structured projection admits only public and source facts")
+        raise ValueError(
+            "Cannot project diagnostic facts: allow only PUBLIC and INPUT categories; "
+            "operator and secret facts cannot be exported in the structured view."
+        )
 
-    if (type(maximum_bytes) is not int) or (not (512 <= maximum_bytes <= 4096)):
-        raise ValueError("Structured projection byte budget must be between 512 and 4096")
+    if type(maximum_bytes) is not int:
+        raise ValueError(
+            f"Cannot bound structured diagnostic output: {type(maximum_bytes)=} must be int; "
+            f"the byte allowance must be between 512 and 4096 inclusive."
+        )
+
+    if not (512 <= maximum_bytes <= 4096):
+        raise ValueError(f"Cannot bound structured diagnostic output: {maximum_bytes=} must be between 512 and 4096 inclusive.")
 
     nodes = []
     originals = [captured]
