@@ -8,5 +8,10 @@ produce the same operational requests and deployment identity.
 
 This is a host-tool correction. Existing provider-core 0.17.23 runtimes already
 contain the required operational probe and can remain installed. Scientific
-runtime code, package dependency requirements, data and operator limits are
+runtime code, its package dependency requirements, data and operator limits are
 unchanged; consumers can update the host-tool pin independently.
+
+The acquisition bootstrap also adopts linux-idmap 0.3.7. Its identity probe
+separates acquisition command time from bounded cleanup, so a cold engine is
+not refused by the former shared five-second command allowance. Other bootstrap
+packages retain their existing selections.
