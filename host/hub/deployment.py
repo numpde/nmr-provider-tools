@@ -223,6 +223,119 @@ def read_service_file(rendered, role, container_path, *, maximum_bytes):
         raise ValueError(f'{context}: the selected source could not be read and closed') from cause
 
 
+def _probe_filesystem_grants(
+    rendered: dict[str, Any],
+    *,
+    role: str,
+    mounts: list[dict[str, Any]],
+    readonly_mounts: bool,
+) -> tuple[list[str], list[str]]:
+    """Project declared mounts and config/secret files, retaining volume identity."""
+    service = rendered['services'][role]
+    grants = []
+
+    volumes = []
+
+    for binding in mounts:
+        if binding not in service.get('volumes', []):
+            raise ValueError(f'Cannot project {role=} configuration probe: selected mount is not declared by that service')
+
+        if readonly_mounts and (binding.get('read_only') is not True):
+            raise ValueError(f'Cannot project {role=} configuration probe: selected mounts must be read-only')
+
+        kind = binding['type']
+
+        match kind:
+            case 'bind':
+                if (
+                    (binding.keys() - {'type', 'source', 'target', 'read_only', 'bind'}) or
+                    (
+                        set(binding.get('bind', {})) - {'create_host_path'}
+                    )
+                ):
+                    raise ValueError(f'Cannot project {role=} configuration probe: unrepresented bind options')
+
+                grants.extend(
+                    _probe_mount('bind', binding['source'], binding['target'], readonly=binding.get('read_only', False))
+                )
+            case 'volume':
+                if (
+                    (binding.keys() - {'type', 'source', 'target', 'read_only', 'volume'}) or
+                    (
+                        set(binding.get('volume', {})) - {'nocopy'}
+                    )
+                ):
+                    raise ValueError(f'Cannot project {role=} configuration probe: unrepresented volume options')
+
+                volume = rendered['volumes'][binding['source']]
+
+                if volume.get('external') is not True:
+                    raise ValueError(f'Cannot project {role=} configuration probe: selected named volume must be externally provisioned')
+
+                name = volume['name']
+
+                grants.extend(_probe_mount('volume', name, binding['target'], readonly=binding.get('read_only', False)))
+                volumes.append(name)
+            case _:
+                raise ValueError(f'Cannot project {role=} configuration probe: unsupported mount {kind=}')
+
+    for field in ('configs', 'secrets'):
+        for binding in service.get(field, []):
+            if binding.keys() - {'source', 'target'}:
+                raise ValueError(f'Cannot project {role=} configuration probe: unrepresented {field=} binding options')
+
+            definition = rendered[field][binding['source']]
+
+            if (definition.keys() - {'name', 'file'}) or ('file' not in definition):
+                raise ValueError(f'Cannot project {role=} configuration probe: {field=} must resolve to files')
+
+            grants.extend(_probe_mount('bind', definition['file'], binding['target']))
+
+    return (grants, volumes)
+
+
+def _probe_application(
+    service: dict[str, Any],
+    *,
+    role: str,
+    application: list[str] | tuple[str, ...] | None,
+    entrypoint: str | None,
+) -> tuple[list[str], list[str]]:
+    """Resolve inherited Compose command/entrypoint and literal overrides once."""
+    grants = []
+
+    if application is None:
+        selected_command = service.get('command') or []
+
+        if not isinstance(selected_command, list):
+            raise ValueError(f'Cannot project {role=} configuration probe: command must be a literal list')
+
+        application_arguments = [argument.replace('$$', '$') for argument in selected_command]
+    else:
+        application_arguments = list(application)
+
+    if entrypoint is not None:
+        if not isinstance(entrypoint, str) or (not entrypoint):
+            raise ValueError('Configuration probe entrypoint override must name one executable')
+
+        grants.extend(['--entrypoint', entrypoint])
+    elif service.get('entrypoint') is not None:
+        selected_entrypoint = service['entrypoint']
+
+        if not isinstance(selected_entrypoint, list):
+            raise ValueError(f'Cannot project {role=} configuration probe: entrypoint must be a literal list')
+
+        selected_entrypoint = [argument.replace('$$', '$') for argument in selected_entrypoint]
+
+        if selected_entrypoint:
+            grants.extend(['--entrypoint', selected_entrypoint[0]])
+            application_arguments = selected_entrypoint[1:] + application_arguments
+        else:
+            grants.extend(['--entrypoint', ''])
+
+    return (grants, application_arguments)
+
+
 def service_probe(
     rendered: dict[str, Any],
     role: str,
@@ -374,90 +487,23 @@ def service_probe(
 
         grants.extend(['--env', f'{name}={value}'])
 
-    volumes = []
+    (filesystem_grants, volumes) = _probe_filesystem_grants(
+        rendered,
+        role=role,
+        mounts=mounts,
+        readonly_mounts=readonly_mounts,
+    )
 
-    for binding in mounts:
-        if binding not in service.get('volumes', []):
-            raise ValueError(f'Cannot project {role=} configuration probe: selected mount is not declared by that service')
+    grants.extend(filesystem_grants)
 
-        if readonly_mounts and (binding.get('read_only') is not True):
-            raise ValueError(f'Cannot project {role=} configuration probe: selected mounts must be read-only')
+    (entrypoint_grants, application_arguments) = _probe_application(
+        service,
+        role=role,
+        application=application,
+        entrypoint=entrypoint,
+    )
 
-        kind = binding['type']
-
-        if kind == 'bind':
-            if (
-                (binding.keys() - {'type', 'source', 'target', 'read_only', 'bind'}) or
-                (
-                    set(binding.get('bind', {})) - {'create_host_path'}
-                )
-            ):
-                raise ValueError(f'Cannot project {role=} configuration probe: unrepresented bind options')
-
-            grants.extend(
-                _probe_mount('bind', binding['source'], binding['target'], readonly=binding.get('read_only', False))
-            )
-        elif kind == 'volume':
-            if (
-                (binding.keys() - {'type', 'source', 'target', 'read_only', 'volume'}) or
-                (
-                    set(binding.get('volume', {})) - {'nocopy'}
-                )
-            ):
-                raise ValueError(f'Cannot project {role=} configuration probe: unrepresented volume options')
-
-            volume = rendered['volumes'][binding['source']]
-
-            if volume.get('external') is not True:
-                raise ValueError(f'Cannot project {role=} configuration probe: selected named volume must be externally provisioned')
-
-            name = volume['name']
-
-            grants.extend(_probe_mount('volume', name, binding['target'], readonly=binding.get('read_only', False)))
-            volumes.append(name)
-        else:
-            raise ValueError(f'Cannot project {role=} configuration probe: unsupported mount {kind=}')
-
-    for field in ('configs', 'secrets'):
-        for binding in service.get(field, []):
-            if binding.keys() - {'source', 'target'}:
-                raise ValueError(f'Cannot project {role=} configuration probe: unrepresented {field=} binding options')
-
-            definition = rendered[field][binding['source']]
-
-            if (definition.keys() - {'name', 'file'}) or ('file' not in definition):
-                raise ValueError(f'Cannot project {role=} configuration probe: {field=} must resolve to files')
-
-            grants.extend(_probe_mount('bind', definition['file'], binding['target']))
-
-    if application is None:
-        selected_command = service.get('command') or []
-
-        if not isinstance(selected_command, list):
-            raise ValueError(f'Cannot project {role=} configuration probe: command must be a literal list')
-
-        application_arguments = [argument.replace('$$', '$') for argument in selected_command]
-    else:
-        application_arguments = list(application)
-
-    if entrypoint is not None:
-        if not isinstance(entrypoint, str) or (not entrypoint):
-            raise ValueError('Configuration probe entrypoint override must name one executable')
-
-        grants.extend(['--entrypoint', entrypoint])
-    elif service.get('entrypoint') is not None:
-        selected_entrypoint = service['entrypoint']
-
-        if not isinstance(selected_entrypoint, list):
-            raise ValueError(f'Cannot project {role=} configuration probe: entrypoint must be a literal list')
-
-        selected_entrypoint = [argument.replace('$$', '$') for argument in selected_entrypoint]
-
-        if selected_entrypoint:
-            grants.extend(['--entrypoint', selected_entrypoint[0]])
-            application_arguments = selected_entrypoint[1:] + application_arguments
-        else:
-            grants.extend(['--entrypoint', ''])
+    grants.extend(entrypoint_grants)
 
     prefix = Path(prefix)
 
