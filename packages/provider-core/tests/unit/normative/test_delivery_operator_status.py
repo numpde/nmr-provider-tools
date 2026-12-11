@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import sqlite3
+import sys
 import tempfile
 import unittest
 import os
@@ -45,8 +46,11 @@ class QueueObservationTests(unittest.TestCase):
             aggregate = summary
 
             queue._db.set_authorizer(
-                lambda action, arg1, arg2, _db, _trigger:
-                sqlite3.SQLITE_DENY if (action == sqlite3.SQLITE_FUNCTION) and (arg2 == "sum") else sqlite3.SQLITE_OK
+                lambda action, arg1, arg2, _db, _trigger: (
+                    sqlite3.SQLITE_DENY
+                    if (action == sqlite3.SQLITE_FUNCTION) and (arg2 == "sum")
+                    else sqlite3.SQLITE_OK
+                )
             )
 
             (observed_bindings, observed_summary, failure) = queue.pending_overview()
@@ -100,6 +104,72 @@ class QueueObservationTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_SCIENTIFIC_CANARY", output)
 
 
+class OperatorDetailsTests(unittest.TestCase):
+    """Bad optional timestamp metadata cannot interrupt the queue owner."""
+
+    def setUp(self) -> None:
+        directory = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        self.service = SharedDeliveryService(
+            directory / 'state',
+            limits=QueueLimits(4, 16384, 8, 32768),
+            socket=SharedDeliverySocket(directory / 'ipc/http.sock', None),
+            proxy_socket=directory / 'proxy.sock',
+            ipc_io_timeout_seconds=1,
+            retry_initial_seconds=1,
+            retry_max_seconds=1,
+            on_notice=Mock(),
+            diagnostic_status=Mock(),
+        )
+
+        self.service.overview_at = 10
+
+    def test_invalid_stored_timestamps_report_unknown_age_and_preserve_queue_facts(self) -> None:
+        private_timestamp = 'private-timestamp-value'
+
+        for timestamp in (
+            10**400,
+            -(10**400),
+            float('nan'),
+            float('inf'),
+            float('-inf'),
+            True,
+            None,
+            private_timestamp,
+        ):
+            with self.subTest(timestamp_type=type(timestamp)):
+                self.service.overview = {'pending': 3, 'oldest_pending_created_at': timestamp}
+
+                with (
+                    patch('provider_core.shared_delivery_service.time.time', return_value=100),
+                    patch('provider_core.shared_delivery_service.time.monotonic', return_value=20),
+                ):
+                    details = self.service._operator_details(())
+
+                self.assertEqual(3, details['queue']['pending'])
+                self.assertIsNone(details['queue']['oldest_pending_age_seconds'])
+                self.assertEqual(10, details['queue_observation_age_seconds'])
+                self.assertIn('oldest_pending_created_at', self.service.overview)
+                self.assertNotIn(private_timestamp, json.dumps(details, allow_nan=False))
+
+    def test_clock_arithmetic_reports_only_finite_nonnegative_ages(self) -> None:
+        largest_float = sys.float_info.max
+
+        for (timestamp, now, expected_age) in (
+            (95, 100, 5),
+            (95.5, 100, 4.5),
+            (105, 100, None),
+            (-largest_float, largest_float, None),
+        ):
+            with self.subTest(timestamp=timestamp, now=now):
+                self.service.overview = {'pending': 1, 'oldest_pending_created_at': timestamp}
+
+                with patch('provider_core.shared_delivery_service.time.time', return_value=now):
+                    details = self.service._operator_details(())
+
+                self.assertEqual(expected_age, details['queue']['oldest_pending_age_seconds'])
+
+
 class ServiceObservationTests(unittest.IsolatedAsyncioTestCase):
     async def test_aggregate_failure_is_reported_without_stopping_intake(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -123,7 +193,7 @@ class ServiceObservationTests(unittest.IsolatedAsyncioTestCase):
                 retry_max_seconds=1,
                 on_notice=notices,
                 diagnostic_status=notices.status,
-                status_directory=root / "status"
+                status_directory=root / "status",
             )
 
             task = asyncio.create_task(service.run())
@@ -132,8 +202,11 @@ class ServiceObservationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(service.ready.wait(), 2)
 
                 service.queue._db.set_authorizer(
-                    lambda action, arg1, arg2, _db, _trigger:
-                    sqlite3.SQLITE_DENY if (action == sqlite3.SQLITE_FUNCTION) and (arg2 == "sum") else sqlite3.SQLITE_OK
+                    lambda action, arg1, arg2, _db, _trigger: (
+                        sqlite3.SQLITE_DENY
+                        if (action == sqlite3.SQLITE_FUNCTION) and (arg2 == "sum")
+                        else sqlite3.SQLITE_OK
+                    )
                 )
 
                 service.overview_at = 0
@@ -156,13 +229,21 @@ class ServiceObservationTests(unittest.IsolatedAsyncioTestCase):
                 material = DeliveryHandoffTests().material()
 
                 client = SharedDeliveryClient(
-                    DeliveryEndpoint(delivery_outcome.api_origin, delivery_outcome.provider_ref, root / "ipc/http.sock"),
+                    DeliveryEndpoint(
+                        delivery_outcome.api_origin,
+                        delivery_outcome.provider_ref,
+                        root / "ipc/http.sock"
+                    ),
                     material,
                     exchange_seconds=1,
-                    retirement_seconds=1
+                    retirement_seconds=1,
                 )
 
-                self.assertEqual(await client.submit(delivery_outcome), DeliveryHandoff(delivery_outcome, material).acceptance())
+                self.assertEqual(
+                    await client.submit(delivery_outcome),
+                    DeliveryHandoff(delivery_outcome, material).acceptance()
+                )
+
                 await client.retire()
             finally:
                 service.request_stop()
@@ -188,7 +269,7 @@ class ServiceObservationTests(unittest.IsolatedAsyncioTestCase):
                 retry_max_seconds=1,
                 on_notice=notice,
                 diagnostic_status=Mock(),
-                status_directory=root / "status"
+                status_directory=root / "status",
             )
 
             task = asyncio.create_task(service.run())
@@ -212,7 +293,10 @@ class ServiceObservationTests(unittest.IsolatedAsyncioTestCase):
                     service.changed.set()
 
                     for _ in range(100):
-                        if any((call.args[1].get("event") == "delivery_status_failed") for call in notice.call_args_list):
+                        if any(
+                            (call.args[1].get("event") == "delivery_status_failed")
+                            for call in notice.call_args_list
+                        ):
                             break
 
                         await asyncio.sleep(0.01)
@@ -226,15 +310,30 @@ class ServiceObservationTests(unittest.IsolatedAsyncioTestCase):
                     delivery_outcome = outcome(provider="provider:example")
 
                     client = SharedDeliveryClient(
-                        DeliveryEndpoint(delivery_outcome.api_origin, delivery_outcome.provider_ref, root / "ipc/http.sock"),
+                        DeliveryEndpoint(
+                            delivery_outcome.api_origin,
+                            delivery_outcome.provider_ref,
+                            root / "ipc/http.sock"
+                        ),
                         material,
                         exchange_seconds=1,
-                        retirement_seconds=1
+                        retirement_seconds=1,
                     )
 
-                    self.assertEqual(await client.submit(delivery_outcome), DeliveryHandoff(delivery_outcome, material).acceptance())
+                    self.assertEqual(
+                        await client.submit(delivery_outcome),
+                        DeliveryHandoff(delivery_outcome, material).acceptance()
+                    )
+
                     await client.retire()
-                    self.assertEqual(service.queue.next_pending_handoff(delivery_outcome.api_origin, delivery_outcome.provider_ref).outcome, delivery_outcome)
+
+                    self.assertEqual(
+                        service.queue.next_pending_handoff(
+                            delivery_outcome.api_origin,
+                            delivery_outcome.provider_ref
+                        ).outcome,
+                        delivery_outcome,
+                    )
             finally:
                 service.request_stop()
                 await asyncio.wait_for(task, 5)

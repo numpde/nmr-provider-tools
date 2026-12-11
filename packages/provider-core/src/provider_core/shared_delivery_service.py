@@ -105,14 +105,24 @@ class SharedDeliveryService(DeliveryService):
     def _apply_settings(self, settings):
         self.limits = settings.limits
 
-        (self.retry_initial_seconds, self.retry_max_seconds) = (settings.retry_initial_seconds, settings.retry_max_seconds)
+        (self.retry_initial_seconds, self.retry_max_seconds) = (
+            settings.retry_initial_seconds,
+            settings.retry_max_seconds,
+        )
 
         if self.queue is not None:
             self.queue.limits = settings.limits
 
         for worker in self.workers.values():
-            changed = (worker.retry_initial_seconds, worker.retry_max_seconds) != (settings.retry_initial_seconds, settings.retry_max_seconds)
-            (worker.retry_initial_seconds, worker.retry_max_seconds) = (settings.retry_initial_seconds, settings.retry_max_seconds)
+            changed = ((worker.retry_initial_seconds, worker.retry_max_seconds) != (
+                settings.retry_initial_seconds,
+                settings.retry_max_seconds,
+            ))
+
+            (worker.retry_initial_seconds, worker.retry_max_seconds) = (
+                settings.retry_initial_seconds,
+                settings.retry_max_seconds,
+            )
 
             if changed:
                 worker.policy_changed.set()
@@ -136,7 +146,9 @@ class SharedDeliveryService(DeliveryService):
 
     def _manager_done(self, task):
         if task.cancelled():
-            self.inbox.failure = RuntimeError("The delivery manager was cancelled; preserve pending work and restart the service.")
+            self.inbox.failure = RuntimeError(
+                "The delivery manager was cancelled; preserve pending work and restart the service."
+            )
 
             self.inbox.failed.set()
 
@@ -152,7 +164,9 @@ class SharedDeliveryService(DeliveryService):
 
     def _worker_done(self, key, task):
         if task.cancelled():
-            self.inbox.failure = RuntimeError("A delivery worker was cancelled; preserve pending work and settle its API owner.")
+            self.inbox.failure = RuntimeError(
+                "A delivery worker was cancelled; preserve pending work and settle its API owner."
+            )
 
             self.inbox.failed.set()
 
@@ -198,7 +212,7 @@ class SharedDeliveryService(DeliveryService):
                     self.proxy_socket,
                     retry_initial_seconds=self.retry_initial_seconds,
                     retry_max_seconds=self.retry_max_seconds,
-                    on_notice=self.on_notice
+                    on_notice=self.on_notice,
                 )
 
                 self.workers[key] = worker
@@ -235,17 +249,33 @@ class SharedDeliveryService(DeliveryService):
         if overview is not None:
             oldest = overview.pop("oldest_pending_created_at")
 
+            # Stored timestamps must fit the wall clock's floating-point
+            # arithmetic; arbitrary-precision integer metadata need not.
             # silent-defaults: allow-contract -- Invalid stored times have no reliable age.
-            age = time.time() - oldest if (type(oldest) in (int, float)) and math.isfinite(oldest) else None
+            age = None
 
-            # silent-defaults: allow-contract -- A future timestamp does not establish a nonnegative age.
-            overview["oldest_pending_age_seconds"] = age if (age is not None) and (age >= 0) else None
+            if type(oldest) in (int, float):
+                try:
+                    oldest_timestamp = float(oldest)
+                except OverflowError:
+                    oldest_timestamp = None
+
+                if (oldest_timestamp is not None) and math.isfinite(oldest_timestamp):
+                    observed_age = time.time() - oldest_timestamp
+
+                    if math.isfinite(observed_age) and (observed_age >= 0):
+                        age = observed_age
+
+            overview["oldest_pending_age_seconds"] = age
 
         return {
             "queue": overview,
             "queue_observation_age_seconds": time.monotonic() - self.overview_at,
             "pending_publishers": len(bindings),
-            "paused_publishers": sum(worker.paused for worker in self.workers.values()),
+            "paused_publishers": sum(
+                worker.paused
+                for worker in self.workers.values()
+            ),
             "limits": {"total_items": self.limits.total_items, "total_body_bytes": self.limits.total_bytes},
         }
 
@@ -273,10 +303,20 @@ class SharedDeliveryService(DeliveryService):
         for worker in tuple(self.workers.values()):
             worker.request_stop()
 
-        worker_outcomes = await asyncio.gather(*(asyncio.shield(task) for task in tuple(self._worker_tasks.values())), return_exceptions=True)
+        worker_outcomes = await asyncio.gather(
+            *(
+                asyncio.shield(task)
+                for task in tuple(self._worker_tasks.values())
+            ),
+            return_exceptions=True
+        )
 
         # repo-check: allow-tuple-generator -- Retain the final independent worker failures as immutable shutdown evidence.
-        self.worker_failures = tuple(worker_outcome for worker_outcome in worker_outcomes if isinstance(worker_outcome, BaseException))
+        self.worker_failures = tuple(
+            worker_outcome
+            for worker_outcome in worker_outcomes
+            if isinstance(worker_outcome, BaseException)
+        )
 
         for worker in tuple(self.workers.values()):
             if (worker.api is not None) and (not worker.api.retirement_confirmed):
@@ -293,7 +333,10 @@ class SharedDeliveryService(DeliveryService):
 
         # repo-check: allow-literal-guard-error -- Each child retains its original resource failure; the group identifies the shared shutdown boundary
         if failures:
-            raise BaseExceptionGroup("Delivery shutdown could not settle all original resources; the database owner remains held.", failures)
+            raise BaseExceptionGroup(
+                "Delivery shutdown could not settle all original resources; the database owner remains held.",
+                failures
+            )
 
         if self.queue is not None:
             self.queue.close()

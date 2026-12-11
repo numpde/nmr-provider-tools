@@ -49,8 +49,7 @@ def metadata_mismatch_message(actual_record: object, expected_record: object) ->
         return field_context + f"{actual_field_sha256=} should match {expected_field_sha256=}"
 
     return (
-        field_context +
-        f"{_METADATA_EVIDENCE.repr(actual_field_value)=} "
+        field_context + f"{_METADATA_EVIDENCE.repr(actual_field_value)=} "
         f"should match {_METADATA_EVIDENCE.repr(expected_field_value)=}"
     )
 
@@ -68,8 +67,11 @@ def require_identity_text(identity_text: object, identity_role: str) -> None:
     require_type(identity_text, str)
 
     if not (
-        identity_text and
-        all(((character.isprintable()) and (not character.isspace())) for character in identity_text)
+        (identity_text) and
+        all(
+            ((character.isprintable()) and (not character.isspace()))
+            for character in identity_text
+        )
     ):
         raise ValueError(f"{identity_role=}; {reprlib.repr(identity_text)=} should be nonempty printable text without whitespace")
 
@@ -90,10 +92,12 @@ def require_absolute_path(path: str | pathlib.Path) -> pathlib.Path:
 
     if "\0" in str(path):
         rejected_path = str(path)
+
         raise ValueRejected(t"{rejected_path=} should not contain NUL characters")
 
     if not path.is_absolute():
         rejected_path = str(path)
+
         raise ValueRejected(t"{rejected_path=} should be absolute")
 
     return path
@@ -104,7 +108,7 @@ def require_finite_number(number: object) -> int | float:
 
     require_type(number, (int, float))
 
-    if not math.isfinite(number):
+    if (type(number) is float) and not math.isfinite(number):
         raise ValueError(f"{number=} should be finite")
 
     return number
