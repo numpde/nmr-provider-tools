@@ -33,7 +33,17 @@ import tomli_w
 
 from provider_core.contribution_errors import CallRejected
 from provider_core.diagnostics import failure_evidence
-from provider_core.hosting import AdmissionCode, CapacityUnavailable, NotAdmitted, ResultState, StartDeadlineExpired, settle_cleanup
+from provider_core.diagnostic_reporting import ReportingSettings
+
+from provider_core.hosting import (
+    AdmissionCode,
+    CapacityUnavailable,
+    NotAdmitted,
+    ResultState,
+    StartDeadlineExpired,
+    settle_cleanup,
+)
+
 from provider_core.interpreter import InterpretationFailed, ModelWindowExpired, ProseService
 from provider_core.process_wire import RemoteScienceError
 from provider_core.submission import Submission
@@ -57,7 +67,7 @@ def candidate(*, carbon):
                 "multiplicity": "triplet",
                 "couplings": ["7"],
             }
-        ]
+        ],
     }
 
     if carbon:
@@ -112,7 +122,7 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
 
         self.configuration.write_text(data=tomli_w.dumps(deployment_config), encoding="utf-8")
 
-        runner, session = make_scientific_session(self)
+        (runner, session) = make_scientific_session(self)
 
         return (deployment_config, runner, session)
 
@@ -149,7 +159,7 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(first=2, second=len(offerings))
 
                     for hosted in offerings:
-                        self.factory.proposals = (candidate(carbon=hosted.family == "chf"),)
+                        self.factory.proposals = (candidate(carbon=(hosted.family == "chf")),)
                         receiver = RecordingReceiver()
 
                         async with hosted.open_prediction(receive=receiver) as prediction_workflow:
@@ -158,18 +168,30 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
                             initial_messages = self.factory.endpoints[-1].requests[0]
 
                             self.assertEqual(first="system", second=initial_messages[0]["role"])
-                            self.assertEqual(first=expected_prompts[hosted.family], second=initial_messages[1]["content"])
+
+                            self.assertEqual(
+                                first=expected_prompts[hosted.family],
+                                second=initial_messages[1]["content"]
+                            )
+
                             self.assertEqual(first="Recorded NMR source", second=initial_messages[2]["content"])
                             await prediction_workflow.deliver()
                             (payload,) = receiver.payloads
                             prediction_report = json.loads(s=payload)
 
-                            observed = await prediction_workflow.generation_submission.operation.observe(after=None, wait_seconds=0)
+                            observed = await prediction_workflow.generation_submission.operation.observe(
+                                after=None,
+                                wait_seconds=0
+                            )
 
                             self.assertIs(expr1=ResultState.RELEASED, expr2=observed.result_state)
 
                             observed_inventory[
-                                (hosted.family, prediction_report["checkpoint_sha256"], len(prediction_report["generated_smiles"]))
+                                (
+                                    hosted.family,
+                                    prediction_report["checkpoint_sha256"],
+                                    len(prediction_report["generated_smiles"]),
+                                )
                             ] += 1
 
                 self.assertEqual(first=expected_inventory, second=observed_inventory)
@@ -217,9 +239,10 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
     async def test_independent_process_offerings_keep_chf_available_after_hf_retirement(self):
         deployment_config = tomllib.loads(self.configuration.read_text(encoding="utf-8"))
         deployment_config["execution"]["backend"] = "process"
+
         self.configuration.write_text(data=tomli_w.dumps(deployment_config), encoding="utf-8")
-        hf_runner, hf_session = make_scientific_session(self)
-        chf_runner, chf_session = make_scientific_session(self)
+        (hf_runner, hf_session) = make_scientific_session(self)
+        (chf_runner, chf_session) = make_scientific_session(self)
         sessions = {("hf", 0): hf_session, ("chf", 0): chf_session}
         self.factory.proposals = (candidate(carbon=True),)
 
@@ -232,6 +255,7 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
 
             for capacity in ("input_bytes", "result_bytes", "state_values"):
                 assigned = sum(offering.execution_host.host_options[capacity] for offering in offerings)
+
                 self.assertEqual(deployment_config["execution"]["host"][capacity], assigned)
 
             await settle_cleanup(control=hf_host.retire())
@@ -254,9 +278,10 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_process_inventory_leaves_both_model_sessions_with_the_caller(self):
         configure_backend(self.configuration, "process")
-        hf_runner, hf_session = make_scientific_session(self)
-        chf_runner, chf_session = make_scientific_session(self)
+        (hf_runner, hf_session) = make_scientific_session(self)
+        (chf_runner, chf_session) = make_scientific_session(self)
         descriptors = (hf_session.control.fileno(), chf_session.control.fileno())
+
         for supplied in (
             {("hf", 1): hf_session, ("chf", 0): chf_session},
             {("hf", 0): hf_session, ("chf", 0): hf_session},
@@ -265,6 +290,7 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError):
                     async with self.open_offerings(process_sessions=supplied):
                         self.fail("Invalid model inventories must not start either model")
+
                 self.assertEqual(descriptors, (hf_session.control.fileno(), chf_session.control.fileno()))
                 self.assertFalse(hf_session.control_connected)
                 self.assertFalse(chf_session.control_connected)
@@ -277,9 +303,10 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
         deployment_config = tomllib.loads(self.configuration.read_text(encoding="utf-8"))
         deployment_config["execution"]["backend"] = "process"
         deployment_config["science"]["hf"][0]["process_capacity"]["state_values"] = 2
+
         self.configuration.write_text(data=tomli_w.dumps(deployment_config), encoding="utf-8")
-        hf_runner, hf_session = make_scientific_session(self)
-        chf_runner, chf_session = make_scientific_session(self)
+        (hf_runner, hf_session) = make_scientific_session(self)
+        (chf_runner, chf_session) = make_scientific_session(self)
         descriptors = (hf_session.control.fileno(), chf_session.control.fileno())
 
         with self.assertRaisesRegex(ValueError, "state_values.*assigned.*allowance"):
@@ -331,11 +358,20 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
         deployment_config = tomllib.loads(self.configuration.read_text(encoding="utf-8"))
         deployment_config["execution"]["backend"] = "process"
         checkpoint = self.configuration.parent / deployment_config["science"]["chf"][0]["checkpoint_path"]
+
         checkpoint.write_bytes(b"not-json")
-        deployment_config["science"]["chf"][0]["settings"]["checkpoint_sha256"] = hashlib.sha256(b"not-json").hexdigest()
+
+        deployment_config["science"]["chf"][0]["settings"]["checkpoint_sha256"] = (
+            hashlib
+            .sha256(
+                b"not-json"
+            )
+            .hexdigest()
+        )
+
         self.configuration.write_text(data=tomli_w.dumps(deployment_config), encoding="utf-8")
-        hf_runner, hf_session = make_scientific_session(self)
-        chf_runner, chf_session = make_scientific_session(self)
+        (hf_runner, hf_session) = make_scientific_session(self)
+        (chf_runner, chf_session) = make_scientific_session(self)
 
         with self.assertRaises(RemoteScienceError) as raised:
             async with self.open_offerings(process_sessions={("hf", 0): hf_session, ("chf", 0): chf_session}):
@@ -389,7 +425,15 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
         # Treat this installed filename as known protected text. The renderer
         # must redact the child's location while retaining its load and cause.
         protected_filename = Model.load.__code__.co_filename
-        evidence = failure_evidence(raised.exception, secrets=(protected_filename,))
+
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "INFO"},
+                "diagnostics": {"operator": ["public", "operator", "external"]},
+            }
+        )
+
+        evidence = failure_evidence(raised.exception, secrets=(protected_filename,), reporting=reporting)
         report = json.dumps(evidence)
         load_locations = [location for location in evidence["remote_frames"] if location["function"] == "load"]
 
@@ -420,13 +464,17 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
                 wrong_reference = replace(prepared.reference, allocation="another-allocation")
                 wrong_handle = replace(prepared, reference=wrong_reference)
 
-                wrong_allocation = Submission.from_call(
-                    analysis_executor=workflow.analysis_executor,
-                    call_binding=offering.generation_call,
-                    states={PeakContribution.candidate: wrong_handle},
-                    reservation_ref=workflow.reservation_ref,
-                    operation_policy=workflow.operation_policy,
-                ).submit()
+                wrong_allocation = (
+                    Submission
+                    .from_call(
+                        analysis_executor=workflow.analysis_executor,
+                        call_binding=offering.generation_call,
+                        states={PeakContribution.candidate: wrong_handle},
+                        reservation_ref=workflow.reservation_ref,
+                        operation_policy=workflow.operation_policy,
+                    )
+                    .submit()
+                )
 
                 self.assertIsInstance(obj=wrong_allocation, cls=NotAdmitted)
                 self.assertIs(expr1=AdmissionCode.INVALID_REFERENCE, expr2=wrong_allocation.code)
@@ -434,13 +482,17 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertEqual(result_ref, await workflow.finish())
 
-                duplicate = Submission.from_call(
-                    analysis_executor=workflow.analysis_executor,
-                    call_binding=offering.generation_call,
-                    states={PeakContribution.candidate: workflow.preparation_tool.prepared_state_handle},
-                    reservation_ref=workflow.reservation_ref,
-                    operation_policy=workflow.operation_policy,
-                ).submit()
+                duplicate = (
+                    Submission
+                    .from_call(
+                        analysis_executor=workflow.analysis_executor,
+                        call_binding=offering.generation_call,
+                        states={PeakContribution.candidate: workflow.preparation_tool.prepared_state_handle},
+                        reservation_ref=workflow.reservation_ref,
+                        operation_policy=workflow.operation_policy,
+                    )
+                    .submit()
+                )
 
                 self.assertIsInstance(duplicate, NotAdmitted)
                 self.assertIs(AdmissionCode.INVALID_REFERENCE, duplicate.code)
@@ -457,6 +509,7 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
         # missing scientific cleanup; native retirement remains independently
         # observable on the original supervisor session.
         provider_lifetime = self.open_offerings(process_sessions={("hf", 0): session})
+
         offerings = await provider_lifetime.__aenter__()
 
         try:
@@ -509,6 +562,7 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_thread_backend_does_not_take_an_unused_runner_session(self):
         (_, runner, session) = self.configure_process()
+
         configure_backend(self.configuration, "thread")
 
         with self.assertRaises(expected_exception=ValueError):
@@ -561,7 +615,7 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(first=len(configured_models), second=len(offerings))
 
                     for offering in offerings:
-                        self.factory.proposals = (candidate(carbon=offering.family == "chf"),)
+                        self.factory.proposals = (candidate(carbon=(offering.family == "chf")),)
                         receiver = RecordingReceiver()
 
                         async with offering.open_prediction(receive=receiver) as prediction_workflow:
@@ -572,7 +626,11 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
                         prediction_report = json.loads(s=payload)
 
                         observed_inventory[
-                            (offering.family, prediction_report["checkpoint_sha256"], len(prediction_report["generated_smiles"]))
+                            (
+                                offering.family,
+                                prediction_report["checkpoint_sha256"],
+                                len(prediction_report["generated_smiles"]),
+                            )
                         ] += 1
 
                 self.assertEqual(first=expected_inventory, second=observed_inventory)
@@ -781,14 +839,22 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
         configured_science = tomllib.loads(self.configuration.read_text(encoding="utf-8"))["science"]
         (configured,) = configured_science["hf"]
         settings = configured["settings"]
-        invalid_outputs = ((), ("",), ("C",) * (settings["beam_size"] + 1), ("C" * (settings["maximum_candidate_characters"] + 1),))
+
+        invalid_outputs = (
+            (),
+            ("",),
+            ("C",) * (settings["beam_size"] + 1),
+            ("C" * (settings["maximum_candidate_characters"] + 1),),
+        )
 
         async with self.open_offerings() as offerings:
             (proton_formula_predictor,) = [offering for offering in offerings if offering.family == "hf"]
 
             for output in invalid_outputs:
                 with self.subTest(output=output):
-                    async with proton_formula_predictor.open_prediction(receive=RecordingReceiver()) as prediction_workflow:
+                    async with proton_formula_predictor.open_prediction(
+                        receive=RecordingReceiver()
+                    ) as prediction_workflow:
                         await prediction_workflow.interpret(source="Formula and proton spectrum")
 
                         with patch.object(target=Model, attribute="generate", return_value=output) as generate:
@@ -972,7 +1038,9 @@ class PeakExampleTests(unittest.IsolatedAsyncioTestCase):
 
                         self.assertIs(expr1=original, expr2=delivery_failure.exception)
 
-                    retained = await prediction_workflow.generation_submission.operation.read_result(prediction_workflow.result_consumer.result)
+                    retained = await prediction_workflow.generation_submission.operation.read_result(
+                        prediction_workflow.result_consumer.result
+                    )
 
                     self.assertEqual(first=attempts[0], second=retained)
                     self.assertFalse(expr=prediction_workflow.analysis_executor.closed)
