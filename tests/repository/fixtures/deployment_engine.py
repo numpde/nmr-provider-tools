@@ -214,6 +214,33 @@ elif args[:2] == ['image', 'inspect']:
 elif args[0] == 'stop':
     if failure == 'stop':
         sys.exit(7)
+elif args[0] == 'exec':
+    assert args[2:7] == ['python', '-I', '-B', '-m', 'provider_core.operational_status']
+    assert sys.stdin.read() == ''
+    request = json.loads(args[7])
+
+    if 'TEST_STATUS_OUTPUT' in os.environ:
+        print(os.environ['TEST_STATUS_OUTPUT'])
+        sys.exit(int(os.environ.get('TEST_STATUS_EXIT', '0')))
+
+    observed = {
+        'sdk': {'version': os.environ.get('TEST_STATUS_VERSION', '0.17.22'), 'content_sha256': 'd' * 64, 'files': 160}
+    }
+
+    if 'worker' in request:
+        observed['worker'] = {
+            'status': 'ready',
+            'role': request['worker']['role'],
+            'phase': 'working',
+            'pid': 7,
+            'start_ticks': 123,
+            'observation_age_seconds': 1.5,
+        }
+
+    if 'provider' in request:
+        observed['provider'] = {'status': 'connected', 'provider_ref': 'provider:fixture'}
+
+    print(json.dumps(observed))
 elif args[:2] == ['container', 'inspect']:
     if failure == 'inspect':
         sys.exit(7)
@@ -225,13 +252,24 @@ elif args[:2] == ['container', 'inspect']:
         print(json.dumps(json.loads(os.environ.get('TEST_STATE', '{"Running":false,"ExitCode":0}'))))
     else:
         for identifier in args[4:]:
+            service = (
+                json
+                .loads(os.environ.get('TEST_ROLES', '{}'))
+                .get(
+                    identifier,
+                    'worker' if identifier == 'worker' else 'provider'
+                )
+            )
+
+            declaration = json.loads((root / 'rendered.json').read_text())['services'].get(service, {})
+
             print(
                 json.dumps(
                     {
                         'id': identifier,
                         'working_dir': str(root),
                         'project': os.environ.get('TEST_PROJECT', 'fixture'),
-                        'service': 'worker' if identifier == 'worker' else 'provider',
+                        'service': service,
                         'name': '/' + identifier,
                         'image': 'sha256:' + ('b' if (root / 'compose.completed').exists() else 'a') * 64,
                         'status': 'running',
@@ -242,6 +280,7 @@ elif args[:2] == ['container', 'inspect']:
                         if (root / 'compose.completed').exists()
                         else '2026-12-04T00:00:00Z',
                         'health': 'healthy' if identifier == 'worker' else None,
+                        'status_descriptor': declaration.get('labels', {}).get('io.nmr-provider-tools.status'),
                     }
                 )
             )

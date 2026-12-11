@@ -257,6 +257,7 @@ printf 'unreachable\n' > "$root/after-owner"
             'restarts',
             'started_at',
             'health',
+            'status_descriptor',
         }
 
         self.assertEqual(['provider', 'worker'], [container_state['id'] for container_state in before_snapshot])

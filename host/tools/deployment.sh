@@ -77,13 +77,35 @@ _deployment_snapshot() {
     mapfile -t selected < "$prefix.ids"
     if [[ ${#selected[@]} != 0 ]]; then
         _deployment_client container inspect --format \
-            '{"id":{{json .Id}},"working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Image}},"status":{{json .State.Status}},"running":{{json .State.Running}},"exit_code":{{json .State.ExitCode}},"restarts":{{json .RestartCount}},"started_at":{{json .State.StartedAt}},"health":{{with (index .State "Health")}}{{json .Status}}{{else}}null{{end}}}' \
+            '{"id":{{json .Id}},"working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Image}},"status":{{json .State.Status}},"running":{{json .State.Running}},"exit_code":{{json .State.ExitCode}},"restarts":{{json .RestartCount}},"started_at":{{json .State.StartedAt}},"health":{{with (index .State "Health")}}{{json .Status}}{{else}}null{{end}},"status_descriptor":{{json (index .Config.Labels "io.nmr-provider-tools.status")}}}' \
             "${selected[@]}" > "$prefix.jsonl.partial" 2> "$prefix.inspect.log"
     else
         : > "$prefix.jsonl.partial"
     fi
     # An interrupted observation stays partial, even if Compose already succeeded.
     mv -- "$prefix.jsonl.partial" "$prefix.jsonl"
+}
+
+_deployment_status() {
+    local directory="$run/logs/status" probe probe_status report_status=0
+    local -a services=() arguments=()
+    mkdir -m 700 -- "$directory"
+    _deployment_client "${compose[@]}" config --format json > "$run/inputs/rendered.json"
+    deployment_plan python3 -B -m hub.deployment_status prepare "$run/inputs/rendered.json" "$directory" \
+        --snapshot "$run/logs/containers.status.jsonl" --checkout "$root"
+    mapfile -d '' -t services < "$directory/probes.argv"
+    for probe in "${services[@]}"; do
+        mapfile -d '' -t arguments < "$directory/$probe.argv"
+        probe_status=0
+        _deployment_client exec "${arguments[0]}" python -I -B -m provider_core.operational_status "${arguments[1]}" \
+            > "$directory/$probe.json" 2> "$directory/$probe.stderr" \
+            || probe_status=$?
+        printf '%s\n' "$probe_status" > "$directory/$probe.exit-status"
+    done
+    deployment_plan python3 -B -m hub.deployment_status report "$run/inputs/rendered.json" "$directory" \
+        > "$run/logs/status.json" || report_status=$?
+    operation_call 'show structured deployment status' untimed stdio cat -- "$run/logs/status.json"
+    return "$report_status"
 }
 
 # Read-only commands:
@@ -124,8 +146,7 @@ deployment_run() {
             exit 0 ;;
         status)
             _deployment_snapshot status
-            _deployment_client "${compose[@]}" ps --all > "$run/logs/status.txt"
-            operation_call 'show deployment status' untimed stdio cat -- "$run/logs/status.txt"
+            _deployment_status
             exit 0 ;;
         logs)
             _deployment_client "${compose[@]}" logs --no-color --tail 100 > "$run/logs/recent.log" 2>&1

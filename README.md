@@ -318,6 +318,23 @@ targets and arguments.
 
 Run `make help` to see the available commands. Builds, tests and deployments use Docker on Linux/amd64.
 
+Provider checkouts use `make status DEPLOYMENT=<name> DOCKER_CONTEXT=<context>`
+for a structured, read-only operational report. The shared owner joins exact
+container images to the installed SDK version/content identity, fresh worker
+readiness and configured provider API connectivity. A service declares its probe
+as literal JSON in its `io.nmr-provider-tools.status` Compose label; the selected
+container must carry that same declaration. Worker probes use the SDK's existing
+PID/start-time and freshness checks. Provider probes make one authenticated
+inventory GET through the configured route and retire that exchange; they do
+not publish Hello, claim Jobs or initialize science.
+
+The installed operational probe is available from provider-core 0.17.23. Older
+or unrelated services without a declaration retain image/process observations
+and explicitly unsupported readiness. Failed or unavailable declared checks
+produce a degraded report and a nonzero exit status; raw configuration, API
+bodies and arbitrary probe output never enter the public report. Their bounded
+diagnostics stay with the operation record.
+
 Host commands require Bash, Python, GNU coreutils and util-linux `flock`.
 Minimal checker images need those utilities too: BusyBox `timeout` lacks the
 foreground deadline policy, and BusyBox `flock` lacks the shared lease's wait
