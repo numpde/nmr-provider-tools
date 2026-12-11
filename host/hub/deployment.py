@@ -224,116 +224,183 @@ def read_service_file(rendered, role, container_path, *, maximum_bytes):
 
 
 def _probe_filesystem_grants(
-    rendered: dict[str, Any],
+    rendered_deployment: dict[str, Any],
     *,
-    role: str,
+    service_name: str,
     mounts: list[dict[str, Any]],
     readonly_mounts: bool,
 ) -> tuple[list[str], list[str]]:
     """Project declared mounts and config/secret files, retaining volume identity."""
-    service = rendered['services'][role]
-    grants = []
+    service_declaration = rendered_deployment['services'][service_name]
+    mount_arguments = []
+    volume_names = []
 
-    volumes = []
+    for mount_binding in mounts:
+        mount_target = mount_binding.get('target')
 
-    for binding in mounts:
-        if binding not in service.get('volumes', []):
-            raise ValueError(f'Cannot project {role=} configuration probe: selected mount is not declared by that service')
+        if mount_binding not in service_declaration.get('volumes', []):
+            raise ValueError(
+                f'Cannot project {service_name=} mount with {mount_target=}: '
+                f'the selected mount must be declared by that service.'
+            )
 
-        if readonly_mounts and (binding.get('read_only') is not True):
-            raise ValueError(f'Cannot project {role=} configuration probe: selected mounts must be read-only')
+        mount_read_only = mount_binding.get('read_only')
 
-        kind = binding['type']
+        if readonly_mounts and (mount_read_only is not True):
+            raise ValueError(
+                f'Cannot project {service_name=} mount with {mount_target=}, {mount_read_only=}: '
+                f'configuration probes require a read-only mount.'
+            )
 
-        match kind:
+        mount_kind = mount_binding['type']
+
+        match mount_kind:
             case 'bind':
-                if (
-                    (binding.keys() - {'type', 'source', 'target', 'read_only', 'bind'}) or
-                    (
-                        set(binding.get('bind', {})) - {'create_host_path'}
-                    )
-                ):
-                    raise ValueError(f'Cannot project {role=} configuration probe: unrepresented bind options')
+                unsupported_mount_fields = sorted(
+                    mount_binding.keys() - {'type', 'source', 'target', 'read_only', 'bind'}
+                )
 
-                grants.extend(
-                    _probe_mount('bind', binding['source'], binding['target'], readonly=binding.get('read_only', False))
+                if unsupported_mount_fields:
+                    raise ValueError(
+                        f'Cannot project {service_name=} bind mount with {mount_target=}: '
+                        f'{unsupported_mount_fields=} cannot be represented by the offline probe.'
+                    )
+
+                unsupported_bind_options = sorted(set(mount_binding.get('bind', {})) - {'create_host_path'})
+
+                if unsupported_bind_options:
+                    raise ValueError(
+                        f'Cannot project {service_name=} bind mount with {mount_target=}: '
+                        f'{unsupported_bind_options=} cannot be represented by the offline probe.'
+                    )
+
+                mount_arguments.extend(
+                    _probe_mount(
+                        'bind',
+                        mount_binding['source'],
+                        mount_binding['target'],
+                        readonly=mount_binding.get('read_only', False),
+                    )
                 )
             case 'volume':
-                if (
-                    (binding.keys() - {'type', 'source', 'target', 'read_only', 'volume'}) or
-                    (
-                        set(binding.get('volume', {})) - {'nocopy'}
+                unsupported_mount_fields = sorted(
+                    mount_binding.keys() - {'type', 'source', 'target', 'read_only', 'volume'}
+                )
+
+                if unsupported_mount_fields:
+                    raise ValueError(
+                        f'Cannot project {service_name=} volume mount with {mount_target=}: '
+                        f'{unsupported_mount_fields=} cannot be represented by the offline probe.'
                     )
-                ):
-                    raise ValueError(f'Cannot project {role=} configuration probe: unrepresented volume options')
 
-                volume = rendered['volumes'][binding['source']]
+                unsupported_volume_options = sorted(set(mount_binding.get('volume', {})) - {'nocopy'})
 
-                if volume.get('external') is not True:
-                    raise ValueError(f'Cannot project {role=} configuration probe: selected named volume must be externally provisioned')
+                if unsupported_volume_options:
+                    raise ValueError(
+                        f'Cannot project {service_name=} volume mount with {mount_target=}: '
+                        f'{unsupported_volume_options=} cannot be represented by the offline probe.'
+                    )
 
-                name = volume['name']
+                volume_reference = mount_binding['source']
+                volume_definition = rendered_deployment['volumes'][volume_reference]
+                volume_external = volume_definition.get('external')
 
-                grants.extend(_probe_mount('volume', name, binding['target'], readonly=binding.get('read_only', False)))
-                volumes.append(name)
+                if volume_external is not True:
+                    raise ValueError(
+                        f'Cannot project {service_name=} volume mount with {mount_target=}, {volume_reference=}: '
+                        f'{volume_external=} must be True; the probe only borrows externally provisioned volumes.'
+                    )
+
+                volume_name = volume_definition['name']
+
+                mount_arguments.extend(
+                    _probe_mount(
+                        'volume',
+                        volume_name,
+                        mount_binding['target'],
+                        readonly=mount_binding.get('read_only', False)
+                    )
+                )
+
+                volume_names.append(volume_name)
             case _:
-                raise ValueError(f'Cannot project {role=} configuration probe: unsupported mount {kind=}')
+                raise ValueError(f'Cannot project {service_name=} mount with {mount_target=}: {mount_kind=} must be bind or volume.')
 
-    for field in ('configs', 'secrets'):
-        for binding in service.get(field, []):
-            if binding.keys() - {'source', 'target'}:
-                raise ValueError(f'Cannot project {role=} configuration probe: unrepresented {field=} binding options')
+    for file_kind in ('configs', 'secrets'):
+        for file_binding in service_declaration.get(file_kind, []):
+            file_target = file_binding.get('target')
+            unsupported_file_options = sorted(file_binding.keys() - {'source', 'target'})
 
-            definition = rendered[field][binding['source']]
+            if unsupported_file_options:
+                raise ValueError(
+                    f'Cannot project {service_name=} {file_kind} grant with {file_target=}: '
+                    f'{unsupported_file_options=} cannot be represented by the offline probe.'
+                )
 
-            if (definition.keys() - {'name', 'file'}) or ('file' not in definition):
-                raise ValueError(f'Cannot project {role=} configuration probe: {field=} must resolve to files')
+            file_reference = file_binding['source']
+            file_definition = rendered_deployment[file_kind][file_reference]
+            file_definition_fields = sorted(file_definition)
 
-            grants.extend(_probe_mount('bind', definition['file'], binding['target']))
+            if (file_definition.keys() - {'name', 'file'}) or ('file' not in file_definition):
+                raise ValueError(
+                    f'Cannot project {service_name=} {file_kind} grant with {file_target=}, {file_reference=}: '
+                    f'{file_definition_fields=} must describe a file-backed grant using only name and file.'
+                )
 
-    return (grants, volumes)
+            mount_arguments.extend(_probe_mount('bind', file_definition['file'], file_binding['target']))
+
+    return (mount_arguments, volume_names)
 
 
 def _probe_application(
-    service: dict[str, Any],
+    service_declaration: dict[str, Any],
     *,
-    role: str,
-    application: list[str] | tuple[str, ...] | None,
+    service_name: str,
+    application_override: list[str] | tuple[str, ...] | None,
     entrypoint: str | None,
 ) -> tuple[list[str], list[str]]:
     """Resolve inherited Compose command/entrypoint and literal overrides once."""
-    grants = []
+    entrypoint_arguments = []
 
-    if application is None:
-        selected_command = service.get('command') or []
+    if application_override is None:
+        selected_command = service_declaration.get('command') or []
 
         if not isinstance(selected_command, list):
-            raise ValueError(f'Cannot project {role=} configuration probe: command must be a literal list')
+            raise ValueError(
+                f'Cannot project {service_name=} command: {type(selected_command)=} '
+                f'must be list to preserve literal arguments.'
+            )
 
         application_arguments = [argument.replace('$$', '$') for argument in selected_command]
     else:
-        application_arguments = list(application)
+        application_arguments = list(application_override)
 
     if entrypoint is not None:
-        if not isinstance(entrypoint, str) or (not entrypoint):
-            raise ValueError('Configuration probe entrypoint override must name one executable')
+        if not isinstance(entrypoint, str):
+            raise ValueError(f'Cannot project {service_name=} entrypoint override: {type(entrypoint)=} must be str.')
 
-        grants.extend(['--entrypoint', entrypoint])
-    elif service.get('entrypoint') is not None:
-        selected_entrypoint = service['entrypoint']
+        if not entrypoint:
+            raise ValueError(f'Cannot project {service_name=} entrypoint override: {entrypoint=} must name an executable.')
+
+        entrypoint_arguments.extend(['--entrypoint', entrypoint])
+    elif service_declaration.get('entrypoint') is not None:
+        selected_entrypoint = service_declaration['entrypoint']
 
         if not isinstance(selected_entrypoint, list):
-            raise ValueError(f'Cannot project {role=} configuration probe: entrypoint must be a literal list')
+            raise ValueError(
+                f'Cannot project {service_name=} entrypoint: {type(selected_entrypoint)=} '
+                f'must be list to preserve literal arguments.'
+            )
 
         selected_entrypoint = [argument.replace('$$', '$') for argument in selected_entrypoint]
 
         if selected_entrypoint:
-            grants.extend(['--entrypoint', selected_entrypoint[0]])
+            entrypoint_arguments.extend(['--entrypoint', selected_entrypoint[0]])
             application_arguments = selected_entrypoint[1:] + application_arguments
         else:
-            grants.extend(['--entrypoint', ''])
+            entrypoint_arguments.extend(['--entrypoint', ''])
 
-    return (grants, application_arguments)
+    return (entrypoint_arguments, application_arguments)
 
 
 def service_probe(
@@ -487,9 +554,9 @@ def service_probe(
 
         grants.extend(['--env', f'{name}={value}'])
 
-    (filesystem_grants, volumes) = _probe_filesystem_grants(
+    (filesystem_grants, volume_names) = _probe_filesystem_grants(
         rendered,
-        role=role,
+        service_name=role,
         mounts=mounts,
         readonly_mounts=readonly_mounts,
     )
@@ -498,8 +565,8 @@ def service_probe(
 
     (entrypoint_grants, application_arguments) = _probe_application(
         service,
-        role=role,
-        application=application,
+        service_name=role,
+        application_override=application,
         entrypoint=entrypoint,
     )
 
@@ -511,7 +578,7 @@ def service_probe(
     write_argv(prefix.with_suffix('.options'), ['--container-user', user])
     write_argv(prefix.with_suffix('.grants'), grants)
     write_argv(prefix.with_suffix('.application'), application_arguments)
-    write_argv(prefix.with_suffix('.volumes'), list(dict.fromkeys(volumes)))
+    write_argv(prefix.with_suffix('.volumes'), list(dict.fromkeys(volume_names)))
 
 
 def _launcher_option(*, launcher_arguments: object, option: str) -> str:

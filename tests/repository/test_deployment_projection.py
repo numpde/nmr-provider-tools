@@ -421,9 +421,11 @@ class ServiceProbeTests(unittest.TestCase):
             [self.service['volumes'][1]],
         ):
             with self.subTest(selected=selected):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ValueError) as refusal:
                     service_probe(self.rendered, 'provider', self.image, self.prefix, ['--check-config'], selected)
 
+                self.assertIn("service_name='provider'", str(refusal.exception))
+                self.assertIn(f"mount_target={selected[0]['target']!r}", str(refusal.exception))
                 self.assertFalse(self.prefix.with_suffix('.image').exists())
 
     def test_nonexternal_volume_and_unrepresented_mount_options_are_refused(self):
@@ -440,21 +442,87 @@ class ServiceProbeTests(unittest.TestCase):
             with self.subTest(binding=binding):
                 self.service['volumes'].append(binding)
 
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ValueError) as refusal:
                     service_probe(self.rendered, 'provider', self.image, self.prefix, ['--check-config'], [binding])
+
+                self.assertIn("service_name='provider'", str(refusal.exception))
+                self.assertIn(f"mount_target={binding['target']!r}", str(refusal.exception))
+
+                if binding['type'] == 'bind':
+                    self.assertIn("unsupported_bind_options=['propagation']", str(refusal.exception))
+                else:
+                    self.assertIn("volume_reference='session'", str(refusal.exception))
+                    self.assertIn('volume_external=None', str(refusal.exception))
 
                 self.assertFalse(self.prefix.with_suffix('.image').exists())
 
     def test_config_ownership_and_nonfile_definitions_are_not_silently_ignored(self):
         self.service['configs'][0]['uid'] = '1000'
 
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as refusal:
             self.capture()
 
+        self.assertIn("service_name='provider'", str(refusal.exception))
+        self.assertIn("file_target='/config/provider.toml'", str(refusal.exception))
+        self.assertIn("unsupported_file_options=['uid']", str(refusal.exception))
         del self.service['configs'][0]['uid']
-        self.rendered['configs']['provider'] = {'environment': 'CONFIG_TEXT'}
+        private_value = 'configuration-value-must-not-appear-in-diagnostics'
+        self.rendered['configs']['provider'] = {'environment': private_value}
 
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as refusal:
             self.capture()
 
+        self.assertIn("file_reference='provider'", str(refusal.exception))
+        self.assertIn("file_definition_fields=['environment']", str(refusal.exception))
+        self.assertNotIn(private_value, str(refusal.exception))
         self.assertFalse(self.prefix.with_suffix('.image').exists())
+
+    def test_command_refusals_report_service_and_type_without_argument_values(self) -> None:
+        """Malformed command carriers identify their field without copying secrets."""
+        private_argument = 'argument-value-must-not-appear-in-diagnostics'
+
+        for (declaration, application, overrides, expected_fact) in (
+            ({'command': private_argument}, None, {}, 'type(selected_command)'),
+            ({'entrypoint': private_argument}, [], {}, 'type(selected_entrypoint)'),
+            ({}, [], {'entrypoint': [private_argument]}, 'type(entrypoint)'),
+            ({}, [], {'entrypoint': ''}, "entrypoint=''"),
+        ):
+            with self.subTest(expected_fact=expected_fact):
+                original_service = copy.deepcopy(self.service)
+
+                self.service.update(declaration)
+
+                try:
+                    with self.assertRaises(ValueError) as refusal:
+                        service_probe(self.rendered, 'provider', self.image, self.prefix, application, [], **overrides)
+
+                    self.assertIn("service_name='provider'", str(refusal.exception))
+                    self.assertIn(expected_fact, str(refusal.exception))
+                    self.assertNotIn(private_argument, str(refusal.exception))
+                    self.assertFalse(self.prefix.with_suffix('.image').exists())
+                finally:
+                    self.service.clear()
+                    self.service.update(original_service)
+
+    def test_unsupported_mount_fields_fail_before_nested_options_are_interpreted(self) -> None:
+        """Reporting metadata must preserve the original rejection precedence."""
+
+        for mount_kind in ('bind', 'volume'):
+            with self.subTest(mount_kind=mount_kind):
+                binding = {
+                    'type': mount_kind,
+                    'source': '/selected',
+                    'target': '/checkpoint',
+                    'read_only': True,
+                    'unexpected': 'private-option-value',
+                    mount_kind: None,
+                }
+
+                self.service['volumes'].append(binding)
+
+                with self.assertRaises(ValueError) as refusal:
+                    service_probe(self.rendered, 'provider', self.image, self.prefix, [], [binding])
+
+                self.assertIn("unsupported_mount_fields=['unexpected']", str(refusal.exception))
+                self.assertNotIn('private-option-value', str(refusal.exception))
+                self.assertFalse(self.prefix.with_suffix('.image').exists())
