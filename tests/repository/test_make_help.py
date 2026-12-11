@@ -4,6 +4,7 @@ from tools.container_guard import require_container
 
 require_container()
 
+import os
 import re
 import subprocess
 import unittest
@@ -37,6 +38,47 @@ class MakeHelpTests(unittest.TestCase):
 
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertIn("PACKAGE_EXPORT " + exported + "\n", result.stdout)
+
+    def test_sdk_test_actions_use_common_retention_before_starting_work(self) -> None:
+        """Real recipe dispatch keeps action names out of operation-name grammar."""
+
+        command = """
+source "$1"
+sdk_begin() {
+    printf '%s ' "$1" "$2" "$3"
+    exit 0
+}
+sdk_main "$2"
+"""
+
+        environment = os.environ | {
+            "HUB_RELEASE_ROOT": str(ROOT / "host"),
+            "PACKAGE_INPUT_ORIGIN": "undefined",
+            "TEST_PATTERN_INPUT_ORIGIN": "undefined",
+            "FUZZ_PROFILE_INPUT_ORIGIN": "undefined",
+        }
+
+        for action in ("unit", "native", "contract", "integration", "integration/delivery", "fuzz"):
+            with self.subTest(action=action):
+                selected = subprocess.run(
+                    [
+                        "bash",
+                        "-eu",
+                        "-c",
+                        command,
+                        "sdk-operation-probe",
+                        str(ROOT / "packages/provider-core/sdk_build/provider_core.sh"),
+                        action,
+                    ],
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+
+                self.assertEqual(0, selected.returncode, selected.stderr)
+                self.assertEqual(["test", "provider-core", f"provider-core/{action}"], selected.stdout.split())
 
     def test_help_names_effective_make_targets(self):
         completed_process = subprocess.run(

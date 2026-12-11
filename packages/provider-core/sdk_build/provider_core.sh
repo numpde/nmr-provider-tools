@@ -25,8 +25,8 @@ sdk_environment() {
 }
 
 sdk_begin() {
-    local purpose=$1 product=$2
-    shift 2
+    local purpose=$1 product=$2 profile=$3
+    shift 3
     source "$sdk_tools/operator.sh" "$sdk_root"
     wheelhouse_directory=
     local role
@@ -39,7 +39,7 @@ sdk_begin() {
     source "$sdk_tools/docker_context.sh"
     select_docker_context
     source "$sdk_tools/container_operation.sh"
-    operation_begin --exclusive "$sdk_root" "$purpose" "$product" result.json
+    operation_begin --exclusive "$sdk_root" "$purpose" "$profile" result.json
     sdk_product=$product
     sdk_revision=$operation_source_revision
     sdk_source=$operation_record_run/inputs/repository
@@ -203,7 +203,11 @@ sdk_main() {
     if [[ $action == build || $action == package ]]; then roles+=(acquisition-bootstrap); fi
     if [[ $action != build ]]; then roles+=(qualification); fi
     if [[ $product == nmr-diagnostics ]]; then roles=(diagnostics-backend); fi
-    sdk_begin "sdk-$action" "$product" "${roles[@]}"
+    if [[ $action == build || $action == package ]]; then
+        sdk_begin "sdk-$action" "$product" "$product" "${roles[@]}"
+    else
+        sdk_begin test "$product" "$product/$action" "${roles[@]}"
+    fi
     sdk_artifacts=$operation_record_run/outputs/artifacts
     if [[ $action == build || $action == package ]]; then
         local selected_path

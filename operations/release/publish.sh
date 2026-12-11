@@ -100,7 +100,7 @@ if [[ $action == prepare ]]; then
     scratch=$OUTPUT_INPUT
     roles=(backend native api qualification acquisition-bootstrap)
     if [[ $package == nmr-diagnostics ]]; then roles=(diagnostics-backend); fi
-    sdk_begin release-prepare "$package" "${roles[@]}"
+    sdk_begin release-prepare "$package" "$package" "${roles[@]}"
     [[ $sdk_revision == "$commit" ]] || fail 'Source changed before release capture; prepare the intended committed revision.'
     mkdir -m 700 -- "$scratch/artifacts"
     cp -- "${notes[0]}" "$scratch/release-notes.md"

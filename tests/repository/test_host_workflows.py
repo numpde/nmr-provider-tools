@@ -240,30 +240,67 @@ class RunLifecycleTests(unittest.TestCase):
         )
 
     def test_successful_test_releases_capture_but_keeps_result_and_image_ownership(self) -> None:
-        """A finished test needs its result and ownership facts after its workers retire."""
+        """Current and historical test lanes share one success-only retention policy."""
         image_id = 'sha256:' + 'b' * 64
 
-        test_run = work.allocate_run(
-            self.root,
-            'test',
-            {
-                'profile': 'provider',
-                'engine': 'unix:///fixture.sock',
-                'dependencies': [],
-                'temporary_images': [{'id': image_id, 'tag': None}],
-            },
-            'tests.json',
-        )
+        for operation_name in ('test', 'sdk-unit', 'sdk-native', 'sdk-contract', 'sdk-integration', 'sdk-fuzz'):
+            with self.subTest(operation_name=operation_name):
+                self.now += timedelta(seconds=1)
 
-        (test_run / 'inputs/repository').mkdir()
-        (test_run / 'inputs/repository/test.py').write_text('captured suite')
-        published = work.complete_run(self.root, test_run, {'source_sha256': 'c' * 64}, 'success')
+                test_run = work.allocate_run(
+                    self.root,
+                    operation_name,
+                    {
+                        'profile': 'provider-core',
+                        'engine': 'unix:///fixture.sock',
+                        'dependencies': [],
+                        'temporary_images': [{'id': image_id, 'tag': None}],
+                    },
+                    'tests.json',
+                )
 
-        self.assertEqual(['request.json'], sorted(path.name for path in (published / 'inputs').iterdir()))
-        self.assertEqual('c' * 64, work.read_record(published / 'tests.json')['source_sha256'])
-        retained = work.run_snapshot(self.root / 'tmp')[0][published.name]
+                (test_run / 'inputs/repository').mkdir()
+                (test_run / 'inputs/repository/test.py').write_text('captured suite')
+                (test_run / 'logs/test.log').write_text('retained test evidence')
+                published = work.complete_run(self.root, test_run, {'source_sha256': 'c' * 64}, 'success')
 
-        self.assertEqual({('unix:///fixture.sock', image_id, None)}, work.unretired_image_facts(retained))
+                work.clean_runs(self.root)
+
+                self.assertEqual(['request.json'], sorted(path.name for path in (published / 'inputs').iterdir()))
+                self.assertEqual('c' * 64, work.read_record(published / 'tests.json')['source_sha256'])
+                self.assertEqual('retained test evidence', (published / 'logs/test.log').read_text())
+                retained = work.run_snapshot(self.root / 'tmp')[0][published.name]
+
+                self.assertEqual({('unix:///fixture.sock', image_id, None)}, work.unretired_image_facts(retained))
+
+    def test_sdk_compaction_preserves_unsettled_and_non_test_captures(self) -> None:
+        """A legacy-looking name alone grants no permission to drop captured inputs."""
+
+        for (operation_name, profile, outcome) in (
+            ('sdk-unit', 'provider-core', 'failure'),
+            ('sdk-unit', 'provider-core', None),
+            ('sdk-native', None, None),
+            ('sdk-unit', 'another-product', 'success'),
+            ('sdk-build', 'provider-core', 'success'),
+            ('sdk-package', 'provider-core', 'success'),
+            ('sdk-unrelated', 'provider-core', 'success'),
+            ('release-prepare', 'provider-core', 'success'),
+        ):
+            with self.subTest(operation_name=operation_name, profile=profile, outcome=outcome):
+                self.now += timedelta(seconds=1)
+
+                request = {'engine': 'unix:///fixture.sock', 'dependencies': []}
+
+                if profile is not None:
+                    request['profile'] = profile
+
+                run = work.allocate_run(self.root, operation_name, request, 'result.json')
+
+                (run / 'inputs/payload').write_text('still required capture')
+                retained = run if outcome is None else work.complete_run(self.root, run, {}, outcome)
+
+                work.clean_runs(self.root)
+                self.assertEqual('still required capture', (retained / 'inputs/payload').read_text())
 
     def test_failed_pending_and_incomplete_builds_keep_their_captures(self) -> None:
         """Early compaction cannot reinterpret failure, unfinished work or lost selector evidence."""

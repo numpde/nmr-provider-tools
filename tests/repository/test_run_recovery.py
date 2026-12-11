@@ -111,6 +111,31 @@ class RunRecoveryTests(unittest.TestCase):
 
         self.assertEqual(set(), work.unretired_image_facts(retained))
 
+    def test_test_wrapper_recovery_preserves_uncertainty_and_input_capture(self) -> None:
+        """A dead test wrapper can retire without inventing a test result."""
+        original = self.allocate('test', 'result.json')
+
+        (original / 'inputs/suite.py').write_text('retained failed test input')
+
+        for receipt_name in ('container-ids', 'container-ids-after', 'containers.jsonl'):
+            (self.recovery / 'inputs' / receipt_name).write_text('')
+
+        with patch.object(run_recovery, 'require_no_engine_clients'):
+            closed = run_recovery.reconcile(
+                recovery_run=self.recovery,
+                checkout_root=self.checkout,
+                engine_endpoint=self.endpoint,
+                run_name=original.name,
+            )
+
+        outcome = work.read_record(closed / 'result.json')
+
+        self.assertEqual('abandoned', outcome['wrapper_state'])
+        self.assertIsNone(outcome['original_exit_status'])
+        self.assertEqual('unknown', outcome['original_effect_outcome'])
+        self.assertNotIn('exit_status', outcome)
+        self.assertEqual('retained failed test input', (closed / 'inputs/suite.py').read_text())
+
     def test_preservation_retries_without_replacing_original_bytes(self) -> None:
         """A failed publication can retry after its exact raw output was preserved."""
         original_bytes = b'{"partly-written":'
