@@ -1,7 +1,10 @@
 """Abandoned wrappers close only with complete current borrower evidence."""
 
 import json
+import ctypes
 import os
+import signal
+import time
 import subprocess
 import sys
 import tempfile
@@ -9,6 +12,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
+from contextlib import suppress
 
 from tools.container_guard import require_container
 
@@ -69,7 +73,7 @@ class RunRecoveryTests(unittest.TestCase):
 
         self.assertEqual('unknown', work.read_record(closed / 'deployment.json')['original_effect_outcome'])
 
-    def test_recovery_cli_preserves_partial_bytes_and_unknown_original_result(self) -> None:
+    def test_recovery_cli_preserves_unknown_result_while_unrelated_client_runs(self) -> None:
         """A partial domain result survives without becoming admitted image output."""
         original_bytes = b'{"images":[{"id":"partial"}],"compose_completed":true}\n'
 
@@ -78,21 +82,47 @@ class RunRecoveryTests(unittest.TestCase):
         for receipt_name in ('container-ids', 'container-ids-after', 'containers.jsonl'):
             (self.recovery / 'inputs' / receipt_name).write_text('')
 
-        recovered = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed CLI and owned fixture.
-            [
-                sys.executable,
-                '-B',
-                str(ROOT / 'host/hub/run_recovery.py'),
-                str(self.recovery),
-                str(self.checkout),
-                self.endpoint,
-                self.original.name,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
+        unrelated_root = self.checkout / 'unrelated'
+
+        unrelated_root.mkdir()
+        unrelated_ready = unrelated_root / 'ready'
+
+        unrelated_client = subprocess.Popen(
+            [sys.executable, '-B', str(Path(__file__).resolve()), '--unrelated-client', str(unrelated_ready)],
+            cwd=unrelated_root,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
+
+        try:
+            deadline = time.monotonic() + 5
+
+            while not unrelated_ready.exists():
+                self.assertIsNone(unrelated_client.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+
+            recovered = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed CLI and owned fixture.
+                [
+                    sys.executable,
+                    '-B',
+                    str(ROOT / 'host/hub/run_recovery.py'),
+                    str(self.recovery),
+                    str(self.checkout),
+                    self.endpoint,
+                    self.original.name,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+
+            self.assertIsNone(unrelated_client.poll())
+        finally:
+            unrelated_client.terminate()
+            unrelated_client.wait(timeout=5)
 
         self.assertEqual(0, recovered.returncode, recovered.stderr)
         published = Path(recovered.stdout.strip())
@@ -105,6 +135,10 @@ class RunRecoveryTests(unittest.TestCase):
         self.assertNotIn('images', result)
         self.assertEqual(original_bytes, (published / result['original_output']).read_bytes())
         self.assertEqual(self.recovery.name, result['recovery_run'])
+        proof = work.read_record(self.recovery / 'reconciliation.json')
+
+        self.assertEqual('exclusive-checkout-lease', proof['owner_exclusion'])
+        self.assertNotIn('native_clients_absent', proof)
         work.complete_run(self.checkout, self.recovery, None, 'success')
         work.require_settled_engine_runs(self.checkout, self.endpoint)
         retained = work.run_snapshot(self.checkout / 'tmp')[0][published.name]
@@ -120,13 +154,12 @@ class RunRecoveryTests(unittest.TestCase):
         for receipt_name in ('container-ids', 'container-ids-after', 'containers.jsonl'):
             (self.recovery / 'inputs' / receipt_name).write_text('')
 
-        with patch.object(run_recovery, 'require_no_engine_clients'):
-            closed = run_recovery.reconcile(
-                recovery_run=self.recovery,
-                checkout_root=self.checkout,
-                engine_endpoint=self.endpoint,
-                run_name=original.name,
-            )
+        closed = run_recovery.reconcile(
+            recovery_run=self.recovery,
+            checkout_root=self.checkout,
+            engine_endpoint=self.endpoint,
+            run_name=original.name,
+        )
 
         outcome = work.read_record(closed / 'result.json')
 
@@ -322,57 +355,182 @@ class RunRecoveryTests(unittest.TestCase):
 
         self.assertTrue(self.original.is_dir())
 
-    def test_native_client_and_incomplete_process_evidence_refuse_recovery(self) -> None:
-        """A live or uninspectable native client cannot be treated as absent."""
-        process_root = self.checkout / 'proc'
-        process = process_root / '123'
+    def test_native_client_lease_survives_wrapper_death(self) -> None:
+        """Only retirement of the inherited native owner permits recovery."""
+        self.native_lease_witness(kill_wrapper=True)
 
-        process.mkdir(parents=True)
-        (process / 'cmdline').write_bytes(b'docker\0SECRET\0')
-        executable = process / 'exe'
+    def test_native_client_lease_releases_after_normal_owner_retirement(self) -> None:
+        """Normal completion releases the existing checkout lease without a scan."""
+        self.native_lease_witness(kill_wrapper=False)
 
-        for binary in ('docker', 'docker-buildx', 'buildx', 'docker (deleted)'):
-            with self.subTest(binary=binary):
-                (process / 'comm').write_text(binary.removesuffix(' (deleted)') + '\n')
-                executable.symlink_to('/usr/bin/' + binary)
+    def native_lease_witness(self, *, kill_wrapper: bool) -> None:
+        """Exercise inherited lease ownership through the actual native anchor."""
+        ready = self.checkout / 'native-ready.json'
+        release = self.checkout / 'native-release'
+        finished = self.checkout / 'native-finished'
+        stderr_path = self.checkout / 'native-stderr'
 
-                with self.assertRaises(RuntimeError) as refusal:
-                    run_recovery.require_no_engine_clients(process_root=process_root)
+        wrapper_program = """
+set -eu
+source "$1/image_lifecycle.sh"
+source "$1/inference_native.sh"
+image_lifecycle_lock shared "$2"
+inference_native 'native lease witness' untimed stdio "$3" -B "$4" "$2" "$5" "$6" "$7"
+"""
 
-                self.assertNotIn('SECRET', str(refusal.exception))
-                executable.unlink()
+        with stderr_path.open('w') as stderr:
+            wrapper = subprocess.Popen(
+                [
+                    'bash',
+                    '-c',
+                    wrapper_program,
+                    'native-lease-witness',
+                    str(ROOT / 'host/tools'),
+                    str(self.checkout),
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    str(ready),
+                    str(release),
+                    str(finished),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
+                start_new_session=True,
+            )
 
-        with self.assertRaisesRegex(RuntimeError, 'evidence changed'):
-            run_recovery.require_no_engine_clients(process_root=process_root)
+            observed = None
+            anchor_retired = False
 
-        executable.symlink_to('/usr/bin/python3')
-        run_recovery.require_no_engine_clients(process_root=process_root)
+            try:
+                deadline = time.monotonic() + 10
 
-        with patch.object(Path, 'readlink', side_effect=PermissionError('process denied')):
-            with self.assertRaises(PermissionError):
-                run_recovery.require_no_engine_clients(process_root=process_root)
+                while not ready.exists():
+                    self.assertIsNone(wrapper.poll(), stderr_path.read_text())
+                    self.assertLess(time.monotonic(), deadline, stderr_path.read_text())
+                    time.sleep(0.01)
 
-        (process / 'cmdline').write_bytes(b'')
-        run_recovery.require_no_engine_clients(process_root=process_root)
+                observed = json.loads(ready.read_text())
 
-    def test_unrelated_protected_process_does_not_need_executable_inspection(self) -> None:
-        """The user service manager cannot make native-client discovery unusable."""
-        process_root = self.checkout / 'proc'
-        process = process_root / '123'
+                self.assertGreater(observed['closed_checkout_fds'], 0)
+                self.assert_recovery_lease_blocked()
 
-        process.mkdir(parents=True)
-        (process / 'comm').write_text('systemd\n')
-        (process / 'cmdline').write_bytes(b'systemd\0SECRET\0')
+                if kill_wrapper:
+                    wrapper.kill()
+                    wrapper.wait(timeout=5)
+                    self.assert_recovery_lease_blocked()
 
-        with patch.object(Path, 'readlink', side_effect=PermissionError('process denied')) as inspect_executable:
-            run_recovery.require_no_engine_clients(process_root=process_root)
-            inspect_executable.assert_not_called()
+                release.touch()
 
-            (process / 'comm').write_text('docker\n')
+                if kill_wrapper:
+                    deadline = time.monotonic() + 5
 
-            with self.assertRaises(PermissionError):
-                run_recovery.require_no_engine_clients(process_root=process_root)
+                    while not finished.exists():
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(0.01)
 
-        with patch.object(Path, 'read_text', side_effect=PermissionError('process identity denied')):
-            with self.assertRaises(PermissionError):
-                run_recovery.require_no_engine_clients(process_root=process_root)
+                    # The child closed its lease FD; the original native anchor
+                    # still owns retirement after its wrapper has died.
+                    self.assert_recovery_lease_blocked()
+
+                    os.killpg(observed['anchor'], signal.SIGKILL)
+                    anchor_retired = True
+                else:
+                    wrapper_status = wrapper.wait(timeout=10)
+                    anchor_retired = (wrapper_status == 0)
+
+                    self.assertEqual(0, wrapper_status, stderr_path.read_text())
+
+                available = subprocess.run(
+                    ['flock', '--exclusive', '--wait', '5', str(self.checkout), 'true'],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+
+                self.assertEqual(0, available.returncode, available.stderr)
+            finally:
+                release.touch()
+
+                if wrapper.poll() is None:
+                    wrapper.terminate()
+
+                    try:
+                        wrapper.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        wrapper.kill()
+                        wrapper.wait(timeout=5)
+
+                if (observed is not None) and (not anchor_retired):
+                    with suppress(ProcessLookupError):
+                        os.killpg(observed['anchor'], signal.SIGKILL)
+
+    def assert_recovery_lease_blocked(self) -> None:
+        """A live native owner prevents recovery's actual entrypoint dispatch."""
+        existing_runs = set((self.checkout / 'tmp').iterdir())
+
+        rejected = subprocess.run(
+            [
+                'bash',
+                str(ROOT / 'host/tools/run_recovery.sh'),
+                str(self.checkout),
+                self.endpoint,
+                self.original.name,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+
+        self.assertEqual(75, rejected.returncode, rejected.stderr)
+        self.assertIn('exclusive checkout lease', rejected.stderr)
+        self.assertIn(str(self.checkout), rejected.stderr)
+        self.assertIn('ownership is unproven', rejected.stderr)
+        self.assertIn('retire before retrying', rejected.stderr)
+        self.assertEqual(existing_runs, set((self.checkout / 'tmp').iterdir()))
+        self.assertTrue(self.original.is_dir())
+        self.assertFalse((self.original / 'images.json').exists())
+
+
+def native_lease_client() -> None:
+    """Drop the child's checkout FDs so the witness depends on its real anchor."""
+    (checkout, ready, release, finished) = map(Path, sys.argv[1:])
+    lease_fds = []
+
+    for descriptor in Path('/proc/self/fd').iterdir():
+        try:
+            if descriptor.readlink() == checkout:
+                lease_fds.append(int(descriptor.name))
+        except FileNotFoundError:
+            continue  # The descriptor enumerator may have closed its own FD.
+
+    for descriptor in lease_fds:
+        os.close(descriptor)
+
+    pending = ready.with_suffix('.pending')
+
+    pending.write_text(json.dumps({'pid': os.getpid(), 'anchor': os.getppid(), 'closed_checkout_fds': len(lease_fds)}))
+    pending.replace(ready)
+    deadline = time.monotonic() + 30
+
+    while not release.exists():
+        if not (time.monotonic() < deadline):
+            raise TimeoutError('Native lease fixture was not released')
+
+        time.sleep(0.01)
+
+    finished.touch()
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == '--unrelated-client':
+        # A real comm name triggers the former global veto without an executable
+        # on the checker's intentionally noexec fixture mount.
+        if ctypes.CDLL(None, use_errno=True).prctl(15, b'docker', 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), 'Cannot name the unrelated client fixture')
+
+        Path(sys.argv[2]).touch()
+        time.sleep(30)
+    else:
+        native_lease_client()

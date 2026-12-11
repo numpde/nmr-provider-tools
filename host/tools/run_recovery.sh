@@ -29,6 +29,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     recovery_root=$1 recovery_endpoint=$2 recovery_target=$3
     export NMR_SELECTED_DOCKER_ENDPOINT=$recovery_endpoint
     source "$recovery_tools/container_operation.sh"
+    # The inherited checkout lease excludes native owners before any probe.
     operation_begin --exclusive "$recovery_root" reconcile "$recovery_target" reconciliation.json
     recovery_abandon_wrapper "$recovery_root" "$recovery_endpoint" "$recovery_target" "$operation_record_run/inputs"
     operation_success='Abandoned wrapper reconciled; its original exit status and effect outcome remain unknown.'

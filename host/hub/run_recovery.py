@@ -1,7 +1,11 @@
-"""Reconcile one abandoned wrapper using current cooperative-owner evidence."""
+"""Reconcile one abandoned wrapper under the shell owner's exclusive lease.
+
+Maintained build, test and deployment clients inherit the checkout lease through
+native retirement. Complete engine borrower evidence supplements that authority;
+unrelated process names establish neither ownership nor a reason to block.
+"""
 
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -9,42 +13,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from hub.work import RUN_NAME, abandon_run, write_record
-
-
-def require_no_engine_clients(*, process_root: Path = Path('/proc')) -> None:
-    """Refuse while any same-user native Docker or Buildx client remains."""
-    native_client_names = ('docker', 'docker-buildx', 'buildx')
-
-    for process_directory in process_root.iterdir():
-        if not process_directory.name.isdecimal():
-            continue
-
-        try:
-            if process_directory.stat().st_uid != os.getuid():
-                continue
-
-            # Our native clients keep their executable names as kernel comm.
-            # Unrelated protected processes need no executable-inspection grant.
-            process_name = (process_directory / 'comm').read_text().removesuffix('\n')
-
-            if process_name not in native_client_names:
-                continue
-
-            with (process_directory / 'cmdline').open('rb') as command_stream:
-                if not command_stream.read(1):
-                    continue
-
-            executable_name = (process_directory / 'exe').readlink().name.removesuffix(' (deleted)')
-        except FileNotFoundError:
-            if process_directory.exists():
-                raise RuntimeError(
-                    f'Cannot reconcile a wrapper: native-client evidence changed for live PID {process_directory.name}; retry after its owner finishes'
-                ) from None
-
-            continue  # Exited processes cannot retain native client work.
-
-        if executable_name in native_client_names:
-            raise RuntimeError(f'Cannot reconcile a wrapper while {executable_name=} at {process_directory.name=} remains; let its owner finish')
 
 
 def require_no_input_borrowers(*, run_directory: Path, inventory: str, observations: str) -> None:
@@ -111,7 +79,12 @@ def reconcile(
     run_name: str,
     evidence_directory: Path | None = None,
 ) -> Path:
-    """Check current borrowers, then publish only the abandoned wrapper state."""
+    """Check borrowers while the caller holds the exclusive checkout lease.
+
+    The maintained shell owner retains that lease across probes and publication,
+    excluding original cooperative clients/anchors even after wrapper death.
+    Closing this record establishes no original command result or effect outcome.
+    """
 
     if not ((RUN_NAME.fullmatch(run_name) is not None) and run_name.endswith('.in-progress')):
         raise ValueError('Cannot reconcile a wrapper: RUN must name one dated .in-progress directory in this checkout')
@@ -134,8 +107,6 @@ def reconcile(
         observations=(captured_inputs / 'containers.jsonl').read_text(),
     )
 
-    require_no_engine_clients()
-
     reconciled_run = abandon_run(
         checkout_root,
         run_directory,
@@ -150,7 +121,7 @@ def reconcile(
         {
             'reconciled_run': reconciled_run.name,
             'original_effect_outcome': 'unknown',
-            'native_clients_absent': True,
+            'owner_exclusion': 'exclusive-checkout-lease',
             'input_borrowers_absent': True,
         },
     )
