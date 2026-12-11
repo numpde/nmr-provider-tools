@@ -1,9 +1,9 @@
 {
   "inputs": {
-    "requirements/acquisition-bootstrap.pyproject.toml": "ea05af7ca23ba2bc5d3e5906185ae01df38583c5f0e25d3703641be77a1b00d6"
+    "requirements/acquisition-bootstrap.pyproject.toml": "2fff1960b43a97c9aec9e823c7a0b2286f92444afabe6114286b4b041e9812cc"
   },
   "metadata": {
-    "cc03b2a5c6bee9e2b21143d87a43898cf637f4f6f4f607f3c7fa316694d81662": "064006112075750496ca4476e4d439ccd78381ff67456c8ed2745f3609ff245b",
+    "bb1d00419d27137e67b14ceb7e6e8cd389b3976da6476079ea06ae58ce6a61cf": "136731aecd4c0e4f41c3424467856243d3700eda97b06383943ca250dc0f9d4c",
     "e0d464617bc24fb9511cf668ce67ea87efdcfec19d60ac149ad301065058f443": "c280a9b9431806af46f0b00818f99d823529aa9dc04b0e8f407e7c00d1b16cce"
   },
   "requested-groups": [],
@@ -12,16 +12,16 @@
     "lock-version": "1.0",
     "packages": [
       {
-        "index": "https://github.com/numpde/container-tools/releases/download/v0.3.6/linux_idmap-0.3.6-py3-none-any.whl",
+        "index": "https://github.com/numpde/container-tools/releases/download/v0.3.7/linux_idmap-0.3.7-py3-none-any.whl",
         "name": "linux-idmap",
-        "version": "0.3.6",
+        "version": "0.3.7",
         "wheels": [
           {
             "hashes": {
-              "sha256": "cc03b2a5c6bee9e2b21143d87a43898cf637f4f6f4f607f3c7fa316694d81662"
+              "sha256": "bb1d00419d27137e67b14ceb7e6e8cd389b3976da6476079ea06ae58ce6a61cf"
             },
-            "name": "linux_idmap-0.3.6-py3-none-any.whl",
-            "url": "https://github.com/numpde/container-tools/releases/download/v0.3.6/linux_idmap-0.3.6-py3-none-any.whl"
+            "name": "linux_idmap-0.3.7-py3-none-any.whl",
+            "url": "https://github.com/numpde/container-tools/releases/download/v0.3.7/linux_idmap-0.3.7-py3-none-any.whl"
           }
         ]
       },
