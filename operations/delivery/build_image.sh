@@ -15,7 +15,6 @@ uid=$(id -u) gid=$(id -g)
     printf '%s\n' 'Run delivery assembly as a nonzero caller with a mountable checkout path.' >&2; exit 2;
 }
 if "$acquire"; then
-    source "$HUB_RELEASE_ROOT/tools/operator.sh" "$root"
     route=$(choose_network_interface "${NETWORK_INTERFACE_INPUT-}" "${NETWORK_INTERFACE_INPUT_ORIGIN-}")
 fi
 source "$HUB_RELEASE_ROOT/tools/image_build.sh"
