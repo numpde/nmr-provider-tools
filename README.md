@@ -212,7 +212,12 @@ retention references while another producer keeps the shared image. An unknown
 reference within the same repository blocks that whole repository, because
 Docker can remove digest references alongside a tag. Shared public Compose
 names stay protected while foreign references remain. Complete ID absence alone
-marks an image retired. Removal never uses force. Other users of the same Docker
+marks an image retired. Individual reference removal uses owned immutable digest
+names and private retention tags. Public mutable tags are removed only through
+the inspected image ID. Retirement rechecks that ID after releasing private
+references so a remaining single public tag needs no second cleanup run.
+Multiple remaining public tags keep an image retained. Removal never uses force.
+Other users of the same Docker
 daemon can race reinspection and removal, including rebinding a mutable name.
 
 

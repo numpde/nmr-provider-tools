@@ -111,6 +111,61 @@ class ImageRetirementTests(unittest.TestCase):
         self.assertIn((self.image_id, private_tag), image_retirement.removal_targets([initial_image], ownership))
         self.assertIn((self.image_id, private_tag), image_retirement.removal_targets([remaining_image], ownership))
 
+    def test_public_mutable_names_are_never_reference_removal_targets(self) -> None:
+        """An engine name that another checkout can rebind grants no deletion authority."""
+        private_tag = image_identity.build_output_tag(pathlib.Path('/fixture/owner'), 'provider')
+        public_tags = [self.owned_tag, 'registry.example:5000/provider:previous']
+        public_digest = 'registry.example:5000/provider@' + self.image_id
+        owned_aliases = [*public_tags, private_tag, public_digest]
+        ownership = {'owned': {self.image_id: owned_aliases}, 'protected': []}
+        observed_image = self.image | {'RepoTags': [*public_tags, private_tag], 'RepoDigests': [public_digest]}
+
+        self.assertEqual(
+            {(self.image_id, private_tag), (self.image_id, public_digest)},
+            set(image_retirement.removal_targets([observed_image], ownership)),
+        )
+
+    def test_private_reference_release_plans_a_fresh_id_check_in_the_same_run(self) -> None:
+        """Planning may defer an ID target, but live eligibility must still admit it."""
+        private_tag = image_identity.build_output_tag(pathlib.Path('/fixture/owner'), 'provider')
+        ownership = {'owned': {self.image_id: [self.owned_tag, private_tag]}, 'protected': []}
+        initial_image = self.image | {'RepoTags': [self.owned_tag, private_tag]}
+
+        with tempfile.TemporaryDirectory() as directory_name:
+            operation_run = pathlib.Path(directory_name)
+            captured_inputs = operation_run / 'inputs'
+
+            captured_inputs.mkdir()
+            work.write_record(captured_inputs / 'ownership.json', ownership)
+            inspection_path = captured_inputs / 'inspection.jsonl'
+
+            for (phase, observed_image, expected) in (
+                ('select', initial_image, [self.image_id, private_tag, self.image_id, self.image_id]),
+                ('eligible', initial_image, [self.image_id, private_tag]),
+                ('eligible', self.image, [self.image_id, self.image_id]),
+            ):
+                with self.subTest(phase=phase, observed_image=observed_image):
+                    inspection_path.write_text(json.dumps(observed_image) + '\n')
+
+                    projected = (
+                        subprocess.run(  # ruffer: ignore[ruff-S603] -- Actual projection over owned fixture receipts.
+                            [
+                                sys.executable,
+                                '-B',
+                                str(ROOT / 'host/hub/image_retirement.py'),
+                                phase,
+                                str(operation_run),
+                                str(inspection_path),
+                            ],
+                            capture_output=True,
+                            check=False,
+                            timeout=10,
+                        )
+                    )
+
+                    self.assertEqual(0, projected.returncode, projected.stderr)
+                    self.assertEqual(expected, projected.stdout.decode().removesuffix('\0').split('\0'))
+
     def test_digest_admission_distinguishes_new_native_aliases_from_existing_and_foreign_names(self) -> None:
         """A build claims only new native aliases of its exact declared output."""
         repository = 'registry.example:5000/team/checker'

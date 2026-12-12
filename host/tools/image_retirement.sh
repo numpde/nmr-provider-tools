@@ -7,14 +7,12 @@
 retirement_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
 retirement_facts() {
-    # Hold one declaration revision for this transaction. Published ownership
-    # facts still refresh before each mutation, alongside live engine aliases.
-    if [[ ! -e $retirement_run/inputs/declaration.json ]]; then
-        operation_call 'render image declarations' 30 stdio "${engine[@]}" compose \
-            --project-directory "$retirement_root" --env-file /dev/null \
-            -f "$retirement_root/compose/images.yaml" config --no-path-resolution --format json \
-            > "$retirement_run/inputs/declaration.json" || return "$?"
-    fi
+    # The exclusive checkout lease fixes declarations and published ownership.
+    # Live engine aliases and container borrowers still refresh per candidate.
+    operation_call 'render image declarations' 30 stdio "${engine[@]}" compose \
+        --project-directory "$retirement_root" --env-file /dev/null \
+        -f "$retirement_root/compose/images.yaml" config --no-path-resolution --format json \
+        > "$retirement_run/inputs/declaration.json" || return "$?"
     operation_call 'select owned image outputs' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" facts "$retirement_run" "$retirement_root" "$NMR_SELECTED_DOCKER_ENDPOINT"
 }
@@ -100,7 +98,6 @@ image_retirement_run() {
         [[ ! -s $retirement_run/inputs/borrowers ]] || continue
         retirement_inspect_or_absent "$identifier" "$retirement_run/inputs/current-image.jsonl"
         "$retirement_image_present" || continue
-        retirement_facts > "$retirement_run/inputs/ownership.json"
         operation_call 'recheck image eligibility' 30 stdio python3 -I -S -B \
             "$retirement_tools/../hub/image_retirement.py" eligible "$retirement_run" "$retirement_run/inputs/current-image.jsonl" \
             > "$retirement_run/inputs/eligible"

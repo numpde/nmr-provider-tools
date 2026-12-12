@@ -274,7 +274,10 @@ def removal_targets(inspected_images: list[dict[str, Any]], image_ownership: dic
             if
             (alias in known_aliases) and
             (reference_repository(alias) not in blocked_repositories) and
-            ((not blocked_repositories) or is_build_repository(reference_repository(alias)))
+            (
+                is_build_repository(reference_repository(alias)) or
+                ((not blocked_repositories) and (alias in (inspected_image['RepoDigests'] or [])))
+            )
         )
 
     return list(dict.fromkeys(targets))
@@ -328,6 +331,20 @@ def main() -> None:
                     for (image_id, reference) in selected_targets
                     if (image_id == reference) or (image_id not in whole_images)
                 ]
+
+                # Recheck the ID after releasing its private aliases. A single
+                # remaining public tag can then use the original ID-only lane.
+                selected_targets = list(
+                    dict.fromkeys(
+                        [
+                            *selected_targets,
+                            *(
+                                (image_id, image_id)
+                                for (image_id, _reference) in selected_targets
+                            ),
+                        ]
+                    )
+                )
 
             sys.stdout.buffer.write(
                 b''.join(
