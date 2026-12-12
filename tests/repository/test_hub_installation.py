@@ -325,6 +325,69 @@ class HubInstallationTests(unittest.TestCase):
                 (hub_directory / f'bootstrap/{member_name}').read_bytes()
             )
 
+    def test_failed_update_does_not_claim_an_unconfirmed_selector_was_unchanged(self) -> None:
+        """Both update kinds preserve uncertainty on either side of publication."""
+
+        for kind in ('hub', 'tool'):
+            for publish_before_failure in (False, True):
+                with self.subTest(kind=kind, publish_before_failure=publish_before_failure):
+                    checkout = self.root / f'{kind}-{publish_before_failure}'
+
+                    checkout.mkdir()
+
+                    version = self.update_version if kind == 'hub' else '0.3.3'
+                    run = self.owner.begin_update(checkout, version, kind=kind)
+
+                    if kind == 'hub':
+                        self.update_from_public_release(run)
+                        selector = checkout / 'hub/release.json'
+                        expected_selection = self.update_pin
+                        publication_owner = self.owner
+                        publication_name = 'publish_directory'
+                    else:
+                        selector = checkout / 'builds/wheelhouse-release.json'
+
+                        expected_selection = {
+                            'name': 'wheelhouse-0.3.3.pyz',
+                            'url': 'https://github.com/numpde/wheelhouse/releases/download/v0.3.3/wheelhouse.pyz',
+                            'sha256': 'a' * 64,
+                        }
+
+                        (run / 'inputs/selector.json').write_text(json.dumps(expected_selection))
+                        publication_owner = Path
+                        publication_name = 'replace'
+
+                    publish = getattr(publication_owner, publication_name)
+                    failure = OSError('publication acknowledgement lost')
+
+                    def fail_publication(*arguments: Path, **options: object) -> Path | None:
+                        if (kind == 'tool') and (arguments[1] != selector):
+                            return publish(*arguments, **options)
+
+                        if publish_before_failure:
+                            publish(*arguments, **options)
+
+                        raise failure
+
+                    with (
+                        patch.object(publication_owner, publication_name, new=fail_publication),
+                        self.assertRaises(OSError) as raised,
+                    ):
+                        self.owner.finish_update(run, 0)
+
+                    self.assertIs(failure, raised.exception)
+                    self.assertEqual(publish_before_failure, selector.exists())
+
+                    if publish_before_failure:
+                        self.assertEqual(expected_selection, json.loads(selector.read_bytes()))
+
+                    self.assertIn("selector_changed='unknown'", '\n'.join(raised.exception.__notes__))
+                    terminal = checkout / 'tmp' / run.name.replace('.in-progress', '.failed')
+                    facts = json.loads((terminal / 'result.json').read_bytes())
+
+                    self.assertEqual(('failure', 1), (facts['outcome'], facts['exit_status']))
+                    self.assertNotIn('selector_changed', facts)
+
     def test_published_hub_retry_does_not_exchange_pair_twice(self) -> None:
         """A failed run rename retries record publication without swapping the hub again."""
         self.install(self.checkout)

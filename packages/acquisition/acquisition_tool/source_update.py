@@ -944,10 +944,9 @@ def finish_update(run: pathlib.Path, status: int) -> pathlib.Path:
 
     except BaseException as primary:
         facts["exit_status"] = 1
+        selector_changed = facts.get("selector_changed", "unknown")
 
-        primary.add_note(
-            f"Release update inputs and logs: {run}; selector changed: {facts.get('selector_changed', False)}."
-        )
+        primary.add_note(f"Release update inputs and logs: {run=}, {selector_changed=}.")
 
         try:
             failed_run = complete_run(root, run, facts, "failure")
