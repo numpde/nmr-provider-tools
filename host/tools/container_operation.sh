@@ -182,6 +182,14 @@ operation_acquisition_retired() {
 }
 
 operation_can_dispatch() {
+    if [[ ${operation_active-false} != true ]]; then
+        printf '%s\n' 'Cannot dispatch a command without an active operation owner.' >&2
+        return 2
+    fi
+    if [[ $BASHPID != "$operation_owner_pid" ]]; then
+        printf '%s\n' 'Cannot dispatch an operation command from a subshell: cancellation and retirement facts must remain in the owning shell. Redirect output to a receipt and read it there.' >&2
+        return 2
+    fi
     if "$retain_operation"; then
         operation_diagnostic+=$'Cannot dispatch after an unresolved operation effect.\n'
         return 2

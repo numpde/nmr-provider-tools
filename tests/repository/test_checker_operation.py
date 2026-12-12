@@ -35,6 +35,42 @@ from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -
 
 
 class CheckerOperationTests(unittest.TestCase):
+    def test_subshell_dispatch_is_refused_before_effects_and_parent_remains_usable(self) -> None:
+        """Command substitution, grouping and backgrounding cannot lose owner facts."""
+
+        program = r'''set -euo pipefail
+source "$1/host/tools/container_operation.sh"
+operation_begin --host "$2"
+child_effect=$2/child-effect
+child_dispatch() {
+    operation_call 'forbidden child dispatch' untimed stdio bash -c 'printf child > "$1"' bash "$child_effect"
+}
+case "$3" in
+    substitution) if captured=$(child_dispatch); then exit 97; else child_status=$?; fi ;;
+    grouping) if (child_dispatch); then exit 97; else child_status=$?; fi ;;
+    background) child_dispatch & child_pid=$!; if wait "$child_pid"; then exit 97; else child_status=$?; fi ;;
+esac
+[[ $child_status == 2 ]]
+operation_call 'parent dispatch' untimed stdio bash -c 'printf parent > "$1"' bash "$2/parent-effect"
+'''
+
+        for invocation_form in ('substitution', 'grouping', 'background'):
+            with self.subTest(invocation_form=invocation_form), tempfile.TemporaryDirectory() as directory_name:
+                checkout_root = pathlib.Path(directory_name)
+
+                rejected = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed host-only owner and temporary fixture.
+                    ['/bin/bash', '-c', program, 'owner-scope-fixture', str(ROOT), str(checkout_root), invocation_form],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=15,
+                )
+
+                self.assertEqual(0, rejected.returncode, rejected.stderr)
+                self.assertIn('facts must remain in the owning shell', rejected.stderr)
+                self.assertFalse((checkout_root / 'child-effect').exists())
+                self.assertEqual('parent', (checkout_root / 'parent-effect').read_text())
+
     def test_unknown_test_suite_lists_declared_choices_before_identity_probe(self) -> None:
         """Reject an unknown suite with its declared choices before identity probing."""
         operation_run = self.directory / 'unknown-suite'
