@@ -2,3 +2,10 @@
 # Operation boundaries own contextual failure messages. Extra message variables
 # or one-off exception classes would separate those diagnostics from their cause.
 extend-ignore = ["EM101", "EM102", "TRY003"]
+
+[profile.priorities]
+# Formatting can succeed with unresolved names. Review interpreter failures
+# before advisory cleanup without suppressing any findings.
+"ruff:F821" = "high"
+"ruff:F823" = "high"
+"ruff:F811" = "high"
