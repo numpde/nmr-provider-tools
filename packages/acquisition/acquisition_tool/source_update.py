@@ -103,7 +103,7 @@ def read_pin(release_pin_path: pathlib.Path) -> ReleasePin:
     return release_pin
 
 
-def _relative_name(acquisition_path: object) -> str:
+def _relative_name(acquisition_path: object) -> PurePosixPath:
     require_type(acquisition_path, str)
 
     if (not acquisition_path) or ("\0" in acquisition_path):
