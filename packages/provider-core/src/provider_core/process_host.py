@@ -168,12 +168,12 @@ class ProcessExecutionHost:
     def _member_path(member: Callable[..., object]) -> str:
         member_qualname = member.__qualname__
 
-        if not ("<locals>" not in member_qualname):
+        if not all((marker not in member_qualname) for marker in ("<locals>", "<lambda>")):
             member_qualname = reprlib.repr(member_qualname)
 
             raise ValueError(
-                f"Cannot import function-local scientific member with {member_qualname=!s}. "
-                f"Define the contribution class or factory at module scope."
+                f"Cannot derive an installed path with {member_qualname=!s}. "
+                f"Define a named contribution class or factory at module scope."
             )
 
         return f"{member.__module__}:{member_qualname}"  # machine-string: The installed-member resolver requires module:qualified_name without expression labels.

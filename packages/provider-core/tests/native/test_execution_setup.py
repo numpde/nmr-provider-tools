@@ -16,6 +16,13 @@ def _construct_contribution(*, startup) -> Contribution:
     return Contribution()
 
 
+_MODULE_CONSTRUCTORS = (
+    (Contribution, True),
+    (_construct_contribution, True),
+    (lambda *, startup: Contribution(), False),
+)
+
+
 def _configuration():
     return {
         "backend": "thread",
@@ -57,7 +64,7 @@ class ExecutionSetupTests(unittest.IsolatedAsyncioTestCase):
             )
 
             async with settings.create_host(process_session=session) as host:
-                for constructor in (Contribution, _construct_contribution, local_factory):
+                for (constructor, importable) in (*_MODULE_CONSTRUCTORS, (local_factory, False)):
                     with self.subTest(constructor=constructor.__qualname__):
                         with patch.object(host, 'start', new=AsyncMock(return_value=sentinel.contribution)) as start:
                             arguments = dict(
@@ -67,7 +74,7 @@ class ExecutionSetupTests(unittest.IsolatedAsyncioTestCase):
                                 startup={},
                             )
 
-                            if constructor is local_factory:
+                            if not importable:
                                 with self.assertRaises(ValueError):
                                     await settings.start_contribution(**arguments)
 
