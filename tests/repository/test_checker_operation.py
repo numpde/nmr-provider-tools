@@ -18,7 +18,7 @@ from tools.container_guard import require_container
 require_container()
 
 from acquisition_tool import context  # ruffer: ignore[ruff-E402] -- Container admission.
-from hub import image_build  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub import artifacts, image_build  # ruffer: ignore[ruff-E402] -- Container admission.
 
 from hub.work import (  # ruffer: ignore[ruff-E402] -- Container admission.
     allocate_run,
@@ -595,6 +595,9 @@ exit 23
             "__init__.py",
             "image_build.sh",
             "image_build.py",
+            "complete_environment.py",
+            "artifacts.py",
+            "image_identity.py",
             "package.sh",
         ):
             destination = bundle / ("hub" if relative.endswith(".py") else "tools") / relative
@@ -1134,9 +1137,9 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         write_record(
             build_run / 'inputs/package.json',
             {
-                'input_hashes': {'pyproject.toml': image_build.digest(project / 'pyproject.toml')},
+                'input_hashes': {'pyproject.toml': artifacts.digest(project / 'pyproject.toml')},
                 'lock': 'pylock.toml',
-                'previous_lock_sha256': image_build.digest(project / 'pylock.toml'),
+                'previous_lock_sha256': artifacts.digest(project / 'pylock.toml'),
                 'os-packages': 'os-packages.lock',
             },
         )

@@ -11,7 +11,7 @@ from tools.container_guard import require_container
 
 require_container()
 
-from hub import image_build  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub import complete_environment, image_build  # ruffer: ignore[ruff-E402] -- Container admission.
 from hub.work import read_record, write_record  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
@@ -54,7 +54,7 @@ class InstallationLayersTests(unittest.TestCase):
         captured_inputs = operation_run / 'inputs'
         complete_lines = (captured_inputs / 'scratch/install.txt').read_text().splitlines(keepends=True)
 
-        image_build.installation_layers(operation_run)
+        complete_environment.installation_layers(operation_run)
         platform_directory = captured_inputs / 'installation/platform'
         portable_directory = captured_inputs / 'installation/portable'
 
@@ -82,7 +82,7 @@ class InstallationLayersTests(unittest.TestCase):
             with self.subTest(artifacts=artifacts):
                 operation_run = self.prepare_run(artifacts)
 
-                image_build.installation_layers(operation_run)
+                complete_environment.installation_layers(operation_run)
 
                 for layer_name in ('platform', 'portable'):
                     self.assertTrue((operation_run / 'inputs/installation' / layer_name / 'install.txt').is_file())
@@ -109,7 +109,7 @@ class InstallationLayersTests(unittest.TestCase):
                 )
 
                 with self.assertRaisesRegex(ValueError, 'Cannot prepare installation layers'):
-                    image_build.installation_layers(operation_run)
+                    complete_environment.installation_layers(operation_run)
 
                 self.assertFalse((operation_run / 'inputs/installation').exists())
 
@@ -125,7 +125,7 @@ class InstallationLayersTests(unittest.TestCase):
                 ]
             )
 
-            image_build.installation_layers(operation_run)
+            complete_environment.installation_layers(operation_run)
             platform_directory = operation_run / 'inputs/installation/platform'
 
             observed_platform_inputs.append({path.name: path.read_bytes() for path in platform_directory.iterdir()})

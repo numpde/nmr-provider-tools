@@ -14,9 +14,14 @@ from tools.container_guard import require_container
 
 require_container()
 
-from hub import image_build, work  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub import (
+    artifacts,
+    complete_environment,
+    image_identity,
+    work,
+)  # ruffer: ignore[ruff-E402] -- Container admission.
+
 from tests.repository.fixtures.hub import issued_hub  # ruffer: ignore[ruff-E402] -- Container admission.
-from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
 
 class PackageApplicationTests(unittest.TestCase):
@@ -65,7 +70,7 @@ class PackageApplicationTests(unittest.TestCase):
             self.declaration if declaration is None else declaration
         )
 
-        image_build.capture_package(
+        complete_environment.capture_package(
             repository_root=self.checkout_root,
             operation_run=operation_run,
             wheel_pool=self.checkout_root / 'nonexistent-pool',
@@ -101,10 +106,10 @@ class PackageApplicationTests(unittest.TestCase):
 
         self.assertEqual(
             [selected_stage],
-            image_build.reviewed_lock_choices(repository_root=self.checkout_root, operation_run=operation_run),
+            complete_environment.reviewed_lock_choices(repository_root=self.checkout_root, operation_run=operation_run),
         )
 
-        image_build.apply_lock(
+        complete_environment.apply_lock(
             repository_root=self.checkout_root,
             operation_run=operation_run,
             selected_run=selected_stage
@@ -115,7 +120,7 @@ class PackageApplicationTests(unittest.TestCase):
         original_identity = (lock_path.stat().st_ino, lock_path.stat().st_mtime_ns)
         repeat_run = self.capture(operation='lock-apply')
 
-        image_build.apply_lock(
+        complete_environment.apply_lock(
             repository_root=self.checkout_root,
             operation_run=repeat_run,
             selected_run=selected_stage
@@ -137,14 +142,14 @@ class PackageApplicationTests(unittest.TestCase):
             self.checkout_root / 'builds/wheelhouse-release.json',
             {
                 'name': 'wheelhouse.pyz',
-                'sha256': image_build.digest(pool / 'wheelhouse.pyz'),
+                'sha256': artifacts.digest(pool / 'wheelhouse.pyz'),
             },
         )
 
         work.write_record(
             self.checkout_root / 'wheelhouse.lock',
             {
-                'inputs': {'pyproject.toml': image_build.digest(self.checkout_root / 'pyproject.toml')},
+                'inputs': {'pyproject.toml': artifacts.digest(self.checkout_root / 'pyproject.toml')},
                 'requested-groups': [],
             },
         )
@@ -167,8 +172,13 @@ class PackageApplicationTests(unittest.TestCase):
             },
         )
 
-        with patch.object(image_build, 'acquired_image', autospec=True, return_value='sha256:' + 'c' * 64) as acquired:
-            image_build.capture_package(
+        with patch.object(
+            image_identity,
+            'acquired_image',
+            autospec=True,
+            return_value='sha256:' + 'c' * 64
+        ) as acquired:
+            complete_environment.capture_package(
                 repository_root=self.checkout_root,
                 operation_run=operation_run,
                 wheel_pool=pool,
@@ -183,7 +193,7 @@ class PackageApplicationTests(unittest.TestCase):
         selected_stage = self.stage()
         first_apply = self.capture(operation='lock-apply')
 
-        image_build.apply_lock(
+        complete_environment.apply_lock(
             repository_root=self.checkout_root,
             operation_run=first_apply,
             selected_run=selected_stage
@@ -194,7 +204,7 @@ class PackageApplicationTests(unittest.TestCase):
 
         self.assertEqual(
             [pending_stage],
-            image_build.reviewed_lock_choices(repository_root=self.checkout_root, operation_run=next_apply),
+            complete_environment.reviewed_lock_choices(repository_root=self.checkout_root, operation_run=next_apply),
         )
 
     def test_changed_intent_engine_or_lock_is_excluded_and_refused_by_the_same_rule(self) -> None:
@@ -244,11 +254,14 @@ class PackageApplicationTests(unittest.TestCase):
 
                 self.assertEqual(
                     [],
-                    image_build.reviewed_lock_choices(repository_root=self.checkout_root, operation_run=operation_run),
+                    complete_environment.reviewed_lock_choices(
+                        repository_root=self.checkout_root,
+                        operation_run=operation_run
+                    ),
                 )
 
                 with self.assertRaisesRegex(ValueError, 'Cannot apply'):
-                    image_build.apply_lock(
+                    complete_environment.apply_lock(
                         repository_root=self.checkout_root,
                         operation_run=operation_run,
                         selected_run=selected_stage
@@ -267,7 +280,7 @@ class PackageApplicationTests(unittest.TestCase):
                 operation_run = self.capture(operation='lock-apply')
 
                 with self.assertRaisesRegex(ValueError, message):
-                    image_build.apply_lock(
+                    complete_environment.apply_lock(
                         repository_root=self.checkout_root,
                         operation_run=operation_run,
                         selected_run=stage_name
@@ -460,7 +473,7 @@ exec make --no-print-directory -C "$@"
         self.assertEqual(b'first pending bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
 
         recovery_stage = self.stage(b'recovered reviewed bytes')
-        projection_path = owner_root / 'hub/image_build.py'
+        projection_path = owner_root / 'hub/complete_environment.py'
 
         projection_path.rename(projection_path.with_name('apply_projection_implementation.py'))
 
@@ -474,7 +487,7 @@ def write_record(record_path, facts):
         raise OSError('injected failure after lock replacement')
     return _original_write_record(record_path, facts)
 projection.write_record=write_record
-projection.main(sys.argv[1:])
+sys.modules[__name__]=projection
 ''')
 
         failed_receipt = run_make(fail_receipt=True)

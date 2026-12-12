@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from acquisition_tool.context import materialize_checkout
 
-from hub.image_build import acquired_image, current_build_image
+from hub import image_identity
+from hub.image_build import current_build_image
 from hub.work import read_record, write_record
 
 
@@ -142,7 +143,7 @@ def prepare(operation_run: Path, checkpoint_action: str) -> None:
     engine_endpoint = operation_request['engine']
 
     # Resolve declarations to the images actually imported or built in this store.
-    python_base = acquired_image(
+    python_base = image_identity.acquired_image(
         repository_root,
         engine_endpoint,
         image_declarations['x-build-targets']['provider']['x-package']['base'],
@@ -173,7 +174,11 @@ def prepare(operation_run: Path, checkpoint_action: str) -> None:
     checkpoint_service.pop('network_mode', None)
 
     if checkpoint_action == 'download':
-        checkpoint_service['image'] = acquired_image(repository_root, engine_endpoint, checkpoint_service['image'])
+        checkpoint_service['image'] = image_identity.acquired_image(
+            repository_root,
+            engine_endpoint,
+            checkpoint_service['image']
+        )
     else:
         checkpoint_service['image'] = current_build_image(
             repository_root,
@@ -199,7 +204,7 @@ def prepare(operation_run: Path, checkpoint_action: str) -> None:
 
         initialization_service.pop('network_mode', None)
 
-        initialization_service['image'] = acquired_image(
+        initialization_service['image'] = image_identity.acquired_image(
             repository_root,
             engine_endpoint,
             initialization_service['image']

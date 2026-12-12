@@ -62,6 +62,42 @@ class _EchoOrigin(socketserver.BaseRequestHandler):
 class AcquisitionBundleTests(unittest.TestCase):
     """Exercise issued bootstrap and checkpoint-transfer contracts."""
 
+    def test_all_shipped_host_modules_import_without_checkout_or_installed_sdk(self) -> None:
+        """Discover release modules so moving an owner cannot strand a caller."""
+        extracted = self._extracted_bundle()
+
+        imported = subprocess.run(
+            [
+                sys.executable,
+                '-I',
+                '-S',
+                '-B',
+                '-c',
+                '''import importlib
+import pathlib
+import pkgutil
+import sys
+
+root = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(root))
+for module in pkgutil.walk_packages([str(root / 'hub')], prefix='hub.'):
+    imported = importlib.import_module(module.name)
+    assert pathlib.Path(imported.__file__).is_relative_to(root), imported.__file__
+    print(module.name)
+''',
+                str(extracted),
+            ],
+            cwd=extracted,
+            env={},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+
+        self.assertEqual(0, imported.returncode, imported.stdout + imported.stderr)
+        self.assertTrue(imported.stdout.splitlines(), 'The extracted release must supply host modules to qualify')
+
     def _extracted_bundle(self) -> pathlib.Path:
         fixture_root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         (source_tree, core_wheel, _identity, bootstrap_pin) = self.fixture(fixture_root)
