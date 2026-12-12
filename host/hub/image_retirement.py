@@ -194,10 +194,16 @@ def mark_retired_outputs(
     return marked_runs
 
 
-def owned_image_ids(image_listing: str, image_ownership: dict[str, Any]) -> list[str]:
-    """Inspect only recorded outputs that are still present on this engine."""
+def retirement_image_ids(image_listing: str, image_ownership: dict[str, Any]) -> list[str]:
+    """Inspect present owned outputs only when they are eligible for retirement."""
 
-    return [image_id for image_id in engine_image_ids(image_listing) if image_id in image_ownership['owned']]
+    protected_images = set(image_ownership['protected'])
+
+    return [
+        image_id
+        for image_id in engine_image_ids(image_listing)
+        if (image_id in image_ownership['owned']) and (image_id not in protected_images)
+    ]
 
 
 def select_images(inspected_images: list[dict[str, Any]], image_ownership: dict[str, Any]) -> list[str]:
@@ -302,7 +308,7 @@ def main() -> None:
 
             sys.stdout.write(json.dumps(image_ownership) + '\n')
         case 'inventory':
-            present_owned_images = owned_image_ids(
+            present_owned_images = retirement_image_ids(
                 (captured_inputs / 'image-ids').read_text(),
                 read_record(captured_inputs / 'ownership.json'),
             )

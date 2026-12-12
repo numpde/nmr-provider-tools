@@ -500,7 +500,11 @@ def publish_images(
     *,
     digest_names: list[str] | None = None,
 ) -> None:
-    """Record the builder's IID, declared tags and attributed native digest names."""
+    """Record the builder's IID, declared tags and attributed native digest names.
+
+    Engine-operation callers retain their checkout lease through publication.
+    The standalone CLI acquires that lease before calling this function.
+    """
     request_facts = read_record(run_directory / 'inputs/request.json')
 
     if not ((request_facts['operation'], request_facts['output']) == ('build', 'images.json')):
@@ -1305,7 +1309,11 @@ def _dispatch_cli_action(command_options: argparse.Namespace) -> None:
         case 'publish':
             image_tags = [] if command_options.untagged else command_options.tag
 
-            publish_images(repository_root, command_options.directory, command_options.image_id_file, image_tags)
+            # This entrypoint has no parent operation holding the image lease.
+            # A new current image must not appear inside another transaction's
+            # capture, deployment selection or retirement decision.
+            with directory_lease(repository_root, exclusive=True):
+                publish_images(repository_root, command_options.directory, command_options.image_id_file, image_tags)
         case 'complete' | 'fail':
             _complete_run_from_arguments(repository_root, command_options)
 

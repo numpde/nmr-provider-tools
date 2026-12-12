@@ -208,14 +208,19 @@ class ImageRetirementTests(unittest.TestCase):
             f'{self.image_id}\n'
         )
 
-        self.assertEqual([self.image_id], image_retirement.owned_image_ids(image_listing, ownership))
-        self.assertEqual([], image_retirement.owned_image_ids('', ownership))
+        self.assertEqual([self.image_id], image_retirement.retirement_image_ids(image_listing, ownership))
+        self.assertEqual([], image_retirement.retirement_image_ids('', ownership))
+
+        self.assertEqual(
+            [],
+            image_retirement.retirement_image_ids(image_listing, ownership | {'protected': [self.image_id]})
+        )
 
     def test_inventory_rejects_malformed_ids_even_when_unowned(self) -> None:
         """A malformed listing cannot prove which images exist or are absent."""
 
         with self.assertRaisesRegex(ValueError, 'full immutable image ID'):
-            image_retirement.owned_image_ids(self.image_id + '\n'
+            image_retirement.retirement_image_ids(self.image_id + '\n'
                 'truncated-id\n',
                 self.ownership)
 
@@ -582,6 +587,8 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                     if image_id == os.environ['RETIREMENT_FOREIGN_ID']:
                         print('foreign metadata must not be inspected', file=sys.stderr)
                         raise SystemExit(91)
+                    if image_id == os.environ['RETIREMENT_CURRENT_ID']:
+                        raise SystemExit('protected current metadata must not be inspected')
                     if image_id == os.environ['RETIREMENT_OLD_ID']:
                         state['old_inspections'] = state.get('old_inspections', 0) + 1
                         if mode == 'cancel-inspect' and state['old_inspections'] == 2:
@@ -737,6 +744,8 @@ exec bash "$@"
             self.assertEqual(expected_exit_status, retirement_process.returncode, msg=retirement_process.stderr)
             engine_calls = [json.loads(call_line) for call_line in call_path.read_text().splitlines()]
 
+            self.assertEqual(1, sum((arguments[:1] == ['compose']) for arguments in engine_calls))
+
             inspected_ids = [
                 image_id
                 for engine_arguments in engine_calls
@@ -765,12 +774,12 @@ exec bash "$@"
                 else [old_id]
             )
 
-            expected_inspected_ids = [old_id, current_id, old_id]
+            expected_inspected_ids = [old_id, old_id]
 
             if scenario_name == 'partial-inspect':
                 expected_inspected_ids = [old_id]
             elif scenario_name in ('initial-inspect', 'foreign-digest', 'borrowed'):
-                expected_inspected_ids = [old_id, current_id]
+                expected_inspected_ids = [old_id]
 
             self.assertEqual(expected_inspected_ids, inspected_ids)
             self.assertEqual(expected_removed_ids, removed_ids)

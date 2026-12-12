@@ -18,6 +18,38 @@ from hub import work
 class RunLifecycleTests(unittest.TestCase):
     """Exercise durable operation records, output selection, and retention."""
 
+    def test_standalone_image_publication_respects_checkout_leases(self) -> None:
+        """A metadata-only CLI cannot replace current selection during a borrower."""
+        (consumer_root, cli_script, cli_environment) = self.cli_repository()
+
+        build_run = work.allocate_run(
+            consumer_root,
+            'build',
+            {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'images.json',
+        )
+
+        receipt = build_run / 'inputs/image.id'
+
+        receipt.write_text('sha256:' + 'a' * 64 + '\n')
+        publication_arguments = ('publish', str(build_run), '--image-id-file', str(receipt), '--tag', 'provider:local')
+
+        for exclusive in (False, True):
+            with self.subTest(exclusive=exclusive), work.directory_lease(consumer_root, exclusive=exclusive):
+                refused = self.run_cli(cli_script, cli_environment, *publication_arguments, require_success=False)
+
+                self.assertNotEqual(0, refused.returncode)
+                self.assertIn('conflicting lease', refused.stderr)
+                self.assertTrue(build_run.is_dir())
+                self.assertFalse((build_run / 'images.json').exists())
+                self.assertEqual([], work.recent_profiles(consumer_root))
+
+        published = self.run_cli(cli_script, cli_environment, *publication_arguments)
+
+        self.assertEqual('', published.stdout)
+        self.assertFalse(build_run.exists())
+        self.assertEqual(['provider'], work.recent_profiles(consumer_root))
+
     def test_unfinished_engine_operation_refuses_image_cleanup_regardless_of_iid(self) -> None:
         """An unfinished operation blocks image retirement even when its IID receipt is absent or readable."""
         engine_endpoint = 'unix:///selected.sock'
