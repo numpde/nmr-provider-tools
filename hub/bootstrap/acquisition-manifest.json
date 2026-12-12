@@ -28,8 +28,8 @@
     },
     "acquisition_tool/maintain_source.sh": {
       "mode": 420,
-      "sha256": "0a225a863defcf9fd2b14a7c2f2fdd4679da31034201f124845cf3b7fd2ede4e",
-      "size": 6295
+      "sha256": "382a71e72e3c7d2b77df3e4a46c7a103f0aca5f402d734c749d9cb91d51a1df0",
+      "size": 6106
     },
     "acquisition_tool/source_download.py": {
       "mode": 420,
@@ -48,8 +48,8 @@
     },
     "hub/work.py": {
       "mode": 420,
-      "sha256": "50702a29288d29f8ae153645c20cdf3b07fdfd310ca6da9e6274d582b4fb0470",
-      "size": 52270
+      "sha256": "862c9dc4e22a77d20917763c33deef7df6b3d8ff869e91c9671d26068f9d8869",
+      "size": 52554
     },
     "provider_core/__init__.py": {
       "mode": 420,
@@ -148,8 +148,8 @@
     },
     "tools/operator.sh": {
       "mode": 420,
-      "sha256": "fc2516c5822968dd4a5a6219bb8042b110378788f2d4c34d671fd1b58b449947",
-      "size": 9493
+      "sha256": "efd92598f4cc2b933f9df8bdd24fcee283e2a6149a07772799eb90431347bade",
+      "size": 9751
     },
     "type_requirements.py": {
       "mode": 420,
@@ -157,6 +157,6 @@
       "size": 5494
     }
   },
-  "release_version": "0.17.29",
-  "source_revision": "e4c424bf3eed7e6be8cf705816e53003bd35465c"
+  "release_version": "0.17.30",
+  "source_revision": "aba26ee8c67fc25fcdac8ce7eca043b115bd5f97"
 }

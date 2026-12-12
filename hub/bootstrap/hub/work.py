@@ -840,6 +840,7 @@ def _compact_success_inputs(retained_run: RetainedRun, *, inputs_borrowed: bool)
     )
 
     if not (
+        (not inputs_borrowed) and
         (not run_directory.name.endswith('.in-progress')) and
         (output_facts is not None) and
         (output_facts['outcome'] == 'success') and
@@ -852,12 +853,16 @@ def _compact_success_inputs(retained_run: RetainedRun, *, inputs_borrowed: bool)
 
     if operation_name == 'build':
         if output_facts.get('images_retired') is True:
-            if not inputs_borrowed:
-                _release_run_inputs(retained_run)
+            _release_run_inputs(retained_run)
 
             return
 
         selector_names = {'compose.json', 'sources.json', 'target.json', 'bake.json', 'package.json'}
+        environment_marker = captured_inputs / 'environment-only'
+
+        if environment_marker.is_file() and (not environment_marker.is_symlink()):
+            selector_names.remove('target.json')
+            selector_names.update(('environment-only', 'checked.json', 'wheelhouse.lock'))
 
         if not all(
             ((captured_inputs / selector_name).is_file() and (not (captured_inputs / selector_name).is_symlink()))
