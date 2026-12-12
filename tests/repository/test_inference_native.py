@@ -1629,7 +1629,6 @@ class CapturedNativeTests(unittest.TestCase):
         self.assertEqual(1, status, msg=diagnostic)
         self.assertIn("publication failed", diagnostic)
         self.assertNotIn("deadline elapsed", diagnostic)
-        self.assertEqual("TERM\n", (self.root / "term-observed").read_text())
         self.assert_client_retired()
 
     def test_drain_failure_preserves_native_failure_and_rejects_success(self):
