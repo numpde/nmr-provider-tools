@@ -200,6 +200,11 @@ govern which settled images may be removed. Historical output is not, by itself,
 a permanent image pin. Cleanup never reaches another checkout, scientific model
 storage or the external wheel cache.
 
+After successful publication, cleanup releases disposable inputs when no recorded
+dependency borrows them. Builds with incomplete selection evidence keep their
+captures. Build selection facts remain, including the snapshot metadata needed
+by SDK commands for prepared environments.
+
 Each build keeps one stable retention tag per checkout and profile alongside
 its declared Compose tags. Repeated cache hits reuse that name. Distinct
 checkouts retain separate claims even when Docker deduplicates their image IDs.

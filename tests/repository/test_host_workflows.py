@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from hub import work
+from hub import image_build, work
 
 
 class RunLifecycleTests(unittest.TestCase):
@@ -222,7 +222,7 @@ class RunLifecycleTests(unittest.TestCase):
         self.assertEqual('success', work.read_record(second_build / 'images.json')['outcome'])
         self.assertEqual(['worker-cpu', 'provider'], work.recent_profiles(self.root))
 
-    def _captured_build(self) -> Path:
+    def _captured_build(self, *, environment_only: bool = False) -> Path:
         """Create selector evidence and disposable copies for one pending build."""
         self.now += timedelta(seconds=1)
 
@@ -239,6 +239,12 @@ class RunLifecycleTests(unittest.TestCase):
         work.write_record(build_run / 'inputs/package.json', {'os-packages': 'os-packages.lock'})
         (build_run / 'inputs/os-packages.lock').write_text('example=1\n')
         (build_run / 'inputs/image.id').write_text('sha256:' + 'a' * 64 + '\n')
+
+        if environment_only:
+            (build_run / 'inputs/target.json').unlink()
+            (build_run / 'inputs/environment-only').touch()
+            work.write_record(build_run / 'inputs/checked.json', {'artifact_entries': []})
+            work.write_record(build_run / 'inputs/wheelhouse.lock', {'packages': []})
 
         for payload_name in ('wheels', 'source-capture', 'hub'):
             payload_directory = build_run / 'inputs' / payload_name
@@ -304,6 +310,42 @@ class RunLifecycleTests(unittest.TestCase):
                 work.clean_runs(self.root)
 
                 self.assertFalse(captured_payload.exists())
+
+    def test_environment_compaction_preserves_the_sdk_snapshot_contract(self) -> None:
+        """Prepared environments release payloads while their real snapshot port still works."""
+        build_run = self._captured_build(environment_only=True)
+
+        work.publish_images(self.root, build_run, build_run / 'inputs/image.id', ['provider:fixture'])
+        published = build_run.with_name(build_run.name.removesuffix('.in-progress'))
+
+        consumer = work.allocate_run(
+            self.root,
+            'sdk-build',
+            {'profile': 'provider-core', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'result.json',
+        )
+
+        snapshot_members = ['checked.json', 'package.json', 'wheelhouse.lock', 'image.id']
+
+        image_build.snapshot_output(
+            repository_root=self.root,
+            operation_run=consumer,
+            source_operation='build',
+            source_profile='provider',
+            engine_endpoint='unix:///fixture.sock',
+            source_subdirectory='inputs',
+            destination_subdirectory='environment',
+            member_names=snapshot_members,
+        )
+
+        for member_name in snapshot_members:
+            self.assertEqual(
+                (published / 'inputs' / member_name).read_bytes(),
+                (consumer / 'inputs/environment' / member_name).read_bytes(),
+            )
+
+        for payload_name in ('wheels', 'source-capture', 'hub'):
+            self.assertFalse((published / 'inputs' / payload_name).exists())
 
     def test_successful_test_releases_capture_but_keeps_result_and_image_ownership(self) -> None:
         """Current and historical test lanes share one success-only retention policy."""
@@ -378,10 +420,24 @@ class RunLifecycleTests(unittest.TestCase):
         (incomplete / 'inputs/sources.json').unlink()
         work.publish_images(self.root, incomplete, incomplete / 'inputs/image.id', ['provider:incomplete'])
         published_incomplete = incomplete.with_name(incomplete.name.removesuffix('.in-progress'))
+        incomplete_environment = self._captured_build(environment_only=True)
+
+        (incomplete_environment / 'inputs/checked.json').unlink()
+
+        work.publish_images(
+            self.root,
+            incomplete_environment,
+            incomplete_environment / 'inputs/image.id',
+            ['provider:environment']
+        )
+
+        published_incomplete_environment = incomplete_environment.with_name(
+            incomplete_environment.name.removesuffix('.in-progress')
+        )
 
         work.clean_runs(self.root)
 
-        for retained_run in (published_failure, pending, published_incomplete):
+        for retained_run in (published_failure, pending, published_incomplete, published_incomplete_environment):
             self.assertTrue(
                 (retained_run / 'inputs/wheels/captured').is_file(),
                 msg=f'{retained_run=} must retain its input capture',
@@ -389,7 +445,7 @@ class RunLifecycleTests(unittest.TestCase):
 
     def test_interrupted_success_compaction_retries_without_changing_the_result(self) -> None:
         """A partial cleanup leaves a published success and can finish on a later sweep."""
-        build_run = self._captured_build()
+        build_run = self._captured_build(environment_only=True)
         remove_tree = shutil.rmtree
 
         def interrupt_hub(payload_path, *arguments, **options):
@@ -409,6 +465,7 @@ class RunLifecycleTests(unittest.TestCase):
 
         self.assertEqual('success', original_result['outcome'])
         self.assertTrue((published / 'inputs/hub').exists())
+        self.assertTrue((published / 'inputs/environment-only').is_file())
         work.clean_runs(self.root)
         work.clean_runs(self.root)
         self.assertFalse((published / 'inputs/hub').exists())
