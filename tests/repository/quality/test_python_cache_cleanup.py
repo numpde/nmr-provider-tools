@@ -13,15 +13,51 @@ from .sources import ROOT
 
 
 class PythonCacheCleanupTests(unittest.TestCase):
-    def clean(self, root):
+    def clean(self, root, *options):
         script = ROOT / "host/tools/python_cache_clean.sh"
 
         return subprocess.run(
-            ["bash", "-c", 'source "$1"; clean_first_party_bytecode "$2"', "bash", str(script), str(root)],
+            [
+                "bash",
+                "-c",
+                'source "$1"; shift; clean_first_party_bytecode "$@"',
+                "bash",
+                str(script),
+                str(root),
+                *options,
+            ],
             capture_output=True,
             text=True,
             check=False,
         )
+
+    def test_check_observes_ignored_cache_paths_without_removing_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+
+            artifacts = (
+                root / 'host/__pycache__/module.pyc',
+                root / 'examples/.ruff_cache/cache',
+                root / '.mypy_cache/cache',
+            )
+
+            for artifact in artifacts:
+                artifact.parent.mkdir(parents=True, exist_ok=True)
+                artifact.write_bytes(b'preserve')
+
+            checked = self.clean(root, '--check')
+
+            self.assertNotEqual(0, checked.returncode)
+            self.assertIn('cache_paths=', checked.stderr)
+
+            for artifact in artifacts:
+                self.assertEqual(b'preserve', artifact.read_bytes())
+
+            for artifact in artifacts:
+                artifact.unlink()
+                artifact.parent.rmdir()
+
+            self.assertEqual(0, self.clean(root, '--check').returncode)
 
     def test_clean_only_bytecode_inside_first_party_roots(self):
         with tempfile.TemporaryDirectory() as directory:

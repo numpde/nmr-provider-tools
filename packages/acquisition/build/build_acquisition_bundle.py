@@ -24,7 +24,7 @@ from tools.installer import release as installer_release
 from tools.installer import wheel_bytes
 
 
-# One immutable inventory owns full payload membership and cold-start scope.
+# One immutable inventory owns host-source membership and cold-start scope.
 # True means the file is required before an installed runtime is available.
 # repo-check: allow-module-constant
 SOURCE_FILES = MappingProxyType(

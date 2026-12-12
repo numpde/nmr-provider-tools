@@ -27,7 +27,10 @@ def _validated_subtree(subtree: str) -> PurePosixPath:
         (not subtree) or
         candidate.is_absolute() or
         (candidate.as_posix() != subtree) or
-        any((part in {"", ".", ".."}) for part in candidate.parts)
+        any(
+            (part in {"", ".", ".."})
+            for part in candidate.parts
+        )
     ):
         raise ValueError("subtree must be a normalized relative POSIX path")
 
@@ -37,11 +40,10 @@ def _validated_subtree(subtree: str) -> PurePosixPath:
 def discover_source_files(*, root: pathlib.Path, subtree: str) -> tuple[str, ...]:
     """Return every regular file below ``subtree`` in deterministic order.
 
-    The local checker reads the reviewed source trees through read-only mounts.
-    The host can still change those files; this discovery does not freeze their
-    bytes. Symlinks are rejected before regular-file checks so inventory
-    membership identifies content physically contained by the reviewed root.
-    Committed immutable context proof belongs to the scientific source checks.
+    The launcher grants the shared captured checkout read-only. This discovery
+    classifies that view without capturing or projecting a second source tree.
+    Symlinks are rejected before regular-file checks so membership identifies
+    content physically contained by the reviewed root.
     """
 
     require_instance(root, pathlib.Path)
@@ -59,8 +61,6 @@ def discover_source_files(*, root: pathlib.Path, subtree: str) -> tuple[str, ...
 
     for source_path in sorted(base.rglob("*"), key=lambda source_path: source_path.as_posix()):
         repo_relative_path = source_path.relative_to(root).as_posix()
-
-        # todo: double check logic
 
         if source_path.is_symlink():
             raise SourceInventoryError(f"{repo_relative_path=} must not be a symlink")

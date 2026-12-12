@@ -43,7 +43,10 @@ class RuntimePostureTests(unittest.TestCase):
         ):
             expected = os.environ.get(variable)
 
-            self.assertIsNotNone(expected, msg=f"Cannot verify caller identity: the maintained launcher must inject {variable}.")
+            self.assertIsNotNone(
+                expected,
+                msg=f"Cannot verify caller identity: the maintained launcher must inject {variable}."
+            )
 
             self.assertTrue(
                 expected.isdecimal(),
@@ -51,10 +54,16 @@ class RuntimePostureTests(unittest.TestCase):
             )
 
             self.assertNotEqual(int(expected), 0)
-            self.assertEqual(int(expected), actual, msg=f"Process identity differs from the launcher grant for {variable}.")
+
+            self.assertEqual(
+                int(expected),
+                actual,
+                msg=f"Process identity differs from the launcher grant for {variable}."
+            )
 
     def test_root_is_read_only_and_tmp_is_writable(self):
         self.assertIn("ro", mount_record("/")[1])
+        self.assertIn("ro", mount_record("/workspace")[1])
 
         with tempfile.NamedTemporaryFile(dir="/tmp") as probe:
             probe.write(b"expected")
@@ -83,7 +92,7 @@ class RuntimePostureTests(unittest.TestCase):
             self.assertEqual(
                 expected,
                 (cgroup / name).read_text().strip(),
-                msg=f"Cgroup {name} differs from the maintained resource grant."
+                msg=f"Cgroup {name} differs from the maintained resource grant.",
             )
 
         (quota, period) = map(int, (cgroup / "cpu.max").read_text().split())

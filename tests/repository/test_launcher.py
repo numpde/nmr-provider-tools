@@ -89,12 +89,6 @@ class LauncherTests(unittest.TestCase):
         shutil.copyfile(ROOT / "Makefile", checkout_root / "Makefile")
         shutil.copytree(ROOT / "operations/checker", checkout_root / "operations/checker")
         shutil.copytree(ROOT / "operations/testing", checkout_root / "operations/testing")
-
-        shutil.copytree(
-            ROOT / 'packages/acquisition/acquisition_tool',
-            checkout_root / 'packages/acquisition/acquisition_tool'
-        )
-
         shutil.copytree(ROOT / "tests/repository", checkout_root / "tests/repository")
         (checkout_root / ".work").mkdir()
         (checkout_root / "future-source").mkdir()
@@ -413,56 +407,6 @@ class LauncherTests(unittest.TestCase):
                     self.assertNotIn(b"WHEELHOUSE (", output)
                     self.assertNotIn(b"Select NETWORK_INTERFACE", output)
                     self.assertFalse(log.exists(), msg="Make query inspected Docker")
-
-    def test_preview_discovers_new_public_roots_and_rejects_hidden_links(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-
-            for name in ("tools", "requirements", "operations"):
-                shutil.copytree(ROOT / name, root / name)
-
-            shutil.copytree(ROOT / "hub/bootstrap", root / "hub/bootstrap")
-            hub_environment = issued_hub(self, root)
-
-            shutil.copytree(ROOT / "packages/type-requirements", root / "packages/type-requirements")
-
-            shutil.copytree(
-                ROOT / 'packages/acquisition/acquisition_tool',
-                root / 'packages/acquisition/acquisition_tool'
-            )
-
-            (root / "future-source").mkdir()
-            (root / ".work").mkdir()
-            (root / ".aws").mkdir()
-            (root / "release-artifacts").mkdir()
-            launcher = root / "tests/repository/run.sh"
-
-            launcher.parent.mkdir(parents=True)
-
-            launcher.write_bytes((ROOT / "tests/repository/run.sh").read_bytes())
-
-            environment = os.environ | hub_environment | {"NMR_SELECTED_DOCKER_ENDPOINT": "unix:///var/run/docker.sock"}
-            command = ["bash", str(launcher), "--print", "tests/repository"]
-            completed_process = subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
-
-            self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
-            arguments = shlex.split(completed_process.stdout)
-
-            self.assertIn(f"type=bind,src={root}/future-source,dst=/workspace/future-source,readonly", arguments)
-            self.assertNotIn(f"type=bind,src={root}/.aws,dst=/workspace/.aws,readonly", arguments)
-
-            self.assertNotIn(
-                f"type=bind,src={root}/release-artifacts,dst=/workspace/release-artifacts,readonly",
-                arguments
-            )
-
-            self.assertIn(f"type=bind,src={root}/.work,dst=/workspace/.work,readonly", arguments)
-            (root / "linked").symlink_to(root / "future-source", target_is_directory=True)
-            completed_process = subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
-
-            self.assertNotEqual(0, completed_process.returncode)
-            self.assertEqual("", completed_process.stdout)
-            self.assertIn("Cannot grant repository source", completed_process.stderr)
 
     def test_missing_inputs_and_unknown_target_fail_before_engine_execution(self):
         with tempfile.TemporaryDirectory() as directory:
