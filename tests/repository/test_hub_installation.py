@@ -1034,12 +1034,11 @@ print(completed/'configuration.json')
         """TERM before native dispatch finalizes setup and the real Make update."""
         shell_environment = self.root / 'bash-env.sh'
 
-        shell_environment.write_text(r'''if [[ $0 == */acquisition_tool/maintain_source.sh ]]; then
-    printf '%s\n' "$BASHPID" > "$HUB_TEST_OWNER_PID"
-fi
-mktemp() {
+        shell_environment.write_text(r'''mktemp() {
     local allocated
     if [[ $# == 2 && $1 == -d && $2 == /tmp/nmrnet-inference-native.XXXXXXXX ]]; then
+        # Command substitution keeps $$ bound to the actual maintenance shell.
+        printf '%s\n' "$$" > "$HUB_TEST_OWNER_PID"
         printf 'ready\n' > "$HUB_TEST_READY"
         while [[ ! -e $HUB_TEST_RELEASE ]]; do sleep 0.01; done
     fi
@@ -1059,8 +1058,9 @@ export -f mktemp
                 owner_pid = self.root / f'{operation}-owner-pid'
                 environment = os.environ.copy()
 
+                environment.pop('BASH_ENV', None)
+
                 environment.update(
-                    BASH_ENV=str(shell_environment),
                     HUB_TEST_READY=str(ready),
                     HUB_TEST_RELEASE=str(release_gate),
                     HUB_TEST_OWNER_PID=str(owner_pid),
@@ -1078,7 +1078,7 @@ export -f mktemp
                         str(self.archive),
                     ]
 
-                    command = ['bash', '-c', 'set -euo pipefail; exec "$@"', 'bash', *arguments]
+                    command = arguments
                     cwd = self.root
                     pin_path = None
                     previous_pin_bytes = None
@@ -1103,6 +1103,17 @@ export -f mktemp
 
                     cwd = self.checkout
 
+                # Instrument only the controlled utility port. The real Make
+                # front door still scrubs ambient Bash startup hooks.
+                command = [
+                    'bash',
+                    '-c',
+                    'set -euo pipefail; source "$1"; shift; exec "$@"',
+                    'maintenance-cancellation-fixture',
+                    str(shell_environment),
+                    *command,
+                ]
+
                 with subprocess.Popen(
                     command,
                     cwd=cwd,
@@ -1117,7 +1128,16 @@ export -f mktemp
                         deadline = time.monotonic() + 10
 
                         while not ready.exists() and (time.monotonic() < deadline):
-                            self.assertIsNone(process.poll(), 'The operation exited before native scratch allocation.')
+                            observed_status = process.poll()
+
+                            if observed_status is not None:
+                                (stdout, stderr) = process.communicate()
+
+                                self.fail(
+                                    f'Cannot exercise early cancellation: {operation=} exited with {observed_status=} before native scratch allocation.\n'
+                                    f'{stdout}{stderr}'
+                                )
+
                             time.sleep(0.01)
 
                         self.assertTrue(ready.exists(), 'The operation did not reach native scratch allocation.')
