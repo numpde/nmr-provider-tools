@@ -38,8 +38,8 @@
     },
     "acquisition_tool/source_update.py": {
       "mode": 420,
-      "sha256": "40db0788a55f627b8aa9a8476a46dddff8b66094310cc38807183b8139c4aef5",
-      "size": 47605
+      "sha256": "ce4c93d22110bbe14026dafb9292c04a1ef43991679c48c994528039263a80e8",
+      "size": 47615
     },
     "hub/__init__.py": {
       "mode": 420,
@@ -157,6 +157,6 @@
       "size": 5494
     }
   },
-  "release_version": "0.17.30",
-  "source_revision": "aba26ee8c67fc25fcdac8ce7eca043b115bd5f97"
+  "release_version": "0.17.31",
+  "source_revision": "206d27329d71fabc937816fe8a9b4c8b468d8fd2"
 }
