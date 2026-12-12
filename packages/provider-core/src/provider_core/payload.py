@@ -50,7 +50,11 @@ class PayloadRejected(CallRejected):
 
         with sensitivity(Sensitivity.INPUT, independent=True):
             payload_rejection = message
-            self._diagnostic = replace(DiagnosticSnapshot.from_message(t"{payload_rejection=}"), error_type=type(self).__name__)
+
+            self._diagnostic = replace(
+                DiagnosticSnapshot.from_message(t"{payload_rejection=}"),
+                error_type=type(self).__name__
+            )
 
         self._captured_diagnostic = None
         self.args = (render(self._diagnostic, allowed=frozenset({Sensitivity.PUBLIC})),)
@@ -62,8 +66,12 @@ class PayloadRejected(CallRejected):
             native = snapshot(self)
 
             self._captured_diagnostic = replace(
-                self._diagnostic, cause=native.cause, context=native.context,
-                children=native.children, notes=native.notes, locations=native.locations,
+                self._diagnostic,
+                cause=native.cause,
+                context=native.context,
+                children=native.children,
+                notes=native.notes,
+                locations=native.locations,
                 omitted=self._diagnostic.omitted or native.omitted,
             )
 
@@ -126,7 +134,10 @@ def _require_format(payload_format: object) -> None:
 
     if not (
         (payload_format) and
-        all(((character.isprintable()) and (not character.isspace())) for character in payload_format)
+        all(
+            ((character.isprintable()) and (not character.isspace()))
+            for character in payload_format
+        )
     ):
         raise ValueError(f"{reprlib.repr(payload_format)=} should be nonempty printable text without whitespace")
 
@@ -231,13 +242,12 @@ class JsonDataclassCodec[T]:
 
     def decode(self, payload: bytes) -> T:
         # Retain lexical JSON checks that are independent of the scientific type
-        payload_fields = _read_json(payload)
-
         try:
+            payload_fields = _read_json(payload)
             encoded = json.dumps(payload_fields, allow_nan=False)
-        except ValueError as error:
+        except (ValueError, RecursionError) as error:
             raise PayloadRejected(
-                "Payload JSON contains a nonfinite number",
+                "Payload JSON contains a nonfinite number or exceeds the interpreter numeric or nesting limits",
                 code=PayloadRejected.Code.INVALID_JSON,
             ) from error
 
@@ -279,14 +289,11 @@ class DataclassStateBinding[T]:
     def __post_init__(self) -> None:
         (declared_fields, hints) = _dataclass_fields(self.value_type)
 
-        for field in declared_fields:
-            annotation = hints[field.name]
+        for state_field in declared_fields:
+            annotation = hints[state_field.name]
 
             if (get_origin(annotation) is not None) or (annotation in (Any, object)):
-                raise TypeError(
-                    f"{self.value_type.__qualname__ = }.{field.name = } "
-                    f"must name a concrete live-state class"
-                )
+                raise TypeError(f"{self.value_type.__qualname__ = }.{state_field.name = } must name a concrete live-state class")
 
     @property
     def names(self) -> tuple[str, ...]:

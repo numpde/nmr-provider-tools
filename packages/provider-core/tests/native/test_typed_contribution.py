@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 import unittest
 from dataclasses import dataclass, field, replace
 from typing import Literal
@@ -164,12 +165,18 @@ class TypedContributionTests(unittest.TestCase):
             sum_binding(),
         )
 
-        for (binding, calls) in ((bindings[0], (bindings[0].prepare, bindings[0].calculate)), (bindings[1], (bindings[1].run,))):
+        for (binding, calls) in (
+            (bindings[0], (bindings[0].prepare, bindings[0].calculate)),
+            (bindings[1], (bindings[1].run,)),
+        ):
             with self.subTest(binding_id=binding.description.binding_id):
                 self.assertIs(type(binding.description.calls), frozenset)
 
                 self.assertEqual(
-                    frozenset(call.description for call in calls),
+                    frozenset(
+                        call.description
+                        for call in calls
+                    ),
                     binding.description.calls,
                 )
 
@@ -187,7 +194,10 @@ class TypedContributionTests(unittest.TestCase):
                     )
 
                     self.assertEqual(
-                        [state.name for state in call.description.state_inputs],
+                        [
+                            state.name
+                            for state in call.description.state_inputs
+                        ],
                         list(call.state_binding.names),
                     )
 
@@ -249,6 +259,20 @@ class TypedContributionTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(PayloadRejected):
                 codec.decode(payload)
 
+    def test_payload_codec_preserves_active_parser_limit_rejections(self):
+        integer_digits = sys.get_int_max_str_digits()
+
+        if not integer_digits:
+            self.skipTest('The interpreter integer conversion limit is disabled')
+
+        payload = b'{"values":[' + b'1' * (integer_digits + 1) + b']}'
+
+        with self.assertRaises(PayloadRejected) as caught:
+            sum_binding().run.decode_input(payload)
+
+        self.assertIs(PayloadRejected.Code.INVALID_JSON, caught.exception.code)
+        self.assertIsInstance(caught.exception.__cause__, ValueError)
+
     def test_scientific_rejections_follow_structural_admission(self):
         binding = weighted_sum_binding(
             settings=science.WeightedSumSettings(
@@ -269,9 +293,7 @@ class TypedContributionTests(unittest.TestCase):
 
         self.assertIs(science.PreparationInput, type(preparation_input))
 
-        with self.assertRaises(
-            contribution.ScientificRejection
-        ) as preparation_rejection:
+        with self.assertRaises(contribution.ScientificRejection) as preparation_rejection:
             prepare_call.invoke(
                 model,
                 analysis,
@@ -344,6 +366,7 @@ class TypedContributionTests(unittest.TestCase):
         for frozen in (False, True):
             for slots in (False, True):
                 with self.subTest(frozen=frozen, slots=slots):
+
                     @dataclass(frozen=frozen, slots=slots)
                     class Record:
                         value: int
@@ -359,10 +382,15 @@ class TypedContributionTests(unittest.TestCase):
         encoded = codec.encode(original)
         decoded = codec.decode(encoded)
 
-        self.assertEqual(first={"batches": [{"sample": {"value": 1.5}}], "counts": {"valid": 8}}, second=json.loads(encoded))
+        self.assertEqual(
+            first={"batches": [{"sample": {"value": 1.5}}], "counts": {"valid": 8}},
+            second=json.loads(encoded)
+        )
+
         self.assertEqual(first=original, second=decoded)
         decoded.batches[0]["sample"].value = 2.5
         decoded.counts["valid"] = 9
+
         self.assertEqual(first=1.5, second=original.batches[0]["sample"].value)
         self.assertEqual(first=8, second=original.counts["valid"])
 
@@ -373,6 +401,7 @@ class TypedContributionTests(unittest.TestCase):
 
         first.batches.append({"sample": Sample(value=1)})
         first.counts["valid"] = 8
+
         self.assertEqual(first=Measurements(), second=second)
 
     def test_mutable_containers_retain_structural_json_admission(self):
@@ -402,7 +431,10 @@ class TypedContributionTests(unittest.TestCase):
             Measurements(counts=[]),
             Measurements(counts={1: 8}),
         ):
-            with self.subTest(measurements=measurements), self.assertRaises(expected_exception=PydanticSerializationError):
+            with (
+                self.subTest(measurements=measurements),
+                self.assertRaises(expected_exception=PydanticSerializationError),
+            ):
                 codec.encode(measurements)
 
     def test_sampling_records_preserve_union_typed_dictionary_and_json_metadata(self):
@@ -492,7 +524,7 @@ class TypedContributionTests(unittest.TestCase):
 
     def test_implementation_rejects_inconsistent_instance_types(self):
         binding = _weighted_binding()
-        (prepare_call, calculate_call) = (binding.prepare, binding.calculate)
+        prepare_call = binding.prepare
 
         def wrong_instance(
             values: contribution.CallContext[
