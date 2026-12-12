@@ -35,6 +35,38 @@ from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -
 
 
 class CheckerOperationTests(unittest.TestCase):
+    def test_test_image_admission_matches_selection_before_recording(self) -> None:
+        """An inspected ID must match the selection, leaving the result intact on rejection."""
+        selected_image_id = 'sha256:' + 'a' * 64
+        initial_record = {'source_sha256': 'c' * 64}
+
+        for observed_digest in ('a', 'b'):
+            with self.subTest(observed_digest=observed_digest):
+                operation_run = self.directory / observed_digest
+                captured_inputs = operation_run / 'inputs'
+
+                captured_inputs.mkdir(parents=True)
+                (captured_inputs / 'test-image.id').write_text(selected_image_id + '\n')
+                write_record(captured_inputs / 'test-image.json', {'id': 'sha256:' + observed_digest * 64})
+                write_record(operation_run / 'tests.json', initial_record)
+
+                if observed_digest == 'a':
+                    image_build.record_test_image(operation_run)
+
+                    self.assertEqual(
+                        initial_record | {'image': selected_image_id},
+                        read_record(operation_run / 'tests.json')
+                    )
+                else:
+                    original_record_bytes = (operation_run / 'tests.json').read_bytes()
+
+                    with self.assertRaises(ValueError) as admission_rejection:
+                        image_build.record_test_image(operation_run)
+
+                    self.assertIn(f'{selected_image_id=}', str(admission_rejection.exception))
+                    self.assertIn('observed_image_id=', str(admission_rejection.exception))
+                    self.assertEqual(original_record_bytes, (operation_run / 'tests.json').read_bytes())
+
     def test_subshell_dispatch_is_refused_before_effects_and_parent_remains_usable(self) -> None:
         """Command substitution, grouping and backgrounding cannot lose owner facts."""
 

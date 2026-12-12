@@ -1259,8 +1259,15 @@ def _deployment_inspection_images(operation_run: Path, output: Path, references:
 
 def record_test_image(operation_run: Path) -> None:
     """Bind the observed immutable image to this test run before dispatch."""
+    captured_inputs = operation_run / 'inputs'
+    selected_image_id = read_image_id(captured_inputs / 'test-image.id')
+    observed_image_id = image_identity.image_id(read_record(captured_inputs / 'test-image.json')['id'])
+
+    if observed_image_id != selected_image_id:
+        raise ValueError(f'Cannot admit test image: {observed_image_id=} differs from {selected_image_id=}')
+
     test_record = read_record(operation_run / 'tests.json')
-    test_record['image'] = image_identity.image_id(read_record(operation_run / 'inputs/test-image.json')['id'])
+    test_record['image'] = observed_image_id
 
     write_record(operation_run / 'tests.json', test_record)
 
@@ -1288,9 +1295,6 @@ def test_arguments(operation_run: Path, suite_name: str) -> None:
     test_service.pop('build', None)
 
     observed_image = read_record(captured_inputs / 'test-image.json')
-
-    if observed_image['id'] != read_record(operation_run / 'tests.json')['image']:
-        raise ValueError('Cannot run tests: inspected image differs from the selected build output')
 
     service_probe(
         rendered_test_compose,
