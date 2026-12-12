@@ -82,7 +82,11 @@ _operation_initialize() {
     operation_log_status=0
     operation_worker_status=0
     operation_log_directory=
-    operation_log_bytes_remaining=33554432
+    operation_engine_log_rotation_bytes=8388608
+    operation_log_file_limit_bytes=16777216
+    operation_log_limit_bytes=33554432
+    operation_worker_limit=64
+    operation_log_bytes_remaining=$operation_log_limit_bytes
     operation_worker_results=()
     operation_created_containers=()
     operation_image_aliases=()
@@ -340,7 +344,7 @@ operation_create() {
     operation_pending_cid=$cid
     create_pending=true
     operation_metadata "$creation_receipt" create --label "$operation_label" --cidfile "$cid" \
-        --log-driver json-file --log-opt max-size=8388608 --log-opt max-file=1 "$@" || create_status=$?
+        --log-driver json-file --log-opt "max-size=$operation_engine_log_rotation_bytes" --log-opt max-file=1 "$@" || create_status=$?
     if "$inference_retirement_confirmed" && ! "$inference_dispatch_attempted"; then
         create_pending=$previous_create_pending
         container_sequence=$((container_sequence - 1))
@@ -393,9 +397,9 @@ operation_run() {
     fi
     if [[ -n $operation_log_root ]]; then
         [[ $operation_worker_status == 0 ]] || return "$operation_worker_status"
-        # At most 64 worker results and 32 MiB of private logs bound the lane,
-        # independently of the number of declared sequential suites.
-        [[ ${#operation_worker_results[@]} -lt 64 && $operation_log_bytes_remaining -ge 2048 ]] || {
+        # Bound worker count and retained logs independently of the number of
+        # declared sequential suites.
+        [[ ${#operation_worker_results[@]} -lt $operation_worker_limit && $operation_log_bytes_remaining -ge 2048 ]] || {
             operation_diagnostic+=$'Operation worker or retained-log budget is exhausted; no further worker was dispatched.\n'
             operation_worker_status=2
             return 2
@@ -553,8 +557,12 @@ operation_collect_logs() {
     [[ $running == false && $exit_code =~ ^[0-9]+$ && -z $extra ]] || return 2
     cmp -s "$state" <(printf 'false %s\n' "$exit_code") || return 2
     operation_worker_container_status=$exit_code
+    # Bash counts -f in 1024-byte blocks. Reserve half the remaining budget
+    # for each of stdout and stderr, then apply the per-file cap.
     limit_blocks=$((operation_log_bytes_remaining / 2048))
-    if [[ $limit_blocks -gt 16384 ]]; then limit_blocks=16384; fi
+    if [[ $limit_blocks -gt $((operation_log_file_limit_bytes / 1024)) ]]; then
+        limit_blocks=$((operation_log_file_limit_bytes / 1024))
+    fi
     operation_call 'operation worker logs' 30 stdio bash -eu -c '
         directory=$1; limit=$2; shift 2; umask 077; set -o noclobber; ulimit -f "$limit"
         exec "$@" > "$directory/stdout.log" 2> "$directory/stderr.log"
@@ -595,7 +603,7 @@ operation_retain_container() {
     # They have no foreground client exit status; do not invent one from removal.
     local identifier=$1
     [[ -n $operation_log_root && -z ${operation_captured_containers[$identifier]-} ]] || return 0
-    if [[ ${#operation_worker_results[@]} -ge 64 || $operation_log_bytes_remaining -lt 2048 ]]; then
+    if [[ ${#operation_worker_results[@]} -ge $operation_worker_limit || $operation_log_bytes_remaining -lt 2048 ]]; then
         return 2
     fi
     operation_log_directory=$operation_log_root/worker-$(( ${#operation_worker_results[@]} + 1 ))
@@ -605,7 +613,9 @@ operation_retain_container() {
 }
 
 operation_publish_record() {
-    python3 -I -S -B - "$operation_tools" "$operation_project_root" "$operation_record_run" "$1" "$operation_log_status" "${operation_worker_results[@]}" <<'PY'
+    python3 -I -S -B - "$operation_tools" "$operation_project_root" "$operation_record_run" "$1" "$operation_log_status" \
+        "$operation_engine_log_rotation_bytes" "$operation_log_file_limit_bytes" "$operation_log_limit_bytes" "$operation_worker_limit" \
+        "${operation_worker_results[@]}" <<'PY'
 import pathlib
 import sys
 
@@ -614,8 +624,9 @@ sys.path.insert(0, str(tools.parent))
 from hub.work import complete_run, publish_images, read_record
 
 status, capture_status = map(int, sys.argv[4:6])
+rotation_bytes, file_bytes, total_bytes, worker_limit = map(int, sys.argv[6:10])
 workers = []
-for worker_result in sys.argv[6:]:
+for worker_result in sys.argv[10:]:
     identifier, client_status, container_status, log_status, collected = worker_result.split()
     workers.append({'container_id': identifier, 'client_exit_status': None if client_status == 'unknown' else int(client_status),
                     'container_exit_status': None if container_status == 'unknown' else int(container_status),
@@ -623,8 +634,8 @@ for worker_result in sys.argv[6:]:
                     'logs': f'logs/worker-{len(workers) + 1}'})
 facts = {'exit_status': status, 'log_capture_status': capture_status,
          'logs_collected': capture_status == 0 and bool(workers) and all(worker['logs_collected'] for worker in workers),
-         'workers': workers, 'engine_log_rotation_bytes': 8388608,
-         'log_file_limit_bytes': 16777216, 'operation_log_limit_bytes': 33554432, 'worker_limit': 64}
+         'workers': workers, 'engine_log_rotation_bytes': rotation_bytes,
+         'log_file_limit_bytes': file_bytes, 'operation_log_limit_bytes': total_bytes, 'worker_limit': worker_limit}
 request = read_record(run / 'inputs/request.json')
 phase_output = run / request['output']
 if phase_output.exists():
@@ -805,7 +816,7 @@ operation_exit() {
 # Signals stay ignored after return so final reporting cannot interrupt cleanup.
 operation_finish() {
     [[ $# == 1 || ( $# == 2 && $2 == keep-lease ) ]] || return 2
-    local status=$1 failed=false identifier acquisition_receipt public_error public_success= cleanup_status=0
+    local status=$1 failed=false identifier acquisition_receipt public_error public_success= cleanup_status=0 log_limits
     local -a identifiers=()
     local removal_status=0
     if [[ $status == 0 && ${operation_worker_status-0} != 0 ]]; then status=$operation_worker_status; fi
@@ -961,6 +972,8 @@ operation_finish() {
             if [[ $status == 0 ]]; then status=2; fi
         fi
     fi
+    printf -v log_limits '%s MiB total worker-log limit; engine logs rotate at %s MiB and older output may be omitted' \
+        "$((operation_log_limit_bytes / 1048576))" "$((operation_engine_log_rotation_bytes / 1048576))"
     if [[ -n ${operation_record_run-} ]]; then
         if "$operation_resources_retired" && "$inference_retirement_confirmed" && ! "$retain_operation"; then
             local published
@@ -974,12 +987,12 @@ operation_finish() {
         fi
         printf -v public_error '%s: %s (retained evidence under logs/).\n' "$operation_record_label" "$operation_record_run"
         if [[ ${#operation_worker_results[@]} != 0 ]]; then
-            public_error+=$'Worker logs: logs/worker-N; 32 MiB total worker-log limit; engine logs rotate at 8 MiB and older output may be omitted.\n'
+            printf -v public_error '%sWorker logs: logs/worker-N; %s.\n' "$public_error" "$log_limits"
         fi
     else
         public_error=
         if [[ -n $operation_log_root ]]; then
-            printf -v public_error 'Operation logs: %s (32 MiB total worker-log limit; engine logs rotate at 8 MiB and older output may be omitted).\n' "$operation_log_root"
+            printf -v public_error 'Operation logs: %s (%s).\n' "$operation_log_root" "$log_limits"
         fi
     fi
     # Publication belongs to the same lease as capture and execution. A new

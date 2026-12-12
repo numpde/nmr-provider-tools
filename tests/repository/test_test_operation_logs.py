@@ -78,7 +78,7 @@ case "$1" in
     wait) printf '137\n' ;;
     logs)
         [[ -e $PROBE_STATE/$identifier ]] || exit 97
-        if [[ $PROBE_SCENARIO == oversized-logs ]]; then head -c 20000000 /dev/zero; fi
+        if [[ $PROBE_SCENARIO == scaled-logs ]]; then head -c 20000000 /dev/zero; fi
         if [[ $PROBE_SCENARIO == aggregate-logs ]]; then
             if [[ $identifier == *1 ]]; then
                 head -c 4194304 /dev/zero
@@ -162,6 +162,13 @@ else
 fi
 printf '%s\n' "$operation_directory" "$docker_client_directory" > "$PROBE_OPERATION"
 engine=(bash "$PROBE_ENGINE")
+if [[ $PROBE_SCENARIO == scaled-* ]]; then
+    operation_engine_log_rotation_bytes=1048576
+    operation_log_file_limit_bytes=2097152
+    operation_log_limit_bytes=8388608
+    operation_worker_limit=1
+    operation_log_bytes_remaining=$operation_log_limit_bytes
+fi
 observed_finish() {
     local status=$1
     if operation_finish "$status"; then status=0; else status=$?; fi
@@ -204,7 +211,7 @@ if [[ $PROBE_SCENARIO == swallowed-failure || $PROBE_SCENARIO == swallowed-refus
     if operation_run untimed --network none fixture-image; then exit 99; fi
     exit 0
 fi
-if [[ $PROBE_SCENARIO == two-workers || $PROBE_SCENARIO == aggregate-logs ]]; then operation_run untimed --network none fixture-image; fi
+if [[ $PROBE_SCENARIO == two-workers || $PROBE_SCENARIO == aggregate-logs || $PROBE_SCENARIO == scaled-policy ]]; then operation_run untimed --network none fixture-image; fi
 if [[ $PROBE_SCENARIO == handled-failure ]]; then
     if operation_run untimed --network none fixture-image; then exit 99; fi
 fi
@@ -543,7 +550,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         self.assertFalse((self.fixture_directory / "state").exists())
 
     def test_host_log_write_limit_preserves_bounded_partial_output(self) -> None:
-        (lane_process_result, test_run) = self.run_probe("oversized-logs")
+        (lane_process_result, test_run) = self.run_probe("scaled-logs")
 
         self.assertNotEqual(0, lane_process_result.returncode)
         self.assertTrue(test_run.name.endswith(".failed"))
@@ -551,7 +558,30 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
 
         self.assertNotEqual(0, test_result["log_capture_status"])
         self.assertFalse(test_result["logs_collected"])
-        self.assertEqual(16777216, (test_run / "logs/worker-1/stdout.log").stat().st_size)
+        self.assertEqual(2097152, test_result["log_file_limit_bytes"])
+        self.assertEqual(test_result["log_file_limit_bytes"], (test_run / "logs/worker-1/stdout.log").stat().st_size)
+        self.assertFalse((self.fixture_directory / "state").exists())
+
+    def test_one_policy_controls_worker_admission_engine_options_and_evidence(self) -> None:
+        (lane_process_result, test_run) = self.run_probe("scaled-policy")
+
+        self.assertNotEqual(0, lane_process_result.returncode)
+        test_result = json.loads((test_run / "result.json").read_text())
+
+        for (field, expected) in (
+            ("engine_log_rotation_bytes", 1048576),
+            ("log_file_limit_bytes", 2097152),
+            ("operation_log_limit_bytes", 8388608),
+            ("worker_limit", 1),
+        ):
+            self.assertEqual(expected, test_result[field])
+
+        engine_calls = (self.fixture_directory / "calls").read_text().splitlines()
+
+        self.assertEqual(test_result["worker_limit"], sum(call.startswith("create ") for call in engine_calls))
+        self.assertIn(f'--log-opt max-size={test_result["engine_log_rotation_bytes"]}', engine_calls[0])
+        self.assertIn("8 MiB total worker-log limit", lane_process_result.stderr)
+        self.assertIn("engine logs rotate at 1 MiB", lane_process_result.stderr)
         self.assertFalse((self.fixture_directory / "state").exists())
 
     def test_pre_dispatch_refusal_publishes_failure_without_engine_calls(self) -> None:
