@@ -37,6 +37,7 @@ class PythonCacheCleanupTests(unittest.TestCase):
 
             artifacts = (
                 root / 'host/__pycache__/module.pyc',
+                root / 'operations/__pycache__/entrypoint.pyc',
                 root / 'examples/.ruff_cache/cache',
                 root / '.mypy_cache/cache',
             )
@@ -67,7 +68,19 @@ class PythonCacheCleanupTests(unittest.TestCase):
             outside.mkdir()
             (outside / "unrelated.pyc").write_bytes(b"outside")
 
-            for name in ("tools", "tests", "packages", "src", "containers"):
+            source_roots = (
+                'host',
+                'tools',
+                'tests',
+                'containers',
+                'src',
+                'packages',
+                'operations',
+                'examples',
+                'mocks',
+            )
+
+            for name in source_roots:
                 source = root / name
 
                 source.mkdir(parents=True)
@@ -89,7 +102,7 @@ class PythonCacheCleanupTests(unittest.TestCase):
 
             self.assertEqual(0, cleanup_process.returncode, msg=cleanup_process.stderr)
 
-            for name in ("tools", "tests", "packages", "src", "containers"):
+            for name in source_roots:
                 source = root / name
 
                 self.assertFalse((source / "top_level.pyc").exists())

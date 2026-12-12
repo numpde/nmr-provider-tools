@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Opt-in removal of generated first-party Python bytecode; repository checks
-# use the same owner for a read-only preflight before capturing source.
+# use the same owner for a read-only preflight before starting the worker.
 set -euo pipefail
 
 clean_first_party_bytecode() {
@@ -16,7 +16,7 @@ clean_first_party_bytecode() {
     fi
     # Check all source roots before removing anything. find defaults to -P;
     # symbolic links within these trees are never traversed.
-    for name in host tools tests containers src packages examples mocks; do
+    for name in host tools tests containers src packages operations examples mocks; do
         directory=$root/$name
         if [[ -L $directory || -e $directory && ! -d $directory ]]; then
             printf 'Cannot inspect Python caches: directory=%q is a symlink or not a directory.\n' "$directory" >&2

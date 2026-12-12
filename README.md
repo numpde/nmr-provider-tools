@@ -490,8 +490,8 @@ image bytes, with the other producer and public Compose names preserved.
 Repository checks mount the shared captured checkout read-only. The capture
 owner applies Git membership and private-path exclusions. The launcher removes
 generated Git metadata before granting the capture. Native cache inspection
-checks the live checkout before the worker starts. The launcher uses trusted
-shared host tools.
+checks the live checkout before the worker starts. The trusted checkout launcher
+and shared capture tools run on the host.
 
 Pass `--policy ruffer.toml` when using the Ruffer controller against SDK files,
 or use `make -f ../ruffer/Makefile rules/check POLICY=ruffer.toml` for discovery.
