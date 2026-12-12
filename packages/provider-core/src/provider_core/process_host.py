@@ -18,6 +18,7 @@ from functools import partial
 import reprlib
 import time
 from types import TracebackType
+from typing import Self
 from uuid import uuid4
 
 from provider_core._embedded_support import EMBEDDED_CAPABILITIES, _require_supported_binding
@@ -113,14 +114,14 @@ class ProcessExecutionHost:
         if not (session._connect_started is False):
             raise ValueError(f"{session._connect_started=} should be False before hosting science")
 
-        self.host_options = dict(
-            input_bytes=input_bytes,
-            result_bytes=result_bytes,
-            state_values=state_values,
-            progress_records=progress_records,
-            initialization_seconds=initialization_seconds,
-            retirement_seconds=retirement_seconds,
-        )
+        self.host_options = {
+            "input_bytes": input_bytes,
+            "result_bytes": result_bytes,
+            "state_values": state_values,
+            "progress_records": progress_records,
+            "initialization_seconds": initialization_seconds,
+            "retirement_seconds": retirement_seconds,
+        }
 
         self.initialization_seconds = initialization_seconds
         self.retirement_seconds = retirement_seconds
@@ -147,7 +148,7 @@ class ProcessExecutionHost:
         self.exchanges: set[asyncio.Task[object]] = set()
         self.exchange_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="science-channel")
 
-    async def __aenter__(self) -> ProcessExecutionHost:
+    async def __aenter__(self) -> Self:
         require_running_loop(self.loop)
 
         return self
@@ -164,11 +165,16 @@ class ProcessExecutionHost:
             _raise_context_failure(original=exception, cleanup=cleanup)
 
     @staticmethod
-    def _member_path(member) -> str:
-        if not ("<locals>" not in member.__qualname__):
-            raise ValueError(f"{reprlib.repr(member.__qualname__)=} should not contain '<locals>'")
+    def _member_path(contribution_type: type[Contribution]) -> str:
+        contribution_qualname = contribution_type.__qualname__
 
-        return f"{member.__module__}:{member.__qualname__}"  # machine-string: The installed-member resolver requires module:qualified_name without expression labels.
+        if not ("<locals>" not in contribution_qualname):
+            raise ValueError(
+                f"{reprlib.repr(contribution_qualname)=} must omit '<locals>'. "
+                f"Define the contribution class at module scope."
+            )
+
+        return f"{contribution_type.__module__}:{contribution_qualname}"  # machine-string: The installed-member resolver requires module:qualified_name without expression labels.
 
     async def start(
         self,
@@ -259,7 +265,7 @@ class ProcessExecutionHost:
             require_type(ready["process_id"], int)
             require_type(ready["source_cache_available"], bool)
 
-            if not (0 < ready["process_id"]):
+            if not (ready["process_id"] > 0):
                 raise ValueError(f"{ready['process_id']=} should be positive")
 
             if not (ready["binding_revision"] == declaration.description.binding_revision):
@@ -688,7 +694,7 @@ class ProcessExecutionHost:
 
                         remaining_retirement_seconds = self.native.retirement_deadline - time.monotonic()
 
-                        if not (0 < remaining_retirement_seconds):
+                        if not (remaining_retirement_seconds > 0):
                             raise TimeoutError(
                                 f"{self.native.retirement_deadline=} expired with {remaining_retirement_seconds=}"
                             ) from observation_timeout
@@ -715,7 +721,7 @@ class ProcessExecutionHost:
             self.exchange_executor.shutdown(wait=True)
             self.retired = True
 
-            return CleanupObservation(0, True, False, ())
+            return CleanupObservation(revision=0, settled=True, allowance_expired=False, failures=())
 
         # This is one scientific grace interval across startup, outstanding
         # handoffs and contribution cleanup. An expired wait never cancels the
@@ -810,4 +816,4 @@ class ProcessExecutionHost:
         # Historical failures are evidence, not a claim that a confirmed-dead
         # worker still occupies its allocation. settle_cleanup reports failures
         # even when this resource settlement is independently confirmed.
-        return CleanupObservation(0, self.retired, False, tuple(failures))
+        return CleanupObservation(revision=0, settled=self.retired, allowance_expired=False, failures=tuple(failures))

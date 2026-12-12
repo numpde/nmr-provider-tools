@@ -320,7 +320,7 @@ class ExecutionFailed(RuntimeError):
         self.handoff_interruption: BaseException | None = None
 
 
-def _suppression_reason(cause):
+def _suppression_reason(cause: BaseException) -> SuppressionReason | None:
     if isinstance(cause, ExecutionStopped):
         return SuppressionReason.SERVER_STOP
 
@@ -333,14 +333,19 @@ def _suppression_reason(cause):
     return None
 
 
-def _observe_task_failure(task):
+def _observe_task_failure(task: asyncio.Future[object]) -> None:
     # The retained task still owns its result. Retrieve exceptions to prevent
     # abandoned tasks from writing private failures to the event-loop log.
     if not task.cancelled():
         task.exception()
 
 
-def require_execution_settings(*, allowed_job_states, poll_seconds, task_settle_seconds):
+def require_execution_settings(
+    *,
+    allowed_job_states: frozenset[str],
+    poll_seconds: float,
+    task_settle_seconds: float,
+) -> None:
     """Validate before either a controller or executor accepts its session."""
 
     require_type(allowed_job_states, frozenset)
@@ -821,7 +826,7 @@ class AttemptExecutor:
             raise ExecutionRefused(f"{self._outcome is not None=} should be False before admitting a worker crash")
 
         require_type(
-            (actual_checkpoint := self._checkpoint),
+            self._checkpoint,
             (AcknowledgedCheckpoint, EnteredCheckpoint),
             error_factory=lambda diagnostic: ExecutionRefused("Cannot report this crash: " + diagnostic),
         )
@@ -920,13 +925,13 @@ class AttemptExecutor:
         finally:
             reporter.active = False
 
-    def _require_live_permission(self):
+    def _require_live_permission(self) -> None:
         if not (self._observed_stop is None):
             raise self._observed_stop
 
         self.claim.lifecycle_owner.require_execution_ready(self.claim, self, self._acknowledged)
 
-    def _cancel_task(self):
+    def _cancel_task(self) -> None:
         if (self._task is not None) and (not self._task.done()) and (not self._cancel_requested):
             if self._task.cancelling():
                 self._server_revocation = None  # A different owner already interrupted this phase.
@@ -935,7 +940,7 @@ class AttemptExecutor:
 
             self._task.cancel()
 
-    async def _settle_task(self):
+    async def _settle_task(self) -> None:
         if self._task is None:
             return
 
@@ -1136,7 +1141,7 @@ class AttemptExecutor:
                 if self._observation_wait is None:
                     self._observation_deadline = None
 
-    def _require_observed_active(self, observed):
+    def _require_observed_active(self, observed: AttemptProgress) -> None:
         if not (self._observed_stop is None):
             raise self._observed_stop
 
@@ -1260,13 +1265,13 @@ class AttemptExecutor:
 
                     return observed
 
-    def _cancel_observation_wait(self):
+    def _cancel_observation_wait(self) -> None:
         task = self._observation_wait
 
         if (task is not None) and (not task.done()) and (not task.cancelling()):
             task.cancel()
 
-    async def _settle_observation_wait(self):
+    async def _settle_observation_wait(self) -> None:
         if self._observation_wait is None:
             return
 
@@ -1688,7 +1693,7 @@ class AttemptExecutor:
             self._refresh_failure()
             self._finish_if_settled()
 
-    async def _retain_shutdown_disposition(self):
+    async def _retain_shutdown_disposition(self) -> SuppressedCheckpoint | None:
         """Dispose only an interrupted, unreported value after its work settles.
 
         A selected terminal report keeps its exact delivery obligation. The same
@@ -1707,7 +1712,7 @@ class AttemptExecutor:
 
         return await self.retain_suppressed_disposition()
 
-    async def retain_suppressed_disposition(self):
+    async def retain_suppressed_disposition(self) -> SuppressedCheckpoint:
         """Retain why returned evidence was suppressed, without scientific bytes.
 
         Settle original tasks and I/O first. Recording this disposition does not
@@ -1724,13 +1729,13 @@ class AttemptExecutor:
             raise ExecutionRefused(f"{self.last_failure is not None=} should be True before suppression")
 
         require_type(
-            (actual_outcome := self._outcome),
+            self._outcome,
             (AnalysisSuccess, AnalysisFailure),
             error_factory=lambda diagnostic: ExecutionRefused("Cannot record suppression: " + diagnostic),
         )
 
         require_type(
-            (actual_checkpoint := self._checkpoint),
+            self._checkpoint,
             (AcknowledgedCheckpoint, EnteredCheckpoint),
             error_factory=lambda diagnostic: ExecutionRefused("Cannot record suppression: " + diagnostic),
         )
@@ -1768,15 +1773,15 @@ class AttemptExecutor:
             self._refresh_failure()
             self._finish_if_settled()
 
-    def _outcome_unretained(self):
+    def _outcome_unretained(self) -> bool:
         return (self._outcome is not None)
 
-    def _finish_if_settled(self):
+    def _finish_if_settled(self) -> None:
         if self.work_settled and (not self._outcome_unretained()):
             self.claim.finish(self)
             self._active = False
 
-    def _refresh_failure(self):
+    def _refresh_failure(self) -> None:
         if self.last_failure is not None:
             self.last_failure.outcome = self._outcome
             self.last_failure.api_failure = self._api_failure
@@ -1789,7 +1794,7 @@ class AttemptExecutor:
             self.last_failure.delivery_diagnostic_failure = self._delivery_diagnostic_failure
             self.last_failure.handoff_interruption = self._handoff_interruption
 
-    def _interruption_has_evidence(self):
+    def _interruption_has_evidence(self) -> bool:
         return (
             (self._api_failure is not None) or
             (self._condition_failure is not None) or
@@ -1800,7 +1805,7 @@ class AttemptExecutor:
             ((self._operation_interruption is not None) and (self._operation_interruption.__cause__ is not None))
         )
 
-    def _link_interruption(self, interruption):
+    def _link_interruption(self, interruption: BaseException) -> None:
         """Keep the canonical owned record reachable even if a child settles late."""
         previous = interruption.__cause__
 
