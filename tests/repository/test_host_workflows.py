@@ -271,6 +271,40 @@ class RunLifecycleTests(unittest.TestCase):
             work.latest_output(self.root, 'build', 'unix:///fixture.sock', 'provider')[0]
         )
 
+    def test_incoming_dependency_protects_captured_inputs_until_released(self) -> None:
+        """A borrow can name inputs, for both live and completed consumer records."""
+
+        for borrower_state in (None, 'success', 'failure'):
+            with self.subTest(borrower_state=borrower_state):
+                producer = self._captured_build()
+
+                # Resume from the real publication-before-cleanup interruption point.
+                with patch.object(work, 'clean_runs'):
+                    work.publish_images(self.root, producer, producer / 'inputs/image.id', ['provider:fixture'])
+
+                published = producer.with_name(producer.name.removesuffix('.in-progress'))
+
+                borrower = work.allocate_run(
+                    self.root,
+                    'prepare',
+                    {'engine': 'unix:///fixture.sock', 'profile': 'consumer', 'dependencies': [published.name]},
+                    'result.json',
+                )
+
+                if borrower_state is not None:
+                    borrower = work.complete_run(self.root, borrower, {}, borrower_state)
+
+                work.clean_runs(self.root)
+                captured_payload = published / 'inputs/wheels/captured'
+
+                self.assertEqual(b'disposable copy', captured_payload.read_bytes())
+                request_path = borrower / 'inputs/request.json'
+
+                work.write_record(request_path, work.read_record(request_path) | {'dependencies': []})
+                work.clean_runs(self.root)
+
+                self.assertFalse(captured_payload.exists())
+
     def test_successful_test_releases_capture_but_keeps_result_and_image_ownership(self) -> None:
         """Current and historical test lanes share one success-only retention policy."""
         image_id = 'sha256:' + 'b' * 64
