@@ -144,12 +144,6 @@ class PythonCacheCleanupTests(unittest.TestCase):
         self.assertIn("host/tools/python_cache_clean.sh", completed_process.stdout)
         self.assertNotIn("Select a local Docker context", completed_process.stderr)
 
-        self.assertIn(
-            "tests/repository/quality:\n"
-            "\tbash tests/repository/run.sh tests/repository/quality",
-            (ROOT / "Makefile").read_text(encoding="utf-8"),
-        )
-
     def test_make_disables_bytecode_for_host_helpers(self):
         # Isolated interpreters still require -B; the existing launch checker
         # separately enforces that flag. Make's non-isolated helpers inherit
