@@ -834,6 +834,54 @@ class PackageArtifactTests(unittest.TestCase):
 
         runner.assert_not_called()
         self.assertFalse((source / "build").exists())
+
+    def test_package_staging_and_provenance_share_product_membership(self):
+        for project_name in ('provider-core', 'nmr-diagnostics'):
+            with self.subTest(project_name=project_name):
+                source = self.root / project_name
+
+                members = {
+                    'pyproject.toml': f'[project]\n'
+                        f'name="{project_name}"\n',
+                    'sdk_build/release.py': 'TOOL = True\n',
+                    'src/sdk_build/helper.py': 'INCLUDED = True\n',
+                }
+
+                for (relative_name, contents) in members.items():
+                    source_path = source / relative_name
+
+                    source_path.parent.mkdir(parents=True, exist_ok=True)
+                    source_path.write_text(contents)
+
+                staged_source = self.root / (project_name + '-staged')
+
+                with (
+                    patch('tools.adapters.pip_install.pip_command', return_value=['python', '-m', 'pip']),
+                    patch('sdk_build.core_environment.subprocess.run'),
+                ):
+                    build_source_wheel(
+                        source=source,
+                        staged_source=staged_source,
+                        python=pathlib.Path('/builder/python'),
+                        output=self.root,
+                    )
+
+                expected_members = set(members)
+
+                if project_name == 'provider-core':
+                    expected_members.remove('sdk_build/release.py')
+
+                self.assertEqual(expected_members, set(source_inventory(source)))
+
+                self.assertEqual(
+                    expected_members,
+                    {
+                        path.relative_to(staged_source).as_posix()
+                        for path in staged_source.rglob('*')
+                        if path.is_file()
+                    },
+                )
+
         self.assertFalse((self.root / "staged").exists())
 
     def test_all_python_wheel_builds_use_one_staged_entrypoint(self):

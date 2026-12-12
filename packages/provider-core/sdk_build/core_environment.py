@@ -151,6 +151,13 @@ def install_candidate(
     return candidate_python
 
 
+def _excluded_source_roots(source: pathlib.Path) -> set[str]:
+    """Keep SDK tooling outside provider-core artifacts and their source inventory."""
+    project_name = tomllib.loads((source / 'pyproject.toml').read_text())['project']['name']
+
+    return {'sdk_build'} if project_name == 'provider-core' else set()
+
+
 def build_source_wheel(
     *,
     source: pathlib.Path,
@@ -172,13 +179,13 @@ def build_source_wheel(
     if source.is_symlink():
         raise ValueError(f"{source=} should not be a symlink")
 
-    project_name = tomllib.loads((source / 'pyproject.toml').read_text())['project']['name']
+    excluded_roots = _excluded_source_roots(source)
 
-    def product_members(directory: str, _names: list[str]) -> set[str]:
-        return {'sdk_build'} if (project_name == 'provider-core') and (pathlib.Path(directory) == source) else set()
+    def excluded_members(directory: str, _names: list[str]) -> set[str]:
+        return excluded_roots if pathlib.Path(directory) == source else set()
 
     for source_entry in source.rglob("*"):
-        if (project_name == 'provider-core') and (source_entry.relative_to(source).parts[0] == 'sdk_build'):
+        if source_entry.relative_to(source).parts[0] in excluded_roots:
             continue
 
         if source_entry.is_symlink():
@@ -190,7 +197,7 @@ def build_source_wheel(
     if resolved_staged_source.is_relative_to(resolved_source):
         raise ValueError(f"{resolved_staged_source=} should be outside {resolved_source=}")
 
-    shutil.copytree(source, staged_source, ignore=product_members)
+    shutil.copytree(source, staged_source, ignore=excluded_members)
 
     for directory in (staged_source, *staged_source.rglob("*")):
         if directory.is_dir():
@@ -211,10 +218,10 @@ def build_source_wheel(
 
 def source_inventory(source: pathlib.Path) -> dict[str, Any]:
     inventory = {}
-    project_name = tomllib.loads((source / 'pyproject.toml').read_text())['project']['name']
+    excluded_roots = _excluded_source_roots(source)
 
     for source_entry in sorted(source.rglob("*")):
-        if (project_name == 'provider-core') and (source_entry.relative_to(source).parts[0] == 'sdk_build'):
+        if source_entry.relative_to(source).parts[0] in excluded_roots:
             continue
 
         if source_entry.is_symlink():
