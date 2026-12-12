@@ -11,8 +11,10 @@ import threading
 import time
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 from acquisition_tool import gateway
 from acquisition_tool.gateway import UpstreamGateway, upstream_proxy
@@ -73,6 +75,24 @@ class AcquisitionProxyTests(unittest.TestCase):
     """Exercise gateway startup and forwarding through the selected route."""
 
     bundle_root = Path(gateway.__file__).resolve().parents[1]
+
+    def test_upstream_connection_uses_the_selected_transport_allowance(self) -> None:
+        transport_policy = replace(gateway.bound_http_proxy.DEFAULT_TRANSPORT_POLICY, connect_seconds=12.75)
+
+        with serving(socketserver.ThreadingTCPServer(("127.0.0.1", 0), SocksOrigin)) as socks_origin:
+            (socks_origin.destinations, socks_origin.reply) = ([], 0)
+            connection_factory = upstream_proxy(f"socks5h://127.0.0.1:{socks_origin.server_address[1]}")
+
+            with patch.object(connection_factory, "connect", wraps=connection_factory.connect) as connect:
+                response = self.request(
+                    connection_factory,
+                    "selected.invalid",
+                    tunnel=True,
+                    transport_policy=transport_policy,
+                )
+
+            self.assertIn(b"from-chosen-proxy!", response)
+            connect.assert_called_once_with("selected.invalid", 443, timeout=12.75)
 
     def gateway_command(self, *, route_selection: str, fixture_directory: Path) -> list[str]:
         """Use only the extracted bundle when starting its actual worker CLI."""
@@ -184,14 +204,21 @@ class AcquisitionProxyTests(unittest.TestCase):
                 self.assertNotIn(private_value.encode(), refusal_output)
                 self.assertNotIn(b"Traceback", refusal_output)
 
-    def request(self, proxy_connection: Proxy, destination_host: str, *, tunnel: bool = False) -> bytes:
+    def request(
+        self,
+        proxy_connection: Proxy,
+        destination_host: str,
+        *,
+        tunnel: bool = False,
+        transport_policy=gateway.bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+    ) -> bytes:
         """Read one HTTP result from the real upstream gateway."""
 
         with tempfile.TemporaryDirectory() as fixture_directory:
             gateway_socket_path = Path(fixture_directory) / "gateway.sock"
 
             with (
-                serving(UpstreamGateway(gateway_socket_path, proxy_connection)),
+                serving(UpstreamGateway(gateway_socket_path, proxy_connection, transport_policy=transport_policy)),
                 socket.socket(socket.AF_UNIX) as gateway_client,
             ):
                 gateway_client.settimeout(3)

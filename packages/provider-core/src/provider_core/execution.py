@@ -74,7 +74,8 @@ from provider_core.producer_checkpoint import (
 )
 
 from provider_core.transport import ExchangeFailed
-from provider_core.tools import metadata_mismatch_message, require_positive_number
+from provider_core.tools import metadata_mismatch_message
+from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_type
 from provider_core.diagnostic_reporting import AttemptDiagnostic, admit_diagnostic
 
@@ -122,8 +123,8 @@ class ObservationRecovery:
     on_recovered: Callable[[AcknowledgedAttempt, ApiFailure], None] = field(repr=False)
 
     def __post_init__(self):
-        require_positive_number(self.gap_seconds)
-        require_positive_number(self.backoff_max_seconds)
+        require_positive_seconds(self.gap_seconds)
+        require_positive_seconds(self.backoff_max_seconds)
 
         if not callable(self.on_retry):
             raise ValueError(f"{callable(self.on_retry)=} should be True")
@@ -147,7 +148,7 @@ class ConditionRecovery:
 
     def __post_init__(self):
         for recovery_seconds in (self.window_seconds, self.backoff_max_seconds):
-            require_positive_number(recovery_seconds)
+            require_positive_seconds(recovery_seconds)
 
         if not callable(self.on_retry):
             raise ValueError(f"{callable(self.on_retry)=} should be True")
@@ -354,7 +355,7 @@ def require_execution_settings(*, allowed_job_states, poll_seconds, task_settle_
         raise ValueError(f"{'cancelled' in allowed_job_states=} should be False")
 
     for seconds in (poll_seconds, task_settle_seconds):
-        require_positive_number(seconds)
+        require_positive_seconds(seconds)
 
 
 class AttemptExecutor:

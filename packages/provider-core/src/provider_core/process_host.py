@@ -43,6 +43,7 @@ from provider_core.hosting import (
     settle_cleanup,
 )
 
+from provider_core.policy_defaults import policy_default
 from provider_core.process_wire import RemoteScienceError, frame
 
 from provider_core.runner_session import (
@@ -53,7 +54,10 @@ from provider_core.runner_session import (
 )
 
 from provider_core.scientific import Contribution, HostedContribution
+
 from provider_core.tools import require_positive_number, require_running_loop
+from provider_core.time_limits import require_nonnegative_seconds, require_positive_seconds
+
 from provider_core.type_requirements import require_type
 
 
@@ -87,6 +91,7 @@ class ProcessExecutionHost:
         progress_records: int,
         initialization_seconds: float,
         retirement_seconds: float,
+        control_exchange_seconds: float = policy_default("process_host", "control_exchange_seconds"),
         load_reporting: Callable[[], ReportingSettings] | None = None,
     ) -> None:
         self.load_reporting = ReportingSettings.load if load_reporting is None else load_reporting
@@ -99,8 +104,9 @@ class ProcessExecutionHost:
         ):
             _require_positive_capacity(capacity, name=capacity_name)
 
-        require_positive_number(initialization_seconds)
-        require_positive_number(retirement_seconds)
+        require_positive_seconds(initialization_seconds)
+        require_positive_seconds(retirement_seconds)
+        require_positive_seconds(control_exchange_seconds)
 
         require_type(session, RunnerSession)
 
@@ -118,6 +124,7 @@ class ProcessExecutionHost:
 
         self.initialization_seconds = initialization_seconds
         self.retirement_seconds = retirement_seconds
+        self.control_exchange_seconds = control_exchange_seconds
         self.loop = asyncio.get_running_loop()
         self.session = session
         self.native: AsyncRunnerSession | None = None
@@ -230,7 +237,7 @@ class ProcessExecutionHost:
         deadline: float
     ) -> HostedContribution:
         await self.native.connect(wait_seconds=self.initialization_seconds)
-        self.channel = _Channel(self.session.science)
+        self.channel = _Channel(self.session.science, exchange_seconds=self.control_exchange_seconds)
 
         def accept(ready):
             require_type(ready, dict, error_factory=ValueError)
@@ -307,7 +314,7 @@ class ProcessExecutionHost:
 
         return failure
 
-    def _exchange_frame(self, request_frame, seconds=2, *, accept=None, deadline=None):
+    def _exchange_frame(self, request_frame, seconds=None, *, accept=None, deadline=None):
         if not (self.draining is False):
             raise RemoteScienceError(f"{self.draining=}; no request bytes were sent")
 
@@ -315,21 +322,26 @@ class ProcessExecutionHost:
             raise RemoteScienceError(f"{self.channel=} should be connected before sending a scientific request")
 
         if deadline is None:
-            deadline = time.monotonic() + seconds
+            exchange_seconds = (
+                self.control_exchange_seconds if seconds is None else require_nonnegative_seconds(seconds)
+            )
+
+            deadline = time.monotonic() + exchange_seconds
 
         return self.channel.exchange_frame(request_frame, deadline=deadline, accept=accept)
 
-    def _exchange(self, message, seconds=2, *, accept=None):
+    def _exchange(self, message, seconds=None, *, accept=None):
         return self._exchange_frame(frame(message), seconds, accept=accept)
 
-    async def _exchange_async(self, message, seconds=2, *, accept=None):
+    async def _exchange_async(self, message, seconds=None, *, accept=None):
         require_running_loop(self.loop)
 
         if not (self.draining is False):
             raise RemoteScienceError(f"{self.draining=}; no request bytes were sent")
 
         request_frame = frame(message)
-        deadline = time.monotonic() + seconds
+        exchange_seconds = self.control_exchange_seconds if seconds is None else require_nonnegative_seconds(seconds)
+        deadline = time.monotonic() + exchange_seconds
 
         async def exchange():
             original = self.exchange_executor.submit(

@@ -23,7 +23,7 @@ from provider_core.hosting import _join_settlement, _raise_context_failure, _sta
 from provider_core.process_call import ProcessCall
 from provider_core.payload import JsonDataclassCodec
 from provider_core.scientific_invocation import ScientificInvocation, open_invocation
-from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_instance, require_type
 
 
@@ -43,7 +43,7 @@ class BatchPolicy:
             if not (limit_value >= 1):
                 raise ValueError(f"Cannot configure batching: {name=} must be positive; {limit_value=}")
 
-        require_positive_number(self.collection_seconds)
+        require_positive_seconds(self.collection_seconds)
 
         if not (self.maximum_entry_input_bytes <= self.maximum_queued_input_bytes):
             raise ValueError(f"Cannot queue a maximum-sized entry: {self.maximum_entry_input_bytes=} exceeds {self.maximum_queued_input_bytes=}")
@@ -161,7 +161,9 @@ class BatchCall:
         require_instance(
             call,
             ProcessCall,
-            error_factory=lambda diagnostic: TypeError("Batching requires a ProcessCall that owns its worker; " + diagnostic),
+            error_factory=lambda diagnostic: TypeError(
+                "Batching requires a ProcessCall that owns its worker; " + diagnostic
+            ),
         )
 
         if not (call.error_policy.max_attempts == 1):
@@ -248,20 +250,30 @@ class BatchCall:
     async def collect(self):
         while True:
             self.changed.clear()
-            ready = tuple(sorted((entry for entry in self.participants if entry.ready_at is not None), key=lambda entry: entry.ready_at))
+
+            ready = tuple(
+                sorted(
+                    (
+                        entry
+                        for entry in self.participants
+                        if entry.ready_at is not None
+                    ),
+                    key=lambda entry: entry.ready_at,
+                )
+            )
 
             if ready:
                 remaining = ready[0].ready_at + self.policy.collection_seconds - asyncio.get_running_loop().time()
 
                 if (len(ready) >= self.policy.maximum_entries) or (remaining <= 0):
-                    return ready[:self.policy.maximum_entries]
+                    return ready[: self.policy.maximum_entries]
 
                 try:
                     async with asyncio.timeout(remaining):
                         await self.changed.wait()
                 # The collection deadline triggers dispatch of the ready snapshot.
                 except TimeoutError:
-                    return ready[:self.policy.maximum_entries]
+                    return ready[: self.policy.maximum_entries]
             else:
                 await self.changed.wait()
 

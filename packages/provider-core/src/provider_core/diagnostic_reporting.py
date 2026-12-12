@@ -35,7 +35,8 @@ from nmr_diagnostics import (
 )
 
 from provider_core.attempt_record import AcknowledgedAttempt, MAX_EVIDENCE_BYTES, ProtectedEvidence
-from provider_core.diagnostic_text import DEFAULT_LOG_LEVEL, require_logging_namespaces
+from provider_core.policy_defaults import policy_default
+from provider_core.diagnostic_text import require_logging_namespaces
 from provider_core.startup_file import read_startup_file
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_OUTCOME_TEXT_CHARACTERS
@@ -57,13 +58,20 @@ class DiagnosticSettings:
     SECRET is never rendered.
     """
 
-    # TODO: what are those defaults?
     operator_categories: frozenset[Sensitivity] = frozenset(
-        {Sensitivity.PUBLIC, Sensitivity.INPUT, Sensitivity.OPERATOR}
+        Sensitivity[category.upper()]
+        for category in policy_default("diagnostics", "operator")
     )
 
-    job_categories: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})
-    model_categories: frozenset[Sensitivity] = frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})
+    job_categories: frozenset[Sensitivity] = frozenset(
+        Sensitivity[category.upper()]
+        for category in policy_default("diagnostics", "job")
+    )
+
+    model_categories: frozenset[Sensitivity] = frozenset(
+        Sensitivity[category.upper()]
+        for category in policy_default("diagnostics", "model")
+    )
 
     @classmethod
     def from_config(cls, diagnostics_config):
@@ -109,7 +117,7 @@ class ReportingSettings:
     the operation finishes. These settings contain no credentials.
     """
 
-    logging_level_name: str = DEFAULT_LOG_LEVEL
+    logging_level_name: str = policy_default("logging", "level")
     diagnostic_categories: DiagnosticSettings = DiagnosticSettings()
     logging_namespaces: tuple[tuple[str, str], ...] = ()
 
@@ -125,6 +133,7 @@ class ReportingSettings:
         """
 
         return cls(
+            # configuration-invariant: Emergency disclosure cannot depend on the failed settings source.
             logging_level_name="ERROR",
             diagnostic_categories=DiagnosticSettings(
                 operator_categories=frozenset({Sensitivity.PUBLIC}),

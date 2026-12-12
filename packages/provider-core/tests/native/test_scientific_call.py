@@ -124,16 +124,19 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_retry_reports_use_the_analysis_policy_when_the_source_changes(self):
         policies = [
-            ReportingSettings.from_config({
-                "logging": {"level": "INFO"},
-                "diagnostics": {"operator": categories, "job": ["public"], "model": ["public"]},
-            })
+            ReportingSettings.from_config(
+                {
+                    "logging": {"level": "INFO"},
+                    "diagnostics": {"operator": categories, "job": ["public"], "model": ["public"]},
+                }
+            )
             for categories in (["public", "operator", "external"], ["public", "operator"])
         ]
+
         original_open = self.host.open_analysis
 
         for policy_index in (0, 1):
-            with self.subTest(external_text_enabled=policy_index == 0):
+            with self.subTest(external_text_enabled=(policy_index == 0)):
                 current_policy = [policies[policy_index]]
                 self.host.load_reporting = lambda: current_policy[0]
 
@@ -145,8 +148,13 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
 
                 self.science.failures_remaining = 1
                 self.science.failure = OSError("SCOPE-RETRY-DETAIL")
+
                 calculate = self.call(
-                    error_policy={"max_attempts": 2, "retry_scientific_failures": True, "backoff_initial_seconds": 0.001},
+                    error_policy={
+                        "max_attempts": 2,
+                        "retry_scientific_failures": True,
+                        "backoff_initial_seconds": 0.001,
+                    },
                     method=Calculator.calculate,
                 )
 
@@ -157,6 +165,7 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
                     prediction = await calculate(scientific_input=Sample(count=1))
 
                 self.assertEqual(Sample(count=2), prediction)
+
                 if policy_index == 0:
                     self.assertIn("SCOPE-RETRY-DETAIL", reported.output[0])
                 else:
@@ -232,6 +241,7 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
         from provider_core.diagnostics import failure_evidence
 
         projected = failure_evidence(raised.exception, secrets=())
+
         self.assertEqual(first=refusal.code.value, second=projected["admission_code"])
         self.assertEqual(first=[], second=self.science.inputs)
         self.assertEqual(first={}, second=self.host.analyses)
@@ -302,7 +312,11 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
             permitted = False
 
         with (
-            patch.object(target=self.host, attribute="open_analysis", side_effect=CapacityUnavailable("Busy")) as acquire,
+            patch.object(
+                target=self.host,
+                attribute="open_analysis",
+                side_effect=CapacityUnavailable("Busy")
+            ) as acquire,
             patch(target="provider_core.scientific_call.sleep", side_effect=revoke_during_backoff),
             self.assertLogs(logger="provider_core.scientific_call", level="WARNING"),
             self.assertRaises(expected_exception=PermissionError) as raised,
@@ -323,7 +337,12 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(first=1, second=len(self.science.inputs))
         self.science.failures_remaining = 1
-        calculate = self.call(error_policy={"max_attempts": 3, "retry_scientific_failures": True}, method=Calculator.calculate)
+
+        calculate = self.call(
+            error_policy={"max_attempts": 3, "retry_scientific_failures": True},
+            method=Calculator.calculate
+        )
+
         scientific_input = Sample(count=2)
 
         async def backoff(seconds):
@@ -347,7 +366,9 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(failure_type=type(failure)):
                 self.science.failure = failure
                 self.science.failures_remaining = 1
+
                 self.science.inputs.clear()
+
                 calculate = self.call(
                     error_policy={"max_attempts": 3, "retry_scientific_failures": True},
                     method=Calculator.calculate,
@@ -360,7 +381,11 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(first=self.science.inputs, second=[Sample(count=1)])
 
     async def test_lost_submission_reply_does_not_replay_science(self):
-        calculate = self.call(error_policy={"max_attempts": 3, "retry_scientific_failures": True}, method=Calculator.calculate)
+        calculate = self.call(
+            error_policy={"max_attempts": 3, "retry_scientific_failures": True},
+            method=Calculator.calculate
+        )
+
         original_open = self.host.open_analysis
         lost_reply = OSError("Submission reply was lost after admission")
 
@@ -386,7 +411,10 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first={}, second=self.host.analyses)
 
     async def test_decoder_failure_releases_result_without_repeating_science(self):
-        calculate = self.call(error_policy={"max_attempts": 3, "retry_scientific_failures": True}, method=Calculator.unreadable)
+        calculate = self.call(
+            error_policy={"max_attempts": 3, "retry_scientific_failures": True},
+            method=Calculator.unreadable
+        )
 
         with self.assertRaises(expected_exception=ValueError):
             await calculate(scientific_input=Sample(count=1))
@@ -396,7 +424,11 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=0, second=self.host.result_reserved)
 
     async def test_cleanup_failure_prevents_retry_and_keeps_both_failures(self):
-        calculate = self.call(error_policy={"max_attempts": 3, "retry_scientific_failures": True}, method=Calculator.calculate)
+        calculate = self.call(
+            error_policy={"max_attempts": 3, "retry_scientific_failures": True},
+            method=Calculator.calculate
+        )
+
         self.science.failures_remaining = 1
         cleanup_failure = OSError("Analysis cleanup failed")
 
@@ -413,7 +445,10 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=1, second=len(self.science.inputs))
 
     async def test_cancellation_waits_for_running_science_and_cleanup_without_retry(self):
-        calculate = self.call(error_policy={"max_attempts": 3, "retry_scientific_failures": True}, method=Calculator.calculate)
+        calculate = self.call(
+            error_policy={"max_attempts": 3, "retry_scientific_failures": True},
+            method=Calculator.calculate
+        )
 
         self.science.release.clear()
 
@@ -435,7 +470,11 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=0, second=self.host.result_reserved)
 
     async def test_receiver_failure_is_not_retried_or_converted_to_science_failure(self):
-        calculate = self.call(error_policy={"max_attempts": 3, "retry_scientific_failures": True}, method=Calculator.calculate)
+        calculate = self.call(
+            error_policy={"max_attempts": 3, "retry_scientific_failures": True},
+            method=Calculator.calculate
+        )
+
         receiver_failure = OSError("Receiver acknowledgement was lost")
         received = []
 
@@ -485,7 +524,11 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
         calculate = self.call(error_policy={"max_attempts": 3}, method=Calculator.calculate)
 
         with (
-            patch.object(target=self.host, attribute="open_analysis", side_effect=CapacityUnavailable("Allocation occupied")) as acquire,
+            patch.object(
+                target=self.host,
+                attribute="open_analysis",
+                side_effect=CapacityUnavailable("Allocation occupied")
+            ) as acquire,
             patch(target="provider_core.scientific_call.sleep", side_effect=asyncio.CancelledError),
             self.assertLogs(logger="provider_core.scientific_call", level="WARNING"),
         ):
@@ -524,6 +567,7 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
             error_policy={"max_attempts": 4, "total_seconds": 0.3},
             method=Calculator.calculate,
         )
+
         delays = []
 
         async def backoff(seconds):
@@ -532,7 +576,11 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.2)
 
         with (
-            patch.object(target=self.host, attribute="open_analysis", side_effect=CapacityUnavailable("Occupied")) as acquire,
+            patch.object(
+                target=self.host,
+                attribute="open_analysis",
+                side_effect=CapacityUnavailable("Occupied")
+            ) as acquire,
             patch(target="provider_core.scientific_call.sleep", side_effect=backoff),
             self.assertLogs(logger="provider_core.scientific_call", level="WARNING"),
             self.assertRaises(expected_exception=TimeoutError),
@@ -640,7 +688,15 @@ class RunnerConfigurationTests(unittest.TestCase):
         settings = ExecutionSettings(
             {
                 "backend": "process",
-                "host": {"unknown_host_option": True},
+                "host": {
+                    "input_bytes": 4096,
+                    "result_bytes": 4096,
+                    "state_values": 1,
+                    "progress_records": 1,
+                    "initialization_seconds": 5,
+                    "retirement_seconds": 5,
+                    "unknown_host_option": True,
+                },
                 "operation_policy": {
                     "queue_stop_request_seconds": 2,
                     "execution_stop_request_seconds": 2,

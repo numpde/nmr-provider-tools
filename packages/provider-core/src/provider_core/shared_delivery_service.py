@@ -12,10 +12,11 @@ from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.delivery_service import DeliveryService
 from provider_core.delivery_store import DeliveryQueue
 from provider_core.delivery_worker import require_delivery_retry_settings
+from provider_core.policy_defaults import policy_default
 from provider_core.shared_delivery_ipc import SharedDeliveryInbox
 from provider_core.shared_delivery_worker import SharedDeliveryWorker
 from provider_core.process_status import ProcessStatus
-from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 
 
 class SharedDeliveryService(DeliveryService):
@@ -27,6 +28,8 @@ class SharedDeliveryService(DeliveryService):
         socket,
         proxy_socket,
         ipc_io_timeout_seconds,
+        maximum_connections=None,
+        configuration_refresh_seconds=None,
         retry_initial_seconds,
         retry_max_seconds,
         on_notice,
@@ -35,12 +38,31 @@ class SharedDeliveryService(DeliveryService):
         status_directory=None,
     ):
 
-        require_positive_number(ipc_io_timeout_seconds)
+        require_positive_seconds(ipc_io_timeout_seconds)
 
         require_delivery_retry_settings(retry_initial_seconds, retry_max_seconds)
 
+        maximum_connections = (
+            policy_default("delivery_intake", "maximum_connections")
+            if maximum_connections is None
+            else maximum_connections
+        )
+
+        if (type(maximum_connections) is not int) or (maximum_connections <= 0):
+            raise ValueError(f"{maximum_connections=} should be a positive integer")
+
+        configuration_refresh_seconds = (
+            policy_default("delivery_intake", "configuration_refresh_seconds")
+            if configuration_refresh_seconds is None
+            else configuration_refresh_seconds
+        )
+
+        require_positive_seconds(configuration_refresh_seconds)
+
         (self.directory, self.limits, self.socket, self.proxy_socket) = (directory, limits, socket, proxy_socket)
         self.request_seconds = ipc_io_timeout_seconds
+        self.maximum_connections = maximum_connections
+        self.configuration_refresh_seconds = configuration_refresh_seconds
 
         (self.retry_initial_seconds, self.retry_max_seconds) = (retry_initial_seconds, retry_max_seconds)
         (self.on_notice, self.diagnostic_status) = (on_notice, diagnostic_status)
@@ -82,6 +104,7 @@ class SharedDeliveryService(DeliveryService):
             self.queue,
             self.socket,
             request_seconds=self.request_seconds,
+            maximum_connections=self.maximum_connections,
             on_accepted=self._accepted,
             on_failure=self.on_notice,
         )
@@ -103,7 +126,12 @@ class SharedDeliveryService(DeliveryService):
         self.ready.set()
 
     def _apply_settings(self, settings):
+        if self.inbox is not None:
+            self.inbox.set_maximum_connections(settings.maximum_connections)
+
         self.limits = settings.limits
+        self.maximum_connections = settings.maximum_connections
+        self.configuration_refresh_seconds = settings.configuration_refresh_seconds
 
         (self.retry_initial_seconds, self.retry_max_seconds) = (
             settings.retry_initial_seconds,
@@ -133,16 +161,18 @@ class SharedDeliveryService(DeliveryService):
         if (self.live_configuration is None) or (time.monotonic() < self.next_reload):
             return
 
-        self.next_reload = time.monotonic() + 5
+        self.next_reload = time.monotonic() + self.configuration_refresh_seconds
 
         try:
             settings = self.live_configuration.read()
-        except (OSError, ValueError) as error:
+
+            self._apply_settings(settings)
+        except (OSError, ValueError, OverflowError) as error:
             self.on_notice(error, {"event": "delivery_reload_failed", "failure_type": type(error).__name__})
 
             return
 
-        self._apply_settings(settings)
+        self.next_reload = time.monotonic() + self.configuration_refresh_seconds
 
     def _manager_done(self, task):
         if task.cancelled():
@@ -234,8 +264,22 @@ class SharedDeliveryService(DeliveryService):
                         # The previous observation expires on its own; delivery continues.
                         pass
 
+            # configuration-invariant: This ceiling checks disconnected producer commits; a nearer configured reload deadline shortens it.
+            observation_quantum_seconds = 5
+
+            wait_seconds = observation_quantum_seconds
+
+            if self.live_configuration is not None:
+                wait_seconds = min(
+                    observation_quantum_seconds,
+                    max(0, self.next_reload - time.monotonic()),
+                )
+
+            if wait_seconds == 0:
+                continue
+
             try:
-                async with asyncio.timeout(5):
+                async with asyncio.timeout(wait_seconds):
                     await self.changed.wait()
             # silent-defaults: allow-contract -- The bounded poll finds commits whose submitter disconnected before waking the manager.
             except TimeoutError:

@@ -17,6 +17,7 @@ from provider_core.container_guard import require_container
 require_container()
 
 import argparse
+import dataclasses
 import fcntl
 import ipaddress
 import json
@@ -29,6 +30,7 @@ import socket
 import ssl
 import stat
 import sys
+import threading
 import time
 import tomllib
 import pathlib
@@ -43,8 +45,10 @@ from urllib.parse import urlsplit
 from provider_core import bound_http_proxy
 from provider_core.adapters import http_proxy
 from provider_core.diagnostic_text import CredentialRedactingFormatter, OperatorNote
+from provider_core.policy_defaults import policy_default
 from provider_core.startup_file import read_startup_file
-from provider_core.tools import require_absolute_path, require_nonnegative_number, require_positive_number
+from provider_core.tools import require_absolute_path
+from provider_core.time_limits import require_nonnegative_seconds, require_positive_seconds
 from provider_core.type_requirements import require_type
 from provider_core.validation.upstream.dns import read_dns_labels
 from provider_core.validation.upstream.http_proxy import read_port
@@ -296,14 +300,26 @@ class ServicePolicy:
 
         return destination
 
-    def connect(self, host: str, port: int, interface: str) -> socket.socket:
+    def connect(
+        self,
+        host: str,
+        port: int,
+        interface: str,
+        *,
+        transport_policy: bound_http_proxy.ProxyTransportPolicy = bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+    ) -> socket.socket:
         """Explicit addresses use the existing literal shortcut, with no DNS fallback."""
 
         for destination in self.destinations:
             if destination.authority == (host, port):
                 address = destination.connect_address if destination.connect_address is not None else host
 
-                return bound_http_proxy.connect_bound(address, port, interface)
+                return bound_http_proxy.connect_bound(
+                    address,
+                    port,
+                    interface,
+                    transport_policy=transport_policy,
+                )
 
         raise ServiceRefused("Cannot connect service proxy destination: its exact authority is not granted.")
 
@@ -313,6 +329,8 @@ class LiveProxySettings:
     policy: ServicePolicy
     interface: str
     max_connections: int
+    transport_policy: bound_http_proxy.ProxyTransportPolicy
+    configuration_refresh_seconds: float
     log_level: str
     max_admission_delay_seconds: float
     admission_order: str
@@ -326,6 +344,7 @@ class LiveProxyConfiguration:
     def __init__(self, path: str | os.PathLike[str]) -> None:
         self.path = path
         self.next_poll = 0.0
+        self.configuration_refresh_seconds = policy_default("proxy", "configuration_refresh_seconds")
 
     def read(self) -> LiveProxySettings:
         descriptor = os.open(self.path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -367,10 +386,17 @@ class LiveProxyConfiguration:
 
         require_type(proxy_fields, dict, error_factory=ServiceRefused)
 
+        transport_fields = dataclasses.fields(bound_http_proxy.ProxyTransportPolicy)
+
         allowed_fields = {
             "destinations",
             "interface",
             "max_connections",
+            *(
+                field.name
+                for field in transport_fields
+            ),
+            "configuration_refresh_seconds",
             "log_level",
             "max_admission_delay_seconds",
             "admission_order",
@@ -382,7 +408,10 @@ class LiveProxyConfiguration:
         if not (proxy_fields.keys() <= allowed_fields):
             raise ServiceRefused(OperatorNote("Cannot configure the shared proxy: the proxy section contains unrecognized fields."))
 
-        max_connections = proxy_fields.get("max_connections")
+        if "max_connections" not in proxy_fields:
+            raise ServiceRefused(OperatorNote("Cannot configure the shared proxy: set proxy.max_connections explicitly."))
+
+        max_connections = proxy_fields["max_connections"]
         log_level = proxy_fields.get("log_level")
         interface = proxy_fields.get("interface")
 
@@ -402,17 +431,45 @@ class LiveProxyConfiguration:
                 )
             ) from cause
 
-        # silent-defaults: allow-contract -- Existing finite admission ramp and ready-first order remain the shared proxy defaults.
-        max_admission_delay_seconds = proxy_fields.get("max_admission_delay_seconds", 7.0)
+        defaults = {
+            field: policy_default("proxy", field)
+            for field in (
+                "configuration_refresh_seconds",
+                "max_admission_delay_seconds",
+                "admission_order",
+                "health_timeout_seconds",
+                "health_interval_seconds",
+            )
+        }
 
-        # silent-defaults: allow-contract -- Ready-first admission keeps independent authorities progressing.
-        admission_order = proxy_fields.get("admission_order", "ready")
+        try:
+            transport_policy = bound_http_proxy.ProxyTransportPolicy(
+                **{
+                    field.name: proxy_fields.get(
+                        field.name,
+                        policy_default("proxy", field.name),
+                    )
+                    for field in transport_fields
+                }
+            )
+        except (TypeError, ValueError, OverflowError) as cause:
+            raise ServiceRefused(
+                OperatorNote("Cannot configure proxy transport timing: all timeout values must be finite and positive.")
+            ) from cause
 
-        # silent-defaults: allow-contract -- One ten-second aggregate health budget covers every configured destination.
-        health_timeout_seconds = proxy_fields.get("health_timeout_seconds", 10.0)
+        configuration_refresh_seconds = proxy_fields.get(
+            "configuration_refresh_seconds",
+            defaults["configuration_refresh_seconds"],
+        )
 
-        # silent-defaults: allow-contract -- Docker drives upstream readiness checks every thirty seconds unless configured otherwise.
-        health_interval_seconds = proxy_fields.get("health_interval_seconds", 30.0)
+        max_admission_delay_seconds = proxy_fields.get(
+            "max_admission_delay_seconds",
+            defaults["max_admission_delay_seconds"],
+        )
+
+        admission_order = proxy_fields.get("admission_order", defaults["admission_order"])
+        health_timeout_seconds = proxy_fields.get("health_timeout_seconds", defaults["health_timeout_seconds"])
+        health_interval_seconds = proxy_fields.get("health_interval_seconds", defaults["health_interval_seconds"])
 
         require_type(max_connections, int, error_factory=ServiceRefused)
 
@@ -423,11 +480,17 @@ class LiveProxyConfiguration:
             (
                 "max_admission_delay_seconds",
                 max_admission_delay_seconds,
-                require_nonnegative_number,
+                require_nonnegative_seconds,
                 "finite and nonnegative",
             ),
-            ("health_timeout_seconds", health_timeout_seconds, require_positive_number, "finite and positive"),
-            ("health_interval_seconds", health_interval_seconds, require_positive_number, "finite and positive"),
+            ("health_timeout_seconds", health_timeout_seconds, require_positive_seconds, "finite and positive"),
+            ("health_interval_seconds", health_interval_seconds, require_positive_seconds, "finite and positive"),
+            (
+                "configuration_refresh_seconds",
+                configuration_refresh_seconds,
+                require_positive_seconds,
+                "finite and positive",
+            ),
         ):
             try:
                 requirement(timing_value)
@@ -436,24 +499,10 @@ class LiveProxyConfiguration:
                     OperatorNote(f"Cannot configure shared proxy timing: {timing_field = } must be {timing_bound = }.")
                 ) from cause
 
-        if not (max_admission_delay_seconds <= bound_http_proxy.HEADER_SECONDS):
+        if not (max_admission_delay_seconds <= transport_policy.header_seconds):
             raise ServiceRefused(
                 OperatorNote(
-                    f"Cannot configure proxy admission: {max_admission_delay_seconds = } exceeds the header deadline."
-                )
-            )
-
-        if not (health_timeout_seconds <= 30):
-            raise ServiceRefused(
-                OperatorNote(
-                    f"Cannot configure proxy health: {health_timeout_seconds = } exceeds the thirty-second aggregate budget limit."
-                )
-            )
-
-        if not (health_interval_seconds <= 3600):
-            raise ServiceRefused(
-                OperatorNote(
-                    f"Cannot configure proxy health: {health_interval_seconds = } exceeds the one-hour interval limit."
+                    f"Cannot configure proxy admission: {max_admission_delay_seconds = } exceeds the configured header deadline."
                 )
             )
 
@@ -534,6 +583,8 @@ class LiveProxyConfiguration:
             ServicePolicy(tuple(destinations)),
             interface,
             max_connections,
+            transport_policy,
+            configuration_refresh_seconds,
             log_level,
             max_admission_delay_seconds,
             admission_order,
@@ -549,9 +600,15 @@ class LiveProxyConfiguration:
                 )
             )
 
-        server.policy = settings.policy
+        # Handlers capture this frozen object once, so a reload cannot combine
+        # route grants from one revision with transport deadlines from another.
+        server.settings_snapshot = settings
 
-        server._slots.set_limit(settings.max_connections)
+        server.policy = settings.policy
+        server.transport_policy = settings.transport_policy
+        self.configuration_refresh_seconds = settings.configuration_refresh_seconds
+
+        server.set_maximum_connections(settings.max_connections)
         server.max_admission_delay_seconds = settings.max_admission_delay_seconds
         server.admission_order = settings.admission_order
 
@@ -563,7 +620,7 @@ class LiveProxyConfiguration:
         if now < self.next_poll:
             return
 
-        self.next_poll = now + 5
+        self.next_poll = now + self.configuration_refresh_seconds
 
         try:
             settings = self.read()
@@ -597,12 +654,24 @@ class ServiceProxyHandler(bound_http_proxy.ProxyHandler):
     server: "ServiceProxyServer"
 
     def destination(self, header: bytes) -> tuple[str, str, int, bytes]:
-        self.policy = self.server.policy
+        if not hasattr(self, "policy"):
+            self.policy = self.server.policy
 
         return self.policy.destination(header)
 
     def connect(self, host: str, port: int) -> socket.socket:
-        return self.policy.connect(host, port, self.server.outbound_interface)
+        policy = getattr(self, "policy", self.server.policy)
+
+        return policy.connect(
+            host,
+            port,
+            self.server.outbound_interface,
+            transport_policy=getattr(
+                self,
+                "transport_policy",
+                getattr(self.server, "transport_policy", bound_http_proxy.DEFAULT_TRANSPORT_POLICY),
+            ),
+        )
 
     def admission_reply(self, error: BaseException) -> bytes:
         if isinstance(error, ServiceRefused):
@@ -626,18 +695,42 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
         *,
         status_directory: pathlib.Path,
         live_configuration: LiveProxyConfiguration | None = None,
+        initial_settings: LiveProxySettings | None = None,
         shared_socket: bool = False,
     ) -> None:
         from provider_core.process_status import ProcessStatus
 
-        self.policy = policy
+        if (initial_settings is None) and (live_configuration is not None):
+            initial_settings = live_configuration.read()
+
+        if (initial_settings is not None) and (interface != initial_settings.interface):
+            raise ServiceRefused("Cannot start proxy on an interface that differs from its admitted settings.")
+
+        self.policy = policy if initial_settings is None else initial_settings.policy
+        self.settings_snapshot = initial_settings
+
+        self.transport_policy = (
+            bound_http_proxy.DEFAULT_TRANSPORT_POLICY if initial_settings is None else initial_settings.transport_policy
+        )
+
         self.live_configuration = live_configuration
         self.shared_socket = shared_socket
-        self.max_admission_delay_seconds = 0.0
-        self.admission_order = "ready"
-        self.pending: deque[tuple[float, float, socket.socket, str | bytes]] = deque()
 
-        super().__init__(str(path), interface)
+        self.max_admission_delay_seconds = (
+            0.0 if initial_settings is None else initial_settings.max_admission_delay_seconds
+        )
+
+        self.admission_order = "ready" if initial_settings is None else initial_settings.admission_order
+        self.pending: deque[tuple[float, float, socket.socket, str | bytes, LiveProxySettings | None]] = deque()
+        self._request_settings_lock = threading.Lock()
+        self._request_settings: dict[socket.socket, LiveProxySettings | None] = {}
+
+        super().__init__(
+            str(path),
+            interface,
+            max_connections=None if initial_settings is None else initial_settings.max_connections,
+            transport_policy=self.transport_policy,
+        )
 
         try:
             self.process_status = ProcessStatus(status_directory, "proxy")
@@ -656,8 +749,15 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
         self._start_waiting()
 
     def process_request(self, request: socket.socket, client_address: str | bytes) -> None:
+        settings_snapshot = self.settings_snapshot
+
         if (self.live_configuration is None) and (not self.shared_socket):
-            return super().process_request(request, client_address)
+            if not self._slots.acquire():
+                self.shutdown_request(request)
+
+                return
+
+            return self._start_with_snapshot(request, client_address, settings_snapshot)
 
         self._start_waiting()
         (active, capacity) = self._slots.load()
@@ -672,7 +772,7 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
         delay_seconds = self.max_admission_delay_seconds * fraction
 
         if (delay_seconds == 0) and (self.admission_order == "ready") and self._slots.acquire():
-            self._start_reserved(request, client_address)
+            self._start_with_snapshot(request, client_address, settings_snapshot)
 
             return
 
@@ -683,20 +783,33 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
 
         ready_at = time.monotonic() + delay_seconds
 
-        self.pending.append((ready_at, ready_at + bound_http_proxy.HEADER_SECONDS, request, client_address))
+        connection_transport_policy = (
+            settings_snapshot.transport_policy if settings_snapshot is not None else self.transport_policy
+        )
+
+        self.pending.append(
+            (
+                ready_at,
+                ready_at + connection_transport_policy.header_seconds,
+                request,
+                client_address,
+                settings_snapshot,
+            )
+        )
+
         self._start_waiting()
 
     def _start_waiting(self) -> None:
         poller = select.poll()
 
-        for (_, _, client_socket, _) in self.pending:
+        for (_, _, client_socket, _, _) in self.pending:
             poller.register(client_socket, select.POLLHUP | select.POLLERR)
 
         closed = {fd for (fd, events) in poller.poll(0) if events & (select.POLLHUP | select.POLLERR | select.POLLNVAL)}
         blocked = False
 
         for _ in range(len(self.pending)):
-            (ready_at, expires_at, client_socket, client_address) = self.pending.popleft()
+            (ready_at, expires_at, client_socket, client_address, settings_snapshot) = self.pending.popleft()
             now = time.monotonic()
 
             if (client_socket.fileno() in closed) or (now >= expires_at):
@@ -704,20 +817,51 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
                 continue
 
             if (blocked) or (ready_at > now) or (not self._slots.acquire()):
-                self.pending.append((ready_at, expires_at, client_socket, client_address))
+                self.pending.append((ready_at, expires_at, client_socket, client_address, settings_snapshot))
 
                 if self.admission_order == "fifo":
                     blocked = True
 
                 continue
 
+            self._start_with_snapshot(client_socket, client_address, settings_snapshot)
+
+    def _start_with_snapshot(
+        self,
+        client_socket: socket.socket,
+        client_address: str | bytes,
+        settings_snapshot: LiveProxySettings | None,
+    ) -> None:
+        with self._request_settings_lock:
+            self._request_settings[client_socket] = settings_snapshot
+
+        try:
             self._start_reserved(client_socket, client_address)
+        except BaseException:
+            with self._request_settings_lock:
+                self._request_settings.pop(client_socket, None)
+
+            raise
+
+    def request_settings_snapshot(self, request: socket.socket) -> LiveProxySettings | None:
+        with self._request_settings_lock:
+            return self._request_settings.get(request, self.settings_snapshot)
+
+    def process_request_thread(self, request: socket.socket, client_address: tuple[str, int]) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._request_settings_lock:
+                self._request_settings.pop(request, None)
 
     def _start_reserved(self, client_socket: socket.socket, client_address: str | bytes) -> None:
         try:
             self.start_reserved_request(client_socket, client_address)
         except BaseException as error:
             self.shutdown_request(client_socket)
+
+            with self._request_settings_lock:
+                self._request_settings.pop(client_socket, None)
 
             if not isinstance(error, Exception):
                 raise
@@ -726,7 +870,7 @@ class ServiceProxyServer(bound_http_proxy.ProxyServer):
 
     def server_close(self) -> None:
         while self.pending:
-            (_, _, client_socket, _) = self.pending.popleft()
+            (_, _, client_socket, _, _) = self.pending.popleft()
 
             self.shutdown_request(client_socket)
 
@@ -924,6 +1068,7 @@ def _health_destination(
     destination: ServiceDestination,
     socket_path: str | os.PathLike[str],
     deadline: float,
+    transport_policy: bound_http_proxy.ProxyTransportPolicy = bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
 ) -> DestinationHealth:
     """Verify one original TLS identity, retaining only safe protocol phase facts."""
     destination_health: DestinationHealth = {"authority": destination.authority_text}
@@ -954,7 +1099,13 @@ def _health_destination(
 
             channel.settimeout(bound_http_proxy._remaining(deadline, "health CONNECT write"))
             channel.sendall(connect_request)
-            (header, remainder) = bound_http_proxy.receive_headers(channel, deadline=deadline)
+
+            (header, remainder) = bound_http_proxy.receive_headers(
+                channel,
+                deadline=deadline,
+                transport_policy=transport_policy,
+            )
+
             response = header.split(b"\r\n", 1)[0].split(b" ", 2)
 
             if (len(response) >= 2) and (response[0] in (b"HTTP/1.0", b"HTTP/1.1")):
@@ -1028,7 +1179,12 @@ def health(
         if time.monotonic() >= deadline:
             destination_health["status"] = "unchecked"
         else:
-            destination_health = _health_destination(destination, socket_path, deadline)
+            destination_health = _health_destination(
+                destination,
+                socket_path,
+                deadline,
+                settings.transport_policy,
+            )
 
         destination_results.append(destination_health)
 
@@ -1128,6 +1284,7 @@ def main() -> None:
                 policy,
                 status_directory=args.status_directory,
                 live_configuration=live,
+                initial_settings=settings if live is not None else None,
                 shared_socket=(args.socket_group_id is not None),
             ) as server:
                 if live is not None:

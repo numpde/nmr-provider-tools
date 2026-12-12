@@ -3,6 +3,7 @@
 import hashlib
 import http.client
 import http.server
+from itertools import combinations
 import json
 import os
 import pathlib
@@ -841,7 +842,7 @@ operation_run untimed --network none fixture-image
         wheel = root / "provider_core-0.6.0-py3-none-any.whl"
 
         with zipfile.ZipFile(wheel, "w") as archive:
-            for name in PROXY_FILES:
+            for name in (*PROXY_FILES, "policy_defaults.py", "defaults.toml", "time_limits.py"):
                 archive.writestr(
                     "provider_core/" + name,
                     (ROOT / "packages/provider-core/src/provider_core" / name).read_bytes()
@@ -910,6 +911,8 @@ operation_run untimed --network none fixture-image
             )
 
             expected.update({"provider_core/type_requirements.py", "provider_core/_type_requirements.py"})
+            expected.update({"provider_core/policy_defaults.py", "provider_core/defaults.toml"})
+            expected.add("provider_core/time_limits.py")
             installer = json.loads((source / "requirements/installer-release.json").read_text())
 
             expected.update(issued_name for (_source_name, issued_name) in INSTALLER_SOURCES)
@@ -1061,12 +1064,24 @@ operation_run untimed --network none fixture-image
                 self.assertEqual(legacy_proxy, archive.extractfile("provider_core/bound_http_proxy.py").read())
                 self.assertTrue(helper_members.isdisjoint(archive.getnames()))
 
-    def test_missing_proxy_type_helpers_never_publish_bundle(self):
-        for missing_helpers in (
-            {"provider_core/type_requirements.py"},
-            {"provider_core/_type_requirements.py"},
-            {"provider_core/type_requirements.py", "provider_core/_type_requirements.py"},
-        ):
+    def test_missing_proxy_dependencies_never_publish_bundle(self):
+        dependency_groups = (
+            ("type_requirements.py", "_type_requirements.py"),
+            ("policy_defaults.py", "defaults.toml"),
+            ("time_limits.py",),
+        )
+
+        missing_selections = (
+            {
+                ("provider_core/" + member)
+                for member in missing
+            }
+            for group in dependency_groups
+            for missing_count in range(1, len(group) + 1)
+            for missing in combinations(group, missing_count)
+        )
+
+        for missing_helpers in missing_selections:
             with self.subTest(missing_helpers=missing_helpers), tempfile.TemporaryDirectory() as temporary:
                 root = pathlib.Path(temporary)
                 (source, wheel, _identity, pin) = self.fixture(root)

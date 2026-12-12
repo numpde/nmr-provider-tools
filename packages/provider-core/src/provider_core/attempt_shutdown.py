@@ -8,7 +8,7 @@ import asyncio
 from collections.abc import Callable, Iterable
 
 from provider_core.controller import AttemptController
-from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 
 
 async def drain_attempts(
@@ -29,7 +29,7 @@ async def drain_attempts(
     settlement failures are bounded to the first one per controller; the SDK
     controller retains subsequent cleanup evidence in its original failure.
     """
-    require_positive_number(retry_seconds)
+    require_positive_seconds(retry_seconds)
     controllers = tuple(dict.fromkeys(controllers))
     failures = []
     settlement_reported = set()

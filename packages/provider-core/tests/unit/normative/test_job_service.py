@@ -14,6 +14,7 @@ from provider_core.validation.upstream.nmr.v1.attempt_request import read_comple
 from tests.fakes.outcomes import FailureCode
 from provider_core.chat import ChatFailed
 from provider_core.api_errors import ApiFailure
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.transport import ExchangeFailed, HttpResponse
 from provider_core.execution import ConditionRecovery, ObservationRecovery
 from tests.fakes.attempts import observation, progress_response, start_response
@@ -37,6 +38,152 @@ class ResidentWorker:
 
 
 class JobServiceTests(unittest.IsolatedAsyncioTestCase):
+    def test_each_offering_must_fit_empty_service_capacity_before_api_creation(self):
+        new_api_calls = []
+
+        def new_api():
+            new_api_calls.append(None)
+
+            raise AssertionError("API factories must not run for an impossible offering capacity")
+
+        with self.assertRaisesRegex(ValueError, "maximum_terminal_bytes=262144"):
+            JobService(
+                provider_ref="provider:example",
+                offerings=(
+                    JobOffering(
+                        AnalysisOffering("smaller", "Smaller allowance"),
+                        ResidentWorker(),
+                        "test-provider",
+                        "one",
+                        LiveSession,
+                        maximum_terminal_bytes=131072,
+                    ),
+                    JobOffering(
+                        AnalysisOffering("larger", "Larger allowance"),
+                        ResidentWorker(),
+                        "test-provider",
+                        "one",
+                        LiveSession,
+                        maximum_terminal_bytes=262144,
+                    ),
+                ),
+                host_failure_policy=HostFailurePolicy.STOP,
+                limits=LiveAttemptLimits(8, 131072, 200000, 65536),
+                display_name="Test provider",
+                description="Every offering must fit when admitted alone",
+                policy=JobServicePolicy(0.01, 10, 1, 0.02, 1),
+                new_api=new_api,
+                new_delivery=lambda: None,
+                stopping=asyncio.Event(),
+                execution_stopping=asyncio.Event(),
+                allowed_job_states=frozenset({"open"}),
+                delivery_retry_initial_seconds=0.01,
+                delivery_retry_max_seconds=0.02,
+                observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+                condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+                new_hello_retry_policy=no_hello_retries,
+                on_hello_accepted=None,
+                pre_start_delay_seconds=None,
+                reporting=ReportingSettings.emergency(),
+            )
+
+        self.assertEqual([], new_api_calls)
+
+    async def test_offering_policy_reaches_preflight_claim_start_and_discovery(self) -> None:
+        stopping = asyncio.Event()
+        fixture = JobApi()
+        fixture.jobs = {"job:wide": ("nmr_predict", b"wide input")}
+        session = LiveSession()
+        session.content = b"x" * 150000
+        delivery = CausalDelivery()
+
+        service = JobService(
+            provider_ref="provider:example",
+            offerings=(
+                JobOffering(
+                    announcement=AnalysisOffering("nmr_predict", "Test science"),
+                    host=ResidentWorker(),
+                    consumer_id="test-provider",
+                    generation="one",
+                    new_session=lambda: session,
+                    maximum_terminal_bytes=262144,
+                ),
+            ),
+            host_failure_policy=HostFailurePolicy.STOP,
+            limits=LiveAttemptLimits(1, 262144, 262144, 65536),
+            display_name="Test provider",
+            description="Configured admission, START and discovery policy",
+            policy=JobServicePolicy(
+                0.01,
+                10,
+                1,
+                0.02,
+                1,
+                start_window_seconds=37,
+                start_maximum_replays=0,
+                discovery_page_size=7,
+            ),
+            new_api=fixture.new_api,
+            new_delivery=lambda: delivery,
+            stopping=stopping,
+            execution_stopping=stopping,
+            allowed_job_states=frozenset({"open"}),
+            delivery_retry_initial_seconds=0.01,
+            delivery_retry_max_seconds=0.02,
+            observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+            on_hello_accepted=None,
+            new_hello_retry_policy=no_hello_retries,
+            pre_start_delay_seconds=None,
+        )
+
+        discovery_limits = []
+        original_jobs = service.api.jobs
+
+        async def jobs(**arguments):
+            discovery_limits.append(arguments["limit"])
+
+            return await original_jobs(**arguments)
+
+        service.api.jobs = jobs
+        capacity_allowances = []
+        original_require_capacity = service.claims.require_capacity
+
+        def require_capacity(**arguments):
+            capacity_allowances.append(arguments["terminal_bytes"])
+
+            return original_require_capacity(**arguments)
+
+        service.claims.require_capacity = require_capacity
+        task = asyncio.create_task(service.serve())
+
+        try:
+            await asyncio.wait_for(delivery.wait_for_offers(1), 2)
+            (controller,) = service.claims.live_owners()
+            claim = controller._claim
+            offer = delivery.offers[0]
+
+            self.assertGreaterEqual(len(capacity_allowances), 2)
+            self.assertTrue(all((allowance == 262144) for allowance in capacity_allowances))
+            self.assertEqual(262144, claim.maximum_terminal_bytes)
+            self.assertEqual(262144, controller._maximum_terminal_bytes)
+            self.assertEqual(37, controller._start_policy.window_seconds)
+            self.assertEqual(0, controller._start_policy.maximum_replays)
+            self.assertTrue(discovery_limits)
+            self.assertTrue(all((limit == 7) for limit in discovery_limits))
+            self.assertIs(TerminalOperation.COMPLETE, offer.operation)
+            (_, result) = read_complete_body(offer.body, execution_attempt_ref=offer.execution_attempt_ref)
+
+            self.assertEqual(session.content, result)
+
+            delivery.answer("accepted")
+            stopping.set()
+            await asyncio.wait_for(task, 3)
+        finally:
+            delivery.release_for_teardown()
+            stopping.set()
+            await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 3)
+
     async def test_preparation_fail_acceptance_precedes_next_start_and_complete(self) -> None:
         """A held local ACK blocks the next START without an API publication gate."""
 

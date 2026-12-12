@@ -7,7 +7,7 @@ import threading
 import unittest
 import os
 import pathlib
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import h11
 
@@ -42,7 +42,13 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
             request_seconds=1,
             on_accepted=self.accepted,
             on_failure=self.failures,
-            binding_status=Mock(return_value={"state": "inbox_only", "message": "No API publisher is attached to this test inbox.", "diagnostics": healthy_diagnostics()}),
+            binding_status=Mock(
+                return_value={
+                    "state": "inbox_only",
+                    "message": "No API publisher is attached to this test inbox.",
+                    "diagnostics": healthy_diagnostics(),
+                }
+            ),
         )
 
         await self.inbox.start()
@@ -51,12 +57,79 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
 
         self.addAsyncCleanup(self.client.retire)
 
+    async def test_configured_intake_capacity_is_the_limit_used_by_client_admission(self):
+        inbox = DeliveryInbox(
+            self.queue,
+            (),
+            request_seconds=1,
+            maximum_connections=1,
+            on_accepted=self.accepted,
+            on_failure=self.failures,
+            binding_status=Mock(),
+        )
+
+        inbox._clients.add(object())
+        reader = AsyncMock()
+        writer = Mock()
+        writer.wait_closed = AsyncMock()
+
+        with patch.object(asyncio, "create_task") as create_task:
+            inbox._accept_client(self.endpoint, reader, writer)
+
+        create_task.assert_not_called()
+        writer.close.assert_called_once_with()
+
+    async def test_started_unix_inbox_reloads_backlog_and_retires_admitted_clients(self):
+        self.inbox.set_maximum_connections(1)
+        (first_reader, first_writer) = await asyncio.open_unix_connection(self.endpoint.socket_path)
+
+        first_writer.write(b"GET /pending HTTP/1.1\r\n"
+            b"Host:")
+
+        await first_writer.drain()
+
+        async def wait_for_client_count(expected):
+            async with asyncio.timeout(1):
+                while len(self.inbox._clients) != expected:
+                    await asyncio.sleep(0)
+
+        await wait_for_client_count(1)
+        (refused_reader, refused_writer) = await asyncio.open_unix_connection(self.endpoint.socket_path)
+
+        self.assertEqual(await asyncio.wait_for(refused_reader.read(), 1), b"")
+        refused_writer.close()
+        await refused_writer.wait_closed()
+
+        # A second native backlog update must use the public duplicate socket
+        # API; asyncio exposes TransportSocket wrappers without listen().
+        self.inbox.set_maximum_connections(2)
+
+        (second_reader, second_writer) = await asyncio.open_unix_connection(self.endpoint.socket_path)
+
+        second_writer.write(b"GET /pending HTTP/1.1\r\n"
+            b"Host:")
+
+        await second_writer.drain()
+        await wait_for_client_count(2)
+
+        for writer in (first_writer, second_writer):
+            writer.close()
+            await writer.wait_closed()
+
+        await wait_for_client_count(0)
+        self.assertFalse(self.inbox._clients)
+
     async def test_submit_and_inventory_prove_durability(self):
         delivery_outcome = outcome()
         accepted = await self.client.submit(delivery_outcome)
 
         self.assertEqual(accepted, delivery_outcome.acceptance())
-        self.assertEqual(self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref), delivery_outcome)
+
+        self.assertEqual(
+            self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref),
+            delivery_outcome
+        )
+
         pending = await self.client.pending()
 
         self.assertEqual(pending["items"][0]["body_sha256"], delivery_outcome.body_sha256)
@@ -80,7 +153,11 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
             await self.client.submit(outcome(suffix="1"))
 
         self.assertEqual(await self.client.submit(delivery_outcome), delivery_outcome.acceptance())
-        self.assertEqual(self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref), delivery_outcome)
+
+        self.assertEqual(
+            self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref),
+            delivery_outcome
+        )
 
     async def test_maximum_supported_inventory_remains_readable_with_escaped_held_reasons(self):
         self.queue.limits = QueueLimits(MAX_PROVIDER_ITEMS, 8 * 1024 * 1024, MAX_PROVIDER_ITEMS, 8 * 1024 * 1024)
@@ -99,7 +176,7 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
                 "job:" + "j" * 124,
                 reference,
                 TerminalOperation.FAIL,
-                fail_body(reference, "provider_interrupted", "fixture")
+                fail_body(reference, "provider_interrupted", "fixture"),
             )
 
             self.queue.enqueue(delivery_outcome)
@@ -128,7 +205,7 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
                 "job:legacy",
                 reference,
                 TerminalOperation.FAIL,
-                fail_body(reference, "provider_interrupted", "retained exact body")
+                fail_body(reference, "provider_interrupted", "retained exact body"),
             )
 
             self.queue._db.execute(
@@ -143,7 +220,7 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
                     delivery_outcome.body_sha256,
                     "pending",
                     1.0,
-                    None
+                    None,
                 ),
             )
 
@@ -158,7 +235,12 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
         self.assertFalse(self.inbox.failed.is_set())
         self.assertIsNone(self.inbox.failure)
-        self.assertEqual(expected[-1].body_sha256, (await self.client.status(expected[-1].execution_attempt_ref))["body_sha256"])
+
+        self.assertEqual(
+            expected[-1].body_sha256,
+            (await self.client.status(expected[-1].execution_attempt_ref))["body_sha256"]
+        )
+
         self.assertEqual(before, self.queue._db.execute("SELECT * FROM outstanding ORDER BY attempt_ref").fetchall())
         published = self.queue.next_pending(self.endpoint.api_origin, self.endpoint.provider_ref)
 
@@ -209,7 +291,12 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
 
         await self.client.retire()
         self.assertEqual(await self.client.submit(delivery_outcome), delivery_outcome.acceptance())
-        self.assertEqual(self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref), delivery_outcome)
+
+        self.assertEqual(
+            self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref),
+            delivery_outcome
+        )
+
         self.assertEqual(len(self.queue.inventory(delivery_outcome.api_origin, delivery_outcome.provider_ref)), 1)
 
     async def test_mismatched_acknowledgement_shows_both_digests_and_retains_the_committed_body(self):
@@ -227,11 +314,21 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn(wrong_body_sha256, str(rejected.exception))
         self.assertIn(delivery_outcome.body_sha256, str(rejected.exception))
-        self.assertEqual(self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref), delivery_outcome)
+
+        self.assertEqual(
+            self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref),
+            delivery_outcome
+        )
+
         self.assertEqual(len(self.queue.inventory(delivery_outcome.api_origin, delivery_outcome.provider_ref)), 1)
 
     async def _wrong_binding_refusal(self):
-        endpoint = DeliveryEndpoint("https://private-canary.example", "provider:private-canary", self.endpoint.socket_path)
+        endpoint = DeliveryEndpoint(
+            "https://private-canary.example",
+            "provider:private-canary",
+            self.endpoint.socket_path
+        )
+
         client = DeliveryClient(endpoint, exchange_seconds=1, retirement_seconds=0.2)
 
         self.addAsyncCleanup(client.retire)
@@ -260,6 +357,7 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
         await self._wrong_binding_refusal()
 
         (_connection, _writer, status, payload) = response.call_args.args
+
         self.assertEqual(400, status)
         self.assertEqual({"error": "The request does not match this provider's delivery protocol."}, payload)
         self.assertNotIn("private-canary", json.dumps(payload))
@@ -282,7 +380,11 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
         (_, facts) = self.failures.call_args.args
 
         self.assertFalse(facts["durable_enqueue_confirmed"])
-        self.assertEqual(self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref), delivery_outcome)
+
+        self.assertEqual(
+            self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref),
+            delivery_outcome
+        )
 
     async def test_shutdown_joins_committing_write_after_waiter_cancellation(self):
         (started, release_storage) = (threading.Event(), threading.Event())
@@ -319,7 +421,11 @@ class DeliveryIPCTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(closing.done())
         release_storage.set()
         await closing
-        self.assertEqual(self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref), delivery_outcome)
+
+        self.assertEqual(
+            self.queue.next_pending(delivery_outcome.api_origin, delivery_outcome.provider_ref),
+            delivery_outcome
+        )
 
     async def test_stalled_connection_close_is_aborted_at_the_owned_deadline(self):
         self.inbox.request_seconds = 0.01

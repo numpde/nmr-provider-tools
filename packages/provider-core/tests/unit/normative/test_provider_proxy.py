@@ -13,14 +13,337 @@ import threading
 import time
 import unittest
 import pathlib
+from collections import deque
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from provider_core import bound_http_proxy, provider_proxy
 from provider_core.provider_proxy import ServicePolicy, ServiceProxyHandler, ServiceProxyServer
 
 
 class ServiceProxyTests(unittest.TestCase):
+    def test_private_shared_and_live_admission_reserve_and_release_exactly_once(self):
+        for (live_configuration, shared_socket) in ((None, False), (None, True), (object(), False)):
+            with self.subTest(live_configuration=(live_configuration is not None), shared_socket=shared_socket):
+                server = ServiceProxyServer.__new__(ServiceProxyServer)
+                server._slots = bound_http_proxy.ConnectionAdmission(1)
+                server.live_configuration = live_configuration
+                server.shared_socket = shared_socket
+                server.settings_snapshot = None
+                server.transport_policy = bound_http_proxy.DEFAULT_TRANSPORT_POLICY
+                server.max_admission_delay_seconds = 1
+                server.admission_order = "ready"
+                server.pending = []
+                server._request_settings_lock = threading.Lock()
+                server._request_settings = {}
+                server.shutdown_request = Mock()
+                request = object()
+
+                def finish_worker(_request, _address, *, admission=server._slots):
+                    self.assertEqual((1, 1), admission.load())
+                    admission.release()
+
+                server.start_reserved_request = Mock(side_effect=finish_worker)
+
+                server.process_request(request, "client")
+
+                server.start_reserved_request.assert_called_once_with(request, "client")
+                self.assertEqual((0, 1), server._slots.load())
+
+                # A busy listener rejects without starting another worker.
+                self.assertTrue(server._slots.acquire())
+
+                server.pending.append((0, 10, object(), "queued", None))
+                server._start_waiting = Mock()
+                rejected = object()
+
+                server.process_request(rejected, "client")
+
+                server.start_reserved_request.assert_called_once_with(request, "client")
+                server.shutdown_request.assert_called_once_with(rejected)
+                self.assertEqual((1, 1), server._slots.load())
+
+    def test_request_keeps_route_and_transport_from_one_settings_revision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings_path = pathlib.Path(directory) / "proxy.toml"
+
+            def write(destination, address, header_seconds):
+                settings_path.write_text(
+                    '[proxy]\n'
+                    'interface = "system"\n'
+                    'max_connections = 2\n'
+                    'header_seconds = ' + str(header_seconds) + f'\n'
+                    f'connect_seconds = 6\n'
+                    f'health_timeout_seconds = 5\n'
+                    f'relay_idle_seconds = 7\n'
+                    f'dns_query_seconds = 2\n'
+                    f'admission_reply_seconds = 1\n'
+                    f'log_level = "INFO"\n'
+                    f'[proxy.destinations."{destination}:443"]\n'
+                    f'connect_address = "{address}"\n'
+                )
+
+            live = provider_proxy.LiveProxyConfiguration(settings_path)
+
+            write("api.example", "192.0.2.1", 8)
+            first = live.read()
+
+            write("other.example", "192.0.2.2", 8)
+            following = live.read()
+
+            server = SimpleNamespace(
+                settings_snapshot=first,
+                policy=first.policy,
+                transport_policy=first.transport_policy,
+                outbound_interface="system",
+                dns_servers=None,
+            )
+
+            handler = ServiceProxyHandler.__new__(ServiceProxyHandler)
+            handler.request = Mock()
+            handler.server = server
+            outbound = MagicMock()
+            outbound.__enter__.return_value = outbound
+
+            def reload_during_header(_client, *, transport_policy):
+                server.settings_snapshot = following
+                server.policy = following.policy
+                server.transport_policy = following.transport_policy
+
+                return (
+                    b"CONNECT api.example:443 HTTP/1.1\r\n"
+                    b"\r\n",
+                    b""
+                )
+
+            with (
+                patch.object(bound_http_proxy, "receive_headers", side_effect=reload_during_header),
+                patch.object(bound_http_proxy, "connect_bound", return_value=outbound) as connect,
+                patch.object(bound_http_proxy, "relay"),
+            ):
+                handler.handle()
+
+            connect.assert_called_once_with(
+                "192.0.2.1",
+                443,
+                "system",
+                transport_policy=first.transport_policy,
+            )
+
+            self.assertIn(call.settimeout(7), handler.request.mock_calls)
+
+    def test_queued_request_keeps_acceptance_snapshot_and_failed_start_retires_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings_path = pathlib.Path(directory) / "proxy.toml"
+
+            def write(destination, address, header_seconds):
+                settings_path.write_text(
+                    f'[proxy]\n'
+                    f'interface = "system"\n'
+                    f'max_connections = 1\n'
+                    f'max_admission_delay_seconds = 1\n'
+                    f'header_seconds = {header_seconds}\n'
+                    f'connect_seconds = 6\n'
+                    f'health_timeout_seconds = 5\n'
+                    f'relay_idle_seconds = 7\n'
+                    f'dns_query_seconds = 2\n'
+                    f'admission_reply_seconds = 1\n'
+                    f'log_level = "INFO"\n'
+                    f'[proxy.destinations."{destination}:443"]\n'
+                    f'connect_address = "{address}"\n'
+                )
+
+            configuration = provider_proxy.LiveProxyConfiguration(settings_path)
+
+            write("first.example", "192.0.2.1", 5)
+            first = configuration.read()
+
+            write("second.example", "192.0.2.2", 8)
+            following = configuration.read()
+            server = ServiceProxyServer.__new__(ServiceProxyServer)
+            server.settings_snapshot = first
+            server.policy = first.policy
+            server.transport_policy = first.transport_policy
+            server.live_configuration = configuration
+            server.shared_socket = True
+            server.max_admission_delay_seconds = 1
+            server.admission_order = "ready"
+            server.pending = deque()
+            server._request_settings_lock = threading.Lock()
+            server._request_settings = {}
+            server._slots = bound_http_proxy.ConnectionAdmission(1)
+            server.shutdown_request = Mock()
+
+            self.assertTrue(server._slots.acquire())
+            (request, peer) = socket.socketpair()
+
+            try:
+                with patch("provider_core.provider_proxy.time.monotonic", return_value=100):
+                    server.process_request(request, "client")
+
+                self.assertEqual((101, 106), tuple(server.pending[0][:2]))
+                server.settings_snapshot = following
+                server.policy = following.policy
+                server.transport_policy = following.transport_policy
+
+                server._slots.release()
+
+                with (
+                    patch("provider_core.provider_proxy.time.monotonic", return_value=101),
+                    patch.object(server, "start_reserved_request") as start,
+                ):
+                    server._start_waiting()
+
+                self.assertEqual(server.request_settings_snapshot(request), first)
+                start.assert_called_once_with(request, "client")
+                server._request_settings.pop(request)
+
+                (failed_request, failed_peer) = socket.socketpair()
+                server.max_admission_delay_seconds = 0
+                server.shutdown_request = Mock()
+
+                with (
+                    patch.object(server, "start_reserved_request", side_effect=RuntimeError("start failed")),
+                    patch.object(server, "handle_error"),
+                ):
+                    server.process_request(failed_request, "client")
+
+                self.assertEqual(server._request_settings, {})
+                failed_peer.close()
+            finally:
+                peer.close()
+
+                if request.fileno() >= 0:
+                    request.close()
+
+    def test_transport_timeouts_are_one_reloadable_snapshot_and_bound_admission_delay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings_path = pathlib.Path(directory) / "proxy.toml"
+
+            settings_path.write_text(
+                '[proxy]\n'
+                'interface = "system"\n'
+                'max_connections = 3\n'
+                'max_admission_delay_seconds = 4\n'
+                'header_seconds = 5\n'
+                'connect_seconds = 6\n'
+                'health_timeout_seconds = 5\n'
+                'health_interval_seconds = 30\n'
+                'relay_idle_seconds = 7\n'
+                'dns_query_seconds = 2\n'
+                'log_level = "INFO"\n'
+                '[proxy.destinations."api.example:443"]\n'
+            )
+
+            live = provider_proxy.LiveProxyConfiguration(settings_path)
+            initial = live.read()
+            slots = bound_http_proxy.ConnectionAdmission(1)
+
+            server = SimpleNamespace(
+                policy=initial.policy,
+                outbound_interface=initial.interface,
+                _slots=slots,
+                set_maximum_connections=slots.set_limit,
+            )
+
+            live.apply(server, initial)
+
+            self.assertEqual((0, 3), slots.load())
+            self.assertEqual(5, server.transport_policy.header_seconds)
+            self.assertEqual(6, server.transport_policy.connect_seconds)
+            self.assertEqual(7, server.transport_policy.relay_idle_seconds)
+            self.assertEqual(2, server.transport_policy.dns_query_seconds)
+
+            # A later admitted settings document changes future connections as
+            # one unit; it does not mutate the snapshot already captured above.
+            old_snapshot = server.transport_policy
+
+            settings_path.write_text(
+                '[proxy]\n'
+                'interface = "system"\n'
+                'max_connections = 2\n'
+                'max_admission_delay_seconds = 1\n'
+                'header_seconds = 8\n'
+                'connect_seconds = 9\n'
+                'health_timeout_seconds = 9\n'
+                'health_interval_seconds = 30\n'
+                'relay_idle_seconds = 10\n'
+                'dns_query_seconds = 3\n'
+                'log_level = "INFO"\n'
+                '[proxy.destinations."api.example:443"]\n'
+            )
+
+            replacement = live.read()
+
+            live.apply(server, replacement)
+
+            self.assertEqual((0, 2), slots.load())
+
+            self.assertEqual(
+                (5, 6, 7, 2),
+                (
+                    old_snapshot.header_seconds,
+                    old_snapshot.connect_seconds,
+                    old_snapshot.relay_idle_seconds,
+                    old_snapshot.dns_query_seconds,
+                ),
+            )
+
+            self.assertEqual(
+                (8, 9, 10, 3),
+                (
+                    server.transport_policy.header_seconds,
+                    server.transport_policy.connect_seconds,
+                    server.transport_policy.relay_idle_seconds,
+                    server.transport_policy.dns_query_seconds,
+                ),
+            )
+
+            handler = ServiceProxyHandler.__new__(ServiceProxyHandler)
+            handler.server = server
+
+            with patch.object(bound_http_proxy, "connect_bound") as connect:
+                handler.connect("api.example", 443)
+
+            connect.assert_called_once_with(
+                "api.example",
+                443,
+                "system",
+                transport_policy=server.transport_policy,
+            )
+
+            settings_path.write_text(
+                '[proxy]\n'
+                'interface = "system"\n'
+                'max_connections = 2\n'
+                'max_admission_delay_seconds = 6\n'
+                'header_seconds = 5\n'
+                'connect_seconds = 9\n'
+                'health_timeout_seconds = 9\n'
+                'health_interval_seconds = 30\n'
+                'relay_idle_seconds = 10\n'
+                'dns_query_seconds = 3\n'
+                'log_level = "INFO"\n'
+                '[proxy.destinations."api.example:443"]\n'
+            )
+
+            with self.assertRaises(provider_proxy.ServiceRefused):
+                live.read()
+
+            with (
+                patch.object(ServiceProxyServer, "server_bind") as bind,
+                self.assertRaises(provider_proxy.ServiceRefused),
+            ):
+                ServiceProxyServer(
+                    pathlib.Path(directory) / "proxy.sock",
+                    "system",
+                    replacement.policy,
+                    status_directory=pathlib.Path(directory),
+                    live_configuration=live,
+                )
+
+            bind.assert_not_called()
+
     def test_live_settings_apply_atomic_replacement_and_keep_last_good_on_error(self):
         with tempfile.TemporaryDirectory() as directory:
             settings_path = pathlib.Path(directory) / "settings.toml"
@@ -46,7 +369,8 @@ class ServiceProxyTests(unittest.TestCase):
             server = SimpleNamespace(
                 policy=initial.policy,
                 outbound_interface=initial.interface,
-                _slots=bound_http_proxy.ConnectionAdmission(2),
+                _slots=(slots := bound_http_proxy.ConnectionAdmission(2)),
+                set_maximum_connections=slots.set_limit,
             )
 
             self.assertTrue(server._slots.acquire())
@@ -457,7 +781,13 @@ class ServiceProxyTests(unittest.TestCase):
         with patch.object(bound_http_proxy, "connect_bound") as connect:
             handler.connect("api.example", 443)
 
-        connect.assert_called_once_with("192.0.2.1", 443, "lo")
+        connect.assert_called_once_with(
+            "192.0.2.1",
+            443,
+            "lo",
+            transport_policy=bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+        )
+
         later = object.__new__(ServiceProxyHandler)
         later.server = handler.server
 
@@ -475,7 +805,12 @@ class ServiceProxyTests(unittest.TestCase):
         with patch.object(bound_http_proxy, "connect_bound") as connect:
             later.connect("other.example", 443)
 
-        connect.assert_called_once_with("192.0.2.2", 443, "lo")
+        connect.assert_called_once_with(
+            "192.0.2.2",
+            443,
+            "lo",
+            transport_policy=bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+        )
 
     def test_entrypoint_logging_needs_no_scientific_binding_and_preserves_dependency_floor(self):
         script = """
@@ -865,7 +1200,12 @@ logging.getLogger('dependency').warning('dependency-warning')
         with patch.object(bound_http_proxy, "connect_bound", return_value=sentinel) as connect:
             self.assertIs(policy.connect("api.example", 443, "eth0"), sentinel)
 
-        connect.assert_called_once_with("192.0.2.8", 443, "eth0")
+        connect.assert_called_once_with(
+            "192.0.2.8",
+            443,
+            "eth0",
+            transport_policy=bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+        )
 
         self.assertEqual(
             policy.destination(
@@ -881,7 +1221,12 @@ logging.getLogger('dependency').warning('dependency-warning')
         with patch.object(bound_http_proxy, "connect_bound") as connect:
             policy.connect("model.example", 443, "wlan0")
 
-        connect.assert_called_once_with("model.example", 443, "wlan0")
+        connect.assert_called_once_with(
+            "model.example",
+            443,
+            "wlan0",
+            transport_policy=bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+        )
 
     def test_real_unix_listener_relays_bytes_and_preserves_client_half_close(self):
         policy = ServicePolicy.admit("local", ["api.example:443"], ["api.example=127.0.0.1"])
@@ -932,4 +1277,9 @@ logging.getLogger('dependency').warning('dependency-warning')
                     self.assertFalse(worker.is_alive())
                     self.assertEqual(proxy_socket_path.stat().st_mode & 0o777, 0o600)
 
-                connect.assert_called_once_with("127.0.0.1", 443, "lo")
+                connect.assert_called_once_with(
+                    "127.0.0.1",
+                    443,
+                    "lo",
+                    transport_policy=bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+                )

@@ -1527,6 +1527,55 @@ retirement; fail-fast callbacks raise the received failure. A factory returning
 same caller-owned policy, for example to reset its retry delay; pass `None` when
 no acceptance callback is needed.
 
+The packaged SDK default profile supplies defaults for direct SDK constructors.
+Provider deployment TOML can override these service choices through the same
+typed owners. Set optional `service.maximum_terminal_bytes` to choose the
+reserved terminal request allowance passed to each offering by provider
+composition; a direct `JobOffering` can choose its own
+`maximum_terminal_bytes`. The allowance must fit the API complete-request
+contract, and the aggregate pending-terminal budget must admit every
+advertised offering independently. `service.maximum_preparations` remains
+required in deployment TOML; direct SDK construction uses the packaged default.
+
+The optional `service.policy.start_window_seconds`,
+`service.policy.start_maximum_replays`, and
+`service.policy.discovery_page_size` fields map to
+`JobServicePolicy.start_window_seconds`, `.start_maximum_replays`, and
+`.discovery_page_size`. They default from the packaged SDK profile. The replay
+count remains bounded to zero or one by the SDK's same-request START safety
+rule, and the page size must fit the API's discovery limit. Existing five
+positional `JobServicePolicy` intervals remain valid.
+
+Provider startup decodes that section from its existing configuration capture:
+
+```python
+configuration = ConfigurationSnapshot.load(config)
+service = configuration.document["service"]
+admission = ServiceAdmissionSettings.from_config(service)
+policy = JobServicePolicy(**service["policy"])
+```
+
+Pass `policy` to `JobService` and `admission.maximum_terminal_bytes` to each
+`JobOffering`. There is no separate policy file read during Job admission.
+The packaged [defaults.toml](src/provider_core/defaults.toml) is part of the
+SDK wheel and cold proxy bundle. It preserves library constructor behavior
+when a caller omits an optional override. Operator configuration still enters
+through its existing settings owner, which can acquire a future database
+snapshot without changing execution code.
+
+`execution.host.control_exchange_seconds` configures ordinary scientific
+control exchanges. Initialization, source expiry and retirement retain their
+separate absolute deadlines. Process operation allowances must fit the fixed
+2 MiB payload protocol and reserve results within the configured host capacity.
+These contradictions now refuse configuration before worker or Job startup.
+
+The generic installed-package policy check discovers policy record fields and
+flags literal defaults and composition overrides, including named literals and
+positional construction. It is a source canary, paired with behavior tests that
+vary configuration and observe the real reservation, deadline and intake owners.
+Protocol framing, serialization bounds and fixed safety rules remain with their
+own contracts. The check is not a rule to move every number into configuration.
+
 `pre_start_delay_seconds` supplies a current finite, nonnegative cooldown, or
 `None` disables this gate. The SDK waits before discovery and rechecks the delay
 for the retained selected Job before START. It owns the stop-aware wait and

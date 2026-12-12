@@ -12,7 +12,7 @@ import tempfile
 import time
 import traceback
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from provider_core.hosting import (
     AcceptanceState,
@@ -81,6 +81,20 @@ class ProcessChannelTests(unittest.TestCase):
 
         with self.assertRaises(expected_exception=TimeoutError):
             peer_science_socket.recv(1)
+
+    def test_configured_exchange_allowance_bounds_a_real_channel_read(self):
+        (parent_science_socket, peer_science_socket) = socket.socketpair()
+
+        self.addCleanup(parent_science_socket.close)
+        self.addCleanup(peer_science_socket.close)
+
+        channel = _Channel(parent_science_socket, exchange_seconds=0.025)
+
+        with self.assertRaises(RemoteScienceError) as raised:
+            channel.exchange({"action": "probe"})
+
+        self.assertIsInstance(raised.exception.__cause__, TimeoutError)
+        self.assertIsNotNone(channel.failure)
 
 
 class RunnerSessionCleanupTests(unittest.TestCase):
@@ -153,6 +167,69 @@ class RunnerSessionCleanupTests(unittest.TestCase):
 
 
 class ProcessHostTests(unittest.IsolatedAsyncioTestCase):
+    async def test_start_session_binds_the_configured_exchange_allowance_to_its_channel(self):
+        with tempfile.TemporaryDirectory(prefix="scientific-host-preflight-") as temporary_root:
+            session = RunnerSession(
+                Path(temporary_root) / "unused.sock",
+                role="scientific-test",
+                expected_lock_identity=(0, 0),
+                startup_seconds=2,
+                retirement_seconds=2,
+            )
+
+            self.addCleanup(session.close)
+            self.addCleanup(session.control.close)
+            (session.science, peer_science_socket) = socket.socketpair()
+
+            self.addCleanup(peer_science_socket.close)
+
+            host = ProcessExecutionHost(
+                session=session,
+                input_bytes=4096,
+                result_bytes=4096,
+                state_values=2,
+                progress_records=1,
+                initialization_seconds=2,
+                retirement_seconds=2,
+                control_exchange_seconds=0.025,
+            )
+
+            self.addCleanup(host.exchange_executor.shutdown, wait=True)
+
+            class Native:
+                async def connect(self, *, wait_seconds):
+                    return None
+
+            declaration = HostedContribution(
+                contribution=None,
+                contribution_type=DeclaredScience,
+                host="started-host",
+                allocation_name="started-allocation",
+                requirements=frozenset(),
+            )
+
+            host.native = Native()
+
+            async def acknowledge_start(_message, *, seconds, accept):
+                return accept(
+                    {
+                        "allocation": declaration.allocation,
+                        "binding_revision": declaration.description.binding_revision,
+                        "process_id": 123,
+                        "source_cache_available": False,
+                    }
+                )
+
+            with patch.object(host, "_exchange_async", new=AsyncMock(side_effect=acknowledge_start)):
+                await host._start_session({}, declaration, time.monotonic() + 2)
+
+            self.assertEqual(host.channel.exchange_seconds, 0.025)
+
+            with self.assertRaises(RemoteScienceError) as raised:
+                await host._exchange_async({"action": "probe"})
+
+            self.assertIsInstance(raised.exception.__cause__, TimeoutError)
+
     async def test_local_contribution_class_is_refused_before_native_acquisition(self):
         class LocalContribution(Contribution):
             pass

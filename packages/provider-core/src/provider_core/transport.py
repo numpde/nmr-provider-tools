@@ -31,6 +31,7 @@ from provider_core.http_response import HttpFileResponse, HttpResponse, HttpResp
 from provider_core.decoded_body import DecodedBody, DecodedBodyRejected, require_decoded_limit
 from provider_core.transport_errors import ExchangeFailed
 from provider_core.tools import require_absolute_path, require_positive_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_instance, require_type
 from provider_core.validation.upstream.http import require_http_status
 from provider_core.validation.errors import ValueRejected
@@ -56,7 +57,7 @@ def temporary_io_failure(cause, remaining, *, network_failure=None):
         return True
 
     if type(cause) is socket.gaierror:
-        return cause.errno == socket.EAI_AGAIN
+        return (cause.errno == socket.EAI_AGAIN)
 
     if type(cause) is ExceptionGroup:
         return all(temporary_io_failure(child, remaining - 1) for child in cause.exceptions)
@@ -152,7 +153,7 @@ class _FileBody:
 
     @property
     def pending(self):
-        return self._pending is not None
+        return (self._pending is not None)
 
     async def validate(self):
         await self._run_file_io(_require_output_file, self._descriptor)
@@ -227,6 +228,7 @@ def require_unix_socket_path(path):
     if not (path_byte_count <= (maximum_path_bytes := 107)):
         path_byte_count = Sensitive(path_byte_count, Sensitivity.OPERATOR)
         maximum_path_bytes = Sensitive(maximum_path_bytes, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"Unix socket {path=} has {path_byte_count=}, exceeding {maximum_path_bytes=}")
 
 
@@ -247,8 +249,8 @@ def require_transport_settings(*, trust, exchange_seconds, retirement_seconds, p
     if (allow_http) and (proxy_socket is not None):
         raise ValueError(f"{proxy_socket=} should be None when {allow_http=}")
 
-    require_positive_number(exchange_seconds)
-    require_positive_number(retirement_seconds)
+    require_positive_seconds(exchange_seconds)
+    require_positive_seconds(retirement_seconds)
 
     if proxy_socket is not None:
         require_unix_socket_path(proxy_socket)
@@ -270,13 +272,22 @@ class HttpTransport:
     """
 
     # silent-defaults: allow-contract -- HTTPS remains required unless a direct model transport explicitly admits HTTP.
-    def __init__(self, *, trust, exchange_seconds, retirement_seconds, proxy_socket=None, allow_http=False, connect_seconds=None):
+    def __init__(
+        self,
+        *,
+        trust,
+        exchange_seconds,
+        retirement_seconds,
+        proxy_socket=None,
+        allow_http=False,
+        connect_seconds=None
+    ):
         require_transport_settings(
             trust=trust,
             exchange_seconds=exchange_seconds,
             retirement_seconds=retirement_seconds,
             proxy_socket=proxy_socket,
-            allow_http=allow_http
+            allow_http=allow_http,
         )
 
         self._trust = trust
@@ -284,7 +295,7 @@ class HttpTransport:
         self._exchange_seconds = exchange_seconds
 
         if connect_seconds is not None:
-            require_positive_number(connect_seconds)
+            require_positive_seconds(connect_seconds)
 
         self._connect_seconds = connect_seconds
         self._retirement_seconds = retirement_seconds
@@ -304,7 +315,7 @@ class HttpTransport:
     def retirement_confirmed(self):
         """Whether no exchange or unresolved cleanup remains owned here."""
 
-        return self._active is None
+        return (self._active is None)
 
     @property
     def pending_owner(self):
@@ -314,7 +325,7 @@ class HttpTransport:
         return None if self._active is None else self._active.owner
 
     def _connection_pool(self, options):
-        return backend_wire.connection_pool(options, via_unix_proxy=self._proxy_socket is not None)
+        return backend_wire.connection_pool(options, via_unix_proxy=(self._proxy_socket is not None))
 
     def _require_destination(self, http_request):
         if (http_request.url.scheme == "http") and self._allow_http:
@@ -326,7 +337,18 @@ class HttpTransport:
         if self._proxy_socket is not None:
             backend_wire.require_connect_host(http_request.url.raw_host)
 
-    async def _perform(self, http_request, maximum_bytes, account_bytes, outcome, output_fd, writer, before_body, decoder_factory, not_after):
+    async def _perform(
+        self,
+        http_request,
+        maximum_bytes,
+        account_bytes,
+        outcome,
+        output_fd,
+        writer,
+        before_body,
+        decoder_factory,
+        not_after,
+    ):
         if (not_after is not None) and ((monotonic_now := asyncio.get_running_loop().time()) >= not_after):
             outcome.primary = TimeoutError(f"{not_after=} expired before task entry at {monotonic_now=}")
 
@@ -374,10 +396,7 @@ class HttpTransport:
                 if backend_wire.origin_headers_started(name, info, wire_request):
                     setup.reschedule(None)
 
-                if (
-                    (self._proxy_socket is not None) and
-                    (outcome.proxy_connect_status is None)
-                ):
+                if (self._proxy_socket is not None) and (outcome.proxy_connect_status is None):
                     connect_status = backend_wire.received_header_status(name, info)
 
                     if connect_status is not None:
@@ -438,7 +457,10 @@ class HttpTransport:
 
                 if received_body_bytes > maximum_bytes:
                     if not (decoder is None):
-                        raise DecodedBodyRejected("size_limit", message=f"{received_body_bytes=} should be at most {maximum_bytes=}")
+                        raise DecodedBodyRejected(
+                            "size_limit",
+                            message=f"{received_body_bytes=} should be at most {maximum_bytes=}"
+                        )
 
                     raise ExchangeFailed(f"{received_body_bytes=} should be at most {maximum_bytes=}")
 
@@ -479,7 +501,11 @@ class HttpTransport:
                     # Cancellation during TLS goodbye may already have closed
                     # the raw socket. Keep the interruption as the operation's
                     # outcome without inventing an unfinished resource owner.
-                    if (isinstance(failure, asyncio.CancelledError)) and (network is not None) and (network.retirement_confirmed):
+                    if (
+                        (isinstance(failure, asyncio.CancelledError)) and
+                        (network is not None) and
+                        (network.retirement_confirmed)
+                    ):
                         if outcome.primary is None:
                             outcome.primary = failure
                     else:
@@ -559,7 +585,16 @@ class HttpTransport:
 
         return outcome
 
-    async def exchange(self, request, *, maximum_bytes, account_bytes=None, owner=None, before_body=None, not_after=None):
+    async def exchange(
+        self,
+        request,
+        *,
+        maximum_bytes,
+        account_bytes=None,
+        owner=None,
+        before_body=None,
+        not_after=None
+    ):
         """Return complete responses after cleanup; preserve cancellation.
 
         before_body is an optional bounded synchronous head-admission callback.
@@ -628,7 +663,17 @@ class HttpTransport:
             not_after=not_after,
         )
 
-    async def exchange_file(self, request, *, output_fd, maximum_bytes, account_bytes=None, owner=None, before_body=None, not_after=None):
+    async def exchange_file(
+        self,
+        request,
+        *,
+        output_fd,
+        maximum_bytes,
+        account_bytes=None,
+        owner=None,
+        before_body=None,
+        not_after=None
+    ):
         """Write a body without buffering it; return raw count/hash after retirement.
 
         The caller lends an exclusively used writable regular file descriptor
@@ -657,7 +702,17 @@ class HttpTransport:
             not_after=not_after,
         )
 
-    async def exchange_to(self, request, *, writer, maximum_bytes, account_bytes=None, owner=None, before_body=None, not_after=None):
+    async def exchange_to(
+        self,
+        request,
+        *,
+        writer,
+        maximum_bytes,
+        account_bytes=None,
+        owner=None,
+        before_body=None,
+        not_after=None
+    ):
         """Stream bounded chunks to a retained writer without lending a file fd.
 
         The writer admits its original file before network dispatch. Each write
@@ -666,6 +721,7 @@ class HttpTransport:
         it after closing the network, without closing or aborting the file itself.
         Acquisition owns final receipt verification and file retirement.
         """
+
         if writer is None:
             raise TypeError("Streaming a response requires its retained file writer")
 
@@ -681,7 +737,19 @@ class HttpTransport:
             not_after=not_after,
         )
 
-    async def _exchange(self, http_request, *, maximum_bytes, account_bytes, owner, output_fd, writer, before_body, decoder_factory, not_after):
+    async def _exchange(
+        self,
+        http_request,
+        *,
+        maximum_bytes,
+        account_bytes,
+        owner,
+        output_fd,
+        writer,
+        before_body,
+        decoder_factory,
+        not_after,
+    ):
         if not (self._active is None):
             raise ExchangeFailed(f"{self._active=} should be None before starting another HTTP exchange")
 
@@ -712,8 +780,18 @@ class HttpTransport:
         received = _Outcome()
 
         task = asyncio.create_task(
-            self._perform(http_request, maximum_bytes, account_bytes, received, output_fd, writer, before_body, decoder_factory, not_after),
-            name="provider-core-http-exchange"
+            self._perform(
+                http_request,
+                maximum_bytes,
+                account_bytes,
+                received,
+                output_fd,
+                writer,
+                before_body,
+                decoder_factory,
+                not_after,
+            ),
+            name="provider-core-http-exchange",
         )
 
         exchange = _Exchange(task, received, owner, not_after)

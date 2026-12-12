@@ -21,6 +21,7 @@ class DeliveryConfigFiles:
         self.raw = f'''schema_id = "provider-core.delivery.v1"
 state_directory = {json.dumps(str(self.root / "state"))}
 request_seconds = 1
+maximum_connections = 32
 retry_initial_seconds = 0.01
 retry_max_seconds = 0.1
 [reporting.logging]

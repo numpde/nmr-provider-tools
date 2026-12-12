@@ -12,7 +12,7 @@ import unittest
 import os
 import pathlib
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from provider_core import bound_http_proxy
 from provider_core.adapters import http_proxy
@@ -34,6 +34,35 @@ def _dns_response(host):
 
 
 class DNSQueryTests(unittest.TestCase):
+    def test_resolver_query_budget_is_independent_and_shorter_than_connect_budget(self):
+        transport_policy = bound_http_proxy.ProxyTransportPolicy(
+            header_seconds=4,
+            connect_seconds=5,
+            relay_idle_seconds=6,
+            dns_query_seconds=2,
+            admission_reply_seconds=0.5,
+        )
+
+        with (
+            patch.object(bound_http_proxy.time, "monotonic", return_value=10),
+            patch.object(
+                bound_http_proxy,
+                "_query_ipv4",
+                return_value=({"example.invalid": ["192.0.2.1"]}, {})
+            ) as query,
+        ):
+            addresses = bound_http_proxy.resolve_ipv4_bound(
+                "example.invalid",
+                "system",
+                deadline=30,
+                dns_servers=("203.0.113.53",),
+                transport_policy=transport_policy,
+            )
+
+        self.assertEqual(("192.0.2.1",), addresses)
+        self.assertEqual(30, query.call_args.kwargs["deadline"])
+        self.assertIs(transport_policy, query.call_args.kwargs["transport_policy"])
+
     def test_dns_binds_device_and_shares_one_query_budget(self):
         clock = [0]
         resolver = MagicMock()
@@ -167,6 +196,104 @@ class DNSQueryTests(unittest.TestCase):
 
 
 class BoundProxyTests(unittest.TestCase):
+    def test_configured_header_connect_and_relay_deadlines_reach_the_io_owners(self):
+        transport_policy = bound_http_proxy.ProxyTransportPolicy(
+            header_seconds=4,
+            connect_seconds=5,
+            relay_idle_seconds=6,
+            dns_query_seconds=2,
+            admission_reply_seconds=0.5,
+        )
+
+        client = MagicMock()
+
+        client.recv.return_value = (
+            b"GET / HTTP/1.1\r\n"
+            b"\r\n"
+        )
+
+        with patch.object(bound_http_proxy.time, "monotonic", return_value=10):
+            bound_http_proxy.receive_headers(client, transport_policy=transport_policy)
+
+        client.settimeout.assert_called_once_with(4)
+
+        resolver = MagicMock(return_value=("192.0.2.1",))
+        outbound = MagicMock()
+
+        with (
+            patch.object(bound_http_proxy.time, "monotonic", return_value=10),
+            patch.object(bound_http_proxy, "resolve_ipv4_bound", resolver),
+            patch.object(bound_http_proxy.socket, "socket", return_value=outbound),
+        ):
+            bound_http_proxy.connect_bound("api.example", 443, "system", transport_policy=transport_policy)
+
+        self.assertEqual(5, resolver.call_args.kwargs["deadline"] - 10)
+        self.assertIs(transport_policy, resolver.call_args.kwargs["transport_policy"])
+        outbound.settimeout.assert_called_once_with(5)
+
+        with (
+            patch.object(bound_http_proxy.time, "monotonic", return_value=10),
+            patch.object(bound_http_proxy.select, "select", return_value=([], [], [])) as select,
+        ):
+            with self.assertRaises(TimeoutError):
+                bound_http_proxy.relay(MagicMock(), MagicMock(), transport_policy=transport_policy)
+
+        self.assertEqual(6, select.call_args.args[3])
+
+    def test_handler_uses_its_captured_policy_for_header_connect_and_relay(self):
+        transport_policy = bound_http_proxy.ProxyTransportPolicy(
+            header_seconds=4,
+            connect_seconds=5,
+            relay_idle_seconds=6,
+            dns_query_seconds=2,
+            admission_reply_seconds=0.5,
+        )
+
+        client = MagicMock()
+        outbound = MagicMock()
+        outbound.__enter__.return_value = outbound
+
+        server = SimpleNamespace(
+            outbound_interface="system",
+            dns_servers=None,
+            transport_policy=transport_policy,
+        )
+
+        handler = bound_http_proxy.ProxyHandler.__new__(bound_http_proxy.ProxyHandler)
+        handler.request = client
+        handler.server = server
+
+        handler.destination = Mock(
+            return_value=(
+                "GET",
+                "api.example",
+                443,
+                b"GET / HTTP/1.1\r\n"
+                b"\r\n",
+            )
+        )
+
+        with (
+            patch.object(bound_http_proxy, "receive_headers", return_value=(b"header", b"")) as receive,
+            patch.object(bound_http_proxy, "connect_bound", return_value=outbound) as connect,
+            patch.object(bound_http_proxy, "relay") as relay,
+        ):
+            handler.handle()
+
+        receive.assert_called_once_with(client, transport_policy=transport_policy)
+
+        connect.assert_called_once_with(
+            "api.example",
+            443,
+            "system",
+            dns_servers=None,
+            transport_policy=transport_policy,
+        )
+
+        self.assertIn(call.settimeout(6), client.mock_calls)
+        self.assertIn(call.settimeout(6), outbound.mock_calls)
+        relay.assert_called_once_with(client, outbound, transport_policy=transport_policy)
+
     def test_failed_host_listener_start_closes_its_socket(self) -> None:
         """A failed serving thread leaves no route or blocking shutdown wait."""
         start_failure = RuntimeError("listener thread unavailable")
@@ -218,7 +345,14 @@ class BoundProxyTests(unittest.TestCase):
         ):
             bound_http_proxy.resolve_ipv4_bound("example.invalid", "system", deadline=30, dns_servers=captured)
 
-        query.assert_called_once_with("example.invalid", "127.0.0.53", "system", deadline=30)
+        query.assert_called_once_with(
+            "example.invalid",
+            "127.0.0.53",
+            "system",
+            deadline=30,
+            transport_policy=bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+        )
+
         discover.assert_not_called()
         self.assertEqual(rejected.exception.failures, (failure,))
 
@@ -236,7 +370,15 @@ class BoundProxyTests(unittest.TestCase):
             )
 
         self.assertEqual(addresses, ("192.0.2.1",))
-        query.assert_called_once_with("api.example", "192.0.2.53", "wlan0", deadline=30)
+
+        query.assert_called_once_with(
+            "api.example",
+            "192.0.2.53",
+            "wlan0",
+            deadline=30,
+            transport_policy=bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+        )
+
         discover.assert_not_called()
 
     def test_configured_dns_hostname_is_rejected_before_transport(self):
@@ -265,6 +407,20 @@ class BoundProxyTests(unittest.TestCase):
         slots.release()
         self.assertTrue(slots.acquire())
         slots.release()
+
+    def test_configured_capacity_owns_native_proxy_listener_backlog(self):
+        with bound_http_proxy.ProxyServer(
+            ("127.0.0.1", 0),
+            "lo",
+            max_connections=7,
+        ) as server:
+            self.assertEqual(server.request_queue_size, 7)
+            self.assertEqual(server._slots.load(), (0, 7))
+
+            server.set_maximum_connections(11)
+
+            self.assertEqual(server.request_queue_size, 11)
+            self.assertEqual(server._slots.load(), (0, 11))
 
     def test_failed_worker_start_releases_capacity_for_the_next_request(self):
         with bound_http_proxy.ProxyServer(("127.0.0.1", 0), "lo") as server:
@@ -532,7 +688,11 @@ class BoundProxyTests(unittest.TestCase):
                         b"\r\n")
 
                 if phase == "relay":
-                    relay.assert_called_once_with(client_socket, outbound)
+                    relay.assert_called_once_with(
+                        client_socket,
+                        outbound,
+                        transport_policy=bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+                    )
                 else:
                     relay.assert_not_called()
 

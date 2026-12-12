@@ -17,6 +17,7 @@ from provider_core.delivery_store import DeliveryFull, DeliveryQueue, QueueLimit
 from provider_core.shared_delivery_config import SharedDeliveryConfiguration
 from provider_core.shared_delivery_ipc import SharedDeliverySocket
 from provider_core.shared_delivery_service import SharedDeliveryService
+from provider_core import shared_delivery_service
 from provider_core import delivery_discard
 from provider_core import delivery_main
 from provider_core.delivery_logging import DeliveryNotices
@@ -26,16 +27,18 @@ from tests.fakes.delivery import outcome
 
 
 class SharedDeliveryConfigurationTests(unittest.TestCase):
-    def write_settings(self, path, diagnostics=""):
+    def write_settings(self, path, diagnostics="", maximum_connections=32, configuration_refresh_seconds=5):
         path.write_text(
-            '[outbox]\n'
-            'provider_items=2\n'
-            'provider_bytes=8192\n'
-            'total_items=4\n'
-            'total_bytes=16384\n'
-            'retry_initial_seconds=1\n'
-            'retry_max_seconds=5\n'
-            'log_level="INFO"\n' + diagnostics
+            f'[outbox]\n'
+            f'provider_items=2\n'
+            f'provider_bytes=8192\n'
+            f'total_items=4\n'
+            f'total_bytes=16384\n'
+            f'maximum_connections={maximum_connections}\n'
+            f'configuration_refresh_seconds={configuration_refresh_seconds}\n'
+            f'retry_initial_seconds=1\n'
+            f'retry_max_seconds=5\n'
+            f'log_level="INFO"\n' + diagnostics
         )
 
     def test_one_document_captures_severity_and_disclosure_without_ambient_reads(self):
@@ -73,6 +76,61 @@ class SharedDeliveryConfigurationTests(unittest.TestCase):
 
             self.write_settings(path)
             path.write_text('diagnostics=[]\n' + path.read_text())
+
+            with self.assertRaises(ValueError):
+                SharedDeliveryConfiguration(path).read()
+
+    def test_intake_capacity_is_captured_from_the_same_outbox_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "operator.toml"
+
+            self.write_settings(path, maximum_connections=3, configuration_refresh_seconds=0.25)
+            live = SharedDeliveryConfiguration(path)
+            settings = live.read()
+
+            self.assertEqual(3, settings.maximum_connections)
+            self.assertEqual(0.25, settings.configuration_refresh_seconds)
+
+            service = SharedDeliveryService(
+                pathlib.Path(directory) / "state",
+                limits=settings.limits,
+                socket=SharedDeliverySocket(pathlib.Path(directory) / "delivery.sock", None),
+                proxy_socket=pathlib.Path(directory) / "proxy.sock",
+                ipc_io_timeout_seconds=1,
+                maximum_connections=settings.maximum_connections,
+                configuration_refresh_seconds=settings.configuration_refresh_seconds,
+                retry_initial_seconds=settings.retry_initial_seconds,
+                retry_max_seconds=settings.retry_max_seconds,
+                on_notice=Mock(),
+                diagnostic_status=Mock(),
+                live_configuration=live,
+            )
+
+            self.assertEqual(3, service.maximum_connections)
+            self.assertEqual(0.25, service.configuration_refresh_seconds)
+
+            with patch.object(shared_delivery_service.time, "monotonic", return_value=10):
+                service._reload()
+
+            self.assertEqual(10.25, service.next_reload)
+
+            service.inbox = Mock()
+
+            self.write_settings(path, maximum_connections=4, configuration_refresh_seconds=0.5)
+            replacement = live.read()
+
+            service._apply_settings(replacement)
+
+            service.inbox.set_maximum_connections.assert_called_once_with(4)
+            self.assertEqual(4, service.maximum_connections)
+            self.assertEqual(0.5, service.configuration_refresh_seconds)
+
+            self.write_settings(path, maximum_connections=0)
+
+            with self.assertRaises(ValueError):
+                SharedDeliveryConfiguration(path).read()
+
+            self.write_settings(path, configuration_refresh_seconds=0)
 
             with self.assertRaises(ValueError):
                 SharedDeliveryConfiguration(path).read()

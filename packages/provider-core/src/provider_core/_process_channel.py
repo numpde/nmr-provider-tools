@@ -11,15 +11,24 @@ import socket
 from threading import Lock
 import time
 
+from provider_core.policy_defaults import policy_default
 from provider_core.process_wire import RemoteScienceError, frame, receive
+from provider_core.time_limits import require_nonnegative_seconds, require_positive_seconds
 from provider_core.type_requirements import require_instance, require_type
 
 
 class _Channel:
     """One bounded request/reply at a time; a lost reply retires the channel."""
 
-    def __init__(self, sock: socket.socket) -> None:
+    def __init__(
+        self,
+        sock: socket.socket,
+        *,
+        exchange_seconds: float = policy_default("process_host", "control_exchange_seconds"),
+    ) -> None:
+        require_positive_seconds(exchange_seconds)
         self.sock = sock
+        self.exchange_seconds = exchange_seconds
         self.lock = Lock()
         self.failure: BaseException | None = None
 
@@ -29,12 +38,14 @@ class _Channel:
 
         return RemoteScienceError("Scientific process reply is unknown; retain its original work")
 
-    def exchange(self, message, seconds=2, *, accept=None):
+    def exchange(self, message, seconds=None, *, accept=None):
         # Framing is a local refusal. Once bytes may have been sent, all
         # failures belong to the original retained request.
         request_frame = frame(message)
 
-        return self.exchange_frame(request_frame, deadline=time.monotonic() + seconds, accept=accept)
+        exchange_seconds = self.exchange_seconds if seconds is None else require_nonnegative_seconds(seconds)
+
+        return self.exchange_frame(request_frame, deadline=time.monotonic() + exchange_seconds, accept=accept)
 
     def exchange_frame(self, request_frame, *, deadline, accept=None):
         remaining = max(0, deadline - time.monotonic())

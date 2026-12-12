@@ -41,9 +41,11 @@ from provider_core.execution import (
 )
 
 from provider_core.starting import AttemptStarter, StartFailed
-from provider_core.ownership import OwnershipRefused
+from provider_core.ownership import OwnershipRefused, require_terminal_allowance
+from provider_core.policy_defaults import policy_default
 from provider_core.uploads import UploadRecoveryExhausted
-from provider_core.tools import metadata_mismatch_message, require_positive_number
+from provider_core.tools import metadata_mismatch_message
+from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_type
 
 
@@ -89,25 +91,30 @@ class LiveStartPolicy:
     cadence_seconds: float
     on_retry: Callable[[StartPending, ApiFailure, float], None] = field(repr=False)
     on_recovered: Callable[[AcknowledgedAttempt, ApiFailure], None] = field(repr=False)
-    maximum_replays: int = 1
-    window_seconds: float = 90
+    maximum_replays: int = policy_default("start", "maximum_replays")
+    window_seconds: float = policy_default("start", "window_seconds")
 
     def __post_init__(self):
         for start_policy_seconds in (self.cadence_seconds, self.window_seconds):
-            require_positive_number(start_policy_seconds)
+            require_positive_seconds(start_policy_seconds)
 
-        require_type(self.maximum_replays, int)
-
-        (min_start_replays, max_start_replays) = (0, 1)
-
-        if not (min_start_replays <= self.maximum_replays <= max_start_replays):
-            raise ValueError(f"{self.maximum_replays=} should be between {min_start_replays=} and {max_start_replays=}")
+        require_start_replays(self.maximum_replays)
 
         if not callable(self.on_retry):
             raise ValueError(f"{callable(self.on_retry)=} should be True")
 
         if not callable(self.on_recovered):
             raise ValueError(f"{callable(self.on_recovered)=} should be True")
+
+
+def require_start_replays(maximum_replays):
+    """Keep START retries within the safe identical-request replay ceiling."""
+    require_type(maximum_replays, int)
+
+    (minimum_replays, maximum_replays_allowed) = (0, 1)
+
+    if not (minimum_replays <= maximum_replays <= maximum_replays_allowed):
+        raise ValueError(f"Cannot configure START replay count: {maximum_replays=} should be between {minimum_replays=} and {maximum_replays_allowed=}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,7 +147,6 @@ class AttemptController:
     science after a late admission or select a late scientific outcome for delivery.
     """
 
-
     @classmethod
     # silent-defaults: allow-contract -- Note 010 chooses the 2 MiB report ceiling and refuses unproved active replays; supplied input explicitly replaces the post-START read.
     def live(
@@ -152,7 +158,7 @@ class AttemptController:
         scope,
         stopping,
         start_policy,
-        maximum_terminal_bytes=2097152,
+        maximum_terminal_bytes=policy_default("attempt", "maximum_terminal_bytes"),
         preverified_input=None,
         allow_active_start_replay=False,
         **settings,
@@ -215,12 +221,7 @@ class AttemptController:
 
         require_type(admission_stopping, asyncio.Event)
 
-        require_type(maximum_terminal_bytes, int)
-
-        (min_terminal_bytes, max_terminal_bytes) = (16384, 2097152)
-
-        if not (min_terminal_bytes <= maximum_terminal_bytes <= max_terminal_bytes):
-            raise ValueError(f"{maximum_terminal_bytes=} should be between {min_terminal_bytes=} and {max_terminal_bytes=}")
+        require_terminal_allowance(maximum_terminal_bytes)
 
         require_type(allow_active_start_replay, bool)
 
@@ -300,7 +301,9 @@ class AttemptController:
 
         return (
             self._retired_by_controller and
-            ((self._claim is None) or (not self._claim.active) or (self._claim.operation_owner is None))
+            (
+                (self._claim is None) or (not self._claim.active) or (self._claim.operation_owner is None)
+            )
         )
 
     @property
@@ -314,7 +317,9 @@ class AttemptController:
 
         return (
             self.work_settled and
-            ((not isinstance(self._operation, AttemptExecutor)) or (self._operation.shutdown_ready))
+            (
+                (not isinstance(self._operation, AttemptExecutor)) or (self._operation.shutdown_ready)
+            )
         )
 
     async def settle_revocation(self, failure):
@@ -397,24 +402,35 @@ class AttemptController:
 
         # repo-check: retain-type-guard -- This refusal must chain the retained controller failure as its explicit cause
         if not (type(failure) is (expected_failure_type := ControllerFailed)):
-            raise ControllerRefused(f"Cannot confirm a held Attempt: {type(failure)=} ≠ {expected_failure_type=}") from self.last_failure
+            raise ControllerRefused(
+                f"Cannot confirm a held Attempt: {type(failure)=} ≠ {expected_failure_type=}"
+            ) from self.last_failure
 
         # repo-check: retain-type-guard -- This refusal must chain the retained controller failure as its explicit cause
         if not (type(executor) is (expected_executor_type := AttemptExecutor)):
-            raise ControllerRefused(f"Cannot confirm a held Attempt: {type(executor)=} ≠ {expected_executor_type=}") from self.last_failure
+            raise ControllerRefused(
+                f"Cannot confirm a held Attempt: {type(executor)=} ≠ {expected_executor_type=}"
+            ) from self.last_failure
 
         # repo-check: retain-type-guard -- This refusal must chain the retained controller failure as its explicit cause
         if not (type((actual_cause := failure.cause)) is (expected_cause_type := ExecutionFailed)):
-            raise ControllerRefused(f"Cannot confirm a held Attempt: {type(actual_cause)=} ≠ {expected_cause_type=}") from self.last_failure
+            raise ControllerRefused(
+                f"Cannot confirm a held Attempt: {type(actual_cause)=} ≠ {expected_cause_type=}"
+            ) from self.last_failure
 
         if not (failure.cause is executor.last_failure):
-            raise ControllerRefused(f"{id(failure.cause)=} should match {id(executor.last_failure)=}") from self.last_failure
+            raise ControllerRefused(
+                f"{id(failure.cause)=} should match {id(executor.last_failure)=}"
+            ) from self.last_failure
 
         execution = failure.cause
         reason = execution.cause
 
         # repo-check: retain-type-guard -- This refusal chains the original held failure whose reason is being classified
-        if not (type(reason) in (expected_types := (AnalysisOutcomeUnresolved, UploadRecoveryExhausted, ObservationGapExpired))):
+        if not (
+            type(reason)
+            in (expected_types := (AnalysisOutcomeUnresolved, UploadRecoveryExhausted, ObservationGapExpired))
+        ):
             raise ControllerRefused(f"{type(reason)=} ∉ {expected_types=}") from failure
 
         admitted_api_failure = None
@@ -424,11 +440,18 @@ class AttemptController:
                 raise ControllerRefused(f"{id(reason._executor)=} should match {id(executor)=}") from failure
 
             if (not reason.read_started) and (reason.cause is not None):
-                raise ControllerRefused(f"{type(reason.cause)=} should be {type(None)=} while {reason.read_started=}") from failure
+                raise ControllerRefused(
+                    f"{type(reason.cause)=} should be {type(None)=} while {reason.read_started=}"
+                ) from failure
 
             admitted_api_failure = reason.cause
 
-        if (type(reason) is UploadRecoveryExhausted) and ((reason.cleanup_failures) or (reason.interruption is not None)):
+        if (
+            (type(reason) is UploadRecoveryExhausted) and
+            (
+                (reason.cleanup_failures) or (reason.interruption is not None)
+            )
+        ):
             raise failure
 
         if (
@@ -480,11 +503,17 @@ class AttemptController:
 
             # repo-check: retain-type-guard -- This refusal must retain the held failure as its explicit cause
             if not (type((actual_attempt := execution.attempt)) is (expected_attempt_type := AcknowledgedAttempt)):
-                raise ControllerRefused(f"Cannot confirm a held Attempt: {type(actual_attempt)=} ≠ {expected_attempt_type=}") from failure
+                raise ControllerRefused(
+                    f"Cannot confirm a held Attempt: {type(actual_attempt)=} ≠ {expected_attempt_type=}"
+                ) from failure
 
             # repo-check: retain-type-guard -- This refusal must retain the held failure as its explicit cause
-            if not (type((actual_acknowledged := self._acknowledged)) is (expected_acknowledged_type := AcknowledgedAttempt)):
-                raise ControllerRefused(f"Cannot confirm a held Attempt: {type(actual_acknowledged)=} ≠ {expected_acknowledged_type=}") from failure
+            if not (
+                type((actual_acknowledged := self._acknowledged)) is (expected_acknowledged_type := AcknowledgedAttempt)
+            ):
+                raise ControllerRefused(
+                    f"Cannot confirm a held Attempt: {type(actual_acknowledged)=} ≠ {expected_acknowledged_type=}"
+                ) from failure
 
             if not (execution.attempt is executor._record):
                 raise ControllerRefused(f"{id(execution.attempt)=} should match {id(executor._record)=}") from failure
@@ -493,11 +522,15 @@ class AttemptController:
                 raise ControllerRefused(metadata_mismatch_message(execution.attempt.start, pending)) from failure
 
             if not (execution.attempt.admission is self._acknowledged.admission):
-                raise ControllerRefused(f"{id(execution.attempt.admission)=} should match {id(self._acknowledged.admission)=}") from failure
+                raise ControllerRefused(
+                    f"{id(execution.attempt.admission)=} should match {id(self._acknowledged.admission)=}"
+                ) from failure
 
             claim.require(self.scope, execution.attempt.admission.execution_attempt_ref)
         except OwnershipRefused as cause:
-            raise ControllerRefused("Cannot confirm a held Attempt: the selected START is not held by this controller.") from ExceptionGroup(
+            raise ControllerRefused(
+                "Cannot confirm a held Attempt: the selected START is not held by this controller."
+            ) from ExceptionGroup(
                 "Retained execution failure and independent ownership refusal",
                 (failure, cause),
             )
@@ -558,7 +591,10 @@ class AttemptController:
 
             # repo-check: allow-literal-guard-error -- Original process-control and retained lifecycle failures provide the group's evidence
             if not (cleanup_fatal is None):
-                raise BaseExceptionGroup("Attempt admission failed during cleanup", (cleanup_fatal, self.last_failure)) from None
+                raise BaseExceptionGroup(
+                    "Attempt admission failed during cleanup",
+                    (cleanup_fatal, self.last_failure)
+                ) from None
 
             raise self.last_failure from None
 
@@ -628,7 +664,9 @@ class AttemptController:
 
             if (
                 ((type(execution_outcome) is StartDeferred) and execution_outcome.may_have_committed) or
-                (type(execution_outcome) is ActiveStartReplayHeld)
+                (
+                    type(execution_outcome) is ActiveStartReplayHeld
+                )
             ):
                 return execution_outcome
 
@@ -662,7 +700,10 @@ class AttemptController:
 
             # repo-check: allow-literal-guard-error -- Original process-control and retained lifecycle failures provide the group's evidence
             if not (cleanup_fatal is None):
-                raise BaseExceptionGroup("Attempt cleanup raised a process-control exception", (cleanup_fatal, self.last_failure)) from None
+                raise BaseExceptionGroup(
+                    "Attempt cleanup raised a process-control exception",
+                    (cleanup_fatal, self.last_failure)
+                ) from None
 
             if (
                 isinstance(self._operation, AttemptExecutor) and
@@ -804,7 +845,10 @@ class AttemptController:
 
             # repo-check: retain-type-guard -- Settled revocation is an alternate disposition when no terminal checkpoint exists
             if (
-                (type((actual_checkpoint := executor._checkpoint)) not in (expected_types := (DeliveryAcceptedCheckpoint, SuppressedCheckpoint))) and
+                (
+                    type((actual_checkpoint := executor._checkpoint))
+                    not in (expected_types := (DeliveryAcceptedCheckpoint, SuppressedCheckpoint))
+                ) and
                 (executor.settled_revocation is None)
             ):
                 raise ControllerRefused(f"{type(actual_checkpoint)=} ∉ {expected_types=}; {executor.settled_revocation=}")
@@ -913,11 +957,15 @@ class AttemptController:
                 if first_failure is not None:
                     policy.on_recovered(acknowledged, first_failure)
 
-                if attempt_is_in_progress(acknowledged.admission) and (self._admission_stopping_requested() or (loop.time() > deadline)):
+                if (
+                    attempt_is_in_progress(acknowledged.admission) and
+                    (
+                        self._admission_stopping_requested() or (loop.time() > deadline)
+                    )
+                ):
                     return self._defer_start(pending, latest_failure, True)
 
                 return acknowledged
-
 
     async def _retire_after_failure(self):
         # silent-defaults: allow-contract -- Admission can fail before a claim exists; that state has no borrowed operation to settle.
@@ -1007,7 +1055,10 @@ class AttemptController:
                 for cause in failures:
                     # repo-check: retain-type-guard -- Non-Exception process-control failures are grouped with settlement evidence
                     if not isinstance(cause, (expected_type := Exception)):
-                        raise BaseExceptionGroup(f"{type(cause)=} ≠ {expected_type=}", (cause, self.last_failure)) from None
+                        raise BaseExceptionGroup(
+                            f"{type(cause)=} ≠ {expected_type=}",
+                            (cause, self.last_failure)
+                        ) from None
 
                 raise self.last_failure from None
 
@@ -1029,8 +1080,10 @@ class AttemptController:
             if self._claim is not None:
                 if (
                     (not isinstance(self._operation, AttemptExecutor)) and
-                    (((self._start_deferred is not None) and (self._start_deferred.may_have_committed)) or
-                     ((self._acknowledged is not None) and (attempt_is_in_progress(self._acknowledged.admission)))) and
+                    (
+                        ((self._start_deferred is not None) and (self._start_deferred.may_have_committed)) or
+                        ((self._acknowledged is not None) and (attempt_is_in_progress(self._acknowledged.admission)))
+                    ) and
                     (self._claim.operation_owner is None) and
                     self._retired_by_controller and
                     self.api.retirement_confirmed and
@@ -1073,7 +1126,6 @@ class AttemptController:
 
         return None
 
-
     # silent-defaults: allow-contract -- Ordinary call failures are primary; cleanup callers explicitly add an independent failure while preserving the primary cause.
     def _remember(self, cause, *, cleanup=False):
         if self.last_failure is None:
@@ -1093,6 +1145,9 @@ class AttemptController:
         if retained is None:
             self.last_failure.interruption_cause = previous
         elif (previous is not None) and (previous is not retained):
-            self.last_failure.interruption_cause = BaseExceptionGroup("Attempt interruption observations", (retained, previous))
+            self.last_failure.interruption_cause = BaseExceptionGroup(
+                "Attempt interruption observations",
+                (retained, previous)
+            )
 
         interruption.__cause__ = self.last_failure

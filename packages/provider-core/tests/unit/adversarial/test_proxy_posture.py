@@ -38,7 +38,9 @@ _PRIVATE = "private-request-query-or-header-marker"
 
 class ImageBuildProxyInputTests(unittest.TestCase):
     def setUp(self):
-        required = {"test_generic_interface_admission_uses_native_lookup": "require_interface"}.get(self._testMethodName)
+        required = {"test_generic_interface_admission_uses_native_lookup": "require_interface"}.get(
+            self._testMethodName
+        )
 
         if self._testMethodName in {
             "test_complete_headers_preserve_the_received_remainder",
@@ -108,7 +110,7 @@ class ImageBuildProxyInputTests(unittest.TestCase):
             b"\r\n"
             b"\r\n",
         ):
-            with self.subTest(final_complete=final is not None):
+            with self.subTest(final_complete=(final is not None)):
                 self._assert_header_deadline(final)
 
     def _assert_header_deadline(self, final):
@@ -154,10 +156,8 @@ class ImageBuildProxyInputTests(unittest.TestCase):
         self.assertEqual(9, oversized.recv.call_count)
 
     def test_header_limit_excludes_a_coalesced_body_remainder(self):
-        header = b"x" * (_PROXY.MAX_HEADER_BYTES - 4) + (
-            b"\r\n"
-            b"\r\n"
-        )
+        header = b"x" * (_PROXY.MAX_HEADER_BYTES - 4) + (b"\r\n"
+            b"\r\n")
 
         (prefix, body) = (header[:-1], b"body")
         chunks = [prefix[index : index + 8192] for index in range(0, len(prefix), 8192)]
@@ -205,7 +205,12 @@ class ImageBuildProxyTransportTests(unittest.TestCase):
         ):
             _PROXY.connect_bound("example.invalid", 443, "eth0")
 
-        connection.setsockopt.assert_called_once_with(_PROXY.socket.SOL_SOCKET, _PROXY.socket.SO_BINDTODEVICE, b"eth0\0")
+        connection.setsockopt.assert_called_once_with(
+            _PROXY.socket.SOL_SOCKET,
+            _PROXY.socket.SO_BINDTODEVICE,
+            b"eth0\0"
+        )
+
         connection.close.assert_called_once()
         created.assert_called_once()
 
@@ -233,7 +238,11 @@ class ImageBuildProxyTransportTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in second.settimeout.call_args_list], [20])
 
         for connection in (first, second):
-            connection.setsockopt.assert_called_once_with(_PROXY.socket.SOL_SOCKET, _PROXY.socket.SO_BINDTODEVICE, b"eth0\0")
+            connection.setsockopt.assert_called_once_with(
+                _PROXY.socket.SOL_SOCKET,
+                _PROXY.socket.SO_BINDTODEVICE,
+                b"eth0\0"
+            )
 
         first.connect.assert_called_once_with(("203.0.113.1", 443))
         second.connect.assert_called_once_with(("203.0.113.2", 443))
@@ -389,8 +398,9 @@ class ImageBuildProxyWorkerTests(unittest.TestCase):
 
         # silent-defaults: allow-contract -- Capacity, readiness and forwarding probes require their corresponding production feature before injected worker behavior; no substitute feature is supplied; proof=packages/provider-core/tests/unit/adversarial/test_proxy_posture.py::ImageBuildProxyWorkerTests.test_startup_failure_and_thread_completion_restore_capacity
         required = (
-            "MAX_CONNECTIONS"
-            if name in {"test_overload_does_not_start_a_thread", "test_startup_failure_and_thread_completion_restore_capacity"}
+            "ConnectionAdmission"
+            if name
+            in {"test_overload_does_not_start_a_thread", "test_startup_failure_and_thread_completion_restore_capacity"}
             else "require_interface"
             if name.startswith("test_readiness_")
             else "ProxyHandler"
@@ -398,13 +408,15 @@ class ImageBuildProxyWorkerTests(unittest.TestCase):
 
         self.assertTrue(
             hasattr(_PROXY, required),
-            msg=f"Proxy worker cannot prove {name}: provider_core.bound_http_proxy does not own {required}."
+            msg=f"Proxy worker cannot prove {name}: provider_core.bound_http_proxy does not own {required}.",
         )
 
     def test_overload_does_not_start_a_thread(self):
         server = _server_without_listener()
 
-        for _ in range(_PROXY.MAX_CONNECTIONS):
+        server._slots.set_limit(2)
+
+        for _ in range(2):
             self.assertTrue(server._slots.acquire())
 
         server.shutdown_request = Mock()
@@ -421,7 +433,9 @@ class ImageBuildProxyWorkerTests(unittest.TestCase):
             with self.subTest(startup_failure=startup_failure):
                 server = _server_without_listener()
 
-                for _ in range(_PROXY.MAX_CONNECTIONS - 1):
+                server._slots.set_limit(2)
+
+                for _ in range(1):
                     self.assertTrue(server._slots.acquire())
 
                 if startup_failure:
@@ -452,13 +466,15 @@ class ImageBuildProxyWorkerTests(unittest.TestCase):
             patch.object(http_proxy, "parse_destination", side_effect=ValueError(_PRIVATE)),
             capture_proxy_logs(stderr),
         ):
-            _PROXY.ProxyHandler(client_socket, ("127.0.0.1", 1), SimpleNamespace(outbound_interface="eth0", dns_servers=None))
+            _PROXY.ProxyHandler(
+                client_socket,
+                ("127.0.0.1", 1),
+                SimpleNamespace(outbound_interface="eth0", dns_servers=None)
+            )
 
-        client_socket.sendall.assert_called_once_with(
-            b"HTTP/1.1 502 Bad Gateway\r\n"
+        client_socket.sendall.assert_called_once_with(b"HTTP/1.1 502 Bad Gateway\r\n"
             b"Connection: close\r\n"
-            b"\r\n"
-        )
+            b"\r\n")
 
         self.assertIn("request admission", stderr.getvalue())
         self.assertIn("ValueError", stderr.getvalue())
@@ -492,12 +508,14 @@ class ImageBuildProxyWorkerTests(unittest.TestCase):
             capture_proxy_logs(stderr),
             redirect_stdout(stdout),
         ):
-            _PROXY.ProxyHandler(client_socket, ("127.0.0.1", 1), SimpleNamespace(outbound_interface="eth0", dns_servers=None))
+            _PROXY.ProxyHandler(
+                client_socket,
+                ("127.0.0.1", 1),
+                SimpleNamespace(outbound_interface="eth0", dns_servers=None)
+            )
 
-        client_socket.sendall.assert_called_once_with(
-            b"HTTP/1.1 200 Connection Established\r\n"
-            b"\r\n"
-        )
+        client_socket.sendall.assert_called_once_with(b"HTTP/1.1 200 Connection Established\r\n"
+            b"\r\n")
 
         return stderr.getvalue() + stdout.getvalue()
 
@@ -518,15 +536,11 @@ class ImageBuildProxyWorkerTests(unittest.TestCase):
 
                 # silent-defaults: allow-contract -- The HTTP-header failure uses GET; the two CONNECT write failures use tunnel admission bytes; proof=packages/provider-core/tests/unit/adversarial/test_proxy_posture.py::ImageBuildProxyWorkerTests.test_initial_forwarding_write_failure_does_not_append_http_failure
                 header = (
-                    (
-                        b"GET http://example.invalid/ HTTP/1.1\r\n"
-                        b"\r\n"
-                    )
+                    (b"GET http://example.invalid/ HTTP/1.1\r\n"
+                        b"\r\n")
                     if phase == "http_header"
-                    else (
-                        b"CONNECT example.invalid:443 HTTP/1.1\r\n"
-                        b"\r\n"
-                    )
+                    else (b"CONNECT example.invalid:443 HTTP/1.1\r\n"
+                        b"\r\n")
                 )
 
                 # silent-defaults: allow-contract -- Only the CONNECT-remainder scenario supplies body bytes so that its initial forwarding write is exercised; proof=packages/provider-core/tests/unit/adversarial/test_proxy_posture.py::ImageBuildProxyWorkerTests.test_initial_forwarding_write_failure_does_not_append_http_failure
@@ -543,15 +557,17 @@ class ImageBuildProxyWorkerTests(unittest.TestCase):
                     capture_proxy_logs(stderr),
                     redirect_stdout(stdout),
                 ):
-                    _PROXY.ProxyHandler(client_socket, ("127.0.0.1", 1), SimpleNamespace(outbound_interface="eth0", dns_servers=None))
+                    _PROXY.ProxyHandler(
+                        client_socket,
+                        ("127.0.0.1", 1),
+                        SimpleNamespace(outbound_interface="eth0", dns_servers=None)
+                    )
 
                 if phase == "http_header":
                     client_socket.sendall.assert_not_called()
                 else:
-                    client_socket.sendall.assert_called_once_with(
-                        b"HTTP/1.1 200 Connection Established\r\n"
-                        b"\r\n"
-                    )
+                    client_socket.sendall.assert_called_once_with(b"HTTP/1.1 200 Connection Established\r\n"
+                        b"\r\n")
 
                 relay.assert_not_called()
                 self.assertIn("forwarding", stderr.getvalue())
@@ -720,7 +736,7 @@ def _run_main(server, ready):
         patch.object(
             _PROXY.sys,
             "argv",
-            ["image-build-proxy.py", "--interface", "eth0", "--port", "0", "--ready-file", str(ready)]
+            ["image-build-proxy.py", "--interface", "eth0", "--port", "0", "--ready-file", str(ready)],
         ),
     ):
         factory.return_value.__enter__.return_value = server

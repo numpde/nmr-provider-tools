@@ -254,6 +254,10 @@ class ServiceProxyRefusalTests(unittest.TestCase):
             'max_connections=2\n'
             'log_level="INFO"\n'
             'allowed_authorities=["api.example:443"]\n',
+            "missing explicit connection capacity": '[proxy]\n'
+            'interface="system"\n'
+            'log_level="INFO"\n'
+            '[proxy.destinations."api.example:443"]\n',
             "missing explicit interface": proxy_table + destination_table,
             "invalid explicit interface": proxy_table + 'interface="wlp10s0/other"\n' + destination_table,
             "nontext interface": proxy_table + 'interface=1\n' + destination_table,
@@ -263,11 +267,9 @@ class ServiceProxyRefusalTests(unittest.TestCase):
             "nontext public CA": valid_proxy_table + destination_table + 'ca_file=true\n',
             "noncanonical authority": valid_proxy_table + '[proxy.destinations."API.example:443"]\n',
             "zero health budget": valid_proxy_table + 'health_timeout_seconds=0\n' + destination_table,
-            "oversize health budget": valid_proxy_table + 'health_timeout_seconds=31\n' + destination_table,
             "boolean health budget": valid_proxy_table + 'health_timeout_seconds=true\n' + destination_table,
             "nonfinite health budget": valid_proxy_table + 'health_timeout_seconds=inf\n' + destination_table,
             "zero health interval": valid_proxy_table + 'health_interval_seconds=0\n' + destination_table,
-            "oversize health interval": valid_proxy_table + 'health_interval_seconds=3601\n' + destination_table,
         }
 
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -279,6 +281,28 @@ class ServiceProxyRefusalTests(unittest.TestCase):
 
                     with self.assertRaises(ValueError):
                         provider_proxy.LiveProxyConfiguration(config_path).read()
+
+    def test_health_budgets_remain_finite_operator_values_without_unrelated_ceiling(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            config_path = pathlib.Path(temporary_directory) / "proxy.toml"
+
+            config_path.write_text(
+                '[proxy]\n'
+                'interface="system"\n'
+                'max_connections=2\n'
+                'log_level="INFO"\n'
+                'connect_seconds=5\n'
+                'dns_query_seconds=40\n'
+                'health_timeout_seconds=35\n'
+                'health_interval_seconds=3601\n'
+                '[proxy.destinations."api.example:443"]\n'
+            )
+
+            settings = provider_proxy.LiveProxyConfiguration(config_path).read()
+
+            self.assertEqual(35, settings.health_timeout_seconds)
+            self.assertEqual(3601, settings.health_interval_seconds)
+            self.assertEqual(40, settings.transport_policy.dns_query_seconds)
 
     def test_live_destination_count_is_bounded_without_losing_deny_all_revocation(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -593,7 +617,14 @@ class ServiceProxyRefusalTests(unittest.TestCase):
         self.assertIs(refusal.failures[0], primary)
         self.assertIsInstance(refusal.failures[1], TimeoutError)
         self.assertIn("shared DNS deadline elapsed", str(refusal))
-        query.assert_called_once_with("private_host", "192.0.2.53", "eth0", deadline=30)
+
+        query.assert_called_once_with(
+            "private_host",
+            "192.0.2.53",
+            "eth0",
+            deadline=30,
+            transport_policy=bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+        )
 
     @unittest.skipIf(os.environ.get("PRIVACY_TESTS", "1") == "0", "Privacy tests disabled")
     def test_dns_deadline_refusal_omits_query_data(self):

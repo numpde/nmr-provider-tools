@@ -89,6 +89,7 @@ async def provider_status(request: dict[str, object]) -> dict[str, object]:
     try:
         # Inventory GET observes authentication and transport without claiming
         # Jobs, submitting Hello or entering scientific application resources.
+        # configuration-invariant: Readiness requests one row and never consumes or pages through work.
         await api.execution_attempts(state='in_progress', limit=1, cursor=None, owner=api)
 
         return {'status': 'connected', 'provider_ref': clients.provider_ref}

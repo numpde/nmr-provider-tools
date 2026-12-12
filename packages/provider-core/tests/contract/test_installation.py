@@ -101,6 +101,7 @@ class InstallationContractTests(unittest.TestCase):
         self.assertTrue(payload)
 
         self.assertIn("provider_core/__init__.py", payload)
+        self.assertIn("provider_core/defaults.toml", payload)
         self.assertTrue(all((pathlib.PurePosixPath(member).parts[0] == "provider_core") for member in payload))
 
         self.assertFalse(

@@ -204,6 +204,28 @@ def contents(
         ):
             proxy_sources.extend(type_helpers)
 
+        # Packaged defaults and their reader are one dependency of the cold
+        # proxy. Existing wheels without either keep their existing bootstrap.
+        policy_members = ("policy_defaults.py", "defaults.toml")
+
+        proxy_needs_defaults = any(
+            (isinstance(import_node, ast.ImportFrom) and (import_node.module == "provider_core.policy_defaults"))
+            for module_path in PROXY_FILES
+            if (("provider_core/" + module_path) in core_members) and module_path.endswith(".py")
+            for import_node in ast.walk(ast.parse(core_archive.read("provider_core/" + module_path)))
+        )
+
+        if proxy_needs_defaults or any((("provider_core/" + member) in core_members) for member in policy_members):
+            proxy_sources.extend(policy_members)
+
+        if any(
+            (isinstance(import_node, ast.ImportFrom) and (import_node.module == "provider_core.time_limits"))
+            for module_path in PROXY_FILES
+            if (("provider_core/" + module_path) in core_members) and module_path.endswith(".py")
+            for import_node in ast.walk(ast.parse(core_archive.read("provider_core/" + module_path)))
+        ):
+            proxy_sources.append("time_limits.py")
+
         for module_path in proxy_sources:
             member_name = "provider_core/" + module_path
 

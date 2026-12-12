@@ -38,7 +38,8 @@ from provider_core.hosting import (
 )
 
 from provider_core.process_wire import MAX_PAYLOAD_BYTES, RemoteScienceError, decoded_error_evidence, frame
-from provider_core.tools import require_nonnegative_number, require_running_loop
+from provider_core.time_limits import require_nonnegative_seconds
+from provider_core.tools import require_running_loop
 from provider_core.type_requirements import require_type
 
 if TYPE_CHECKING:
@@ -239,7 +240,7 @@ class _ProcessOperation:
 
     async def observe(self, *, after: int | None, wait_seconds: float) -> Observation:
         require_running_loop(self.analysis.host.loop)
-        require_nonnegative_number(wait_seconds)
+        require_nonnegative_seconds(wait_seconds)
         current = self._snapshot()
 
         if after is not None:

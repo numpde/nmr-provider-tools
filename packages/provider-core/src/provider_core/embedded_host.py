@@ -50,7 +50,8 @@ from provider_core.hosting import (
 )
 
 from provider_core.state_slots import StateHandle, StateInputSlot, state_references
-from provider_core.tools import metadata_mismatch_message, require_positive_number, require_running_loop
+from provider_core.tools import metadata_mismatch_message, require_running_loop
+from provider_core.time_limits import require_positive_seconds
 
 from provider_core._embedded_operation import _Operation
 
@@ -105,8 +106,8 @@ class InProcessExecutionHost:
         ):
             _require_positive_capacity(capacity, name=name)
 
-        require_positive_number(initialization_seconds)
-        require_positive_number(retirement_seconds)
+        require_positive_seconds(initialization_seconds)
+        require_positive_seconds(retirement_seconds)
 
         require_type(allocations, tuple)
 

@@ -94,6 +94,8 @@ def main():
                 socket=SharedDeliverySocket(options.socket, options.socket_group_id),
                 proxy_socket=options.proxy_socket,
                 ipc_io_timeout_seconds=options.request_seconds,
+                maximum_connections=settings.maximum_connections,
+                configuration_refresh_seconds=settings.configuration_refresh_seconds,
                 retry_initial_seconds=settings.retry_initial_seconds,
                 retry_max_seconds=settings.retry_max_seconds,
                 on_notice=notices,

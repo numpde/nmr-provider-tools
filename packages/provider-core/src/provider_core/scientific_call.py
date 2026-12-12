@@ -32,9 +32,10 @@ from provider_core.hosting import (
     _start_owned_task,
 )
 
+from provider_core.policy_defaults import policy_default
 from provider_core.process_host import ProcessExecutionHost
 from provider_core.submission import Submission
-from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_type
 
 
@@ -61,7 +62,7 @@ class ExecutionStopGraceExpired(TimeoutError):
         super().__init__(
             f"Scientific execution remains unfinished after cooperative stopping: {operation=}, "
             f"{execution_stop_request_seconds=}, {execution_stop_grace_seconds=}; "
-            "retiring its worker without replaying the operation"
+            f"retiring its worker without replaying the operation"
         )
 
 
@@ -78,11 +79,16 @@ class ErrorPolicy:
     further work but still waits for owned cleanup to settle.
     """
 
-    max_attempts: int = 1
-    backoff_initial_seconds: float = 0.1
-    backoff_max_seconds: float = 5
-    retry_admission_codes: frozenset[AdmissionCode] = frozenset({AdmissionCode.CAPACITY, AdmissionCode.UNAVAILABLE})
-    retry_scientific_failures: bool = False
+    max_attempts: int = policy_default("error_policy", "max_attempts")
+    backoff_initial_seconds: float = policy_default("error_policy", "backoff_initial_seconds")
+    backoff_max_seconds: float = policy_default("error_policy", "backoff_max_seconds")
+
+    retry_admission_codes: frozenset[AdmissionCode] = frozenset(
+        AdmissionCode(code)
+        for code in policy_default("error_policy", "retry_admission_codes")
+    )
+
+    retry_scientific_failures: bool = policy_default("error_policy", "retry_scientific_failures")
     total_seconds: float | None = None
 
     def __post_init__(self) -> None:
@@ -91,8 +97,8 @@ class ErrorPolicy:
         if not (self.max_attempts >= 1):
             raise ValueError(f"{self.max_attempts=} should include at least the initial attempt")
 
-        require_positive_number(self.backoff_initial_seconds)
-        require_positive_number(self.backoff_max_seconds)
+        require_positive_seconds(self.backoff_initial_seconds)
+        require_positive_seconds(self.backoff_max_seconds)
 
         if not (self.backoff_initial_seconds <= self.backoff_max_seconds):
             raise ValueError(f"{self.backoff_initial_seconds=} should not exceed {self.backoff_max_seconds=}")
@@ -105,7 +111,7 @@ class ErrorPolicy:
         require_type(self.retry_scientific_failures, bool)
 
         if self.total_seconds is not None:
-            require_positive_number(self.total_seconds)
+            require_positive_seconds(self.total_seconds)
 
 
 class ScientificCall[InputT, OutputT]:
@@ -132,11 +138,13 @@ class ScientificCall[InputT, OutputT]:
 
         if (
             (operation_policy.execution_stop_grace_seconds is not None) and
-            ((_retire is None) or (not isinstance(host, ProcessExecutionHost)))
+            (
+                (_retire is None) or (not isinstance(host, ProcessExecutionHost))
+            )
         ):
             raise ValueError(
                 f"{operation_policy.execution_stop_grace_seconds=} requires an owning ProcessCall; "
-                "a borrowed call cannot retire its shared host"
+                f"a borrowed call cannot retire its shared host"
             )
 
         self._retire = _retire
@@ -192,6 +200,7 @@ class ScientificCall[InputT, OutputT]:
                 with failures.capture():
                     async with timeout_at(deadline):
                         self._require_budget(deadline=deadline)
+
                         # An API job can be cancelled while this call waits to retry.
                         # Its Attempt owner supplies this check, so every attempt confirms
                         # permission before acquiring resources or submitting science.
@@ -202,7 +211,10 @@ class ScientificCall[InputT, OutputT]:
                         self._require_budget(deadline=deadline)
 
                         try:
-                            analysis = self.host.open_analysis(allocations=frozenset({self.allocation}), retain_results=False)
+                            analysis = self.host.open_analysis(
+                                allocations=frozenset({self.allocation}),
+                                retain_results=False
+                            )
                         except CapacityUnavailable as error:
                             if AdmissionCode.CAPACITY in self.error_policy.retry_admission_codes:
                                 retry_failure = error
@@ -242,7 +254,10 @@ class ScientificCall[InputT, OutputT]:
                                 self.error_policy.retry_scientific_failures and
                                 (observation.outcome is Outcome.FAILED) and
                                 observation.failures and
-                                all(((failure.phase == "calculation") and failure.retryable) for failure in observation.failures)
+                                all(
+                                    ((failure.phase == "calculation") and failure.retryable)
+                                    for failure in observation.failures
+                                )
                             ):
                                 retry_failure = error
                                 scientific_failure = True
@@ -253,6 +268,7 @@ class ScientificCall[InputT, OutputT]:
                             encoded = await operation.read_result(result_ref)
                             decoded = self.binding.result_codec.decode(encoded)
                         else:
+
                             async def accept(encoded: bytes) -> None:
                                 nonlocal decoded
 
@@ -260,7 +276,11 @@ class ScientificCall[InputT, OutputT]:
 
                                 await receive(encoded)
 
-                            async with ResultConsumption(operation=operation, result=result_ref, receive=accept) as consumption:
+                            async with ResultConsumption(
+                                operation=operation,
+                                result=result_ref,
+                                receive=accept
+                            ) as consumption:
                                 await consumption.consume()
 
                 with failures.capture():
@@ -268,7 +288,11 @@ class ScientificCall[InputT, OutputT]:
                         # Escalation already owns retirement of this whole worker.
                         # Reuse that receipt rather than send analysis cleanup to
                         # a retired channel or release unconfirmed reservations.
-                        cleanup = self.host.retire() if (self._retire is not None) and self.host.retiring else analysis.close()
+                        cleanup = (
+                            self.host.retire()
+                            if (self._retire is not None) and self.host.retiring
+                            else analysis.close()
+                        )
 
                         await settle_cleanup(control=cleanup)
 
@@ -278,15 +302,14 @@ class ScientificCall[InputT, OutputT]:
                     failures.raise_if_any()
                 except Exception as error:
                     if not (
-                        (error is retry_failure) and
-                        (cleanup_succeeded) and
-                        (attempt < self.error_policy.max_attempts)
+                        (error is retry_failure) and (cleanup_succeeded) and (attempt < self.error_policy.max_attempts)
                     ):
                         raise
 
                     reporting = self.host.load_reporting() if analysis is None else analysis.reporting
-                    captured, _ = admit_diagnostic(error, reporting=reporting)
+                    (captured, _) = admit_diagnostic(error, reporting=reporting)
                     diagnostic = failure_evidence(captured, secrets=(), reporting=reporting)
+
                     # diagnostic-flow: allow-eager-diagnostic-log-serialization -- The retry sink renders admitted operator facts while retaining the original retry failure below; proof=packages/provider-core/tests/native/test_scientific_call.py::ScientificCallTests.test_scientific_retry_requires_explicit_authorization
                     log.warning(
                         f"Retrying scientific call {self.binding.description.name=}: "
@@ -318,17 +341,22 @@ class ScientificCall[InputT, OutputT]:
             if (cause is None) and (not terminal.__suppress_context__):
                 cause = terminal.__context__
 
-            earlier = tuple({
-                id(failure): failure
-                for failure in (*previous_failures, cause)
-                if (failure is not None) and (failure is not terminal)
-            }.values())
+            earlier = tuple(
+                {
+                    id(failure): failure
+                    for failure in (*previous_failures, cause)
+                    if (failure is not None) and (failure is not terminal)
+                }.values()
+            )
 
             if len(earlier) == 1:
                 raise terminal from earlier[0]
 
             if earlier:
-                raise terminal from BaseExceptionGroup("Earlier scientific attempts and terminal failure cause", earlier)
+                raise terminal from BaseExceptionGroup(
+                    "Earlier scientific attempts and terminal failure cause",
+                    earlier
+                )
 
             raise
 

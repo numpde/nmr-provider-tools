@@ -31,7 +31,7 @@ from provider_core.deployment_errors import BindingDefinitionRejected
 from provider_core.provider_proxy import ServicePolicy, ServiceRefused
 from provider_core.startup_file import StartupFileRejected, read_startup_file
 from provider_core.type_requirements import require_type
-from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.validation.upstream.docker_ids import is_full_network_id
 
 
@@ -289,9 +289,9 @@ def _parse_deployment_bindings(raw):
 
         raise BindingDefinitionRejected(t"{gid=} should be between {min_owner_id=} and {max_owner_id=}")
 
-    require_positive_number(deployment_definition["request_seconds"])
-    require_positive_number(deployment_definition["retry_initial_seconds"])
-    require_positive_number(deployment_definition["retry_max_seconds"])
+    require_positive_seconds(deployment_definition["request_seconds"])
+    require_positive_seconds(deployment_definition["retry_initial_seconds"])
+    require_positive_seconds(deployment_definition["retry_max_seconds"])
 
     if not (deployment_definition["retry_initial_seconds"] <= deployment_definition["retry_max_seconds"]):
         raise BindingDefinitionRejected(t"{deployment_definition['retry_initial_seconds']=} should be at most {deployment_definition['retry_max_seconds']=}")

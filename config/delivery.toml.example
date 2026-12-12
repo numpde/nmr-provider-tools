@@ -17,13 +17,26 @@ request_seconds = 30
 # Set the host's exact interface name; system explicitly permits normal routing.
 interface = "wlan0"
 max_connections = 64
+# One absolute budget for reading a complete client header; admission delay must fit it.
+header_seconds = 30
+# One shared DNS and destination connection budget.
+connect_seconds = 30
+# Per-query DNS cap, also bounded by the remaining connect budget.
+dns_query_seconds = 3
+# Relay inactivity budget, renewed after completed writes.
+relay_idle_seconds = 120
+# Bound the fixed admission error response write.
+admission_reply_seconds = 1
+# Poll this file for one coherent settings replacement.
+configuration_refresh_seconds = 5
 # Starts at 50% of active capacity and reaches this delay at 100%.
 max_admission_delay_seconds = 7
 # ready starts the oldest connection whose delay has elapsed; fifo keeps arrival order.
 admission_order = "ready"
 log_level = "INFO"
-# One aggregate readiness budget for all destinations (at most 30 seconds).
+# One aggregate readiness budget across all configured destinations.
 health_timeout_seconds = 10
+# Interval between upstream readiness checks.
 health_interval_seconds = 30
 
 # DNS and destination sockets use the selected interface and public certificate trust.
@@ -47,6 +60,10 @@ provider_bytes = 16777216
 total_items = 32
 # Total terminal body budget in bytes.
 total_bytes = 67108864
+# Maximum concurrent local intake requests and listener backlog.
+maximum_connections = 32
+# Poll this file for one coherent outbox policy replacement.
+configuration_refresh_seconds = 5
 # Initial delay for retrying publication.
 retry_initial_seconds = 1
 # Maximum local retry delay before server advice.

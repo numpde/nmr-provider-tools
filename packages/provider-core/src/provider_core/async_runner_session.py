@@ -14,6 +14,7 @@ from provider_core.runner_protocol import LifecycleRejected
 from provider_core.runner_session import OriginalWorkerExit, Retirement, RunnerSession
 from provider_core.task_boundary import contain_task_exit
 from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_instance
 
 
@@ -202,7 +203,7 @@ class AsyncRunnerSession:
 
     async def connect(self, *, wait_seconds: float) -> None:
         """Start or join the original setup without replacing its startup cap."""
-        require_positive_number(wait_seconds)
+        require_positive_seconds(wait_seconds)
 
         if self._setup is None:
             self._setup = self._start(self.session.connect, self._setup_completed, deadline=self._setup_not_after)
@@ -216,7 +217,7 @@ class AsyncRunnerSession:
 
     async def observe_retirement(self, *, wait_seconds: float) -> Retirement | None:
         """Observe without stopping; wait expiry leaves the original read active."""
-        require_positive_number(wait_seconds)
+        require_positive_seconds(wait_seconds)
 
         if self._setup is None:
             raise RuntimeError(f"{self._setup=} should be a Future before observing retirement")
@@ -289,7 +290,7 @@ class AsyncRunnerSession:
         cleanup. None means a final receipt without exit observed before local
         interruption; it does not establish why the worker exited.
         """
-        require_positive_number(wait_seconds)
+        require_positive_seconds(wait_seconds)
 
         if self._setup is None:
             raise RuntimeError(f"{self._setup=} should be a Future before observing worker exit")

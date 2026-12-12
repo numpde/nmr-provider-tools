@@ -16,7 +16,9 @@ from provider_core.delivery_client import DeliveryEndpoint, DeliveryUnavailable
 from provider_core.delivery_ipc import DeliveryInbox
 from provider_core.delivery_store import MAX_BINDINGS, DeliveryQueue
 from provider_core.delivery_worker import DeliveryWorker, require_delivery_retry_settings
-from provider_core.tools import require_positive_number
+from provider_core.policy_defaults import policy_default
+from provider_core.time_limits import require_positive_seconds
+
 
 @dataclass(frozen=True, slots=True)
 class DeliveryBinding:
@@ -27,7 +29,19 @@ class DeliveryBinding:
 class DeliveryService:
     """Keep original shutdown work reachable when a caller stops waiting."""
 
-    def __init__(self, directory, *, limits, bindings, request_seconds, retry_initial_seconds, retry_max_seconds, on_notice, diagnostic_status):
+    def __init__(
+        self,
+        directory,
+        *,
+        limits,
+        bindings,
+        request_seconds,
+        retry_initial_seconds,
+        retry_max_seconds,
+        on_notice,
+        diagnostic_status,
+        maximum_connections=None,
+    ):
         bindings = tuple(bindings)
         binding_count = len(bindings)
         min_bindings = 1
@@ -63,11 +77,21 @@ class DeliveryService:
         if not (required_total_bytes <= limits.total_bytes):
             raise ValueError(f"{limits.total_bytes=} should cover {required_total_bytes=}")
 
-        require_positive_number(request_seconds)
+        require_positive_seconds(request_seconds)
+
+        maximum_connections = (
+            policy_default("delivery_intake", "maximum_connections")
+            if maximum_connections is None
+            else maximum_connections
+        )
+
+        if (type(maximum_connections) is not int) or (maximum_connections <= 0):
+            raise ValueError(f"{maximum_connections=} should be a positive integer")
 
         require_delivery_retry_settings(retry_initial_seconds, retry_max_seconds)
         (self.directory, self.limits, self.bindings) = (directory, limits, bindings)
         self.request_seconds = request_seconds
+        self.maximum_connections = maximum_connections
 
         (self.retry_initial_seconds, self.retry_max_seconds) = (retry_initial_seconds, retry_max_seconds)
         self.on_notice = on_notice
@@ -92,7 +116,10 @@ class DeliveryService:
         self.workers[(endpoint.api_origin, endpoint.provider_ref)].wake()
 
     def _binding_status(self, endpoint):
-        return {**self.workers[(endpoint.api_origin, endpoint.provider_ref)].status(), "diagnostics": self.diagnostic_status()}
+        return {
+            **self.workers[(endpoint.api_origin, endpoint.provider_ref)].status(),
+            "diagnostics": self.diagnostic_status(),
+        }
 
     @staticmethod
     def _observed(task):
@@ -104,22 +131,35 @@ class DeliveryService:
     async def _start(self):
         self.queue = DeliveryQueue(self.directory, limits=self.limits)
 
-        configured_bindings = {(binding.endpoint.api_origin, binding.endpoint.provider_ref) for binding in self.bindings}
+        configured_bindings = {
+            (binding.endpoint.api_origin, binding.endpoint.provider_ref)
+            for binding in self.bindings
+        }
+
         missing_bindings = set(self.queue.outstanding_bindings()) - configured_bindings
 
         if missing_bindings:
-            failure = DeliveryUnavailable(f"{missing_bindings=} should be configured; retained requests remain unchanged")
+            failure = DeliveryUnavailable(
+                f"{missing_bindings=} should be configured; retained requests remain unchanged"
+            )
 
             for (origin, provider) in sorted(missing_bindings):
-                self.on_notice(failure, {"event": "delivery_binding_missing", "api_origin": origin, "provider_ref": provider})
+                self.on_notice(
+                    failure,
+                    {"event": "delivery_binding_missing", "api_origin": origin, "provider_ref": provider}
+                )
 
             raise failure
 
         self.inbox = DeliveryInbox(
             self.queue,
             # repo-check: allow-tuple-generator -- The inbox retains its complete endpoint collection for its lifetime.
-            tuple(binding.endpoint for binding in self.bindings),
+            tuple(
+                binding.endpoint
+                for binding in self.bindings
+            ),
             request_seconds=self.request_seconds,
+            maximum_connections=self.maximum_connections,
             on_accepted=self._accepted,
             on_failure=self.on_notice,
             binding_status=self._binding_status,
@@ -187,7 +227,10 @@ class DeliveryService:
                 if isinstance(operation, asyncio.CancelledError):
                     raise operation from cleanup
 
-                raise BaseExceptionGroup("Delivery service failed and shutdown remains unresolved.", [operation, cleanup]) from None
+                raise BaseExceptionGroup(
+                    "Delivery service failed and shutdown remains unresolved.",
+                    [operation, cleanup]
+                ) from None
 
             raise
         else:
@@ -210,10 +253,20 @@ class DeliveryService:
         for worker in self.workers.values():
             worker.request_stop()
 
-        worker_outcomes = await asyncio.gather(*(asyncio.shield(task) for task in self._worker_tasks), return_exceptions=True)
+        worker_outcomes = await asyncio.gather(
+            *(
+                asyncio.shield(task)
+                for task in self._worker_tasks
+            ),
+            return_exceptions=True
+        )
 
         # repo-check: allow-tuple-generator -- Settled worker failures are stable evidence distinct from later cleanup failures.
-        self.worker_failures = tuple(worker_outcome for worker_outcome in worker_outcomes if isinstance(worker_outcome, BaseException))
+        self.worker_failures = tuple(
+            worker_outcome
+            for worker_outcome in worker_outcomes
+            if isinstance(worker_outcome, BaseException)
+        )
 
         # A completed worker failure is evidence, not proof of retired I/O.
         # Later close() attempts settle these same API owners without sending.
@@ -234,7 +287,10 @@ class DeliveryService:
 
         # repo-check: allow-literal-guard-error -- Each child retains its original resource failure; the group identifies the shared shutdown boundary
         if failures:
-            raise BaseExceptionGroup("Delivery shutdown could not settle all original resources; the database owner remains held.", failures)
+            raise BaseExceptionGroup(
+                "Delivery shutdown could not settle all original resources; the database owner remains held.",
+                failures
+            )
 
         if self.queue is not None:
             self.queue.close()

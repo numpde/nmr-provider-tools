@@ -41,7 +41,8 @@ from provider_core.conversation import (
 from provider_core.conversation_errors import ConversationFailed, ToolRejected
 from provider_core.model_feedback import feedback_document
 from provider_core.transport_errors import ExchangeFailed
-from provider_core.tools import require_finite_number, require_positive_number
+from provider_core.tools import require_finite_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_instance, require_type
 from provider_core.validation.upstream.http import read_retry_after, successful_connect_status
 
@@ -245,7 +246,7 @@ class Interpreter:
         if not (endpoint_factories):
             raise ValueError(f"{endpoint_factories=} should be nonempty")
 
-        require_positive_number(interpretation_budget_seconds)
+        require_positive_seconds(interpretation_budget_seconds)
 
         require_type(reject_combined_messages_and_tools_over_bytes, int)
 
@@ -264,7 +265,7 @@ class Interpreter:
             if not (0 < setting_value):
                 raise ValueError(f"{setting_name=}; {setting_value=} should be positive")
 
-        require_positive_number(connection_timeout_seconds)
+        require_positive_seconds(connection_timeout_seconds)
 
         require_instance(secrets, tuple)
 

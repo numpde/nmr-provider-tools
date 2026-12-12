@@ -25,7 +25,8 @@ from provider_core.hosting import (
 )
 
 from provider_core.scientific import AssetAccess, NoAssets, HostedContribution
-from provider_core.tools import require_nonnegative_number, require_running_loop
+from provider_core.tools import require_running_loop
+from provider_core.time_limits import require_nonnegative_seconds
 from provider_core.type_requirements import require_instance, require_type
 
 # This describes the backend's implemented features, not operator-selectable settings.
@@ -83,7 +84,7 @@ class Allocation:
 def _require_start_deadline(*, start_not_after: float | None, now: float) -> None:
     """Refuse new scientific entry after the addressed backend's original deadline."""
 
-    if (start_not_after is not None) and (not now < start_not_after):
+    if (start_not_after is not None) and (not (now < start_not_after)):
         raise StartDeadlineExpired(f"Cannot start scientific work: {start_not_after=} has passed at {now=}")
 
 
@@ -110,7 +111,7 @@ class _Changes:
             if not (min_revision <= after <= self.revision):
                 raise ValueError(f"{after=} should be between {min_revision=} and {self.revision=}")
 
-        require_nonnegative_number(wait_seconds)
+        require_nonnegative_seconds(wait_seconds)
 
         if (after == self.revision) and wait_seconds:
             try:

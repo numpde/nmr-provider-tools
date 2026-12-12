@@ -20,7 +20,7 @@ from provider_core.api import ProviderAPI
 from provider_core.api_errors import ApiFailure
 from provider_core.attempt_record import TerminalOperation
 from provider_core.response_json import ResponseRejected
-from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.validation.upstream.nmr.v1.recovery import terminal_publication_conflict
 from provider_core.validation.upstream.nmr.v1.response_envelope import is_api_success
 
@@ -61,8 +61,8 @@ def require_delivery_retry_settings(initial_seconds: float, maximum_seconds: flo
     Wrong numeric types raise TypeError; invalid values or ordering raise ValueError.
     """
 
-    require_positive_number(initial_seconds)
-    require_positive_number(maximum_seconds)
+    require_positive_seconds(initial_seconds)
+    require_positive_seconds(maximum_seconds)
 
     if not (initial_seconds <= maximum_seconds):
         raise ValueError(f"{initial_seconds=} exceeds {maximum_seconds=}")
@@ -121,13 +121,22 @@ class DeliveryWorker:
             return {"state": "stopped", "message": DeliveryWorkerFailed.message}
 
         if self.paused:
-            return {"state": "paused", "message": "This binding could not obtain a verified receipt or permission to retry. Inspect its operator diagnostics, resolve the reported cause, then restart delivery."}
+            return {
+                "state": "paused",
+                "message": "This binding could not obtain a verified receipt or permission to retry. Inspect its operator diagnostics, resolve the reported cause, then restart delivery.",
+            }
 
         if self.stopping.is_set():
-            return {"state": "stopping", "message": "Delivery is settling its original work; pending bytes remain retained."}
+            return {
+                "state": "stopping",
+                "message": "Delivery is settling its original work; pending bytes remain retained.",
+            }
 
         if self._running:
-            return {"state": "running", "message": "The local publisher is running; this is not a remote API availability check."}
+            return {
+                "state": "running",
+                "message": "The local publisher is running; this is not a remote API availability check.",
+            }
 
         return {"state": "starting", "message": "The local publisher has not started yet."}
 
@@ -152,7 +161,10 @@ class DeliveryWorker:
             if remaining <= 0:
                 return
 
-            (stop, changed) = (asyncio.create_task(self.stopping.wait()), asyncio.create_task(self.policy_changed.wait()))
+            (stop, changed) = (
+                asyncio.create_task(self.stopping.wait()),
+                asyncio.create_task(self.policy_changed.wait()),
+            )
 
             try:
                 await asyncio.wait((stop, changed), timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
@@ -185,7 +197,7 @@ class DeliveryWorker:
 
             return {
                 **self._facts(event, delivery_outcome),
-                "publication_wait_seconds": loop.time() - publication_started
+                "publication_wait_seconds": loop.time() - publication_started,
             }
 
         # One observation budget uses the existing captured API/retry grants.
@@ -199,11 +211,13 @@ class DeliveryWorker:
             alerted = True
 
             self.on_notice(
-                TimeoutError("Publication is still pending; the publisher retains this report's original API and storage operations."),
+                TimeoutError(
+                    "Publication is still pending; the publisher retains this report's original API and storage operations."
+                ),
                 {
                     **facts("delivery_stalled"),
                     "api_receipt_received": self._api_receipt_received,
-                    "alert_after_seconds": alert_seconds
+                    "alert_after_seconds": alert_seconds,
                 },
             )
 
@@ -216,8 +230,17 @@ class DeliveryWorker:
                 self._api_receipt_received = False
 
                 try:
-                    publish = self.api.complete_attempt if delivery_outcome.operation is TerminalOperation.COMPLETE else self.api.fail_attempt
-                    receipt = await publish(delivery_outcome.body, execution_attempt_ref=delivery_outcome.execution_attempt_ref, owner=self)
+                    publish = (
+                        self.api.complete_attempt
+                        if delivery_outcome.operation is TerminalOperation.COMPLETE
+                        else self.api.fail_attempt
+                    )
+
+                    receipt = await publish(
+                        delivery_outcome.body,
+                        execution_attempt_ref=delivery_outcome.execution_attempt_ref,
+                        owner=self
+                    )
                 except ApiFailure as failure:
                     if not self.api.retirement_confirmed:
                         await self.api.retire(owner=self)
@@ -247,7 +270,9 @@ class DeliveryWorker:
                     # pause the binding, rather than holding every pending item.
                     item_refusal = (
                         terminal_publication_conflict(failure.status, failure.problem_code) or
-                        (is_api_success(failure.status) and (type(failure.cause) is ResponseRejected))
+                        (
+                            is_api_success(failure.status) and (type(failure.cause) is ResponseRejected)
+                        )
                     )
 
                     if not item_refusal:
@@ -273,11 +298,7 @@ class DeliveryWorker:
 
                     self.on_notice(
                         None,
-                        {
-                            **facts("delivery_published"),
-                            "replayed": receipt.replayed,
-                            "recovered": retried or alerted
-                        }
+                        {**facts("delivery_published"), "replayed": receipt.replayed, "recovered": retried or alerted},
                     )
 
                     return
@@ -341,7 +362,7 @@ class DeliveryWorker:
                     "event": "delivery_worker_failed",
                     "api_origin": self.endpoint.api_origin,
                     "provider_ref": self.endpoint.provider_ref,
-                }
+                },
             )
 
             if isinstance(operation_failure, asyncio.CancelledError):

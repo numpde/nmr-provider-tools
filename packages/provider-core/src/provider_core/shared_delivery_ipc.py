@@ -27,7 +27,7 @@ class SharedDeliverySocket:
         if self.socket_group_id is not None:
             require_type(self.socket_group_id, int)
 
-            min_socket_group_id, max_socket_group_id = 1, 4294967294
+            (min_socket_group_id, max_socket_group_id) = (1, 4294967294)
 
             if not (min_socket_group_id <= self.socket_group_id <= max_socket_group_id):
                 raise ValueError(f"{self.socket_group_id=} should be between {min_socket_group_id=} and {max_socket_group_id=}")
@@ -38,18 +38,19 @@ class SharedDeliveryInbox(DeliveryInbox):
 
     max_request_bytes = MAX_HANDOFF_BYTES
 
-    def __init__(self, queue, socket, *, request_seconds, on_accepted, on_failure):
+    def __init__(self, queue, socket, *, request_seconds, on_accepted, on_failure, maximum_connections=None):
         super().__init__(
             queue,
             (socket,),
             request_seconds=request_seconds,
             on_accepted=on_accepted,
             on_failure=on_failure,
-            binding_status=None
+            binding_status=None,
+            maximum_connections=maximum_connections,
         )
 
     async def _dispatch(self, endpoint, ipc_request, body):
-        expected_method, expected_target = b"POST", b"/submit"
+        (expected_method, expected_target) = (b"POST", b"/submit")
 
         if not (ipc_request.method == expected_method):
             raise DeliveryRequestRejected(f"{reprlib.repr(ipc_request.method)=} should be {expected_method=}")

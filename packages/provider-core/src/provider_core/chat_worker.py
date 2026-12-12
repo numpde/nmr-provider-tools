@@ -31,6 +31,7 @@ from provider_core.decoded_body import require_decoded_limit
 from provider_core.transport import HttpTransport
 from provider_core.transport_errors import ExchangeFailed
 from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.validation.upstream.chat_completions.response import COMPLETION_SUCCESS_STATUS
 from provider_core.type_requirements import require_type
 
@@ -147,8 +148,10 @@ def _decode_http_request(request_message):
     if len(body) != expected_request_bytes:
         raise ValueError(f"{len(body)=} should match {expected_request_bytes=}")
 
-    for field in ("exchange_seconds", "connect_seconds", "retirement_seconds", "not_after"):
-        require_positive_number(request_message[field])
+    for field in ("exchange_seconds", "connect_seconds", "retirement_seconds"):
+        require_positive_seconds(request_message[field])
+
+    require_positive_number(request_message["not_after"])
 
     require_decoded_limit(request_message["maximum_bytes"])
     require_decoded_limit(request_message["error_maximum_bytes"])
@@ -164,10 +167,12 @@ async def _exchange(request_message, cancellation):
     try:
         cancellation.check()
         http_request = _decode_http_request(request_message)
+
         from provider_core.diagnostic_reporting import ReportingSettings
         from provider_core.diagnostic_text import configure_logging
 
         reporting = ReportingSettings.from_config(request_message["reporting"])
+
         configure_logging(reporting.logging_level_name, namespaces=reporting.logging_namespaces)
         trust = restore_trust(request_message["trust"], directory=request_message["trust_directory"])
 
@@ -239,7 +244,7 @@ def main(argv=None):
 
         max_request_message_bytes = int(arguments[-1])
 
-        if not 0 < max_request_message_bytes <= 0xffffffff:
+        if not (0 < max_request_message_bytes <= 0xFFFFFFFF):
             return 1
 
         request_message = read_request(sys.stdin.buffer, max_request_message_bytes)

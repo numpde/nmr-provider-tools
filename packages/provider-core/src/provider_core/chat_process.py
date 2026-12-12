@@ -16,6 +16,7 @@ from provider_core.decoded_body import require_decoded_limit
 from provider_core.transport import require_transport_settings
 from provider_core.transport_errors import ExchangeFailed
 from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 
 
 def _worker_command():
@@ -85,15 +86,24 @@ class SupervisedChatTransport:
     launch/exit observation; later callers cannot renew the allowance.
     """
 
-    def __init__(self, *, trust, exchange_seconds, connect_seconds, retirement_seconds, proxy_socket=None, reporting=None):
+    def __init__(
+        self,
+        *,
+        trust,
+        exchange_seconds,
+        connect_seconds,
+        retirement_seconds,
+        proxy_socket=None,
+        reporting=None
+    ):
         require_transport_settings(
             trust=trust,
             exchange_seconds=exchange_seconds,
             retirement_seconds=retirement_seconds,
-            proxy_socket=proxy_socket
+            proxy_socket=proxy_socket,
         )
 
-        require_positive_number(connect_seconds)
+        require_positive_seconds(connect_seconds)
 
         self._trust = capture_trust(trust)
         self._exchange_seconds = exchange_seconds
@@ -107,7 +117,7 @@ class SupervisedChatTransport:
 
     @property
     def retirement_confirmed(self):
-        return self._active is None
+        return (self._active is None)
 
     @property
     def pending_owner(self):
@@ -126,7 +136,12 @@ class SupervisedChatTransport:
         if exchange.stopped_at is None:
             exchange.stopped_at = asyncio.get_running_loop().time() if at is None else at
 
-            self._fail(exchange, primary, "Cannot complete interpreter HTTP exchange: the original operation was interrupted")
+            self._fail(
+                exchange,
+                primary,
+                "Cannot complete interpreter HTTP exchange: the original operation was interrupted"
+            )
+
             exchange.stop.set()
 
     async def _observe(self, exchange):
@@ -134,7 +149,10 @@ class SupervisedChatTransport:
         loop = asyncio.get_running_loop()
 
         while not exchange.task.done():
-            boundary = exchange.deadline if exchange.stopped_at is None else exchange.stopped_at + self._retirement_seconds
+            boundary = (
+                exchange.deadline if exchange.stopped_at is None else exchange.stopped_at + self._retirement_seconds
+            )
+
             remaining = boundary - loop.time()
 
             if remaining <= 0:
@@ -142,7 +160,7 @@ class SupervisedChatTransport:
                     self._stop(
                         exchange,
                         TimeoutError("Model HTTP exchange exceeded its original absolute deadline"),
-                        at=exchange.deadline
+                        at=exchange.deadline,
                     )
 
                     continue
@@ -150,7 +168,7 @@ class SupervisedChatTransport:
                 self._fail(
                     exchange,
                     _ExitPending("Interpreter child exit remains unconfirmed; retain its original owner"),
-                    "Cannot retire interpreter HTTP child: process exit remains unconfirmed"
+                    "Cannot retire interpreter HTTP child: process exit remains unconfirmed",
                 )
 
                 break
@@ -233,7 +251,10 @@ class SupervisedChatTransport:
             "reporting": reporting.as_config(),
             "method": request.method,
             "url": str(request.url),
-            "headers": [[encoded_bytes(header_name), encoded_bytes(header_value)] for (header_name, header_value) in request.headers.raw],
+            "headers": [
+                [encoded_bytes(header_name), encoded_bytes(header_value)]
+                for (header_name, header_value) in request.headers.raw
+            ],
             "body": encoded_bytes(content),
             "request_bytes": len(content),
             "trust": self._trust,
@@ -251,7 +272,9 @@ class SupervisedChatTransport:
         self._active = exchange
 
         try:
-            exchange.task = _owned(self._exchange_with_child(exchange, request_message, maximum_bytes, error_maximum_bytes))
+            exchange.task = _owned(
+                self._exchange_with_child(exchange, request_message, maximum_bytes, error_maximum_bytes)
+            )
         except BaseException:
             self._active = None
 
@@ -281,7 +304,13 @@ class SupervisedChatTransport:
         child_process.stdin.close()
         max_reply_message_bytes = METADATA_BYTES + 4 * ((max(maximum_bytes, error_maximum_bytes) + 2) // 3)
         reply_message = await read_message(child_process.stdout, max_reply_message_bytes)
-        exchange_outcome = read_reply(reply_message, maximum_bytes=maximum_bytes, error_maximum_bytes=error_maximum_bytes)
+
+        exchange_outcome = read_reply(
+            reply_message,
+            maximum_bytes=maximum_bytes,
+            error_maximum_bytes=error_maximum_bytes
+        )
+
         exchange.child_reply = exchange_outcome
 
         trailing_reply_byte = await child_process.stdout.read(1)
@@ -311,7 +340,7 @@ class SupervisedChatTransport:
                 self._stop(
                     exchange,
                     TimeoutError("Model HTTP exchange exceeded its original absolute deadline"),
-                    at=exchange.deadline
+                    at=exchange.deadline,
                 )
 
             return task.done() and (exchange.stopped_at is None)
@@ -325,7 +354,11 @@ class SupervisedChatTransport:
                 return
 
             if asyncio.get_running_loop().time() >= exchange.deadline:
-                self._stop(exchange, TimeoutError("Model HTTP exchange expired before child startup"), at=exchange.deadline)
+                self._stop(
+                    exchange,
+                    TimeoutError("Model HTTP exchange expired before child startup"),
+                    at=exchange.deadline
+                )
 
                 return
 
@@ -337,7 +370,11 @@ class SupervisedChatTransport:
             raw = message_bytes(request_message)
 
             if asyncio.get_running_loop().time() >= exchange.deadline:
-                self._stop(exchange, TimeoutError("Model HTTP exchange expired before child startup"), at=exchange.deadline)
+                self._stop(
+                    exchange,
+                    TimeoutError("Model HTTP exchange expired before child startup"),
+                    at=exchange.deadline
+                )
 
                 return
 
@@ -441,7 +478,12 @@ class SupervisedChatTransport:
                 await asyncio.gather(exchange.io, return_exceptions=True)
 
             await asyncio.shield(exchange.exit)
-            self.last_process_result = ChatProcessResult(child_process.pid, child_process.returncode, tuple(exchange.signals))
+
+            self.last_process_result = ChatProcessResult(
+                child_process.pid,
+                child_process.returncode,
+                tuple(exchange.signals)
+            )
 
         if exchange.trust_directory is not None:
             exchange.trust_directory.cleanup()

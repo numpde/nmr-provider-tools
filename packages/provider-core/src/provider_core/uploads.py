@@ -32,7 +32,7 @@ from provider_core.adapters.nmr.v1.upload_store import download_request, downloa
 from provider_core.task_boundary import contain_task_exit
 from provider_core.transport import ExchangeFailed, temporary_io_failure
 from provider_core.response_json import ResponseRejected
-from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.validation.upstream.http import has_transfer_encoding
 from provider_core.validation.upstream.nmr.v1.job_refs import require_job_ref
 from provider_core.validation.upstream.nmr.v1.upload_response import require_read_grant, require_upload_ref
@@ -82,7 +82,7 @@ class UploadLimits:
         if not (0 < self.requests):
             raise ValueError(f"{self.requests=} should be positive")
 
-        require_positive_number(self.seconds)
+        require_positive_seconds(self.seconds)
 
 
 class UploadRecoveryExhausted(UploadFailed):
@@ -112,7 +112,7 @@ class UploadRecovery:
             raise ValueError(f"{self.maximum_attempts=} should be positive")
 
         for seconds in (self.initial_seconds, self.maximum_seconds):
-            require_positive_number(seconds)
+            require_positive_seconds(seconds)
 
         if not (self.initial_seconds <= self.maximum_seconds):
             raise ValueError(f"{self.initial_seconds=} should not exceed {self.maximum_seconds=}")
@@ -315,7 +315,17 @@ class UploadTransfer:
     when or whether the caller obtained it from the API.
     """
 
-    def __init__(self, job_ref: str, *, store, store_origin, remaining, before_request, account, exchange_owner=None):  # repo-check: allow-identifier-type -- API Job identity; require_job_ref checks its syntax.
+    def __init__(
+        self,
+        job_ref: str,
+        *,
+        store,
+        store_origin,
+        remaining,
+        before_request,
+        account,
+        exchange_owner=None
+    ):  # repo-check: allow-identifier-type -- API Job identity; require_job_ref checks its syntax.
         require_job_ref(job_ref)
 
         if not callable(remaining):
@@ -380,9 +390,7 @@ class UploadTransfer:
 
             if (self._header_failure is not None) and (outcome.primary is self._header_failure):
                 return (
-                    (head is not None) and
-                    (self._header_failure.response is head) and
-                    (head.status in {401, 503, 507})
+                    (head is not None) and (self._header_failure.response is head) and (head.status in {401, 503, 507})
                 )
 
             if outcome.primary is not outcome.network_failure:
@@ -399,7 +407,7 @@ class UploadTransfer:
                 return False
 
             if type(outcome.primary) is httpcore.RemoteProtocolError:
-                return head is not None
+                return (head is not None)
 
             return temporary_io_failure(outcome.primary, 8, network_failure=outcome.network_failure)
 
@@ -409,13 +417,13 @@ class UploadTransfer:
     def file_cleanup_pending(self):
         """Report whether this owner still retains an unresolved private file."""
 
-        return self._pending_upload_file is not None
+        return (self._pending_upload_file is not None)
 
     def _remaining_seconds(self):
         remaining_seconds = self._remaining()
 
         try:
-            return require_positive_number(remaining_seconds)
+            return require_positive_seconds(remaining_seconds)
         except (TypeError, ValueError) as cause:
             raise UploadFailed(f"{_UPLOAD_EVIDENCE.repr(remaining_seconds)=} should be finite and positive") from cause
 
@@ -457,9 +465,11 @@ class UploadTransfer:
                 raise UploadFailed(f"{directory_fd=} should be nonnegative")
 
             try:
-                require_positive_number(retirement_seconds)
+                require_positive_seconds(retirement_seconds)
             except (TypeError, ValueError) as cause:
-                raise UploadFailed(f"{_UPLOAD_EVIDENCE.repr(retirement_seconds)=} should be finite and positive") from cause
+                raise UploadFailed(
+                    f"{_UPLOAD_EVIDENCE.repr(retirement_seconds)=} should be finite and positive"
+                ) from cause
 
             pending_upload_file = self._pending_upload_file = _UploadFile(directory_fd, retirement_seconds)
 
@@ -477,7 +487,14 @@ class UploadTransfer:
 
                 await pending_upload_file.close(self._remaining_seconds())
                 self._remaining_seconds()
-                verified_upload_file = VerifiedUploadFile(self.job_ref, grant.upload_ref, grant.byte_length, grant.content_hash, pending_upload_file.name)
+
+                verified_upload_file = VerifiedUploadFile(
+                    self.job_ref,
+                    grant.upload_ref,
+                    grant.byte_length,
+                    grant.content_hash,
+                    pending_upload_file.name
+                )
 
                 pending_upload_file.shutdown()
                 self._pending_upload_file = None
@@ -500,11 +517,14 @@ class UploadTransfer:
         async with self._operation():
             try:
                 grant = await self._read_grant(grant_factory)
+
                 writer = workspace.incoming_file(
                     expected_bytes=grant.byte_length,
                     expected_hash=grant.content_hash,
                 )
+
                 self._pending_upload_file = writer
+
                 verified = None
 
                 def retain_verified(receipt):
@@ -525,7 +545,9 @@ class UploadTransfer:
                     response = await self._transfer(grant, writer=writer)
 
                     # repo-check: allow-literal-guard-error -- Observed sizes and hashes identify private Upload contents and are not echoed in this refusal.
-                    if not ((response.byte_length == grant.byte_length) and (response.content_hash == grant.content_hash)):
+                    if not (
+                        (response.byte_length == grant.byte_length) and (response.content_hash == grant.content_hash)
+                    ):
                         raise UploadFailed("Streamed response does not match its admitted Upload length and hash")
 
                     await writer.finish(on_finished=retain_verified)
@@ -534,7 +556,9 @@ class UploadTransfer:
                     # A later caller-budget refusal cannot turn that receipt into an
                     # unfinished writer or send a second abort for the same file.
                     self._pending_upload_file = None
+
                 self._remaining_seconds()
+
                 return verified
             except BaseException as failure:
                 await self._fail_file_acquisition(failure)
@@ -600,7 +624,9 @@ class UploadTransfer:
             self.last_failure = failure
         else:
             cause = (
-                self.last_failure if (isinstance(failure, asyncio.CancelledError)) and (self.last_failure is not None) else failure
+                self.last_failure
+                if (isinstance(failure, asyncio.CancelledError)) and (self.last_failure is not None)
+                else failure
             )
 
             self.last_failure = UploadFailed("private-file acquisition did not complete", cause=cause)
@@ -629,7 +655,11 @@ class UploadTransfer:
 
         # A pending wait supplies no new filesystem result. Keep the concrete
         # cleanup cause already retained, without accumulating polling history.
-        if (not self.last_failure.cleanup_failures) or (not isinstance(self._pending_upload_file, _UploadFile)) or (self._pending_upload_file.pending is None):
+        if (
+            (not self.last_failure.cleanup_failures) or
+            (not isinstance(self._pending_upload_file, _UploadFile)) or
+            (self._pending_upload_file.pending is None)
+        ):
             self.last_failure.cleanup_failures = (failure,)
 
         if (
@@ -646,13 +676,16 @@ class UploadTransfer:
             try:
                 if pending_upload_file.pending:
                     await pending_upload_file.settle()
+
                 # A late finish already handed its verified receipt to the
                 # workspace. That closed file is no longer an abortable writer.
                 if pending_upload_file.receipt is None:
                     await pending_upload_file.abort()
             except Exception as cause:
                 raise UploadFailed("Native file retirement remains unconfirmed", cause=cause) from None
+
             self._pending_upload_file = None
+
             return
 
         deadline = time.monotonic() + pending_upload_file.retirement_seconds
@@ -712,7 +745,11 @@ class UploadTransfer:
                 cause=self.last_failure,
             )
 
-        if isinstance(self._pending_upload_file, _UploadFile) and self._pending_upload_file.close_uncertain and (self._pending_upload_file.pending is None):
+        if (
+            isinstance(self._pending_upload_file, _UploadFile) and
+            self._pending_upload_file.close_uncertain and
+            (self._pending_upload_file.pending is None)
+        ):
             raise UploadFailed(
                 f"{self._pending_upload_file.close_uncertain=} requires process retirement",
                 cause=self.last_failure
@@ -814,7 +851,10 @@ class UploadTransfer:
             if not deadline.expired():
                 raise
 
-            raise UploadFailed(f"The store exchange exceeded {transfer_seconds=}", cause=self._store.last_failure) from None
+            raise UploadFailed(
+                f"The store exchange exceeded {transfer_seconds=}",
+                cause=self._store.last_failure
+            ) from None
         except asyncio.CancelledError:
             self._interrupted = True
             self._store_outcome = self._store.last_failure
@@ -843,7 +883,16 @@ class JobUploads:
     reporting the current recovery_failure through its protected diagnostic sink.
     """
 
-    def __init__(self, job_ref: str, *, api, store, store_origin, limits, recovery=None):  # repo-check: allow-identifier-type -- API Job identity; require_job_ref checks its syntax.
+    def __init__(
+        self,
+        job_ref: str,
+        *,
+        api,
+        store,
+        store_origin,
+        limits,
+        recovery=None
+    ):  # repo-check: allow-identifier-type -- API Job identity; require_job_ref checks its syntax.
         require_job_ref(job_ref)
 
         require_type(limits, UploadLimits)
@@ -912,11 +961,7 @@ class JobUploads:
         if self._recovery_failure is None:
             self._recovery_failure = failure
 
-        if (
-            (type(failure) is ApiFailure) and
-            failure.issuance_may_have_committed and
-            (self._uncertain_issuance is None)
-        ):
+        if (type(failure) is ApiFailure) and failure.issuance_may_have_committed and (self._uncertain_issuance is None):
             self._uncertain_issuance = failure
 
             if self._recovery_failure is not failure:
@@ -974,7 +1019,10 @@ class JobUploads:
             if (
                 isinstance(failure, BaseExceptionGroup) and
                 isinstance(self.last_failure, UploadFailed) and
-                any((cause is self.last_failure) for cause in failure.exceptions)
+                any(
+                    (cause is self.last_failure)
+                    for cause in failure.exceptions
+                )
             ):
                 self._retain_grant_issuance(self.last_failure)
             elif self._grant_issued:
@@ -1042,7 +1090,10 @@ class JobUploads:
             if type(resource_owner.last_failure) is ApiFailure:
                 self._remember_recovery_failure(resource_owner.last_failure)
 
-            raise UploadFailed(f"The API reply did not arrive within {remaining_seconds=}", cause=resource_owner.last_failure) from None
+            raise UploadFailed(
+                f"The API reply did not arrive within {remaining_seconds=}",
+                cause=resource_owner.last_failure
+            ) from None
 
     def _recovery_exhausted(self, reason, failure):
         if isinstance(failure, UploadFailed):
@@ -1112,7 +1163,9 @@ class JobUploads:
             elif not self._store.retirement_confirmed:
                 failures.append(UploadFailed(f"{self._store.retirement_confirmed=} should be True before recovery"))
             elif self._transfer_owner.file_cleanup_pending:
-                failures.append(UploadFailed(f"{self._transfer_owner.file_cleanup_pending=} should be False before recovery"))
+                failures.append(
+                    UploadFailed(f"{self._transfer_owner.file_cleanup_pending=} should be False before recovery")
+                )
 
         if not failures:
             return
@@ -1126,7 +1179,11 @@ class JobUploads:
         record = UploadFailed(
             "source recovery could not retire the original exchange or private file",
             cause=failure,
-            cleanup_failures=[cause for cause in failures if cause is not cancellation],
+            cleanup_failures=[
+                cause
+                for cause in failures
+                if cause is not cancellation
+            ],
             interruption=previous_cause,
         )
 
@@ -1139,7 +1196,10 @@ class JobUploads:
 
         # repo-check: allow-literal-guard-error -- The original process-control failures and retained source record provide the group's evidence
         if fatal:
-            raise BaseExceptionGroup("Source recovery retirement raised process-control exceptions", (*fatal, record)) from None
+            raise BaseExceptionGroup(
+                "Source recovery retirement raised process-control exceptions",
+                (*fatal, record)
+            ) from None
 
         raise record from None
 
@@ -1154,7 +1214,10 @@ class JobUploads:
 
         for attempt_index in range(recovery_policy.maximum_attempts):
             if recovery_policy.stopping.is_set():
-                raise UploadFailed(f"{recovery_policy.stopping.is_set()=} should be False before another request", cause=self.recovery_failure)
+                raise UploadFailed(
+                    f"{recovery_policy.stopping.is_set()=} should be False before another request",
+                    cause=self.recovery_failure,
+                )
 
             if attempt_index:
                 self._require_recovery_capacity(retired_outage, selected)
@@ -1176,20 +1239,27 @@ class JobUploads:
 
                 api_permitted = (
                     (type(api_failure) is ApiFailure) and
-                    (self._api.can_retry_read(api_failure) or
-                     ((selected is not None) and
-                      self._api.can_renew_read_grant(
-                          api_failure,
-                          job_ref=self.job_ref,
-                          upload_ref=selected.upload_ref,
-                      )))
+                    (
+                        self._api.can_retry_read(api_failure) or
+                        (
+                            (selected is not None) and
+                            self._api.can_renew_read_grant(
+                                api_failure,
+                                job_ref=self.job_ref,
+                                upload_ref=selected.upload_ref,
+                            )
+                        )
+                    )
                 )
 
                 if not (api_permitted or self._transfer_owner.can_retry_transfer(failure)):
                     raise
 
                 if recovery_policy.stopping.is_set():
-                    raise UploadFailed(f"{recovery_policy.stopping.is_set()=} should be False before another request", cause=self.recovery_failure)
+                    raise UploadFailed(
+                        f"{recovery_policy.stopping.is_set()=} should be False before another request",
+                        cause=self.recovery_failure,
+                    )
 
                 retired_outage = failure
                 attempts_started = attempt_index + 1
@@ -1212,18 +1282,27 @@ class JobUploads:
                 self._require_recovery_wait(seconds, failure)
 
                 if recovery_policy.stopping.is_set():
-                    raise UploadFailed(f"{recovery_policy.stopping.is_set()=} should be False before another request", cause=self.recovery_failure)
+                    raise UploadFailed(
+                        f"{recovery_policy.stopping.is_set()=} should be False before another request",
+                        cause=self.recovery_failure,
+                    )
 
                 try:
                     recovery_policy.on_retry(failure, seconds)
                 except Exception as notice:
                     raise UploadFailed(
                         f"{type(notice)=} interrupted the recovery notification",
-                        cause=BaseExceptionGroup("Source outage and notification failure", (self.recovery_failure, notice)),
+                        cause=BaseExceptionGroup(
+                            "Source outage and notification failure",
+                            (self.recovery_failure, notice)
+                        ),
                     ) from None
 
                 if recovery_policy.stopping.is_set():
-                    raise UploadFailed(f"{recovery_policy.stopping.is_set()=} should be False before another request", cause=self.recovery_failure)
+                    raise UploadFailed(
+                        f"{recovery_policy.stopping.is_set()=} should be False before another request",
+                        cause=self.recovery_failure,
+                    )
 
                 self._require_recovery_wait(seconds, failure)
 
@@ -1234,12 +1313,16 @@ class JobUploads:
 
                     continue
 
-                raise UploadFailed(f"{recovery_policy.stopping.is_set()=} should be False before another request", cause=self.recovery_failure)
+                raise UploadFailed(
+                    f"{recovery_policy.stopping.is_set()=} should be False before another request",
+                    cause=self.recovery_failure,
+                )
 
     async def inspect(self):
         """Refresh the source list; callers choose from this observation."""
 
         async with self._operation():
+
             async def observe():
                 self._inspected_membership = await self._call(self._api, self._api.uploads, self.job_ref)
                 self._observed_membership = self._inspected_membership
@@ -1271,7 +1354,14 @@ class JobUploads:
         if self._inspected_membership is None:
             raise UploadInputRejected(f"{self._inspected_membership=} should be populated by inspect() before source selection")
 
-        selected = next((upload for upload in self._inspected_membership.members if upload.upload_ref == upload_ref), None)
+        selected = next(
+            (
+                upload
+                for upload in self._inspected_membership.members
+                if upload.upload_ref == upload_ref
+            ),
+            None
+        )
 
         if selected is None:
             raise UploadInputRejected(f"{upload_ref=} should belong to the inspected membership for {self.job_ref=}")

@@ -23,7 +23,7 @@ from provider_core.api import ProviderAPI
 from provider_core.api_errors import ApiFailure
 from provider_core.attempt_record import MAX_EVIDENCE_BYTES, RecoveryScope, StartPending
 from provider_core.attempt_shutdown import drain_attempts
-from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy
+from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy, require_start_replays
 from provider_core.diagnostics import failure_evidence, failure_evidence_json
 from provider_core.diagnostic_reporting import ReportingSettings, admit_diagnostic
 
@@ -40,13 +40,16 @@ from provider_core.delivery_worker import require_delivery_retry_settings
 from provider_core.failure_collection import FailureCollector
 from provider_core.hello_publisher import HelloPublisher
 from provider_core.lifetime import ProviderLifetime
-from provider_core.ownership import AttemptClaims, LiveAttemptLimits, LiveCapacityFull
-from provider_core.service_admission import require_maximum_preparations
+from provider_core.ownership import AttemptClaims, LiveAttemptLimits, LiveCapacityFull, require_terminal_allowance
+from provider_core.policy_defaults import policy_default
+from provider_core.service_admission import require_admission_capacity, require_maximum_preparations
 from provider_core.process_host import ProcessExecutionHost
 from provider_core.process_signals import termination_signals
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
-from provider_core.tools import require_nonnegative_number, require_positive_number, require_type
+from provider_core.tools import require_type
+from provider_core.time_limits import require_nonnegative_seconds, require_positive_seconds
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
+from provider_core.validation.upstream.nmr.v1.paging import require_page_inputs
 
 
 log = logging.getLogger(__name__)
@@ -171,12 +174,26 @@ class JobServicePolicy:
     observation_seconds: float
     drain_retry_seconds: float
     settle_seconds: float
+    start_window_seconds: float = policy_default("start", "window_seconds")
+    start_maximum_replays: int = policy_default("start", "maximum_replays")
+    discovery_page_size: int = policy_default("job_service", "discovery_page_size")
 
     def __post_init__(self):
         """Reject intervals that cannot bound a polling or recovery step."""
 
-        for seconds in vars(self).values():
-            require_positive_number(seconds)
+        for seconds in (
+            self.feed_seconds,
+            self.hello_seconds,
+            self.observation_seconds,
+            self.drain_retry_seconds,
+            self.settle_seconds,
+            self.start_window_seconds,
+        ):
+            require_positive_seconds(seconds)
+
+        require_start_replays(self.start_maximum_replays)
+
+        require_page_inputs(limit=self.discovery_page_size, cursor=None)
 
 
 class HostFailurePolicy(StrEnum):
@@ -207,13 +224,18 @@ class JobOffering:
     # silent-defaults: allow-contract -- Without input-specific admission, AttemptController keeps ownership of its normal input read.
     input_pre_start_delay_seconds: Callable[[bytes], float] | None = None
 
+    maximum_terminal_bytes: int = policy_default("job_service", "maximum_terminal_bytes")
+
+    def __post_init__(self):
+        require_terminal_allowance(self.maximum_terminal_bytes)
+
     def ready(self):
         """Sample this offering's cooldown without delaying other offerings."""
 
         return (
             (self.pre_start_delay_seconds is None) or
             (
-                require_nonnegative_number(self.pre_start_delay_seconds()) == 0
+                require_nonnegative_seconds(self.pre_start_delay_seconds()) == 0
             )
         )
 
@@ -250,7 +272,7 @@ class JobService:
         new_hello_retry_policy: Callable[[ProviderAPI], Callable[[ApiFailure], float]],
         on_hello_accepted: Callable | None,
         pre_start_delay_seconds: Callable[[], float] | None,
-        maximum_preparations=1,
+        maximum_preparations=policy_default("job_service", "maximum_preparations"),
         diagnostic_secrets=(),
         load_reporting=None,
         reporting=None,
@@ -305,6 +327,9 @@ class JobService:
         self.pre_start_delay_seconds = pre_start_delay_seconds
         self.preparations = asyncio.Semaphore(maximum_preparations)
         self.offerings = tuple(offerings)
+
+        require_type(limits, LiveAttemptLimits)
+        require_admission_capacity(limits, (offering.maximum_terminal_bytes for offering in self.offerings))
 
         kinds = [offering.announcement.analysis_kind_ref for offering in self.offerings]
 
@@ -452,7 +477,7 @@ class JobService:
                     page = await self.api.jobs(
                         analysis_kind_ref=kind,
                         has_provider_execution_attempt=False,
-                        limit=50,
+                        limit=self.policy.discovery_page_size,
                         cursor=self.cursors[kind],
                         owner=self,
                     )
@@ -518,7 +543,10 @@ class JobService:
                             break
 
                         try:
-                            self.claims.require_capacity(terminal_bytes=131072, input_bytes=job.input.input_byte_length)
+                            self.claims.require_capacity(
+                                terminal_bytes=offering.maximum_terminal_bytes,
+                                input_bytes=job.input.input_byte_length
+                            )
                         except LiveCapacityFull:
                             verified_input = None
 
@@ -542,7 +570,7 @@ class JobService:
                                     # capacity and offering readiness before START.
                                     continue
 
-                                delay = require_nonnegative_number(
+                                delay = require_nonnegative_seconds(
                                     offering.input_pre_start_delay_seconds(verified_input.specification_bytes)
                                 )
 
@@ -572,7 +600,7 @@ class JobService:
             delay = (
                 0.0
                 if self.pre_start_delay_seconds is None
-                else require_nonnegative_number(self.pre_start_delay_seconds())
+                else require_nonnegative_seconds(self.pre_start_delay_seconds())
             )
 
             if delay == 0:
@@ -620,8 +648,14 @@ class JobService:
             preverified_input=preverified_input,
             stopping=self.execution_stopping,
             admission_stopping=self.stopping,
-            start_policy=LiveStartPolicy(self.policy.feed_seconds, self.retry_notice, self.recovery_notice),
-            maximum_terminal_bytes=131072,
+            start_policy=LiveStartPolicy(
+                self.policy.feed_seconds,
+                self.retry_notice,
+                self.recovery_notice,
+                maximum_replays=self.policy.start_maximum_replays,
+                window_seconds=self.policy.start_window_seconds,
+            ),
+            maximum_terminal_bytes=offering.maximum_terminal_bytes,
             preparation_slots=self.preparations,
             diagnostic_secrets=self.diagnostic_secrets,
             delivery=self.new_delivery(),

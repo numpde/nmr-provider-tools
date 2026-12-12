@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from provider_core.api_errors import ApiFailure
 from provider_core.failure_collection import FailureCollector
-from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 
 
 if TYPE_CHECKING:
@@ -127,7 +127,7 @@ class HelloPublisher:
 
                     seconds = self.retry_policy(failure)
 
-                    require_positive_number(seconds)
+                    require_positive_seconds(seconds)
 
                     if retry_wait is None:
                         if failure.retry_after_seconds is not None:
@@ -147,8 +147,8 @@ class HelloPublisher:
 
     async def run(self, *, refresh_seconds: float, poll_seconds: float) -> None:
         """Refresh on inventory changes or heartbeat, with only one send in flight."""
-        require_positive_number(refresh_seconds)
-        require_positive_number(poll_seconds)
+        require_positive_seconds(refresh_seconds)
+        require_positive_seconds(poll_seconds)
         next_refresh = monotonic()
 
         if self._announced is not None:
@@ -189,7 +189,7 @@ class HelloPublisher:
 
                     seconds = self.retry_policy(failure)
 
-                    require_positive_number(seconds)
+                    require_positive_seconds(seconds)
 
                     if (failure.retry_after_seconds is not None) and (failure.retry_after_seconds > seconds):
                         raise
@@ -232,8 +232,8 @@ class HelloService:
 
     def __post_init__(self) -> None:
         """Validate the refresh and observation intervals."""
-        require_positive_number(self.refresh_seconds)
-        require_positive_number(self.poll_seconds)
+        require_positive_seconds(self.refresh_seconds)
+        require_positive_seconds(self.poll_seconds)
 
     async def serve(self) -> None:
         failures = FailureCollector(message="Hello service and retirement failed")

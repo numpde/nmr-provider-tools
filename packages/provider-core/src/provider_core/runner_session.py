@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from provider_core.failure_collection import FailureCollector
 from provider_core.runner_protocol import DocumentReader, GreetingReader, LifecycleRejected
 from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_type
 
 
@@ -66,8 +67,8 @@ class RunnerSession:
         retirement_seconds: float,
         startup_not_after: float | None = None,
     ) -> None:
-        require_positive_number(startup_seconds)
-        require_positive_number(retirement_seconds)
+        require_positive_seconds(startup_seconds)
+        require_positive_seconds(retirement_seconds)
 
         if startup_not_after is not None:
             require_positive_number(startup_not_after)

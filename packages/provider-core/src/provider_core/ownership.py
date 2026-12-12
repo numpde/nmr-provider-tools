@@ -18,10 +18,11 @@ from dataclasses import dataclass
 from provider_core.adapters.nmr.v1.attempt_request import retained_start_key
 from provider_core.attempt_record import RecoveryScope, StartPending, _encode_pending
 from provider_core.validation.upstream.nmr.v1.attempt_response import require_attempt_ref
-from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_COMPLETE_REQUEST_BYTES
+from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_COMPLETE_REQUEST_BYTES, MAX_FAIL_REQUEST_BYTES
 from provider_core.validation.upstream.nmr.v1.job_refs import require_job_ref
 from provider_core.tools import metadata_mismatch_message
 from provider_core.type_requirements import require_type
+from provider_core.policy_defaults import policy_default
 
 
 # Keep ordinary routing identities complete while bounding rejected scope text
@@ -29,6 +30,14 @@ from provider_core.type_requirements import require_type
 _OWNERSHIP_EVIDENCE = reprlib.Repr()
 
 _OWNERSHIP_EVIDENCE.maxstring = 256
+
+# Reserve the existing control-bookkeeping estimate for each live Attempt.
+# repo-check: allow-module-constant
+CONTROL_BYTES_PER_ATTEMPT = 131072
+
+# Keep a terminal allowance large enough for any supported FAIL request.
+# repo-check: allow-module-constant
+MINIMUM_TERMINAL_ALLOWANCE_BYTES = MAX_FAIL_REQUEST_BYTES
 
 
 class OwnershipRefused(RuntimeError):
@@ -39,12 +48,20 @@ class LiveCapacityFull(OwnershipRefused):
     """This selection acquired no claim; settle owners or wait for capacity."""
 
 
+def require_terminal_allowance(terminal_bytes):
+    """Admit an allowance supported by the complete-request wire contract."""
+    require_type(terminal_bytes, int)
+
+    if not (MINIMUM_TERMINAL_ALLOWANCE_BYTES <= terminal_bytes <= MAX_COMPLETE_REQUEST_BYTES):
+        raise ValueError(f"Cannot configure Attempt terminal allowance: {terminal_bytes=} must fit {MINIMUM_TERMINAL_ALLOWANCE_BYTES=} to {MAX_COMPLETE_REQUEST_BYTES} bytes")
+
+
 @dataclass(frozen=True, slots=True)
 class LiveAttemptLimits:
-    maximum_attempts: int = 8
-    maximum_control_bytes: int = 1048576
-    maximum_pending_terminal_bytes: int = 16777216
-    maximum_input_bytes: int = 16777216
+    maximum_attempts: int = policy_default("admission_limits", "maximum_attempts")
+    maximum_control_bytes: int = policy_default("admission_limits", "maximum_control_bytes")
+    maximum_pending_terminal_bytes: int = policy_default("admission_limits", "maximum_pending_terminal_bytes")
+    maximum_input_bytes: int = policy_default("admission_limits", "maximum_input_bytes")
 
     def __post_init__(self):
         require_type(self.maximum_attempts, int)
@@ -102,7 +119,13 @@ class AttemptClaims:
         return cls(limits=limits)
 
     # silent-defaults: allow-contract -- Note 010 reserves the existing 2 MiB wire ceiling unless the live owner declares a smaller sufficient allowance.
-    def claim_live(self, pending, *, lifecycle_owner, maximum_terminal_bytes=MAX_COMPLETE_REQUEST_BYTES):
+    def claim_live(
+        self,
+        pending,
+        *,
+        lifecycle_owner,
+        maximum_terminal_bytes=policy_default("attempt", "maximum_terminal_bytes")
+    ):
         require_type(pending, StartPending)
 
         if lifecycle_owner is None:
@@ -117,7 +140,12 @@ class AttemptClaims:
             (pending.scope.api_origin, pending.scope.provider_ref, "job", pending.input.job_ref),
         )
 
-        claim = self._reserve(identities, live_terminal_bytes=maximum_terminal_bytes, input_bytes=pending.input.input_byte_length)
+        claim = self._reserve(
+            identities,
+            live_terminal_bytes=maximum_terminal_bytes,
+            input_bytes=pending.input.input_byte_length
+        )
+
         claim._pending = pending
         claim._lifecycle_owner = lifecycle_owner
         claim._maximum_terminal_bytes = claim._pending_terminal_bytes = maximum_terminal_bytes
@@ -130,13 +158,8 @@ class AttemptClaims:
         claim_live still commits exclusion and capacity together. Callers that
         preflight session construction must claim before yielding the event loop.
         """
-        require_type(terminal_bytes, int)
+        require_terminal_allowance(terminal_bytes)
         require_type(input_bytes, int)
-
-        if not (16384 <= terminal_bytes <= MAX_COMPLETE_REQUEST_BYTES):
-            raise ValueError(
-                f"Cannot check Attempt capacity: {terminal_bytes=} must fit the terminal allowance of 16384 to {MAX_COMPLETE_REQUEST_BYTES} bytes"
-            )
 
         if not (input_bytes >= 1):
             raise ValueError(f"Cannot check Attempt capacity: {input_bytes=} must describe a nonempty Job input")
@@ -150,14 +173,17 @@ class AttemptClaims:
             raise LiveCapacityFull(f"{prospective_attempt_count=} should not exceed {limits.maximum_attempts=}")
 
         # Note 010 reserves the retained START and control metadata
-        control_bytes_per_attempt = 131072
-
-        prospective_control_bytes = prospective_attempt_count * control_bytes_per_attempt
+        prospective_control_bytes = prospective_attempt_count * CONTROL_BYTES_PER_ATTEMPT
 
         if not (prospective_control_bytes <= limits.maximum_control_bytes):
             raise LiveCapacityFull(f"{prospective_control_bytes=} should not exceed {limits.maximum_control_bytes=}")
 
-        prospective_pending_terminal_bytes = sum(claim._pending_terminal_bytes for claim in existing_claims) + terminal_bytes
+        prospective_pending_terminal_bytes = (
+            sum(
+                claim._pending_terminal_bytes
+                for claim in existing_claims
+            ) + terminal_bytes
+        )
 
         if not (prospective_pending_terminal_bytes <= limits.maximum_pending_terminal_bytes):
             raise LiveCapacityFull(f"{prospective_pending_terminal_bytes=} should not exceed {limits.maximum_pending_terminal_bytes=}")
@@ -165,9 +191,7 @@ class AttemptClaims:
         prospective_input_bytes = sum(claim._pending.input.input_byte_length for claim in existing_claims) + input_bytes
 
         if prospective_input_bytes > limits.maximum_input_bytes:
-            raise LiveCapacityFull(
-                f"Cannot admit another Job: {prospective_input_bytes=} exceeds {limits.maximum_input_bytes=}; existing inputs remain owned"
-            )
+            raise LiveCapacityFull(f"Cannot admit another Job: {prospective_input_bytes=} exceeds {limits.maximum_input_bytes=}; existing inputs remain owned")
 
     def live_owners(self):
         """Keep held controllers reachable when composition selects unrelated work."""
@@ -184,7 +208,7 @@ class AttemptClaims:
 
         require_job_ref(job_ref)
 
-        return (scope.api_origin, scope.provider_ref, "job", job_ref) in self._claims
+        return ((scope.api_origin, scope.provider_ref, "job", job_ref) in self._claims)
 
     def _require_live_view(self):
         if (self._loop is not None) and ((caller_loop := asyncio.get_running_loop()) is not self._loop):

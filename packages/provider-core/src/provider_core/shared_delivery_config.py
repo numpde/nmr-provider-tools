@@ -16,12 +16,16 @@ from dataclasses import dataclass
 from provider_core.delivery_store import QueueLimits
 from provider_core.delivery_worker import require_delivery_retry_settings
 from provider_core.diagnostic_reporting import DiagnosticSettings, ReportingSettings
+from provider_core.policy_defaults import policy_default
+from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_type
 
 
 @dataclass(frozen=True, slots=True)
 class SharedDeliverySettings:
     limits: QueueLimits
+    maximum_connections: int
+    configuration_refresh_seconds: float
     retry_initial_seconds: float
     retry_max_seconds: float
     reporting: ReportingSettings
@@ -67,6 +71,21 @@ class SharedDeliveryConfiguration:
                 outbox_settings["total_bytes"],
             )
 
+            maximum_connections = outbox_settings.get(
+                "maximum_connections",
+                policy_default("delivery_intake", "maximum_connections"),
+            )
+
+            if (type(maximum_connections) is not int) or (maximum_connections <= 0):
+                raise ValueError(f"{maximum_connections=} should be a positive integer")
+
+            configuration_refresh_seconds = outbox_settings.get(
+                "configuration_refresh_seconds",
+                policy_default("delivery_intake", "configuration_refresh_seconds"),
+            )
+
+            require_positive_seconds(configuration_refresh_seconds)
+
             (retry_initial_seconds, retry_max_seconds, log_level) = (
                 outbox_settings["retry_initial_seconds"],
                 outbox_settings["retry_max_seconds"],
@@ -81,6 +100,7 @@ class SharedDeliveryConfiguration:
             # Outbox severity has its own existing selector; disclosure uses the
             # canonical diagnostics section from these same captured bytes.
             diagnostics = operator_settings.get("diagnostics", {})
+
             reporting = ReportingSettings(
                 logging_level_name=log_level,
                 diagnostic_categories=DiagnosticSettings.from_config(diagnostics),
@@ -88,4 +108,11 @@ class SharedDeliveryConfiguration:
         except (KeyError, TypeError, ValueError, UnicodeError, RecursionError, OverflowError) as cause:
             raise ValueError(f"Cannot read outbox settings from {self.path=}") from cause
 
-        return SharedDeliverySettings(queue_limits, retry_initial_seconds, retry_max_seconds, reporting)
+        return SharedDeliverySettings(
+            queue_limits,
+            maximum_connections,
+            configuration_refresh_seconds,
+            retry_initial_seconds,
+            retry_max_seconds,
+            reporting,
+        )

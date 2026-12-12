@@ -20,8 +20,10 @@ from types import MappingProxyType
 from provider_core.contribution import ResourceRequirement
 from provider_core.embedded_host import InProcessExecutionHost
 from provider_core.hosting import AdmissionCode, OperationPolicy
+from provider_core.policy_defaults import policy_default
 from provider_core.process_call import ProcessCall
 from provider_core.process_host import ProcessExecutionHost
+from provider_core.process_wire import MAX_PAYLOAD_BYTES
 from provider_core.runner_session import RunnerSession
 from provider_core.scientific import Contribution, HostedContribution
 from provider_core.scientific_call import ErrorPolicy, ScientificCall
@@ -30,6 +32,7 @@ from provider_core.type_requirements import require_instance, require_type
 
 def parse_resource_requirements(requirements) -> frozenset[ResourceRequirement]:
     """Project the resource-only field for full startup or direct binding callers."""
+
     return frozenset(ResourceRequirement(**requirement) for requirement in requirements)
 
 
@@ -46,26 +49,46 @@ class ExecutionSettings:
     def __init__(self, execution: Mapping):
         require_instance(execution, Mapping)
         backend = execution["backend"]
+
         require_type(backend, str)
 
         if not (backend in (expected_backends := {"thread", "process"})):
             raise ValueError(f"{reprlib.repr(backend)=} ∉ {expected_backends=}")
 
         require_instance(execution["host"], Mapping)
+        host_options = dict(execution["host"])
+
         object.__setattr__(self, "backend", backend)
-        object.__setattr__(self, "host", MappingProxyType(dict(execution["host"])))
-        object.__setattr__(self, "operation_policy", OperationPolicy(**execution["operation_policy"]))
-        object.__setattr__(self, "resource_requirements", parse_resource_requirements(execution["resource_requirement"]))
+        object.__setattr__(self, "host", MappingProxyType(host_options))
+        operation_policy = OperationPolicy(**execution["operation_policy"])
 
-        error_policy = ErrorPolicy()
+        if operation_policy.reject_encoded_result_over_bytes > host_options["result_bytes"]:
+            raise ValueError(f"{operation_policy.reject_encoded_result_over_bytes=} should fit configured {host_options['result_bytes']=}")
 
-        if "error_policy" in execution:
-            error_options = dict(execution["error_policy"])
+        if backend == "process":
+            for policy_name in ("reject_encoded_input_over_bytes", "reject_encoded_result_over_bytes"):
+                policy_limit = getattr(operation_policy, policy_name)
 
-            if "retry_admission_codes" in error_options:
-                error_options["retry_admission_codes"] = frozenset(AdmissionCode(code) for code in error_options["retry_admission_codes"])
+                if policy_limit > MAX_PAYLOAD_BYTES:
+                    raise ValueError(f"{policy_name}={policy_limit} should not exceed process wire {MAX_PAYLOAD_BYTES=}")
 
-            error_policy = ErrorPolicy(**error_options)
+        object.__setattr__(self, "operation_policy", operation_policy)
+
+        object.__setattr__(
+            self,
+            "resource_requirements",
+            parse_resource_requirements(execution["resource_requirement"])
+        )
+
+        error_options = dict(execution.get("error_policy", {}))
+
+        if "retry_admission_codes" in error_options:
+            error_options["retry_admission_codes"] = frozenset(
+                AdmissionCode(code)
+                for code in error_options["retry_admission_codes"]
+            )
+
+        error_policy = ErrorPolicy(**error_options)
 
         object.__setattr__(self, "error_policy", error_policy)
 
@@ -160,6 +183,7 @@ class ExecutionSettings:
         reports stable runtime evidence, which must match on every replacement.
         Startup and cleanup remain owned when a caller times out or cancels.
         """
+
         if not (self.backend == "process"):
             raise ValueError(f"{self.backend=} should be 'process' to open a runner-backed scientific call")
 
@@ -180,6 +204,7 @@ class ExecutionSettings:
         Keys belong to provider assembly. This preflight neither inspects session
         state nor connects or closes sessions; each host still checks freshness.
         """
+
         if self.backend == "thread":
             require_type(process_sessions, type(None), error_factory=ValueError)
 
@@ -213,7 +238,15 @@ class ExecutionSettings:
         Successful process-host construction transfers session custody. Refusal
         leaves it with its caller. No adoption, initialization or start occurs here.
         """
-        host_options = self.host if host is None else host
+        host_options = dict(self.host if host is None else host)
+
+        if (
+            (host is not None) and
+            (
+                self.operation_policy.reject_encoded_result_over_bytes > host_options["result_bytes"]
+            )
+        ):
+            raise ValueError(f"{self.operation_policy.reject_encoded_result_over_bytes=} should fit selected {host_options['result_bytes']=}")
 
         if self.backend == "thread":
             require_type(process_session, type(None), error_factory=ValueError)
@@ -223,4 +256,14 @@ class ExecutionSettings:
         if not (process_session is not None):
             raise ValueError(f"{process_session=} should be a {RunnerSession=}")
 
-        return ProcessExecutionHost(session=process_session, load_reporting=load_reporting, **host_options)
+        control_exchange_seconds = host_options.pop(
+            "control_exchange_seconds",
+            policy_default("process_host", "control_exchange_seconds"),
+        )
+
+        return ProcessExecutionHost(
+            session=process_session,
+            control_exchange_seconds=control_exchange_seconds,
+            load_reporting=load_reporting,
+            **host_options,
+        )

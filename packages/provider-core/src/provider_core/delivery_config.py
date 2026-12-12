@@ -23,6 +23,7 @@ from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.delivery_service import MAX_BINDINGS, DeliveryBinding, DeliveryService
 from provider_core.delivery_store import QueueLimits
 from provider_core.diagnostic_reporting import ReportingSettings
+from provider_core.policy_defaults import policy_default
 from provider_core.startup_file import StartupFileRejected, read_startup_file
 from provider_core.tools import require_absolute_path
 from provider_core.type_requirements import require_type
@@ -38,19 +39,22 @@ class DeliveryConfigurationRejected(ValueRejected):
         self.cause = cause
 
 
-def _fields(table, expected_fields, section_name):
+def _fields(table, expected_fields, section_name, *, optional_fields=frozenset()):
     require_type(
         table,
         dict,
         error_factory=DeliveryConfigurationRejected.from_type_error,
     )
 
-    if not ((actual_fields := set(table)) == expected_fields):
+    actual_fields = set(table)
+    allowed_fields = expected_fields | optional_fields
+
+    if not (expected_fields <= actual_fields <= allowed_fields):
         section_name = Sensitive(section_name, Sensitivity.PUBLIC)
         actual_fields = tuple(sorted(actual_fields))
-        expected_fields = Sensitive(tuple(sorted(expected_fields)), Sensitivity.PUBLIC)
+        allowed_fields = Sensitive(tuple(sorted(allowed_fields)), Sensitivity.PUBLIC)
 
-        raise DeliveryConfigurationRejected(t"{section_name=}; {actual_fields=} should match {expected_fields=}")
+        raise DeliveryConfigurationRejected(t"{section_name=}; {actual_fields=} should fit {allowed_fields=}")
 
 
 def _binding(table):
@@ -96,6 +100,7 @@ def load_delivery_service(path, *, on_notice, diagnostic_status):
             "reporting",
         },
         "configuration",
+        optional_fields={"maximum_connections"},
     )
 
     expected_schema_id = "provider-core.delivery.v1"
@@ -138,6 +143,10 @@ def load_delivery_service(path, *, on_notice, diagnostic_status):
                 for table in bindings
             ),
             request_seconds=service_configuration["request_seconds"],
+            maximum_connections=service_configuration.get(
+                "maximum_connections",
+                policy_default("delivery_intake", "maximum_connections"),
+            ),
             retry_initial_seconds=service_configuration["retry_initial_seconds"],
             retry_max_seconds=service_configuration["retry_max_seconds"],
             on_notice=on_notice,

@@ -23,6 +23,7 @@ from uuid import uuid4
 
 from provider_core.runner_protocol import MAXIMUM_CONTROL_BYTES, LifecycleRejected, receive_document, send_document
 from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_type
 from provider_core.upload_file import UploadFileReadFailed
 
@@ -56,8 +57,8 @@ class WorkspaceSupervisor:
     """
 
     def __init__(self, control, *, directory_fd, directory, retirement_seconds, exchange_seconds):
-        require_positive_number(retirement_seconds)
-        require_positive_number(exchange_seconds)
+        require_positive_seconds(retirement_seconds)
+        require_positive_seconds(exchange_seconds)
         self.control = control
 
         self.control.setblocking(False)
@@ -280,7 +281,9 @@ class SourceCache:
         if not (self.control_failure is None):
             raise UploadFileReadFailed("Native source workspace control is unresolved", cause=self.control_failure)
 
-        if not ((self.directory_fd is not None) and (self.expires_at is not None) and (time.monotonic() < self.expires_at)):
+        if not (
+            (self.directory_fd is not None) and (self.expires_at is not None) and (time.monotonic() < self.expires_at)
+        ):
             raise UploadFileReadFailed("Native source workspace is not available for reading")
 
         if not (files.directory == self.directory):
@@ -290,7 +293,9 @@ class SourceCache:
 
     def _exchange(self, message, *, deadline):
         if not (self.control_failure is None):
-            raise LifecycleRejected("Source supervision exchange is unresolved; retire this child") from self.control_failure
+            raise LifecycleRejected(
+                "Source supervision exchange is unresolved; retire this child"
+            ) from self.control_failure
 
         try:
             send_document(self.control, message, deadline=deadline)
@@ -344,7 +349,14 @@ class SourceCache:
             raise LifecycleRejected("Source workspace must be open without an unfinished file")
 
         name = "upload-" + uuid4().hex
-        descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=self.directory_fd)
+
+        descriptor = os.open(
+            name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o600,
+            dir_fd=self.directory_fd
+        )
+
         self.incoming = _IncomingFile(name, descriptor, expected_bytes, expected_hash, hashlib.sha256())
 
         return name
@@ -362,7 +374,10 @@ class SourceCache:
         incoming = self._file(name)
 
         if not (incoming.write_failure is None):
-            raise UploadFileReadFailed("The original source write failed; abort this file or retire its child", cause=incoming.write_failure)
+            raise UploadFileReadFailed(
+                "The original source write failed; abort this file or retire its child",
+                cause=incoming.write_failure
+            )
 
         if not (incoming.descriptor is not None):
             raise LifecycleRejected("Source file writer is already closed")
@@ -400,7 +415,10 @@ class SourceCache:
         incoming = self._file(name)
 
         if not (incoming.write_failure is None):
-            raise UploadFileReadFailed("The original source write failed; no receipt can be issued", cause=incoming.write_failure)
+            raise UploadFileReadFailed(
+                "The original source write failed; no receipt can be issued",
+                cause=incoming.write_failure
+            )
 
         content_hash = "sha256:" + incoming.digest.hexdigest()
 
@@ -421,7 +439,9 @@ class SourceCache:
 
     def close(self):
         if not (self.control_failure is None):
-            raise LifecycleRejected("Source supervision is unresolved; retire the original child") from self.control_failure
+            raise LifecycleRejected(
+                "Source supervision is unresolved; retire the original child"
+            ) from self.control_failure
 
         if not (self.incoming is None):
             raise LifecycleRejected("Source workspace still owns an unfinished file")
@@ -435,7 +455,7 @@ class SourceCache:
         for name in os.listdir(self.directory_fd):
             observed = os.stat(name, dir_fd=self.directory_fd, follow_symlinks=False)
 
-            if not (stat.S_ISREG(observed.st_mode)):
+            if not stat.S_ISREG(observed.st_mode):
                 raise LifecycleRejected("Source workspace contains an unexpected non-file entry")
 
             os.unlink(name, dir_fd=self.directory_fd)

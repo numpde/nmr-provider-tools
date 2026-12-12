@@ -28,6 +28,10 @@ from provider_core.validation.upstream.nmr.v1.failure_diagnostic import require_
 # repo-check: allow-module-constant
 MAX_COMPLETE_REQUEST_BYTES = 2097152
 
+# A terminal reservation must also fit the largest supported FAIL request.
+# repo-check: allow-module-constant
+MAX_FAIL_REQUEST_BYTES = 16384
+
 # Pinned v1 failure_message/result_schema_id maxLength; projection and admission
 # share this authority instead of maintaining separate text-size policies.
 # repo-check: allow-module-constant
@@ -42,10 +46,12 @@ def require_provider_attempt_key(provider_attempt_key):
     if not (key_character_count <= (max_key_characters := 128)):
         key_character_count = Sensitive(key_character_count, Sensitivity.OPERATOR)
         max_key_characters = Sensitive(max_key_characters, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{key_character_count=} should be at most {max_key_characters=}")
 
     if not re.fullmatch((expected_pattern := r"[A-Za-z0-9._:-]+"), provider_attempt_key):
         expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{provider_attempt_key=} should match {expected_pattern=}")
 
 
@@ -69,12 +75,14 @@ def require_start_body(body, *, job_ref):
     if not (start_request_fields == expected_fields):
         observed_field_names = tuple(sorted(start_request_fields))
         required_field_names = Sensitive(tuple(sorted(expected_fields)), Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{observed_field_names=} should match {required_field_names=}")
 
     expected_schema_id = "nmr.provider.execution_attempt_start_request.v1"
 
     if not ((retained_schema_id := start_request["schema_id"]) == expected_schema_id):
         expected_schema_id = Sensitive(expected_schema_id, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{retained_schema_id=} should match {expected_schema_id=}")
 
     if not ((retained_job_ref := start_request["job_ref"]) == job_ref):
@@ -91,10 +99,12 @@ def require_analysis_kind(analysis_kind_ref):
     if not (analysis_kind_character_count <= (max_analysis_kind_characters := 128)):
         analysis_kind_character_count = Sensitive(analysis_kind_character_count, Sensitivity.OPERATOR)
         max_analysis_kind_characters = Sensitive(max_analysis_kind_characters, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{analysis_kind_character_count=} should be at most {max_analysis_kind_characters=}")
 
     if not re.fullmatch((expected_pattern := r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"), analysis_kind_ref):
         expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{analysis_kind_ref=} should match {expected_pattern=}")
 
 
@@ -117,10 +127,12 @@ def require_progress_inputs(phase, condition_code):
         if not (condition_code_length <= (max_condition_code_characters := 128)):
             condition_code_length = Sensitive(condition_code_length, Sensitivity.OPERATOR)
             max_condition_code_characters = Sensitive(max_condition_code_characters, Sensitivity.PUBLIC)
+
             raise ValueRejected(t"{condition_code_length=} should be at most {max_condition_code_characters=}")
 
         if not re.fullmatch((expected_pattern := r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"), condition_code):
             expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
+
             raise ValueRejected(t"{condition_code=} should match {expected_pattern=}")
 
 
@@ -132,10 +144,12 @@ def require_provider_ref(provider_ref):
     if not (provider_ref_character_count <= (max_provider_ref_characters := 128)):
         provider_ref_character_count = Sensitive(provider_ref_character_count, Sensitivity.OPERATOR)
         max_provider_ref_characters = Sensitive(max_provider_ref_characters, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{provider_ref_character_count=} should be at most {max_provider_ref_characters=}")
 
     if not re.fullmatch((expected_pattern := r"provider:[A-Za-z0-9_.-]+"), provider_ref):
         expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{provider_ref=} should match {expected_pattern=}")
 
 
@@ -152,10 +166,12 @@ def _require_outcome_text(outcome_text, field_name):
         scalar_character_count = Sensitive(scalar_character_count, Sensitivity.OPERATOR)
         min_scalar_characters = Sensitive(min_scalar_characters, Sensitivity.PUBLIC)
         max_scalar_characters = Sensitive(max_scalar_characters, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{field_name=}; {scalar_character_count=} should be between {min_scalar_characters=} and {max_scalar_characters=}")
 
     if not all(((character != "\x00") and (not (0xD800 <= ord(character) <= 0xDFFF))) for character in outcome_text):
         field_name = Sensitive(field_name, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{field_name=}; {outcome_text=} should not contain NUL or surrogate code points")
 
 
@@ -171,10 +187,12 @@ def require_failure_code(failure_code):
     if not (failure_code_character_count <= (max_failure_code_characters := 128)):
         failure_code_character_count = Sensitive(failure_code_character_count, Sensitivity.OPERATOR)
         max_failure_code_characters = Sensitive(max_failure_code_characters, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{failure_code_character_count=} should be at most {max_failure_code_characters=}")
 
     if not re.fullmatch((expected_pattern := r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"), failure_code):
         expected_pattern = Sensitive(expected_pattern, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{failure_code=} should match {expected_pattern=}")
 
 
@@ -196,6 +214,7 @@ def require_complete_inputs(execution_attempt_ref, result_schema_id, result):
         result_byte_length = Sensitive(result_byte_length, Sensitivity.OPERATOR)
         min_result_bytes = Sensitive(min_result_bytes, Sensitivity.PUBLIC)
         max_result_bytes = Sensitive(max_result_bytes, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{result_byte_length=} should be between {min_result_bytes=} and {max_result_bytes=}")
 
 
@@ -219,15 +238,17 @@ def _outcome_document(body, operation, maximum_request_bytes, execution_attempt_
     outcome_request_fields = set(outcome_request)
     expected_fields = {"schema_id", "execution_attempt_ref", *fields}
 
-    if not (expected_fields <= outcome_request_fields <= expected_fields | set(optional_fields)):
+    if not (expected_fields <= outcome_request_fields <= (expected_fields | set(optional_fields))):
         observed_field_names = tuple(sorted(outcome_request_fields))
         required_field_names = Sensitive(tuple(sorted(expected_fields)), Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{observed_field_names=} should match {required_field_names=}")
 
     expected_schema_id = f"nmr.provider.execution_attempt_{operation}_request.v1"  # machine-string: request schema validation requires this exact NMR identifier
 
     if not ((retained_schema_id := outcome_request["schema_id"]) == expected_schema_id):
         expected_schema_id = Sensitive(expected_schema_id, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{retained_schema_id=} should match {expected_schema_id=}")
 
     if not ((retained_execution_attempt_ref := outcome_request["execution_attempt_ref"]) == execution_attempt_ref):
@@ -244,7 +265,7 @@ def read_complete_body(body, *, execution_attempt_ref):
         "complete",
         MAX_COMPLETE_REQUEST_BYTES,
         execution_attempt_ref,
-        ("result_schema_id", "canonical_result_base64")
+        ("result_schema_id", "canonical_result_base64"),
     )
 
     _require_outcome_text(completion_request["result_schema_id"], "result schema identity")
@@ -259,6 +280,7 @@ def read_complete_body(body, *, execution_attempt_ref):
         retained_base64_character_count = Sensitive(retained_base64_character_count, Sensitivity.OPERATOR)
         min_base64_characters = Sensitive(min_base64_characters, Sensitivity.PUBLIC)
         max_base64_characters = Sensitive(max_base64_characters, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{retained_base64_character_count=} should be between {min_base64_characters=} and {max_base64_characters=}")
 
     canonical_result_bytes = b64decode(retained_result_base64, validate=True)
@@ -266,6 +288,7 @@ def read_complete_body(body, *, execution_attempt_ref):
 
     if not (retained_result_base64 == expected_result_base64):
         retained_base64_character_count = Sensitive(retained_base64_character_count, Sensitivity.OPERATOR)
+
         raise ValueRejected(t"Result base64 has noncanonical padding: {retained_base64_character_count=}.")
 
     result_byte_length = len(canonical_result_bytes)
@@ -275,6 +298,7 @@ def read_complete_body(body, *, execution_attempt_ref):
         result_byte_length = Sensitive(result_byte_length, Sensitivity.OPERATOR)
         min_result_bytes = Sensitive(min_result_bytes, Sensitivity.PUBLIC)
         max_result_bytes = Sensitive(max_result_bytes, Sensitivity.PUBLIC)
+
         raise ValueRejected(t"{result_byte_length=} should be between {min_result_bytes=} and {max_result_bytes=}")
 
     return (completion_request["result_schema_id"], canonical_result_bytes)
@@ -282,12 +306,22 @@ def read_complete_body(body, *, execution_attempt_ref):
 
 def read_fail_body(body, *, execution_attempt_ref):
     """Admit exact public failure facts; do not normalize their text."""
-    failure_request = _outcome_document(body, "fail", 16384, execution_attempt_ref, ("failure_code", "failure_message"), optional_fields=("failure_diagnostic",))
+
+    failure_request = _outcome_document(
+        body,
+        "fail",
+        MAX_FAIL_REQUEST_BYTES,
+        execution_attempt_ref,
+        ("failure_code", "failure_message"),
+        optional_fields=("failure_diagnostic",),
+    )
 
     require_failure_code(failure_request["failure_code"])
     _require_outcome_text(failure_request["failure_message"], "failure message")
 
     diagnostic = failure_request.get("failure_diagnostic")
+
     if diagnostic is not None:
         require_failure_diagnostic(diagnostic)
+
     return (failure_request["failure_code"], failure_request["failure_message"], diagnostic)

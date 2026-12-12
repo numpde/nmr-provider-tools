@@ -23,20 +23,25 @@ from provider_core.attempt_record import TerminalOperation
 from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_COMPLETE_REQUEST_BYTES
 from provider_core.validation.upstream.nmr.v1.attempt_response import require_attempt_ref
 from provider_core.delivery_client import DeliveryUnavailable
-from provider_core.delivery_store import DeliveryConflict, DeliveryFull, DeliveryInventoryUnavailable, DeliveryOutcome, DeliveryStorageFailed
+
+from provider_core.delivery_store import (
+    DeliveryConflict,
+    DeliveryFull,
+    DeliveryInventoryUnavailable,
+    DeliveryOutcome,
+    DeliveryStorageFailed,
+)
+
+from provider_core.policy_defaults import policy_default
 
 # Bound IPC HTTP framing before body admission.
 # repo-check: allow-module-constant
 MAX_HEADER_BYTES = 16384
 
-# Bound concurrently retained local listener tasks.
-# repo-check: allow-module-constant
-MAX_CONNECTIONS = 32
-
-
 # Preserve ordinary identity fields while bounding malformed IPC metadata
 # repo-check: allow-module-constant
 _IPC_EVIDENCE = reprlib.Repr()
+
 _IPC_EVIDENCE.maxstring = 256
 _IPC_EVIDENCE.maxother = _IPC_EVIDENCE.maxstring
 
@@ -46,13 +51,13 @@ class DeliveryRequestRejected(ValueError):
 
 
 @contextmanager
-def _socket_grant(socket_path, socket_group_id):
+def _socket_grant(socket_path, socket_group_id, backlog):
     """Hold one private directory lock before replacing its retired listener.
 
     Ports tools/provider_proxy.py::socket_grant at NMRNet 8e14575. This new
     listener needs no separate readiness file; its owner closes servers first.
     """
-    shared = socket_group_id is not None
+    shared = (socket_group_id is not None)
 
     # silent-defaults: allow-contract -- Directory access mode follows the explicit same-UID or shared-group socket grant.
     parent_modes = (0o710, 0o2710) if shared else (0o700,)
@@ -84,7 +89,13 @@ def _socket_grant(socket_path, socket_group_id):
 
     expected_lock_permissions = 0o600
     socket_lock_path = socket_path.parent / ".socket.lock"
-    socket_lock_fd = os.open(socket_lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, expected_lock_permissions)
+
+    socket_lock_fd = os.open(
+        socket_lock_path,
+        os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
+        expected_lock_permissions
+    )
+
     listener = None
 
     try:
@@ -139,7 +150,7 @@ def _socket_grant(socket_path, socket_group_id):
         owned_socket_stat = socket_path.lstat()
         owned_socket_identity = (owned_socket_stat.st_dev, owned_socket_stat.st_ino)
 
-        listener.listen(MAX_CONNECTIONS)
+        listener.listen(backlog)
         listener.setblocking(False)
         yield listener
         current_socket_stat = socket_path.lstat()
@@ -161,9 +172,28 @@ class DeliveryInbox:
 
     max_request_bytes = MAX_COMPLETE_REQUEST_BYTES
 
-    def __init__(self, queue, endpoints, *, request_seconds, on_accepted, on_failure, binding_status):
+    def __init__(
+        self,
+        queue,
+        endpoints,
+        *,
+        request_seconds,
+        on_accepted,
+        on_failure,
+        binding_status,
+        maximum_connections=None,
+    ):
         (self.queue, self.endpoints) = (queue, endpoints)
         self.request_seconds = request_seconds
+
+        self.maximum_connections = (
+            policy_default("delivery_intake", "maximum_connections")
+            if maximum_connections is None
+            else maximum_connections
+        )
+
+        if (type(self.maximum_connections) is not int) or (self.maximum_connections <= 0):
+            raise ValueError(f"{self.maximum_connections=} should be a positive integer")
 
         (self.on_accepted, self.on_failure) = (on_accepted, on_failure)
         self.binding_status = binding_status
@@ -176,11 +206,15 @@ class DeliveryInbox:
         try:
             for endpoint in self.endpoints:
                 try:
-                    listener = self._grants.enter_context(_socket_grant(endpoint.socket_path, endpoint.socket_group_id))
+                    listener = self._grants.enter_context(
+                        _socket_grant(endpoint.socket_path, endpoint.socket_group_id, self.maximum_connections)
+                    )
 
                     server = await asyncio.start_unix_server(
-                        lambda reader, writer, selected=endpoint: self._client(selected, reader, writer),
+                        lambda reader, writer, selected=endpoint: self._accept_client(selected, reader, writer),
                         sock=listener,
+                        backlog=self.maximum_connections,
+                        # configuration-invariant: Fixed HTTP parser framing ceiling; intake concurrency is configured separately.
                         limit=MAX_HEADER_BYTES,
                         # _socket_grant owns identity-checked unlink. Python
                         # 3.13+ otherwise removes the path before that check.
@@ -194,7 +228,7 @@ class DeliveryInbox:
                             "api_origin": endpoint.api_origin,
                             "provider_ref": endpoint.provider_ref,
                             "socket_path": str(endpoint.socket_path),
-                        }
+                        },
                     )
 
                     raise
@@ -207,7 +241,10 @@ class DeliveryInbox:
                 if isinstance(operation, asyncio.CancelledError):
                     raise operation from cleanup
 
-                raise BaseExceptionGroup("Delivery listener startup and independent cleanup failed.", [operation, cleanup]) from None
+                raise BaseExceptionGroup(
+                    "Delivery listener startup and independent cleanup failed.",
+                    [operation, cleanup]
+                ) from None
 
             raise
 
@@ -219,7 +256,12 @@ class DeliveryInbox:
 
         error = task.exception()
 
-        if (error is not None) and (not isinstance(error, (DeliveryFull, DeliveryConflict, DeliveryInventoryUnavailable))):
+        if (
+            (error is not None) and
+            (
+                not isinstance(error, (DeliveryFull, DeliveryConflict, DeliveryInventoryUnavailable))
+            )
+        ):
             self.failure = error
 
             self.failed.set()
@@ -258,6 +300,19 @@ class DeliveryInbox:
                 # repo-check: retain-type-guard -- This protocol event means the peer closed before completing its request
                 elif isinstance(event, h11.ConnectionClosed):
                     raise ConnectionError(f"{type(event)=} arrived before request completion; {len(body)=}")
+
+    def _accept_client(self, endpoint, reader, writer):
+        """Reserve task capacity synchronously before allocating a client task."""
+
+        if len(self._clients) >= self.maximum_connections:
+            writer.close()
+
+            return
+
+        task = asyncio.create_task(self._client(endpoint, reader, writer))
+
+        self._clients.add(task)
+        task.add_done_callback(self._clients.discard)
 
     def _headers(self, ipc_request, endpoint):
         identity_headers = {}
@@ -322,7 +377,10 @@ class DeliveryInbox:
                 "api_origin": endpoint.api_origin,
                 "provider_ref": endpoint.provider_ref,
                 "items": rows,
-                "capacity": {"provider_items": self.queue.limits.provider_items, "provider_bytes": self.queue.limits.provider_bytes},
+                "capacity": {
+                    "provider_items": self.queue.limits.provider_items,
+                    "provider_bytes": self.queue.limits.provider_bytes,
+                },
                 "publisher": self.binding_status(endpoint),
             }
 
@@ -344,10 +402,10 @@ class DeliveryInbox:
                 h11.Response(
                     status_code=status,
                     headers=[
-                (b"Content-Type", b"application/json"),
-                (b"Content-Length", str(len(content)).encode()),
-                (b"Connection", b"close")
-        ]
+                        (b"Content-Type", b"application/json"),
+                        (b"Content-Length", str(len(content)).encode()),
+                        (b"Connection", b"close"),
+                    ],
                 )
             )
         )
@@ -366,27 +424,43 @@ class DeliveryInbox:
         durable_enqueue_confirmed = False
 
         try:
-            if len(self._clients) > MAX_CONNECTIONS:
-                return
-
             (ipc_request, body) = await self._read(reader, connection)
 
             try:
                 accepted = await self._dispatch(endpoint, ipc_request, body)
-                durable_enqueue_confirmed = ipc_request.method == b"POST"
+                durable_enqueue_confirmed = (ipc_request.method == b"POST")
                 (status, response_payload) = (200, accepted)
             except DeliveryFull:
                 (status, response_payload) = (429, {"error": "Delivery capacity is full; no new item was accepted."})
             except DeliveryConflict:
-                (status, response_payload) = (409, {"error": "The original outstanding terminal request remains unchanged."})
+                (status, response_payload) = (
+                    409,
+                    {"error": "The original outstanding terminal request remains unchanged."},
+                )
             except DeliveryStorageFailed:
-                (status, response_payload) = (503, {"error": "Delivery storage is unavailable; acceptance is not confirmed."})
+                (status, response_payload) = (
+                    503,
+                    {"error": "Delivery storage is unavailable; acceptance is not confirmed."},
+                )
             except DeliveryInventoryUnavailable as cause:
-                self.on_failure(cause, {"event": "delivery_inventory_unavailable", "provider_ref": endpoint.provider_ref})
-                (status, response_payload) = (503, {"error": "Pending inventory is oversized; publication continues and per-Attempt status remains available."})
+                self.on_failure(
+                    cause,
+                    {"event": "delivery_inventory_unavailable", "provider_ref": endpoint.provider_ref}
+                )
+
+                (status, response_payload) = (
+                    503,
+                    {
+                        "error": "Pending inventory is oversized; publication continues and per-Attempt status remains available."
+                    },
+                )
             except DeliveryRequestRejected as cause:
                 self.on_failure(cause, {"event": "delivery_request_rejected", "provider_ref": endpoint.provider_ref})
-                (status, response_payload) = (400, {"error": "The request does not match this provider's delivery protocol."})
+
+                (status, response_payload) = (
+                    400,
+                    {"error": "The request does not match this provider's delivery protocol."},
+                )
 
             await self._respond(connection, writer, status, response_payload)
         except (OSError, ConnectionError, TimeoutError, h11.ProtocolError) as cause:
@@ -396,15 +470,23 @@ class DeliveryInbox:
                     "event": "delivery_ipc_failed",
                     "provider_ref": endpoint.provider_ref,
                     "durable_enqueue_confirmed": durable_enqueue_confirmed,
-                }
+                },
             )
         except DeliveryRequestRejected as cause:
             self.on_failure(cause, {"event": "delivery_request_rejected", "provider_ref": endpoint.provider_ref})
 
             try:
-                await self._respond(connection, writer, 400, {"error": "The delivery request exceeds its supported protocol limits."})
+                await self._respond(
+                    connection,
+                    writer,
+                    400,
+                    {"error": "The delivery request exceeds its supported protocol limits."}
+                )
             except (OSError, TimeoutError, h11.ProtocolError) as response_failure:
-                self.on_failure(response_failure, {"event": "delivery_refusal_reply_failed", "provider_ref": endpoint.provider_ref})
+                self.on_failure(
+                    response_failure,
+                    {"event": "delivery_refusal_reply_failed", "provider_ref": endpoint.provider_ref}
+                )
         finally:
             writer.close()
 
@@ -428,15 +510,36 @@ class DeliveryInbox:
 
         self._servers.clear()
 
+    def set_maximum_connections(self, maximum_connections):
+        if (type(maximum_connections) is not int) or (maximum_connections <= 0):
+            raise ValueError(f"{maximum_connections=} should be a positive integer")
+
+        for server in self._servers:
+            for listener in server.sockets or ():
+                with listener.dup() as listener_control:
+                    listener_control.listen(maximum_connections)
+
+        self.maximum_connections = maximum_connections
+
     async def close(self):
         await self.stop_accepting()
         failures = []
 
         for tasks in (self._clients, self._storage_tasks):
             if tasks:
-                task_outcomes = await asyncio.gather(*(asyncio.shield(task) for task in tuple(tasks)), return_exceptions=True)
+                task_outcomes = await asyncio.gather(
+                    *(
+                        asyncio.shield(task)
+                        for task in tuple(tasks)
+                    ),
+                    return_exceptions=True
+                )
 
-                failures.extend(task_outcome for task_outcome in task_outcomes if isinstance(task_outcome, BaseException))
+                failures.extend(
+                    task_outcome
+                    for task_outcome in task_outcomes
+                    if isinstance(task_outcome, BaseException)
+                )
 
         self._grants.close()
 

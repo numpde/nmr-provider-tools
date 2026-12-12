@@ -12,7 +12,7 @@ from typing import LiteralString
 
 from provider_core.diagnostic_text import OperatorNote
 from provider_core.upload_file import UploadFailed, UploadFileSet, UploadInputRejected
-from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 
 
 class UploadWorkspaceExpired(UploadFailed):
@@ -58,7 +58,7 @@ class UploadWorkspace:
     """
 
     def __init__(self, source_workspace, *, uploads, retirement_seconds, retire_readers):
-        require_positive_number(retirement_seconds)
+        require_positive_seconds(retirement_seconds)
         self._source = source_workspace
         self.uploads = uploads
         self._retirement_seconds = retirement_seconds
@@ -109,9 +109,7 @@ class UploadWorkspace:
         members = {}
 
         if self.membership is not None:
-            members = {
-                member.upload_ref: member for member in self.membership.members
-            }
+            members = {member.upload_ref: member for member in self.membership.members}
 
         self._receipt_members = {
             ref: member
@@ -143,13 +141,16 @@ class UploadWorkspace:
             self.uploads.job_ref,
             str(self.directory),
             # repo-check: allow-tuple-generator -- The wire DTO requires an immutable receipt tuple in selection order.
-            tuple(self._receipts[ref] for ref in selected),
+            tuple(
+                self._receipts[ref]
+                for ref in selected
+            ),
             self.uploads.limits.per_source_bytes,
             self.uploads.limits.total_bytes,
         )
 
     def _require_lifetime(self):
-        if self._created and (monotonic() >= self.expires_at - self._retirement_seconds):
+        if self._created and (monotonic() >= (self.expires_at - self._retirement_seconds)):
             self._begin_expiry()
 
         if self._expired:

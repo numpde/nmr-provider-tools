@@ -28,7 +28,7 @@ import uuid
 import pathlib
 
 from provider_core.runner_protocol import RetirementUnconfirmed, send_document, send_greeting
-from provider_core.tools import require_positive_number
+from provider_core.time_limits import require_positive_seconds
 from provider_core.process_status import ProcessStatus
 from provider_core.source_cache import WorkspaceSupervisor
 
@@ -52,7 +52,12 @@ def _private_directory(directory_path):
 
         expected_directory_mode = 0o700
 
-        if (directory_metadata.st_uid != (caller_uid := os.geteuid())) or (stat.S_IMODE(directory_metadata.st_mode) != expected_directory_mode):
+        if (
+            (directory_metadata.st_uid != (caller_uid := os.geteuid())) or
+            (
+                stat.S_IMODE(directory_metadata.st_mode) != expected_directory_mode
+            )
+        ):
             raise PermissionError(
                 f"{reprlib.repr(directory_path)=} should be owned by {caller_uid=} with {expected_directory_mode=:#o}; "
                 f"{directory_metadata.st_uid=}, {stat.S_IMODE(directory_metadata.st_mode)=:#o}"
@@ -143,12 +148,12 @@ def _restrict_source_worker():
     deny = 0x00050000 | errno.EPERM
 
     unavailable = 0x00050000 | errno.ENOSYS
-    allow = 0x7fff0000
+    allow = 0x7FFF0000
     thread_with_shared_files = 0x00010000 | 0x00000400  # CLONE_THREAD | CLONE_FILES
 
     instructions = (
         (0x20, 0, 0, 4),
-        (0x15, 1, 0, 0xc000003e),  # AUDIT_ARCH_X86_64
+        (0x15, 1, 0, 0xC000003E),  # AUDIT_ARCH_X86_64
         (0x06, 0, 0, 0x80000000),  # KILL_PROCESS for another syscall ABI
         (0x20, 0, 0, 0),
         (0x35, 0, 1, 0x40000000),  # x32 syscall bit
@@ -168,7 +173,13 @@ def _restrict_source_worker():
         (0x06, 0, 0, allow),
     )
 
-    filters = (_SourceFilterInstruction * len(instructions))(*(_SourceFilterInstruction(*item) for item in instructions))
+    filters = (_SourceFilterInstruction * len(instructions))(
+        *(
+            _SourceFilterInstruction(*item)
+            for item in instructions
+        )
+    )
+
     program = _SourceFilterProgram(len(filters), filters)
     libc = ctypes.CDLL(None, use_errno=True)
     prctl = libc.prctl
@@ -215,7 +226,7 @@ def _wait_group(worker, deadline):
 
     while True:
         # Popen alone reaps its direct child and owns its public returncode.
-        direct_child_exited = worker.poll() is not None
+        direct_child_exited = (worker.poll() is not None)
 
         if direct_child_exited:
             _reap_group_children(process_group)
@@ -255,10 +266,8 @@ def _terminate(worker, terminate_seconds, kill_seconds):
     if not _wait_group(worker, term_deadline):
         _signal_group(process_group, signal.SIGKILL)
 
-        if not (_wait_group(worker, kill_deadline)):
-            raise RetirementUnconfirmed(
-                "Native child group did not exit after TERM/KILL; replacement remains blocked."
-            )
+        if not _wait_group(worker, kill_deadline):
+            raise RetirementUnconfirmed("Native child group did not exit after TERM/KILL; replacement remains blocked.")
 
     return worker.returncode
 
@@ -389,12 +398,27 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
         work = f"/proc/{os.getpid()}/fd/{scratch_fd}/{operation}"  # machine-string: subprocess cwd and TMPDIR use this exact held-root proc-fd path.
 
         environment = os.environ | {"TMPDIR": str(work)}
-        child_arguments = (*argv, "--session-fd", str(child.fileno()), "--lease-fd", str(lease), "--operation", operation)
+
+        child_arguments = (
+            *argv,
+            "--session-fd",
+            str(child.fileno()),
+            "--lease-fd",
+            str(lease),
+            "--operation",
+            operation,
+        )
+
         child_descriptors = (child.fileno(), lease)
 
         if options.source_cache:
             (source_control, source_child) = socket.socketpair()
-            source_directory_fd = os.open(operation, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=scratch_fd)
+
+            source_directory_fd = os.open(
+                operation,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=scratch_fd
+            )
 
             source_owner = WorkspaceSupervisor(
                 source_control,
@@ -437,17 +461,18 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
                 "role": options.role,
                 "generation": generation,
                 "operation": operation,
-                "lock": list(lock_identity)
+                "lock": list(lock_identity),
             },
             science,
-            deadline=greeting_deadline
+            deadline=greeting_deadline,
         )
 
         greeting_delivered = True
 
         science.close()
         event = _watch(worker, control, shutdown, operation_deadline, status, source_owner)
-        shutdown_requested = event == "shutdown"
+        shutdown_requested = (event == "shutdown")
+
         if event == "exited":
             # Report the reaped original before scratch cleanup can fail or stall
             try:
@@ -485,19 +510,21 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
                         "operation": operation,
                         "returncode": returncode,
                         "scratch_released": False,
-                        "reason": event
+                        "reason": event,
                     },
-                    deadline=time.monotonic() + options.startup_seconds
+                    deadline=time.monotonic() + options.startup_seconds,
                 )
             except OSError as delivery:
                 LOGGER.warning(
                     "event=failed_cleanup_delivery operation=%s cause_type=%s errno=%s",  # machine-string: operator event consumers parse these stable event and key=value fields.
                     operation,
                     type(delivery).__name__,
-                    delivery.errno
+                    delivery.errno,
                 )
 
-            raise RetirementUnconfirmed("Native child stopped but scratch cleanup failed; runner admission must stop.") from cause
+            raise RetirementUnconfirmed(
+                "Native child stopped but scratch cleanup failed; runner admission must stop."
+            ) from cause
 
         control.settimeout(options.startup_seconds)
 
@@ -510,16 +537,16 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
                     "operation": operation,
                     "returncode": returncode,
                     "scratch_released": True,
-                    "reason": event
+                    "reason": event,
                 },
-                deadline=time.monotonic() + options.startup_seconds
+                deadline=time.monotonic() + options.startup_seconds,
             )
         except OSError as delivery:
             LOGGER.warning(
                 "event=retirement_delivery_failed operation=%s child_reaped=true scratch_released=true cause_type=%s errno=%s",  # machine-string: operator event consumers parse these stable event and key=value fields.
                 operation,
                 type(delivery).__name__,
-                delivery.errno
+                delivery.errno,
             )
 
         LOGGER.info(
@@ -542,7 +569,10 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
             if created:
                 _remove_scratch(scratch_fd, operation, time.monotonic() + options.cleanup_seconds)
         except BaseException as cleanup:
-            raise BaseExceptionGroup("Runner setup and owned child/scratch cleanup both failed", [primary, cleanup]) from None
+            raise BaseExceptionGroup(
+                "Runner setup and owned child/scratch cleanup both failed",
+                [primary, cleanup]
+            ) from None
 
         if (worker is not None) and (not greeting_delivered) and (isinstance(primary, OSError)):
             # A queued caller can leave before its greeting. With its child
@@ -551,7 +581,7 @@ def _operation(control, *, generation, lock_identity, lease, scratch_fd, argv, o
                 "event=opening_delivery_failed operation=%s child_reaped=true scratch_released=true cause_type=%s errno=%s",  # machine-string: operator event consumers parse these stable event and key=value fields.
                 operation,
                 type(primary).__name__,
-                primary.errno
+                primary.errno,
             )
 
             return False
@@ -656,7 +686,7 @@ def serve(options, argv, shutdown):
                             argv=argv,
                             options=options,
                             shutdown=shutdown,
-                            status=status
+                            status=status,
                         ):
                             status.refresh("stopping")
 
@@ -688,13 +718,20 @@ def main(arguments=None):
     parser.add_argument("--socket", type=pathlib.Path, required=True)
     parser.add_argument("--scratch", type=pathlib.Path, required=True)
     parser.add_argument("--status-directory", type=pathlib.Path, required=True)
-    parser.add_argument("--log-level", choices=tuple(logging.getLevelNamesMapping()), default=DEFAULT_LOG_LEVEL, help="Severity for runner lifecycle logs; scientific workers receive their owner's reporting settings over the startup channel.")
+
+    parser.add_argument(
+        "--log-level",
+        choices=tuple(logging.getLevelNamesMapping()),
+        default=DEFAULT_LOG_LEVEL,
+        help="Severity for runner lifecycle logs; scientific workers receive their owner's reporting settings over the startup channel.",
+    )
 
     parser.add_argument(
         "--source-cache",
         action="store_true",
         help="Grant the installed worker runner-supervised source workspaces with fixed expiry.",
     )
+
     lifetime = parser.add_mutually_exclusive_group(required=True)
 
     lifetime.add_argument("--operation-seconds", type=float)
@@ -718,10 +755,10 @@ def main(arguments=None):
     configure_logging(options.log_level)
 
     if options.operation_seconds is not None:
-        require_positive_number(options.operation_seconds)
+        require_positive_seconds(options.operation_seconds)
 
     for seconds in (options.startup_seconds, options.terminate_seconds, options.kill_seconds, options.cleanup_seconds):
-        require_positive_number(seconds)
+        require_positive_seconds(seconds)
 
     if (not options.worker) or (options.worker[0] != "--") or (len(options.worker) < 2):
         parser.error("Supply one fixed worker command after --.")

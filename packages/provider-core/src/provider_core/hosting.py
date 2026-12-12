@@ -30,7 +30,8 @@ from provider_core.contribution import (
 )
 
 from provider_core.task_boundary import contain_task_exit
-from provider_core.tools import require_finite_number, require_identity_text, require_positive_number
+from provider_core.tools import require_finite_number, require_identity_text
+from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_instance, require_type
 
 
@@ -58,7 +59,7 @@ def require_capacity_partition(*, total: Mapping, shares: Mapping) -> None:
     for name in _AGGREGATE_CAPACITIES:
         _require_positive_capacity(total[name], name=name)
 
-    for key, share in shares.items():
+    for (key, share) in shares.items():
         require_instance(share, Mapping)
 
         if set(share) != set(_AGGREGATE_CAPACITIES):
@@ -160,7 +161,11 @@ class OperationRef:
 
         (min_operation_id_characters, max_operation_id_characters) = (1, 160)
 
-        if not (min_operation_id_characters <= (operation_id_characters := len(self.operation_id)) <= max_operation_id_characters):
+        if not (
+            min_operation_id_characters
+            <= (operation_id_characters := len(self.operation_id))
+            <= max_operation_id_characters
+        ):
             raise ValueError(f"{operation_id_characters=} should be between {min_operation_id_characters=} and {max_operation_id_characters=}")
 
 
@@ -253,10 +258,10 @@ class OperationPolicy:
             self.execution_stop_request_seconds,
             self.cleanup_overdue_flag_seconds,
         ):
-            require_positive_number(policy_seconds)
+            require_positive_seconds(policy_seconds)
 
         if self.execution_stop_grace_seconds is not None:
-            require_positive_number(self.execution_stop_grace_seconds)
+            require_positive_seconds(self.execution_stop_grace_seconds)
 
         (
             reject_encoded_input_over_bytes,
@@ -294,7 +299,11 @@ class Invocation:
     construction snapshots that mapping so retries retain the same inputs.
     """
 
-    operation_id: str = field(default_factory=lambda: uuid4().hex, kw_only=True)  # repo-check: allow-identifier-type -- Open invocation token for transport deduplication; this record bounds its length.
+    operation_id: str = field(
+        default_factory=lambda: uuid4().hex,
+        kw_only=True
+    )  # repo-check: allow-identifier-type -- Open invocation token for transport deduplication; this record bounds its length.
+
     target: CallRef
     payload: bytes = field(repr=False)
     states: Mapping[str, StateRef]
@@ -312,7 +321,11 @@ class Invocation:
 
         (min_operation_id_characters, max_operation_id_characters) = (1, 160)
 
-        if not (min_operation_id_characters <= (operation_id_characters := len(self.operation_id)) <= max_operation_id_characters):
+        if not (
+            min_operation_id_characters
+            <= (operation_id_characters := len(self.operation_id))
+            <= max_operation_id_characters
+        ):
             raise ValueError(f"{operation_id_characters=} should be between {min_operation_id_characters=} and {max_operation_id_characters=}")
 
         target_call_ref = self.target
@@ -450,6 +463,7 @@ class Observation:
     stop_requested: bool
     allowance_expired: bool
     resources: ResourceState
+
     # Worker and supervisor share the host monotonic clock. Keep the first
     # stop request so cancellation or repeated observations cannot renew grace.
     stop_requested_at: float | None = None

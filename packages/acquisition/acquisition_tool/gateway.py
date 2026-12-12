@@ -78,7 +78,7 @@ class UpstreamHandler(bound_http_proxy.ProxyHandler):
         from python_socks import ProxyError  # ruffer: ignore[ruff-PLC0415] -- Upstream-only dependency.
 
         try:
-            return self.server.proxy_connection.connect(host, port, timeout=bound_http_proxy.CONNECT_SECONDS)
+            return self.server.proxy_connection.connect(host, port, timeout=self.transport_policy.connect_seconds)
         except ProxyError as proxy_failure:
             # The HTTP boundary reports connection failures as 502 and logs causes.
             raise OSError(
@@ -91,11 +91,17 @@ class UpstreamGateway(bound_http_proxy.UnixProxyServer):
 
     request_handler = UpstreamHandler  # ruffer: ignore[generic-variable] -- ProxyServer handler extension point.
 
-    def __init__(self, socket_path: Path, proxy_connection: Proxy) -> None:
+    def __init__(
+        self,
+        socket_path: Path,
+        proxy_connection: Proxy,
+        *,
+        transport_policy: bound_http_proxy.ProxyTransportPolicy = bound_http_proxy.DEFAULT_TRANSPORT_POLICY,
+    ) -> None:
         """Own one configured proxy connection factory for accepted clients."""
         self.proxy_connection = proxy_connection
 
-        super().__init__(socket_path, "system")
+        super().__init__(socket_path, "system", transport_policy=transport_policy)
 
 
 def main() -> None:
