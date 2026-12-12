@@ -1190,7 +1190,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
             inputs.mkdir(parents=True)
             write_record(inputs / 'target.json', {'target': {'worker': bake_target}})
-            write_record(inputs / 'compose.json', {'x-build-targets': {'worker': service}})
+            write_record(selection_run / 'inputs/images.json', {'x-build-targets': {'worker': service}})
 
             return selection_run
 
@@ -1233,7 +1233,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         publish_images(project, previous_build, previous_id, ['fixture:worker'])
 
         selection_run = selection('e' * 40)
-        declaration_path = selection_run / 'inputs/image-selection/worker/compose.json'
+        declaration_path = selection_run / 'inputs/images.json'
         declaration = read_record(declaration_path)
 
         declaration['x-build-targets']['worker']['x-package'].update(
@@ -1416,7 +1416,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         def selected():
             run = selection()
-            path = run / 'inputs/image-selection/worker/compose.json'
+            path = run / 'inputs/images.json'
             current = read_record(path)
             current['x-build-targets']['worker']['x-build-inputs'] = declaration
 
@@ -1486,7 +1486,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         (selection_run / 'inputs').mkdir(parents=True)
         write_record(selection_run / 'inputs/rendered.json', rendered)
-        write_record(selection_run / 'inputs/build-profiles.json', declarations)
+        write_record(selection_run / 'inputs/images.json', declarations)
         image_build.main(['deployment-profiles', str(selection_run)])
 
         self.assertEqual(

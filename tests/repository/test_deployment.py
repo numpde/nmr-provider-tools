@@ -398,6 +398,25 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertFalse(any(('stop' in command) for command in self.commands()))
 
+        deployment_client = next(
+            command[command.index('--config') + 1]
+            for command in self.commands()
+            if ('compose' in command) and ('up' in command)
+        )
+
+        self.assertEqual(
+            1,
+            sum(
+                (
+                    ('compose' in command) and
+                    ('config' in command) and
+                    (deployment_client in command) and
+                    (str(self.root / 'compose/images.yaml') in command)
+                )
+                for command in self.commands()
+            ),
+        )
+
     def test_failed_capacity_or_config_never_reaches_inventory_or_mutation(self) -> None:
         for failure_phase in ('create', 'projection', 'native', 'config'):
             with self.subTest(failure_phase=failure_phase):

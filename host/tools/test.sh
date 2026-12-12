@@ -16,7 +16,7 @@ test_capture() {
         > "$test_run/logs/source-capture.log" 2>&1
     operation_call 'render test profile declaration' 30 stdio "${engine[@]}" compose --env-file /dev/null \
         --project-directory "$test_run/inputs/repository" -f "$test_run/inputs/repository/compose/images.yaml" \
-        config --no-path-resolution --format json > "$test_run/inputs/test-profiles.json"
+        config --no-path-resolution --format json > "$test_run/inputs/images.json"
     source "$test_tools/image_build.sh"
     image_current_inputs "$image_profile"
     operation_call 'select test environment' 30 stdio python3 -I -S -B \

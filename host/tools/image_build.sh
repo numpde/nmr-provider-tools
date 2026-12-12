@@ -7,18 +7,14 @@ build_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 if ! declare -F package_capture >/dev/null; then source "$build_tools/package.sh"; fi
 
 image_current_inputs() {
-    # Compose and Bake own parsing. Retain the selected role's current inputs
-    # once so tests and deployment can compare them with the published build.
+    # The caller's captured Compose declaration owns profile membership. Bake
+    # separately supplies each built profile's authored recipe.
     local image_profile=$1 selection_directory has_build
     selection_directory=$operation_record_run/inputs/image-selection/$image_profile
     mkdir -p -- "$selection_directory"
-    operation_call 'render current image declaration' 30 stdio "${engine[@]}" compose \
-        --project-directory "$operation_project_root" --env-file /dev/null \
-        -f "$operation_project_root/compose/images.yaml" config --no-path-resolution --format json \
-        > "$selection_directory/compose.json"
     has_build=$(python3 -I -S -B -c \
         'import json,sys; print("yes" if "build" in json.load(open(sys.argv[1]))["x-build-targets"][sys.argv[2]] else "no")' \
-        "$selection_directory/compose.json" "$image_profile")
+        "$operation_record_run/inputs/images.json" "$image_profile")
     if [[ $has_build == yes ]]; then
         operation_call 'render current image target' 30 stdio "${engine[@]}" buildx bake \
             -f "$operation_project_root/compose/images.yaml" --print "$image_profile" \
@@ -33,7 +29,7 @@ image_select_deployment() {
     local -a image_profiles=()
     operation_call 'render deployment build declarations' 30 stdio "${engine[@]}" compose \
         --project-directory "$root" --env-file /dev/null -f "$root/compose/images.yaml" \
-        config --no-path-resolution --format json > "$run/inputs/build-profiles.json"
+        config --no-path-resolution --format json > "$run/inputs/images.json"
     package_project deployment-profiles "$run"
     mapfile -d '' -t image_profiles < "$run/inputs/image-selection/profiles.argv"
     for image_profile in "${image_profiles[@]}"; do

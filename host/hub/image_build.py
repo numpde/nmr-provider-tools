@@ -818,7 +818,7 @@ def capture_tests(*, repository_root: Path, operation_run: Path) -> None:
 def select_test_image(*, repository_root: Path, operation_run: Path, profile_name: str, engine_endpoint: str) -> None:
     """A built application uses its published output; a library uses its declared environment."""
     captured_inputs = operation_run / 'inputs'
-    selected_service = read_record(captured_inputs / 'test-profiles.json')['x-build-targets'][profile_name]
+    selected_service = read_record(captured_inputs / 'images.json')['x-build-targets'][profile_name]
 
     if 'build' in selected_service:
         (captured_inputs / 'test-image.id').write_text(
@@ -964,7 +964,7 @@ def current_build_image(
     selection_inputs = selection_run / 'inputs'
     current_directory = selection_inputs / 'image-selection' / profile_name
     current_target = read_record(current_directory / 'target.json')['target'][profile_name]
-    current_service = read_record(current_directory / 'compose.json')['x-build-targets'][profile_name]
+    current_service = read_record(selection_inputs / 'images.json')['x-build-targets'][profile_name]
     current_request = read_record(selection_inputs / 'request.json')
     current_hub = read_pin(repository_root / 'hub/release.json')
 
@@ -1195,10 +1195,7 @@ def _deployment_selection_profiles(operation_run: Path) -> None:
     inputs = operation_run / 'inputs'
     selection = inputs / 'image-selection'
 
-    profiles = deployment_build_profiles(
-        read_record(inputs / 'rendered.json'),
-        read_record(inputs / 'build-profiles.json')
-    )
+    profiles = deployment_build_profiles(read_record(inputs / 'rendered.json'), read_record(inputs / 'images.json'))
 
     selection.mkdir(exist_ok=True)
     write_record(selection / 'services.json', profiles)
