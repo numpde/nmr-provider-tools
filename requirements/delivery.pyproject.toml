@@ -4,14 +4,14 @@
 name = "provider-core-delivery"
 version = "0"
 requires-python = ">=3.14"
-dependencies = ["provider-core[api]==0.17.26"]
+dependencies = ["provider-core[api]==0.17.28"]
 
 [tool.wheelhouse]
 index = "https://pypi.org/simple"
 
 [tool.wheelhouse.sources."provider-core"]
-wheel = "https://github.com/numpde/nmr-provider-tools/releases/download/v0.17.26/provider_core-0.17.26-py3-none-any.whl"
-sha256 = "f4c28e3d756001ce3c24dfa712578625a7e48d0bfc27b67fa65afa42ea586ddb"
+wheel = "https://github.com/numpde/nmr-provider-tools/releases/download/v0.17.28/provider_core-0.17.28-py3-none-any.whl"
+sha256 = "e382604a2d229b1d8ff289bb0b2f380be372805134b3770ded817a744c2bc255"
 
 [tool.wheelhouse.sources."nmr-diagnostics"]
 sha256 = "8f854147f053122a1126ff2694e3fb39bd6efc7a9319bdfd64520ff10e986794"
