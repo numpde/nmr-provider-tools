@@ -4,10 +4,16 @@ from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import AsyncMock, patch, sentinel
 
 from provider_core.execution_setup import ExecutionSettings, parse_resource_requirements
 from provider_core.process_wire import MAX_PAYLOAD_BYTES
 from provider_core.runner_session import RunnerSession
+from provider_core.scientific import Contribution
+
+
+def _construct_contribution(*, startup) -> Contribution:
+    return Contribution()
 
 
 def _configuration():
@@ -33,6 +39,51 @@ def _configuration():
 
 
 class ExecutionSetupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_process_class_and_factory_resolution_precedes_native_acquisition(self):
+        configuration = _configuration()
+        configuration['backend'] = 'process'
+        settings = ExecutionSettings(configuration)
+
+        def local_factory(*, startup):
+            return Contribution()
+
+        with tempfile.TemporaryDirectory() as root:
+            session = RunnerSession(
+                Path(root) / 'unused.sock',
+                role='science',
+                expected_lock_identity=(0, 0),
+                startup_seconds=2,
+                retirement_seconds=2,
+            )
+
+            async with settings.create_host(process_session=session) as host:
+                for constructor in (Contribution, _construct_contribution, local_factory):
+                    with self.subTest(constructor=constructor.__qualname__):
+                        with patch.object(host, 'start', new=AsyncMock(return_value=sentinel.contribution)) as start:
+                            arguments = dict(
+                                host=host,
+                                contribution_type=Contribution,
+                                constructor=constructor,
+                                startup={},
+                            )
+
+                            if constructor is local_factory:
+                                with self.assertRaises(ValueError):
+                                    await settings.start_contribution(**arguments)
+
+                                start.assert_not_awaited()
+                            else:
+                                result = await settings.start_contribution(**arguments)
+
+                                self.assertIs(sentinel.contribution, result)
+
+                                self.assertEqual(
+                                    f'{constructor.__module__}:{constructor.__qualname__}',
+                                    start.await_args.kwargs['constructor'],
+                                )
+
+                            self.assertFalse(session._connect_started)
+
     def test_settings_snapshot_is_independent_of_the_source_document(self):
         configuration = _configuration()
         before = deepcopy(configuration)

@@ -165,16 +165,18 @@ class ProcessExecutionHost:
             _raise_context_failure(original=exception, cleanup=cleanup)
 
     @staticmethod
-    def _member_path(contribution_type: type[Contribution]) -> str:
-        contribution_qualname = contribution_type.__qualname__
+    def _member_path(member: Callable[..., object]) -> str:
+        member_qualname = member.__qualname__
 
-        if not ("<locals>" not in contribution_qualname):
+        if not ("<locals>" not in member_qualname):
+            member_qualname = reprlib.repr(member_qualname)
+
             raise ValueError(
-                f"{reprlib.repr(contribution_qualname)=} must omit '<locals>'. "
-                f"Define the contribution class at module scope."
+                f"Cannot import function-local scientific member with {member_qualname=!s}. "
+                f"Define the contribution class or factory at module scope."
             )
 
-        return f"{contribution_type.__module__}:{contribution_qualname}"  # machine-string: The installed-member resolver requires module:qualified_name without expression labels.
+        return f"{member.__module__}:{member_qualname}"  # machine-string: The installed-member resolver requires module:qualified_name without expression labels.
 
     async def start(
         self,
