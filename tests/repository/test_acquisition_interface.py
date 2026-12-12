@@ -21,6 +21,7 @@ class AcquisitionInterfaceTests(unittest.TestCase):
         *,
         supplied_value: str,
         input_origin: str,
+        allow_system: bool = True,
         shell_prefix: str = '',
         shell_suffix: str = '',
     ) -> subprocess.CompletedProcess[str]:
@@ -28,12 +29,16 @@ class AcquisitionInterfaceTests(unittest.TestCase):
             [
                 'bash',
                 '-euc',
-                'source "$1" "$2"; shift 2; ' + shell_prefix + 'choose_network_interface "$1" "$2"; ' + shell_suffix,
+                'source "$1" "$2"; shift 2; '
+                + shell_prefix
+                + 'choose_network_interface "$1" "$2" "$3"; '
+                + shell_suffix,
                 'bash',
                 str(self.operator_path),
                 str(self.consumer_root),
                 supplied_value,
                 input_origin,
+                'true' if allow_system else 'false',
             ],
             env=os.environ | {'REPRO_EXPLICIT_INPUTS': 'NETWORK_INTERFACE', 'REPRO_NETWORK_INTERFACE': 'system'},
             cwd=self.consumer_root,
@@ -67,6 +72,33 @@ class AcquisitionInterfaceTests(unittest.TestCase):
                 self.assertEqual(2, chooser_process.returncode)
                 self.assertEqual('', chooser_process.stdout)
                 self.assertIn(expected_diagnostic, chooser_process.stderr)
+
+    def test_named_device_selection_does_not_offer_the_system_route(self) -> None:
+        for (supplied_value, expected_status) in (('system', 2), ('lo', 0)):
+            with self.subTest(supplied_value=supplied_value):
+                chooser_process = self._select_route(
+                    supplied_value=supplied_value,
+                    input_origin='command line',
+                    allow_system=False,
+                )
+
+                self.assertEqual(expected_status, chooser_process.returncode, chooser_process.stderr)
+                self.assertEqual('lo\n' if expected_status == 0 else '', chooser_process.stdout)
+
+                if expected_status != 0:
+                    self.assertIn('Invalid NETWORK_INTERFACE=system', chooser_process.stderr)
+
+    def test_missing_named_devices_refuses_before_prompt_or_free_input(self) -> None:
+        chooser_process = self._select_route(
+            supplied_value='',
+            input_origin='undefined',
+            allow_system=False,
+            shell_prefix='_network_interface_available() { return 1; }; choose() { printf forbidden; }; ',
+        )
+
+        self.assertEqual(2, chooser_process.returncode)
+        self.assertEqual('', chooser_process.stdout)
+        self.assertIn('No named network interface', chooser_process.stderr)
 
     def test_unavailable_and_shell_sensitive_names_never_run_commands(self) -> None:
         """Explicit route values are literal choices, never shell programs."""

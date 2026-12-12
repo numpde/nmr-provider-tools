@@ -429,6 +429,36 @@ class HubInstallationTests(unittest.TestCase):
         self.assertIn('acquisition_tool/source_download.py', (failed_record / 'logs/setup.stderr').read_text())
         self.assertEqual([], list((self.checkout / 'tmp').glob('*_update.in-progress')))
 
+    def test_cold_update_rejects_system_before_allocating_or_downloading(self) -> None:
+        """The issued cold front door only admits routes its downloader can bind."""
+        pin_path = self.checkout / 'hub/release.json'
+        previous_pin = pin_path.read_bytes()
+
+        rejected = subprocess.run(
+            [
+                'bash',
+                str(self.issued_source / 'acquisition_tool/maintain_source.sh'),
+                'update',
+                '--root',
+                str(self.checkout),
+                '--version',
+                self.update_version,
+            ],
+            cwd=self.checkout,
+            env=os.environ | {'NETWORK_INTERFACE_INPUT': 'system', 'NETWORK_INTERFACE_INPUT_ORIGIN': 'command line'},
+            start_new_session=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+
+        self.assertEqual(2, rejected.returncode, rejected.stderr)
+        self.assertIn('Invalid NETWORK_INTERFACE=system', rejected.stderr)
+        self.assertEqual(previous_pin, pin_path.read_bytes())
+        self.assertFalse((self.checkout / 'tmp').exists())
+        self.assertFalse(self.data_home.exists())
+
     def test_tool_update_publishes_the_resolved_existing_descriptor(self) -> None:
         """An explicit Tool update uses its resolver and existing build descriptor."""
         build_directory = self.checkout / 'builds'
