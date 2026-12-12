@@ -189,7 +189,7 @@ class PackageApplicationTests(unittest.TestCase):
         self.assertEqual(b'libfixture=1.0\n', (operation_run / 'inputs/os-packages.lock').read_bytes())
 
     def test_pending_stage_is_preferred_over_an_already_applied_equivalent(self) -> None:
-        """History does not force a menu when exactly one pending result exists."""
+        """Repeated identical stages and applied history do not create a real choice."""
         selected_stage = self.stage()
         first_apply = self.capture(operation='lock-apply')
 
@@ -199,6 +199,7 @@ class PackageApplicationTests(unittest.TestCase):
             selected_run=selected_stage
         )
 
+        self.stage(b'next reviewed bytes')
         pending_stage = self.stage(b'next reviewed bytes')
         next_apply = self.capture(operation='lock-apply')
 

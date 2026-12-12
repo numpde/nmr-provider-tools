@@ -468,8 +468,10 @@ make build PROFILE=<role> DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse
 Applying a stage uses its exact retained lock and current dependency intent. It
 does not need a wheel pool, acquired images or a resolver. Compatible stages can
 be shared by build-profile aliases of the same complete environment on the same
-engine. With several pending stages, select `STAGE` explicitly or choose from the
-terminal menu. Reapplying an already selected lock does not rewrite the file.
+engine. Byte-identical pending locks share one choice, using the newest stage.
+With distinct pending locks, select `STAGE` explicitly or choose from the terminal
+menu. Explicit `STAGE` can still select an older equivalent run for provenance.
+Reapplying an already selected lock does not rewrite the file.
 
 Acquisition uses the Tool's verified artifact publication. Offline checks and
 builds read the shared cache with networking disabled. Lock refresh is explicit;

@@ -537,7 +537,7 @@ def reviewed_lock_problem(
 
 
 def reviewed_lock_choices(*, repository_root: Path, operation_run: Path) -> list[str]:
-    """Offer compatible pending stages, or one already-applied equivalent result."""
+    """Offer distinct pending locks, or one already-applied equivalent result."""
     captured_inputs = operation_run / 'inputs'
     operation_request = read_record(captured_inputs / 'request.json')
     environment_inputs = read_record(captured_inputs / 'package.json')
@@ -550,16 +550,20 @@ def reviewed_lock_choices(*, repository_root: Path, operation_run: Path) -> list
             if reviewed_lock_problem(retained_run, operation_request, environment_inputs) is None:
                 candidates.append(
                     (
-                        retained_run.output_facts['sha256'] != environment_inputs['previous_lock_sha256'],
                         retained_run.completed_at,
                         retained_run.run_directory.name,
+                        retained_run.output_facts['sha256'],
                     )
                 )
 
     candidates.sort(reverse=True)
-    pending_stages = [run_name for (pending, _completed_at, run_name) in candidates if pending]
+    pending_stages = {}
 
-    return pending_stages or [run_name for (_pending, _completed_at, run_name) in candidates[:1]]
+    for (_completed_at, run_name, lock_sha256) in candidates:
+        if lock_sha256 != environment_inputs['previous_lock_sha256']:
+            pending_stages.setdefault(lock_sha256, run_name)
+
+    return list(pending_stages.values()) or ([run_name for (_completed_at, run_name, _sha256) in candidates[:1]])
 
 
 def apply_lock(*, repository_root: Path, operation_run: Path, selected_run: str | None) -> None:
