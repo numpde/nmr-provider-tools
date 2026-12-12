@@ -21,6 +21,7 @@ import stat
 import sys
 import tomllib
 import pathlib
+from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 from typing import Any
 
@@ -31,6 +32,7 @@ from provider_core.delivery_client import DeliveryClient, DeliveryEndpoint
 from provider_core.deployment_route import NamedRouteVolume, RouteProjectionRejected, render_api_route
 from provider_core.diagnostics import failure_evidence
 from provider_core.diagnostic_reporting import ReportingSettings
+from provider_core.policy_defaults import policy_default
 from provider_core.failure_projection import owned_details
 from provider_core.transport import require_unix_socket_path
 from provider_core.provider_proxy import LiveProxyConfiguration
@@ -45,9 +47,58 @@ from provider_core.validation.upstream.host_resolver import nameserver_tokens
 # repo-check: allow-module-constant
 CORE_PYTHON = "/usr/local/bin/python"
 
+# Docker grants this fixed process-reaping reserve after the configured health probe deadline.
+# repo-check: allow-module-constant
+HEALTHCHECK_CLEANUP_SECONDS = Decimal("5")
+
+# Docker's HealthConfig duration owner accepts 1ms through Go time.Duration's int64 nanosecond range.
+# repo-check: allow-module-constant
+HEALTHCHECK_MINIMUM_SECONDS = Decimal("0.001")
+
+# repo-check: allow-module-constant -- Go time.Duration stores signed nanoseconds.
+MAXIMUM_GO_DURATION_NANOSECONDS = (1 << 63) - 1
+
 
 class DeliveryDeploymentRejected(ValueError):
     """A code-owned grant refusal; arbitrary borrowed input is never its text."""
+
+
+def _compose_health_duration(seconds, *, cleanup_seconds=Decimal("0")):
+    """Serialize a fixed-point Docker/Go health duration without exponent notation."""
+
+    try:
+        duration = Decimal(str(seconds)) + Decimal(str(cleanup_seconds))
+    except (InvalidOperation, TypeError, ValueError, OverflowError) as cause:
+        raise DeliveryDeploymentRejected(
+            f"Cannot configure healthcheck duration: {seconds = }; {cleanup_seconds = } cannot be represented as seconds."
+        ) from cause
+
+    if not duration.is_finite():
+        raise DeliveryDeploymentRejected(f"Cannot configure healthcheck duration: {seconds = }; {cleanup_seconds = } must be finite.")
+
+    try:
+        (numerator, denominator) = duration.as_integer_ratio()
+    except (OverflowError, ValueError) as cause:
+        raise DeliveryDeploymentRejected(
+            f"Cannot configure healthcheck duration: {duration = }; {cleanup_seconds = } cannot be represented as seconds."
+        ) from cause
+
+    # Go's time.ParseDuration truncates fractional nanoseconds toward zero.
+    parsed_nanoseconds = (numerator * 1_000_000_000) // denominator
+
+    if parsed_nanoseconds < int(HEALTHCHECK_MINIMUM_SECONDS * Decimal(1_000_000_000)):
+        raise DeliveryDeploymentRejected(
+            f"Cannot configure healthcheck duration: {duration = }; {cleanup_seconds = } parses below "
+            f"{HEALTHCHECK_MINIMUM_SECONDS = } seconds minimum."
+        )
+
+    if parsed_nanoseconds > MAXIMUM_GO_DURATION_NANOSECONDS:
+        raise DeliveryDeploymentRejected(
+            f"Cannot configure healthcheck duration: {duration = }; {cleanup_seconds = } parses above "
+            f"{MAXIMUM_GO_DURATION_NANOSECONDS = } native nanoseconds maximum."
+        )
+
+    return f"{format(duration.normalize(), 'f')}s"
 
 
 def _details(error, text, diagnostic_window):
@@ -174,6 +225,7 @@ def daemon_configuration(definition):
         "schema_id": "provider-core.delivery.v1",
         "state_directory": "/state",
         "request_seconds": definition.request_seconds,
+        "maximum_connections": policy_default("delivery_intake", "maximum_connections"),
         "retry_initial_seconds": definition.retry_initial_seconds,
         "retry_max_seconds": definition.retry_max_seconds,
         "limits": definition.limits,
@@ -452,8 +504,11 @@ def render_shared(
             "--status-directory",
             "/run",
         ],
-        "interval": f"{proxy_settings.health_interval_seconds:g}s",  # machine-string: Compose parses this duration in seconds.
-        "timeout": f"{proxy_settings.health_timeout_seconds + 5:g}s",  # machine-string: Docker needs the admitted health budget plus five seconds for process cleanup.
+        "interval": _compose_health_duration(proxy_settings.health_interval_seconds),
+        "timeout": _compose_health_duration(
+            proxy_settings.health_timeout_seconds,
+            cleanup_seconds=HEALTHCHECK_CLEANUP_SECONDS,
+        ),
         "retries": 3,
     }
 

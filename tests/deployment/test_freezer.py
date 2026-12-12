@@ -13,11 +13,16 @@ import sys
 import tempfile
 import unittest
 import pathlib
+from decimal import Decimal
 from unittest.mock import patch
 
 from tests.unit.normative.test_deployment_binding import definition
 
-specification = importlib.util.spec_from_file_location("delivery_deployment", "/opt/provider-tools/delivery_deployment.py")
+specification = importlib.util.spec_from_file_location(
+    "delivery_deployment",
+    "/opt/provider-tools/delivery_deployment.py"
+)
+
 freezer = importlib.util.module_from_spec(specification)
 
 specification.loader.exec_module(freezer)
@@ -32,7 +37,13 @@ class InstalledDeploymentTests(unittest.TestCase):
 
         (self.uid, self.gid) = (os.geteuid(), os.getegid())
         self.binding_file = self.root / "definition.toml"
-        self.raw = definition(1).replace(b"uid = 65532", f"uid = {self.uid}".encode()).replace(b"gid = 65532", f"gid = {self.gid}".encode())
+
+        self.raw = (
+            definition(1)
+            .replace(b"uid = 65532", f"uid = {self.uid}".encode())
+            .replace(b"gid = 65532", f"gid = {self.gid}".encode())
+        )
+
         self.image = "sha256:" + "a" * 64
 
     def write_definition(self, raw):
@@ -44,6 +55,52 @@ class InstalledDeploymentTests(unittest.TestCase):
         (selected, checksum) = freezer.read_definition(self.binding_file)
 
         return freezer.render(selected, self.binding_file, self.image, checksum)
+
+    def test_healthcheck_durations_are_canonical_and_fit_docker_duration_range(self):
+        for (seconds, expected) in (
+            (1_000_000.0, "1000000s"),
+            (1e-3, "0.001s"),
+            (1.25, "1.25s"),
+            (1.234567890123, "1.234567890123s"),
+        ):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(expected, freezer._compose_health_duration(seconds))
+
+        maximum_seconds = Decimal(freezer.MAXIMUM_GO_DURATION_NANOSECONDS) / Decimal(1_000_000_000)
+
+        self.assertEqual(
+            f"{format(maximum_seconds, 'f')}s",
+            freezer._compose_health_duration(maximum_seconds),
+        )
+
+        almost_one_nanosecond_over_maximum = maximum_seconds + Decimal("0.0000000009")
+
+        self.assertEqual(
+            f"{format(almost_one_nanosecond_over_maximum.normalize(), 'f')}s",
+            freezer._compose_health_duration(almost_one_nanosecond_over_maximum),
+        )
+
+        largest_probe_seconds = maximum_seconds - freezer.HEALTHCHECK_CLEANUP_SECONDS
+
+        self.assertEqual(
+            f"{format(maximum_seconds, 'f')}s",
+            freezer._compose_health_duration(
+                largest_probe_seconds,
+                cleanup_seconds=freezer.HEALTHCHECK_CLEANUP_SECONDS,
+            ),
+        )
+
+        for (seconds, cleanup_seconds) in (
+            (Decimal("0.000999"), Decimal("0")),
+            (maximum_seconds + Decimal("0.000000001"), Decimal("0")),
+            (
+                largest_probe_seconds + Decimal("0.000000001"),
+                freezer.HEALTHCHECK_CLEANUP_SECONDS,
+            ),
+        ):
+            with self.subTest(seconds=seconds, cleanup_seconds=cleanup_seconds):
+                with self.assertRaises(freezer.DeliveryDeploymentRejected):
+                    freezer._compose_health_duration(seconds, cleanup_seconds=cleanup_seconds)
 
     def test_long_derived_daemon_socket_refuses_before_recipe_or_secret_reads(self):
         self.write_definition(self.raw.replace(b"delivery.sock", b"s" * 40 + b".sock"))
@@ -71,7 +128,12 @@ class InstalledDeploymentTests(unittest.TestCase):
         self.assertEqual(2, len(initializer["volumes"]))
         self.assertNotIn("--control", initializer["command"])
         self.assertTrue(all(("-control-" not in name) for name in plan["volumes"]))
-        proxy = next(service for (name, service) in plan["services"].items() if (name.startswith("api-")) and (not name.startswith("api-init-")))
+
+        proxy = next(
+            service
+            for (name, service) in plan["services"].items()
+            if (name.startswith("api-")) and (not name.startswith("api-init-"))
+        )
 
         self.assertEqual("host", proxy["network_mode"])
         self.assertEqual("INFO", proxy["command"][proxy["command"].index("--log-level") + 1])
@@ -89,21 +151,43 @@ class InstalledDeploymentTests(unittest.TestCase):
 
         self.assertEqual({str(self.binding_file), "/synthetic/signing.json"}, {mount["source"] for mount in inputs})
         self.assertTrue(all(mount["read_only"] for mount in inputs))
-        self.assertTrue(all(mount["read_only"] for mount in daemon["volumes"] if mount["target"].startswith("/routes/")))
+
+        self.assertTrue(
+            all(
+                mount["read_only"]
+                for mount in daemon["volumes"]
+                if mount["target"].startswith("/routes/")
+            )
+        )
+
         self.assertEqual(checksum, daemon["command"][-1])
         projected = freezer.daemon_configuration(selected)
 
         self.assertEqual("/grants/synthetic/signing.json", projected["bindings"][0]["api"]["credential_file"])
 
     def test_shared_ca_is_one_daemon_grant_across_independent_bindings(self):
-        raw = definition(2).replace(b"uid = 65532", f"uid = {self.uid}".encode()).replace(b"gid = 65532", f"gid = {self.gid}".encode())
-        raw = raw.replace(b'credential_file = "/synthetic/signing.json"', b'credential_file = "/synthetic/first.json"', 1)
-        raw = raw.replace(b'credential_file = "/synthetic/signing.json"', b'credential_file = "/synthetic/second.json"', 1)
+        raw = (
+            definition(2)
+            .replace(b"uid = 65532", f"uid = {self.uid}".encode())
+            .replace(b"gid = 65532", f"gid = {self.gid}".encode())
+        )
+
+        raw = raw.replace(
+            b'credential_file = "/synthetic/signing.json"',
+            b'credential_file = "/synthetic/first.json"',
+            1
+        )
+
+        raw = raw.replace(
+            b'credential_file = "/synthetic/signing.json"',
+            b'credential_file = "/synthetic/second.json"',
+            1
+        )
 
         raw = raw.replace(
             b"[bindings.route]",
             b'ca_file = "/synthetic/shared-ca.pem"\n'
-            b"[bindings.route]",
+            b'[bindings.route]',
         )
 
         plan = self.render(raw)
@@ -124,17 +208,35 @@ class InstalledDeploymentTests(unittest.TestCase):
 
                     raw = raw.replace(b"api.example=127.0.0.1", b"api.example=172.18.0.5")
                 else:
-                    raw = self.raw.replace(b'mode = "mapped"', b'mode = "external"').replace(b'addresses = ["api.example=127.0.0.1"]', b'resolver_file = "/synthetic/resolver"')
+                    raw = (
+                        self.raw
+                        .replace(b'mode = "mapped"', b'mode = "external"')
+                        .replace(
+                            b'addresses = ["api.example=127.0.0.1"]',
+                            b'resolver_file = "/synthetic/resolver"'
+                        )
+                    )
 
                 plan = self.render(raw)
-                proxy = next(service for (name, service) in plan["services"].items() if (name.startswith("api-")) and (not name.startswith("api-init-")))
+
+                proxy = next(
+                    service
+                    for (name, service) in plan["services"].items()
+                    if (name.startswith("api-")) and (not name.startswith("api-init-"))
+                )
 
                 if mode == "local":
                     self.assertNotIn("network_mode", proxy)
                     self.assertEqual([{"external": True, "name": "b" * 64}], list(plan["networks"].values()))
                 else:
                     self.assertIn("/etc/resolv.conf", [mount["target"] for mount in proxy["volumes"]])
-                    self.assertTrue(all((mount["source"] != "/synthetic/resolver") for mount in plan["services"]["delivery"]["volumes"]))
+
+                    self.assertTrue(
+                        all(
+                            (mount["source"] != "/synthetic/resolver")
+                            for mount in plan["services"]["delivery"]["volumes"]
+                        )
+                    )
 
     def test_initializer_preserves_correct_nonempty_queue_and_ipc_roots(self):
         queue = self.root / "queue"
@@ -172,7 +274,22 @@ class InstalledDeploymentTests(unittest.TestCase):
 
         self.assertEqual(0, completed_process.returncode, msg=completed_process.stderr)
         self.write_definition(self.raw.replace(b'interface = "lo"', b'interface = 42'))
-        completed_process = subprocess.run([*command, "render", "--definition", str(self.binding_file), "--source", str(self.binding_file), "--image", self.image], capture_output=True, text=True, check=False)
+
+        completed_process = subprocess.run(
+            [
+                *command,
+                "render",
+                "--definition",
+                str(self.binding_file),
+                "--source",
+                str(self.binding_file),
+                "--image",
+                self.image,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
         self.assertEqual(2, completed_process.returncode, msg=completed_process.stderr)
         self.assertIn("interface", json.loads(completed_process.stderr)["message"])
