@@ -107,13 +107,10 @@ operation_call 'render checkpoint grants' 30 stdio "${engine[@]}" compose \
     --project-directory "$weights_source" --env-file /dev/null \
     -f "$weights_source/compose/weights.yaml" -f "$weights_source/model/weights.yaml" \
     config --format json > "$weights_run/inputs/compose.json" 2> "$weights_run/logs/compose.log"
-operation_call 'render checkpoint base' 30 stdio "${engine[@]}" compose \
-    --project-directory "$weights_source" --env-file /dev/null \
-    -f "$weights_source/compose/images.yaml" config --format json \
-    > "$weights_run/inputs/images.json" 2> "$weights_run/logs/images.log"
+source "$weights_tools/image_build.sh"
+image_capture_declaration "$weights_source" 2> "$weights_run/logs/images.log"
 if [[ $weights_action == verify || $weights_action == sanitize ]]; then
-    source "$weights_tools/image_build.sh"
-    image_current_inputs weights-sanitize
+    image_current_inputs weights-sanitize "$weights_source"
 fi
 operation_call 'project checkpoint phases' 30 stdio python3 -I -S -B \
     "$weights_tools/../hub/weights.py" prepare "$weights_run" "$weights_action"

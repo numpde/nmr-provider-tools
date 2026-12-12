@@ -35,6 +35,116 @@ from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -
 
 
 class CheckerOperationTests(unittest.TestCase):
+    def test_image_declarations_support_direct_snapshot_and_retrying_callers(self) -> None:
+        """Reuse one complete declaration without mixing live and captured recipes."""
+        engine_script = self.directory / 'declaration-engine.py'
+
+        engine_script.write_text(r'''
+import json, os, pathlib, sys
+arguments = sys.argv[1:]
+with pathlib.Path(os.environ['DECLARATION_TRACE']).open('a') as trace:
+    trace.write(json.dumps(arguments) + '\n')
+if arguments[0] == 'compose':
+    failure = pathlib.Path(os.environ['DECLARATION_FAILURE'])
+    if failure.exists():
+        failure.unlink()
+        print('{incomplete')
+        raise SystemExit(23)
+declaration = json.loads(pathlib.Path(arguments[arguments.index('-f') + 1]).read_text())
+if arguments[0] == 'compose':
+    print(json.dumps(declaration))
+else:
+    profile = arguments[-1]
+    print(json.dumps({'target': {profile: declaration['x-build-targets'][profile]['build']}}))
+''')
+
+        program = r'''set -euo pipefail
+source "$1/host/tools/image_build.sh"
+operation_project_root=$2 operation_record_run=$3
+engine=("$4" "$5")
+operation_call() { shift 3; "$@"; }
+if [[ $6 == retry ]]; then
+    if image_current_inputs worker; then exit 97; else [[ $? == 23 ]]; fi
+    [[ ! -e $operation_record_run/inputs/images.json ]]
+fi
+for profile in worker observer; do
+    if [[ $6 == snapshot ]]; then image_current_inputs "$profile" "$7";
+    else image_current_inputs "$profile"; fi
+done
+'''
+
+        for scenario in ('direct', 'snapshot', 'retry'):
+            with self.subTest(scenario=scenario):
+                case = self.directory / scenario
+                live = case / 'live'
+                snapshot = case / 'snapshot'
+                run = case / 'run'
+                inputs = run / 'inputs'
+
+                inputs.mkdir(parents=True)
+
+                for (source, dockerfile) in ((live, 'live.Dockerfile'), (snapshot, 'snapshot.Dockerfile')):
+                    declaration = {
+                        'x-build-targets': {
+                            profile: {'build': {'context': '.', 'dockerfile': dockerfile}}
+                            for profile in ('worker', 'observer')
+                        }
+                    }
+
+                    (source / 'compose').mkdir(parents=True)
+                    (source / 'compose/images.yaml').write_text(json.dumps(declaration))
+
+                if scenario == 'snapshot':
+                    (inputs / 'images.json').write_text(json.dumps(declaration))
+
+                failure = case / 'fail-capture'
+
+                if scenario == 'retry':
+                    failure.touch()
+
+                trace = case / 'engine.jsonl'
+
+                completed = subprocess.run(
+                    [
+                        '/bin/bash',
+                        '-c',
+                        program,
+                        'declaration-capture',
+                        str(ROOT),
+                        str(live),
+                        str(run),
+                        sys.executable,
+                        str(engine_script),
+                        scenario,
+                        str(snapshot),
+                    ],
+                    env=os.environ | {'DECLARATION_TRACE': str(trace), 'DECLARATION_FAILURE': str(failure)},
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                    timeout=15,
+                )
+
+                self.assertEqual(0, completed.returncode, completed.stderr)
+                commands = [json.loads(line) for line in trace.read_text().splitlines()]
+
+                self.assertEqual(
+                    {'direct': 1, 'snapshot': 0, 'retry': 2}[scenario],
+                    sum(
+                        (command[0] == 'compose')
+                        for command in commands
+                    ),
+                )
+
+                source = snapshot if scenario == 'snapshot' else live
+
+                for profile in ('worker', 'observer'):
+                    target = read_record(inputs / f'image-selection/{profile}/target.json')['target'][profile]
+
+                    self.assertEqual(f'{source.name}.Dockerfile', target['dockerfile'])
+
+                self.assertFalse((inputs / 'images.json.partial').exists())
+
     def test_test_image_admission_matches_selection_before_recording(self) -> None:
         """An inspected ID must match the selection, leaving the result intact on rejection."""
         selected_image_id = 'sha256:' + 'a' * 64

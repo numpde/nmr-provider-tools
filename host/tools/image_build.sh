@@ -6,18 +6,29 @@ build_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # re-entering package.sh's direct CLI when that already-loaded owner calls us.
 if ! declare -F package_capture >/dev/null; then source "$build_tools/package.sh"; fi
 
+image_capture_declaration() {
+    local declaration_root=$1 declaration=$operation_record_run/inputs/images.json
+    [[ ! -e $declaration ]] || return 0
+    operation_call 'render image declarations' 30 stdio "${engine[@]}" compose \
+        --project-directory "$declaration_root" --env-file /dev/null \
+        -f "$declaration_root/compose/images.yaml" config --no-path-resolution --format json \
+        > "$declaration.partial" || return "$?"
+    mv -- "$declaration.partial" "$declaration"
+}
+
 image_current_inputs() {
     # The caller's captured Compose declaration owns profile membership. Bake
     # separately supplies each built profile's authored recipe.
-    local image_profile=$1 selection_directory has_build
+    local image_profile=$1 declaration_root=${2-$operation_project_root} selection_directory has_build
+    image_capture_declaration "$declaration_root" || return "$?"
     selection_directory=$operation_record_run/inputs/image-selection/$image_profile
     mkdir -p -- "$selection_directory"
     has_build=$(python3 -I -S -B -c \
         'import json,sys; print("yes" if "build" in json.load(open(sys.argv[1]))["x-build-targets"][sys.argv[2]] else "no")' \
-        "$operation_record_run/inputs/images.json" "$image_profile")
+        "$operation_record_run/inputs/images.json" "$image_profile") || return "$?"
     if [[ $has_build == yes ]]; then
         operation_call 'render current image target' 30 stdio "${engine[@]}" buildx bake \
-            -f "$operation_project_root/compose/images.yaml" --print "$image_profile" \
+            -f "$declaration_root/compose/images.yaml" --print "$image_profile" \
             > "$selection_directory/target.json"
     fi
 }
@@ -27,9 +38,7 @@ image_select_deployment() {
     # override. Membership comes from its retained rendered deployment graph.
     local image_profile run=$operation_record_run root=$operation_project_root
     local -a image_profiles=()
-    operation_call 'render deployment build declarations' 30 stdio "${engine[@]}" compose \
-        --project-directory "$root" --env-file /dev/null -f "$root/compose/images.yaml" \
-        config --no-path-resolution --format json > "$run/inputs/images.json"
+    image_capture_declaration "$root"
     package_project deployment-profiles "$run"
     mapfile -d '' -t image_profiles < "$run/inputs/image-selection/profiles.argv"
     for image_profile in "${image_profiles[@]}"; do
