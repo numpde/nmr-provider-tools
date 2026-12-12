@@ -252,23 +252,26 @@ def normalize_sdist(path: pathlib.Path) -> None:
     with tempfile.TemporaryDirectory(prefix="sdist-normalize-", dir=path.parent) as temporary:
         normalized_path = pathlib.Path(temporary) / "archive.tar.gz"
 
-        with tarfile.open(path, "r:gz") as source_archive, normalized_path.open("xb") as output:
-            with gzip.GzipFile(fileobj=output, mode="wb", filename="", mtime=315532800) as compressed:
-                with tarfile.open(fileobj=compressed, mode="w") as normalized_archive:
-                    for member in sorted(source_archive.getmembers(), key=lambda member: member.name):
-                        if not (member.isfile() or member.isdir()):
-                            raise ValueError(f"{reprlib.repr(member.name)=} should be a regular file or directory; {member.type=}")
+        with (
+            tarfile.open(path, "r:gz") as source_archive,
+            normalized_path.open("xb") as output,
+            gzip.GzipFile(fileobj=output, mode="wb", filename="", mtime=315532800) as compressed,
+            tarfile.open(fileobj=compressed, mode="w") as normalized_archive,
+        ):
+            for member in sorted(source_archive.getmembers(), key=lambda member: member.name):
+                if not (member.isfile() or member.isdir()):
+                    raise ValueError(f"{reprlib.repr(member.name)=} should be a regular file or directory; {member.type=}")
 
-                        member.uid = member.gid = 0
-                        member.uname = member.gname = ""
-                        member.mtime = 315532800
-                        member.pax_headers = {}
+                member.uid = member.gid = 0
+                member.uname = member.gname = ""
+                member.mtime = 315532800
+                member.pax_headers = {}
 
-                        if member.isfile():
-                            with source_archive.extractfile(member) as member_content:
-                                normalized_archive.addfile(member, member_content)
-                        else:
-                            normalized_archive.addfile(member)
+                if member.isfile():
+                    with source_archive.extractfile(member) as member_content:
+                        normalized_archive.addfile(member, member_content)
+                else:
+                    normalized_archive.addfile(member)
 
         normalized_path.replace(path)
 
