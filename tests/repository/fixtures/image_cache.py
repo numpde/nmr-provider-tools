@@ -136,11 +136,75 @@ def check(run: Path) -> None:
     )
 
 
+def check_shared_owner(repository_root: Path, run: Path, shared_image: str) -> None:
+    """Require actual reference release while another producer retains the bytes."""
+    sys.path.insert(0, str(repository_root / 'host'))
+    from hub.image_identity import build_output_tag
+
+    shared_owner = run / 'inputs/shared-owner'
+    own_tag = build_output_tag(repository_root, 'identity')
+    other_tag = build_output_tag(shared_owner, 'identity')
+    observed = json.loads((run / 'outputs/shared-owner/image.json').read_text())
+    public_tags = json.loads((run / 'inputs/cache-platform.json').read_text())['target']['identity']['tags']
+    retained_tags = {own_tag, *public_tags}
+
+    if not (
+        (observed['Id'] == shared_image) and
+        retained_tags.issubset(observed['RepoTags'] or []) and
+        (other_tag not in (observed['RepoTags'] or []))
+    ):
+        raise ValueError(f'Cannot qualify shared image ownership: {observed=}, {retained_tags=}, {other_tag=}')
+
+    other_repository = other_tag.rsplit(':', 1)[0]
+
+    if any(name.startswith(other_repository + '@') for name in observed['RepoDigests'] or []):
+        raise ValueError('Cannot qualify shared image ownership: retired producer digest references remain')
+
+    builds = list((shared_owner / 'tmp').glob('*_build'))
+    retirements = list((shared_owner / 'tmp').glob('*_retire'))
+
+    if (len(builds) != 1) or (len(retirements) != 1):
+        raise ValueError(f'Cannot qualify shared image ownership: expected one completed producer and retirement, {builds=}, {retirements=}')
+
+    facts = json.loads((builds[0] / 'images.json').read_text())
+    retirement = json.loads((retirements[0] / 'retirement.json').read_text())
+
+    if not (
+        ({
+            image['id']
+            for image in facts['images']
+        } == {shared_image}) and
+        (other_tag in {
+            image['tag']
+            for image in facts['images']
+        }) and
+        (other_tag in retirement.get('removed', [])) and
+        (retirement['outcome'] == 'success') and
+        not facts.get('images_retired')
+    ):
+        raise ValueError(f'Cannot qualify shared image ownership: producer and removal receipts do not establish separate reference and content lifetimes, {facts=}, {retirement=}')
+
+    (run / 'outputs/shared-owner/qualification.json').write_text(
+        json.dumps(
+            {
+                'shared_image': shared_image,
+                'retained_reference': own_tag,
+                'released_reference': other_tag,
+                'content_retired': False,
+            },
+            indent=2,
+        )
+        + '\n'
+    )
+
+
 if __name__ == '__main__':
     match sys.argv[1:]:
         case ['prepare', run_directory, recipe_path, base_image_id, native_platform_tag]:
             prepare(Path(run_directory), Path(recipe_path), base_image_id, native_platform_tag)
         case ['check', run_directory]:
             check(Path(run_directory))
+        case ['shared', repository_directory, run_directory, shared_image_id]:
+            check_shared_owner(Path(repository_directory), Path(run_directory), shared_image_id)
         case _:
             raise SystemExit('Use image_cache.py prepare RUN RECIPE BASE PLATFORM or check RUN through the native image qualification owner')

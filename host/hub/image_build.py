@@ -604,7 +604,7 @@ def environment_plan(
     )
 
 
-def prepare_build_aliases(operation_run: Path, plan_filename: str) -> None:
+def prepare_build_aliases(operation_run: Path, plan_filename: str, profile_name: str) -> None:
     """Bind captured image IDs to temporary local references BuildKit can resolve.
 
     Image IDs remain the input authority. The shell admits each temporary tag
@@ -613,6 +613,10 @@ def prepare_build_aliases(operation_run: Path, plan_filename: str) -> None:
     captured_inputs = operation_run / 'inputs'
     build_plan = read_record(captured_inputs / plan_filename)
     image_aliases: dict[str, str] = {}
+
+    output_target = build_plan['target'][profile_name]
+    retention_tag = image_identity.build_output_tag(operation_run.parent.parent, profile_name)
+    output_target['tags'] = list(dict.fromkeys([*output_target.get('tags', []), retention_tag]))
 
     for target_plan in build_plan['target'].values():
         for (context_name, context_reference) in target_plan.get('contexts', {}).items():
@@ -1506,8 +1510,8 @@ def main(phase_arguments: list[str]) -> None:
             _deployment_selection_override(Path(operation_directory))
         case ['deployment-inspection-images', operation_directory, output_path, *references]:
             _deployment_inspection_images(Path(operation_directory), Path(output_path), references)
-        case ['build-aliases', operation_directory, plan_filename]:
-            prepare_build_aliases(Path(operation_directory), plan_filename)
+        case ['build-aliases', operation_directory, plan_filename, profile_name]:
+            prepare_build_aliases(Path(operation_directory), plan_filename, profile_name)
         case ['select', repository_directory, operation_directory, *selection_arguments]:
             complete_environment.package_selection(
                 repository_root=Path(repository_directory),

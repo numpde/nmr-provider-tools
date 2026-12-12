@@ -1,9 +1,29 @@
 """Immutable external image identities and retained acquisition lookup."""
 
+import hashlib
+import os
 import re
 from pathlib import Path
 
 from hub.work import run_lock, run_snapshot
+
+
+# Reserved for producer-owned retention references, separate from Compose names.
+# repo-check: allow-module-constant
+BUILD_REPOSITORY_PREFIX = 'nmr-provider-tools/build/'
+
+
+def build_output_tag(repository_root: Path, profile_name: str) -> str:
+    """Keep one durable retention reference per checkout and build profile."""
+    scope = os.fsencode(repository_root.resolve()) + b'\0' + profile_name.encode()
+
+    return BUILD_REPOSITORY_PREFIX + hashlib.sha256(scope).hexdigest() + ':local'
+
+
+def is_build_repository(repository: str) -> bool:
+    """Recognize the reserved producer namespace without granting ownership."""
+
+    return (re.fullmatch(re.escape(BUILD_REPOSITORY_PREFIX) + '[0-9a-f]{64}', repository) is not None)
 
 
 def image_id(digest_text: object) -> str:

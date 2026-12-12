@@ -17,7 +17,7 @@ from tools.container_guard import require_container
 
 require_container()
 
-from hub import image_build, image_retirement, work  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub import image_build, image_identity, image_retirement, work  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.fixtures.hub import issued_hub  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
@@ -45,6 +45,71 @@ class ImageRetirementTests(unittest.TestCase):
         inspected_images = image_retirement.metadata(json.dumps(newly_created))
 
         self.assertEqual([self.image_id], image_retirement.select_images(inspected_images, self.ownership))
+
+    def test_build_retention_names_are_stable_per_checkout_and_profile(self) -> None:
+        """Cache hits reuse one name while distinct producers keep separate claims."""
+
+        with tempfile.TemporaryDirectory() as directory_name:
+            checkout_root = pathlib.Path(directory_name)
+            observed_tags = []
+
+            for run_name in ('first', 'second'):
+                operation_run = checkout_root / 'tmp' / run_name
+                inputs = operation_run / 'inputs'
+
+                inputs.mkdir(parents=True)
+                work.write_record(inputs / 'bake.json', {'target': {'provider': {'tags': [self.owned_tag]}}})
+                image_build.prepare_build_aliases(operation_run, 'bake.json', 'provider')
+                observed_tags.append(work.read_record(inputs / 'build-execution.json')['target']['provider']['tags'])
+
+            retention_tag = image_identity.build_output_tag(checkout_root, 'provider')
+
+            self.assertEqual([[self.owned_tag, retention_tag]] * 2, observed_tags)
+            self.assertNotEqual(retention_tag, image_identity.build_output_tag(checkout_root, 'worker'))
+            self.assertNotEqual(retention_tag, image_identity.build_output_tag(checkout_root / 'clone', 'provider'))
+
+    def test_shared_image_releases_only_owned_private_repository_groups(self) -> None:
+        """An external claim preserves bytes and public names without pinning our claim."""
+        private_tag = image_identity.build_output_tag(pathlib.Path('/fixture/owner'), 'provider')
+        private_repository = image_retirement.reference_repository(private_tag)
+        private_digest = private_repository + '@' + self.image_id
+        foreign_tag = image_identity.build_output_tag(pathlib.Path('/fixture/other-owner'), 'provider')
+        ownership = {'owned': {self.image_id: [self.owned_tag, private_tag, private_digest]}, 'protected': []}
+
+        shared_image = self.image | {
+            'RepoTags': [self.owned_tag, private_tag, foreign_tag],
+            'RepoDigests': [private_digest],
+        }
+
+        self.assertEqual(
+            [(self.image_id, private_tag), (self.image_id, private_digest)],
+            image_retirement.removal_targets([shared_image], ownership),
+        )
+
+        for unknown_same_repository in (private_repository + ':external', private_repository + '@sha256:' + 'f' * 64):
+            with self.subTest(unknown_same_repository=unknown_same_repository):
+                protected_group = shared_image | {'RepoTags': shared_image['RepoTags'] + [unknown_same_repository]}
+
+                self.assertEqual([], image_retirement.removal_targets([protected_group], ownership))
+
+        self.assertEqual(
+            [],
+            image_retirement.removal_targets([shared_image], ownership | {'protected': [self.image_id]}),
+        )
+
+        rebound_image = shared_image | {'Id': 'sha256:' + 'e' * 64}
+
+        self.assertEqual([], image_retirement.removal_targets([rebound_image], ownership))
+
+    def test_owned_reference_remains_eligible_after_another_owned_alias_is_removed(self) -> None:
+        """Untagging must converge even when the remaining image becomes ID-removable."""
+        private_tag = image_identity.build_output_tag(pathlib.Path('/fixture/owner'), 'provider')
+        ownership = {'owned': {self.image_id: [self.owned_tag, private_tag]}, 'protected': []}
+        initial_image = self.image | {'RepoTags': [self.owned_tag, private_tag]}
+        remaining_image = self.image | {'RepoTags': [private_tag]}
+
+        self.assertIn((self.image_id, private_tag), image_retirement.removal_targets([initial_image], ownership))
+        self.assertIn((self.image_id, private_tag), image_retirement.removal_targets([remaining_image], ownership))
 
     def test_digest_admission_distinguishes_new_native_aliases_from_existing_and_foreign_names(self) -> None:
         """A build claims only new native aliases of its exact declared output."""
@@ -458,7 +523,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
         ):
             shutil.copyfile(ROOT / 'host/tools' / source_filename, tools_directory / source_filename)
 
-        for source_filename in ('__init__.py', 'image_retirement.py', 'work.py'):
+        for source_filename in ('__init__.py', 'image_retirement.py', 'image_identity.py', 'work.py'):
             shutil.copyfile(ROOT / 'host/hub' / source_filename, hub_directory / source_filename)
 
         client_path = tools_directory / 'docker_client.sh'

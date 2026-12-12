@@ -35,6 +35,18 @@ sys.argv = [str(script), *sys.argv[2:]]
 runpy.run_path(str(script), run_name="__main__")
 ' "$root" "$@"
 }
+source "$root/host/tools/image_build.sh"
+if [[ ${1-} == --shared-owner ]]; then
+    # A second real checkout owns the same runnable bytes through its own
+    # stable reference. Its normal finish path must release only that claim.
+    operation_begin --exclusive "$2" build identity images.json
+    operation_retired_receipt=$5
+    cp -- "$3" "$operation_record_run/inputs/shared.json"
+    printf '%s\0' "$4" > "$operation_record_run/inputs/borrowed-contexts.argv"
+    image_build_run identity shared.json
+    require_committed_candidate
+    exit 0
+fi
 operation_begin --exclusive "$root" test images-identity result.json
 [[ $operation_source_revision == "$candidate_revision" ]] || {
     printf '%s\n' 'Cannot qualify image owners: the source revision changed before the operation captured its candidate.' >&2
@@ -68,8 +80,6 @@ IFS= read -r base_reference < "$run/inputs/identity-base.ref"
 package_project acquired-image "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$base_reference" > "$run/inputs/identity-base.id"
 read -r base_image < "$run/inputs/identity-base.id"
 
-# The same-checkout package and operation owners are already loaded.
-source "$root/host/tools/image_build.sh"
 cat > "$fixture/Dockerfile" <<'EOF_DOCKERFILE'
 ARG PYTHON_BASE
 FROM ${PYTHON_BASE}
@@ -179,9 +189,25 @@ done
 python3 -I -S -B "$source_root/tests/repository/fixtures/image_cache.py" check "$run"
 
 read -r installed_image < "$run/outputs/cache/cache-portable.image-id"
+read -r shared_image < "$run/outputs/cache/cache-platform.image-id"
+shared_owner=$run/inputs/shared-owner
+mkdir -p -- "$shared_owner/compose" "$shared_owner/hub" "$run/outputs/shared-owner"
+cp -- "$root/hub/release.json" "$shared_owner/hub/release.json"
+# No declared current profile keeps the second producer's temporary claim.
+printf 'services: {}\n' > "$shared_owner/compose/images.yaml"
+operation_call --controller --acquisition-receipt "$run/inputs/shared-owner.retired" \
+    'shared image ownership qualification' untimed stdio \
+    bash "$root/host/tools/image_identity_test.sh" --shared-owner "$shared_owner" \
+    "$run/inputs/cache-platform.json" "$run/inputs" "$run/inputs/shared-owner.retired" \
+    > "$run/outputs/shared-owner/build.log" 2>&1
+operation_read 'inspect shared image references' "${engine[@]}" image inspect \
+    --format '{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},"RepoDigests":{{json .RepoDigests}}}' \
+    "$shared_image" > "$run/outputs/shared-owner/image.json"
+operation_call 'verify shared reference retirement' untimed stdio python3 -I -S -B \
+    "$source_root/tests/repository/fixtures/image_cache.py" shared "$root" "$run" "$shared_image"
 image_probe "$installed_image" python -I -B -c \
     'import sys,cache_native_probe,cache_portable_probe; assert cache_native_probe.VALUE==sys.argv[1]; assert cache_portable_probe.VALUE==sys.argv[2]' \
     "$run_nonce:native-a" "$run_nonce:portable-b"
 require_committed_candidate
 
-printf -v operation_success 'Runnable image identity, retained native provenance and portable-update cache reuse passed.\n'
+printf -v operation_success 'Runnable identity, provenance, portable-update cache reuse and shared-reference retirement passed.\n'

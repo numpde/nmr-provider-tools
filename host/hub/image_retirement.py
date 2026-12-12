@@ -1,9 +1,9 @@
 """Decide which recorded images may be removed.
 
 Python compares build records with Docker's image metadata. It preserves current
-images and images with unknown ownership, extra tags or unowned digest names.
+images and foreign references while releasing obsolete producer-owned claims.
 The companion shell obtains that metadata, checks for containers still using
-each candidate, and asks Docker to remove its exact ID without force. Keeping
+each candidate, and asks Docker to remove owned references without force. Keeping
 commands there lets the existing shell owner handle interruption and cleanup.
 """
 
@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     from datetime import datetime
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from hub.image_identity import is_build_repository
 
 from hub.work import (
     read_record,
@@ -65,20 +67,6 @@ def metadata(inspection_output: str) -> list[dict[str, Any]]:
                 )
             ):
                 raise ValueError(f'Cannot retire images: malformed {alias_field} in engine inspection')
-
-        image_labels = inspected_image['Labels']
-
-        if not (
-            (image_labels is None) or
-            (
-                isinstance(image_labels, dict) and
-                all(
-                    (isinstance(label_name, str) and isinstance(label_text, str))
-                    for (label_name, label_text) in image_labels.items()
-                )
-            )
-        ):
-            raise ValueError('Cannot retire images: malformed labels in engine inspection')
 
     return inspected_images
 
@@ -241,6 +229,51 @@ def select_images(inspected_images: list[dict[str, Any]], image_ownership: dict[
     return list(dict.fromkeys(obsolete_images))
 
 
+def reference_repository(reference: str) -> str:
+    """Group tag and digest names affected together by Docker untagging."""
+    repository = reference.split('@', 1)[0]
+
+    if ':' in repository.rsplit('/', 1)[-1]:
+        repository = repository.rsplit(':', 1)[0]
+
+    return repository
+
+
+def removal_targets(inspected_images: list[dict[str, Any]], image_ownership: dict[str, Any]) -> list[tuple[str, str]]:
+    """Release owned references while foreign repositories retain shared bytes.
+
+    Docker may remove digest references alongside a tag, or all repository tags
+    alongside a digest. Every observed reference in that repository must belong
+    to this producer before any member can be removed.
+    """
+    removable_images = set(select_images(inspected_images, image_ownership))
+    targets = []
+
+    for inspected_image in inspected_images:
+        image_id = inspected_image['Id']
+
+        if image_id in removable_images:
+            targets.append((image_id, image_id))
+
+        if (image_id not in image_ownership['owned']) or (image_id in image_ownership['protected']):
+            continue
+
+        known_aliases = set(image_ownership['owned'][image_id])
+        observed_aliases = (inspected_image['RepoTags'] or []) + (inspected_image['RepoDigests'] or [])
+        blocked_repositories = {reference_repository(alias) for alias in observed_aliases if alias not in known_aliases}
+
+        targets.extend(
+            (image_id, alias)
+            for alias in observed_aliases
+            if
+            (alias in known_aliases) and
+            (reference_repository(alias) not in blocked_repositories) and
+            ((not blocked_repositories) or is_build_repository(reference_repository(alias)))
+        )
+
+    return list(dict.fromkeys(targets))
+
+
 def main() -> None:
     """Project owned images and admit observed removals for the shell owner."""
     argument_parser = argparse.ArgumentParser(description=__doc__)
@@ -275,21 +308,44 @@ def main() -> None:
             )
 
             sys.stdout.writelines((image_id + '\n') for image_id in present_owned_images)
-        case 'select':
+        case 'select' | 'eligible':
             (inspection_path,) = command_options.arguments
             inspected_images = metadata(Path(inspection_path).read_text())
 
-            sys.stdout.writelines(
-                (image_id + '\n')
-                for image_id in select_images(inspected_images, read_record(captured_inputs / 'ownership.json'))
+            selected_targets = removal_targets(inspected_images, read_record(captured_inputs / 'ownership.json'))
+
+            if command_options.phase == 'select':
+                whole_images = {image_id for (image_id, reference) in selected_targets if image_id == reference}
+
+                selected_targets = [
+                    (image_id, reference)
+                    for (image_id, reference) in selected_targets
+                    if (image_id == reference) or (image_id not in whole_images)
+                ]
+
+            sys.stdout.buffer.write(
+                b''.join(
+                    (value.encode() + b'\0')
+                    for target in selected_targets
+                    for value in target
+                )
             )
         case 'absent':
-            (image_id,) = command_options.arguments
+            (image_id, *references) = command_options.arguments
             image_id = image_identity(image_id)
             image_is_absent = (image_id not in engine_image_ids((captured_inputs / 'absence-image-ids').read_text()))
 
             if not image_is_absent:
-                raise ValueError(f'Cannot confirm absence of {image_id=}: the engine still lists the image')
+                reference = references[0] if references else image_id
+
+                if reference != image_id:
+                    (observed_image,) = metadata((captured_inputs / 'after-removal.jsonl').read_text())
+                    observed_aliases = (observed_image['RepoTags'] or []) + (observed_image['RepoDigests'] or [])
+
+                    if (observed_image['Id'] == image_id) and (reference not in observed_aliases):
+                        return
+
+                raise ValueError(f'Cannot confirm removal of {reference=}: it remains bound to {image_id=}')
         case 'mark-retired':
             (repository_directory, engine_endpoint, inventory_filename) = command_options.arguments
 
@@ -301,11 +357,11 @@ def main() -> None:
 
             sys.stdout.writelines((run_name + '\n') for run_name in marked_runs)
         case 'removed':
-            (image_id,) = command_options.arguments
+            (reference,) = command_options.arguments
             result_path = command_options.run / 'retirement.json'
             output_facts = read_record(result_path) if result_path.exists() else {'removed': []}
 
-            output_facts['removed'].append(image_identity(image_id))
+            output_facts['removed'].append(reference)
             write_record(result_path, output_facts)
         case _:
             argument_parser.error(

@@ -200,13 +200,20 @@ govern which settled images may be removed. Historical output is not, by itself,
 a permanent image pin. Cleanup never reaches another checkout, scientific model
 storage or the external wheel cache.
 
+Each build keeps one stable retention tag per checkout and profile alongside
+its declared Compose tags. Repeated cache hits reuse that name. Distinct
+checkouts retain separate claims even when Docker deduplicates their image IDs.
 Builds record declared-output digest aliases observed after the build that were
 absent from its pre-build inventory, alongside their exact image IDs and declared
 tags. Cache hits preserve earlier ownership without claiming preexisting aliases.
-Retirement keeps images with any unowned alias, including digest aliases in
-legacy records. It rechecks current selections and container borrowers before
-removing an obsolete exact ID without force. Other users of the same Docker
-daemon can race these observations and removal.
+Retirement preserves current selections, container borrowers and unknown
+references, including digest aliases in legacy records. It can release its own
+retention references while another producer keeps the shared image. An unknown
+reference within the same repository blocks that whole repository, because
+Docker can remove digest references alongside a tag. Shared public Compose
+names stay protected while foreign references remain. Complete ID absence alone
+marks an image retired. Removal never uses force. Other users of the same Docker
+daemon can race reinspection and removal, including rebinding a mutable name.
 
 
 ## Preparing and publishing a provider-core release

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Remove obsolete images using the shared command and cleanup owner.
-# Python compares build records with Docker metadata and selects candidate IDs.
-# This shell rechecks each candidate and asks Docker to remove it without force.
+# Python compares build records with Docker metadata and selects owned targets.
+# This shell rechecks each ID/reference and removes it without force.
 # Commands stay here so cancellation and cleanup use the existing shell owner.
 # A repository may supply its image-ownership facts through retirement_facts.
 retirement_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -17,7 +17,20 @@ retirement_facts() {
 
 retirement_inspect() {
     operation_read 'inspect exact image' "${engine[@]}" image inspect --format \
-        '{"Id":{{json .Id}},"Labels":{{json (index .Config "Labels")}},"RepoTags":{{json .RepoTags}},"RepoDigests":{{json .RepoDigests}}}' "$@"
+        '{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},"RepoDigests":{{json .RepoDigests}}}' "$@"
+}
+
+retirement_confirm_removal() {
+    local identifier=$1 reference=$2
+    operation_read 'observe image reference removal' "${engine[@]}" image ls --all --quiet --no-trunc \
+        > "$retirement_run/inputs/absence-image-ids" || return "$?"
+    if [[ $reference != "$identifier" ]]; then
+        # An image may remain under another producer's reference. Inspect by
+        # immutable ID so a rebound mutable name cannot stand in for this fact.
+        retirement_inspect_or_absent "$identifier" "$retirement_run/inputs/after-removal.jsonl" || return "$?"
+    fi
+    operation_call 'confirm reference removal' 30 stdio python3 -I -S -B \
+        "$retirement_tools/../hub/image_retirement.py" absent "$retirement_run" "$identifier" "$reference"
 }
 
 retirement_inspect_or_absent() {
@@ -44,9 +57,9 @@ retirement_inspect_or_absent() {
 image_retirement_run() {
     set -euo pipefail
     umask 077
-    local retirement_root=$1 endpoint=$2 automatic=${3-false} begin_status identifier removal_status removal_cancellation
+    local retirement_root=$1 endpoint=$2 automatic=${3-false} begin_status identifier reference target_index eligible_index removal_status removal_cancellation eligible
     local retirement_run retirement_image_present
-    local -a identifiers=() candidates=()
+    local -a identifiers=() candidates=() eligible_targets=()
     export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
     source "$retirement_tools/container_operation.sh"
     # Do not wrap the complete function in if/||: that disables failure exit.
@@ -75,8 +88,9 @@ image_retirement_run() {
     operation_call 'select obsolete image IDs' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" select "$retirement_run" "$retirement_run/inputs/images.jsonl" \
         > "$retirement_run/inputs/candidates"
-    mapfile -t candidates < "$retirement_run/inputs/candidates"
-    for identifier in "${candidates[@]}"; do
+    mapfile -d '' -t candidates < "$retirement_run/inputs/candidates"
+    for ((target_index=0; target_index<${#candidates[@]}; target_index+=2)); do
+        identifier=${candidates[target_index]} reference=${candidates[target_index+1]}
         operation_read 'inspect image borrowers' "${engine[@]}" ps --all --quiet --no-trunc \
             --filter "ancestor=$identifier" > "$retirement_run/inputs/borrowers"
         [[ ! -s $retirement_run/inputs/borrowers ]] || continue
@@ -84,33 +98,36 @@ image_retirement_run() {
         "$retirement_image_present" || continue
         retirement_facts > "$retirement_run/inputs/ownership.json"
         operation_call 'recheck image eligibility' 30 stdio python3 -I -S -B \
-            "$retirement_tools/../hub/image_retirement.py" select "$retirement_run" "$retirement_run/inputs/current-image.jsonl" \
+            "$retirement_tools/../hub/image_retirement.py" eligible "$retirement_run" "$retirement_run/inputs/current-image.jsonl" \
             > "$retirement_run/inputs/eligible"
-        [[ $(< "$retirement_run/inputs/eligible") == "$identifier" ]] || continue
+        mapfile -d '' -t eligible_targets < "$retirement_run/inputs/eligible"
+        eligible=false
+        for ((eligible_index=0; eligible_index<${#eligible_targets[@]}; eligible_index+=2)); do
+            if [[ ${eligible_targets[eligible_index]} == "$identifier" && ${eligible_targets[eligible_index+1]} == "$reference" ]]; then eligible=true; break; fi
+        done
+        "$eligible" || continue
         removal_status=0
-        operation_call --effect 'remove exact obsolete image' 30 stdio "${engine[@]}" image rm --no-prune "$identifier" \
+        operation_call --effect 'release owned image reference' 30 stdio "${engine[@]}" image rm --no-prune "$reference" \
             >> "$retirement_run/logs/image-commands.log" 2>&1 || removal_status=$?
         removal_cancellation=$inference_cancellation_status
         if [[ $removal_status != 0 ]]; then
             # Cleanup owns absence, while the log retains the failed command.
             if "$inference_retirement_confirmed" && ! "$retain_operation" \
-                && operation_read 'observe failed image removal' "${engine[@]}" image ls --all --quiet --no-trunc \
-                    > "$retirement_run/inputs/absence-image-ids" \
-                && operation_call 'confirm image absence' 30 stdio python3 -I -S -B \
-                    "$retirement_tools/../hub/image_retirement.py" absent "$retirement_run" "$identifier" \
+                && retirement_confirm_removal "$identifier" "$reference" \
                 && operation_call 'record removed image' 30 stdio python3 -I -S -B \
-                    "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$identifier"; then
+                    "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$reference"; then
                 operation_effect_pending=false
-                printf 'Confirmed %s absent after image removal exited with status %s; the command did not report success.\n' \
-                    "$identifier" "$removal_status" >> "$retirement_run/logs/image-commands.log"
+                printf 'Confirmed reference %s no longer bound to %s after image removal exited with status %s; the command did not report success.\n' \
+                    "$reference" "$identifier" "$removal_status" >> "$retirement_run/logs/image-commands.log"
                 if [[ $removal_cancellation != 0 ]]; then exit "$removal_cancellation"; fi
                 continue
             fi
             exit "$removal_status"
         fi
+        retirement_confirm_removal "$identifier" "$reference"
         operation_effect_pending=false
         operation_call 'record removed image' 30 stdio python3 -I -S -B \
-            "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$identifier"
+            "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$reference"
     done
     operation_read 'verify final image inventory' "${engine[@]}" image ls --all --quiet --no-trunc \
         > "$retirement_run/inputs/final-image-ids"

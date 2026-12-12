@@ -18,7 +18,7 @@ from tools.container_guard import require_container
 require_container()
 
 from acquisition_tool import context  # ruffer: ignore[ruff-E402] -- Container admission.
-from hub import artifacts, image_build  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub import artifacts, image_build, image_identity  # ruffer: ignore[ruff-E402] -- Container admission.
 
 from hub.work import (  # ruffer: ignore[ruff-E402] -- Container admission.
     allocate_run,
@@ -1685,7 +1685,16 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         self.assertFalse(run.name.endswith((".failed", ".in-progress")))
         published = json.loads((run / "images.json").read_text())
 
-        self.assertEqual([{"tag": "fixture:original", "id": "sha256:" + "b" * 64}], published["images"])
+        self.assertEqual({'sha256:' + 'b' * 64}, {image['id'] for image in published['images']})
+
+        self.assertEqual(
+            {'fixture:original', image_identity.build_output_tag(project, 'provider')},
+            {
+                image['tag']
+                for image in published['images']
+            },
+        )
+
         self.assertIn(["image", "inspect", "--format", "{{.Id}}", "sha256:" + "a" * 64], calls)
         workers = [call for call in calls if call[0] == "create"]
 

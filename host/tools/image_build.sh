@@ -50,7 +50,7 @@ image_build_run() {
     local build_status=0 native_group_path native_group_ref native_ref history_observations engine_index
     local -a image_aliases=() borrowed_contexts=() context_grants=() prior_native_groups=() native_group_arguments=()
     mkdir -p -- "$build_stage/scratch"
-    package_project build-aliases "$operation_record_run" "$plan_filename"
+    package_project build-aliases "$operation_record_run" "$plan_filename" "$image_profile"
     mapfile -d '' -t image_aliases < "$build_stage/build-aliases.argv"
     for ((alias_index=0; alias_index<${#image_aliases[@]}; alias_index+=2)); do
         image_identifier=${image_aliases[alias_index]} image_alias=${image_aliases[alias_index+1]}
