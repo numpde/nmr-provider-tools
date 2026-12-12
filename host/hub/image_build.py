@@ -942,20 +942,12 @@ def _package_image_inputs(repository_root: Path, service: dict[str, Any]) -> dic
     package = dict(service['x-package'])
 
     package.pop('resolver', None)
-    package.setdefault('groups', [])
 
-    if not package.get('lock'):
-        package['lock'] = str(Path(package['project']).with_name('wheelhouse.lock'))
-
-    for field in ('constraints', 'os-packages'):
-        if not package.get(field):
-            package.pop(field, None)
-
-    for field in ('project', 'lock', 'constraints', 'os-packages'):
-        if field in package:
-            package[field] = resolve_context_path(repository_root, str(repository_root / 'compose' / package[field]))
-
-    return package
+    return complete_environment.normalize_package_declaration(
+        repository_root=repository_root,
+        declaration_directory=repository_root / 'compose',
+        package_declaration=package,
+    )
 
 
 def current_build_image(

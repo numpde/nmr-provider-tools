@@ -33,6 +33,71 @@ from hub.work import (
 )
 
 
+def normalize_package_declaration(
+    *,
+    repository_root: Path,
+    declaration_directory: Path,
+    package_declaration: dict[str, Any],
+) -> dict[str, Any]:
+    """Normalize shared package inputs before capture or image comparison."""
+    supported_package_fields = {'project', 'lock', 'base', 'resolver', 'groups', 'constraints', 'os-packages'}
+
+    if not (package_declaration.keys() <= supported_package_fields):
+        raise ValueError(f'Cannot select environment: unknown x-package fields {sorted(package_declaration.keys() - supported_package_fields)}')
+
+    project_relative_path = resolve_context_path(
+        repository_root,
+        str(declaration_directory / package_declaration['project'])
+    )
+
+    lock_relative_path = (
+        resolve_context_path(repository_root, str(declaration_directory / package_declaration['lock']))
+        if package_declaration.get('lock')
+        else str(Path(project_relative_path).with_name('wheelhouse.lock'))
+    )
+
+    if not (project_relative_path != lock_relative_path):
+        raise ValueError('The environment lock must be separate from its project declaration')
+
+    dependency_groups = package_declaration.get('groups', [])
+
+    if not (
+        isinstance(dependency_groups, list) and
+        all(
+            (isinstance(dependency_group, str) and dependency_group)
+            for dependency_group in dependency_groups
+        )
+    ):
+        raise ValueError('Declare x-package.groups as a list of dependency-group names')
+
+    environment_inputs = {
+        'project': project_relative_path,
+        'lock': lock_relative_path,
+        'groups': dependency_groups,
+        'base': image_identity.immutable_image(package_declaration['base']),
+    }
+
+    if package_declaration.get('resolver'):
+        environment_inputs['resolver'] = image_identity.immutable_image(package_declaration['resolver'])
+
+    if package_declaration.get('constraints'):
+        environment_inputs['constraints'] = resolve_context_path(
+            repository_root,
+            str(declaration_directory / package_declaration['constraints'])
+        )
+
+        if not (environment_inputs['constraints'] != lock_relative_path):
+            raise ValueError('The output lock must be separate from issued constraints')
+
+    if package_declaration.get('os-packages'):
+        environment_inputs['os-packages'] = resolve_context_path(
+            repository_root,
+            str(declaration_directory / package_declaration['os-packages'])
+        )
+
+    return environment_inputs
+
+
 def package_selection(*, repository_root: Path, operation_run: Path, selection_arguments: list[str]) -> None:
     """Read a target's x-package or explicit standalone recipe inputs."""
     argument_parser = argparse.ArgumentParser()
@@ -111,60 +176,11 @@ def package_selection(*, repository_root: Path, operation_run: Path, selection_a
 
         declaration_directory = repository_root
 
-    supported_package_fields = {'project', 'lock', 'base', 'resolver', 'groups', 'constraints', 'os-packages'}
-
-    if not (package_declaration.keys() <= supported_package_fields):
-        raise ValueError(f'Cannot select environment: unknown x-package fields {sorted(package_declaration.keys() - supported_package_fields)}')
-
-    project_relative_path = resolve_context_path(
-        repository_root,
-        str(declaration_directory / package_declaration['project'])
+    environment_inputs = normalize_package_declaration(
+        repository_root=repository_root,
+        declaration_directory=declaration_directory,
+        package_declaration=package_declaration,
     )
-
-    lock_relative_path = (
-        resolve_context_path(repository_root, str(declaration_directory / package_declaration['lock']))
-        if package_declaration.get('lock')
-        else str(Path(project_relative_path).with_name('wheelhouse.lock'))
-    )
-
-    if not (project_relative_path != lock_relative_path):
-        raise ValueError('The environment lock must be separate from its project declaration')
-
-    dependency_groups = package_declaration.get('groups', [])
-
-    if not (
-        isinstance(dependency_groups, list) and
-        all(
-            (isinstance(dependency_group, str) and dependency_group)
-            for dependency_group in dependency_groups
-        )
-    ):
-        raise ValueError('Declare x-package.groups as a list of dependency-group names')
-
-    environment_inputs = {
-        'project': project_relative_path,
-        'lock': lock_relative_path,
-        'groups': dependency_groups,
-        'base': image_identity.immutable_image(package_declaration['base']),
-    }
-
-    if package_declaration.get('resolver'):
-        environment_inputs['resolver'] = image_identity.immutable_image(package_declaration['resolver'])
-
-    if package_declaration.get('constraints'):
-        environment_inputs['constraints'] = resolve_context_path(
-            repository_root,
-            str(declaration_directory / package_declaration['constraints'])
-        )
-
-        if not (environment_inputs['constraints'] != lock_relative_path):
-            raise ValueError('The output lock must be separate from issued constraints')
-
-    if package_declaration.get('os-packages'):
-        environment_inputs['os-packages'] = resolve_context_path(
-            repository_root,
-            str(declaration_directory / package_declaration['os-packages'])
-        )
 
     write_record(operation_run / 'inputs/package.json', environment_inputs)
 
@@ -172,7 +188,7 @@ def package_selection(*, repository_root: Path, operation_run: Path, selection_a
         operation_request = read_record(operation_run / 'inputs/request.json')
 
         if operation_request['profile'] == 'package':
-            operation_request['profile'] = selection_options.profile or lock_relative_path
+            operation_request['profile'] = selection_options.profile or environment_inputs['lock']
 
         write_record(operation_run / 'inputs/request.json', operation_request)
 
