@@ -676,14 +676,14 @@ docker_client_prepare() {
         with (bundle / "hub/work.py").open("a") as publication:
             publication.write(r'''
 _fixture_publish_images = publish_images
-def publish_images(*arguments):
+def publish_images(*arguments, **keywords):
     import time
     if os.environ.get('PROOF_GATE_PUBLISH'):
         evidence = Path(os.environ['PROOF_DIR'])
         (evidence / 'publish.ready').touch()
         while not (evidence / 'publish.release').exists():
             time.sleep(.01)
-    return _fixture_publish_images(*arguments)
+    return _fixture_publish_images(*arguments, **keywords)
 ''')
 
         payload_files = {}
@@ -833,13 +833,16 @@ elif a[:3]==['buildx','history','inspect']:
 elif a[0]=='info': print('["name=rootless"]')
 elif a[:2]==['image','inspect']:
     aliases=json.loads((p/'image-aliases').read_text()) if (p/'image-aliases').exists() else {}
-    if a[-1] in aliases: print(aliases[a[-1]])
+    if a[a.index('--format')+1]=='{{json .RepoDigests}}': print(os.environ.get('PROOF_NATIVE_DIGESTS','[]'))
+    elif a[-1] in aliases: print(aliases[a[-1]])
     elif a[-1]=='sha256:'+'c'*64:
         print(json.dumps({'id':a[-1],'os':'linux','architecture':'amd64'}))
     else: print(os.environ.get('PROOF_OBSERVED_ID','sha256:'+'b'*64))
 elif a[:2]==['image','ls']:
     aliases=json.loads((p/'image-aliases').read_text()) if (p/'image-aliases').exists() else {}
-    if a[-1] in aliases: print(aliases[a[-1]])
+    if '--digests' in a:
+        for entry in json.loads(os.environ.get('PROOF_PREEXISTING_DIGESTS','[]')): print(json.dumps(entry))
+    elif a[-1] in aliases: print(aliases[a[-1]])
 elif a[:2]==['image','tag']:
     aliases=json.loads((p/'image-aliases').read_text()) if (p/'image-aliases').exists() else {}
     aliases[a[-1]]=a[-2]
@@ -1658,6 +1661,39 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         )
 
         self.assertFalse(list((evidence / "containers").iterdir()))
+
+    def test_build_publication_keeps_only_attributed_manifest_aliases_when_image_id_differs(self) -> None:
+        """Native manifest names survive publication without claiming prior aliases."""
+        fixture = self.transaction_fixture()
+        manifest_digest = 'sha256:' + 'a' * 64
+        native_alias = 'fixture@' + manifest_digest
+        foreign_alias = 'foreign/retained@' + manifest_digest
+
+        for (previous_inventory, observed_aliases, expected_aliases) in (
+            ([], [native_alias, foreign_alias], [native_alias]),
+            ([{'Repository': 'fixture', 'Digest': manifest_digest}], [native_alias], []),
+            (
+                [
+                    {'Repository': f'foreign/image-{index}', 'Digest': manifest_digest}
+                    for index in range(100)
+                ],
+                [native_alias],
+                [native_alias],
+            ),
+        ):
+            with self.subTest(previous_inventory=previous_inventory):
+                (status, run, _calls, evidence) = self.transaction_case(
+                    fixture,
+                    'native-alias-' + str(len(previous_inventory)),
+                    PROOF_NATIVE_DIGESTS=json.dumps(observed_aliases),
+                    PROOF_PREEXISTING_DIGESTS=json.dumps(previous_inventory),
+                )
+
+                self.assertEqual(0, status, (evidence / 'stderr').read_text())
+                published_output = read_record(run / 'images.json')['images'][0]
+
+                self.assertEqual('sha256:' + 'b' * 64, published_output['id'])
+                self.assertEqual(expected_aliases, published_output.get('digests', []))
 
     def test_fixed_build_capture_failures_settle_before_any_engine_dispatch(self):
         fixture = self.transaction_fixture()

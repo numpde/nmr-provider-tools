@@ -200,6 +200,14 @@ govern which settled images may be removed. Historical output is not, by itself,
 a permanent image pin. Cleanup never reaches another checkout, scientific model
 storage or the external wheel cache.
 
+Builds record declared-output digest aliases observed after the build that were
+absent from its pre-build inventory, alongside their exact image IDs and declared
+tags. Cache hits preserve earlier ownership without claiming preexisting aliases.
+Retirement keeps images with any unowned alias, including digest aliases in
+legacy records. It rechecks current selections and container borrowers before
+removing an obsolete exact ID without force. Other users of the same Docker
+daemon can race these observations and removal.
+
 
 ## Preparing and publishing a provider-core release
 

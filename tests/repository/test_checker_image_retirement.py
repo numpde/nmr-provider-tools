@@ -17,7 +17,7 @@ from tools.container_guard import require_container
 
 require_container()
 
-from hub import image_retirement, work  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub import image_build, image_retirement, work  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.fixtures.hub import issued_hub  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
@@ -45,6 +45,91 @@ class ImageRetirementTests(unittest.TestCase):
         inspected_images = image_retirement.metadata(json.dumps(newly_created))
 
         self.assertEqual([self.image_id], image_retirement.select_images(inspected_images, self.ownership))
+
+    def test_digest_admission_distinguishes_new_native_aliases_from_existing_and_foreign_names(self) -> None:
+        """A build claims only new native aliases of its exact declared output."""
+        repository = 'registry.example:5000/team/checker'
+        native_alias = repository + '@' + self.image_id
+        foreign_alias = 'foreign/retained@' + self.image_id
+        published_alias = repository + '@sha256:' + 'f' * 64
+
+        for (previous_inventory, observed_aliases, expected_aliases) in (
+            ([], [native_alias], [native_alias]),
+            ([{'Repository': repository, 'Digest': self.image_id}], [native_alias], []),
+            ([], [native_alias, foreign_alias, published_alias], [native_alias]),
+            ([{'Repository': '<none>', 'Digest': '<none>'}], None, []),
+        ):
+            with (
+                self.subTest(previous=previous_inventory, observed=observed_aliases),
+                tempfile.TemporaryDirectory() as directory_name,
+            ):
+                captured_inputs = pathlib.Path(directory_name)
+
+                (captured_inputs / 'image-digests.before.jsonl').write_text(
+                    ''.join(
+                        (json.dumps(entry) + '\n')
+                        for entry in previous_inventory
+                    )
+                )
+
+                work.write_record(captured_inputs / 'image-digests.observed.json', observed_aliases)
+
+                self.assertEqual(
+                    expected_aliases,
+                    image_build.created_digest_aliases(captured_inputs, self.image_id, [repository + ':local']),
+                )
+
+    def test_owned_native_digest_retires_but_any_new_foreign_alias_protects_the_output(self) -> None:
+        """Digest ownership is exact and does not admit later alias additions."""
+        native_alias = self.owned_tag.rsplit(':', 1)[0] + '@' + self.image_id
+        ownership = {'owned': {self.image_id: [self.owned_tag, native_alias]}, 'protected': []}
+
+        for (additional_alias, expected_ids) in ((None, [self.image_id]), ('foreign/retained@' + self.image_id, [])):
+            with self.subTest(additional_alias=additional_alias):
+                inspected_images = image_retirement.metadata(
+                    json.dumps(
+                        self.image | {'RepoDigests': [native_alias] + ([additional_alias] if additional_alias else [])}
+                    )
+                )
+
+                self.assertEqual(expected_ids, image_retirement.select_images(inspected_images, ownership))
+
+    def test_cache_hit_and_compaction_preserve_earlier_digest_ownership(self) -> None:
+        """A newer cache hit cannot erase older distinct ownership facts."""
+
+        with tempfile.TemporaryDirectory() as directory_name:
+            checkout_root = pathlib.Path(directory_name)
+            endpoint = 'unix:///fixture.sock'
+            native_alias = self.owned_tag.rsplit(':', 1)[0] + '@' + self.image_id
+
+            for digest_names in ([native_alias], []):
+                build_run = work.allocate_run(
+                    checkout_root,
+                    'build',
+                    {'profile': 'checker', 'engine': endpoint, 'dependencies': []},
+                    'images.json',
+                )
+
+                receipt = build_run / 'inputs/image.id'
+
+                receipt.write_text(self.image_id + '\n')
+                work.publish_images(checkout_root, build_run, receipt, [self.owned_tag], digest_names=digest_names)
+
+            work.clean_runs(checkout_root, now=datetime.now(UTC) + timedelta(days=31))
+
+            ownership = image_retirement.owned_outputs(
+                repository_root=checkout_root,
+                engine_endpoint=endpoint,
+                retirement_run=checkout_root / 'tmp/retirement.in-progress',
+                declared_profiles=set(),
+            )
+
+            self.assertIn(native_alias, ownership['owned'][self.image_id])
+
+            self.assertEqual(
+                [self.image_id],
+                image_retirement.select_images([self.image | {'RepoDigests': [native_alias]}], ownership),
+            )
 
     def test_engine_inventory_omits_foreign_and_missing_images_and_deduplicates_aliases(self) -> None:
         """Inspect each present owned ID once, regardless of foreign images or aliases."""
@@ -155,6 +240,9 @@ class ImageRetirementTests(unittest.TestCase):
             )
 
             (captured_inputs / 'image-observed').write_text(image_id + '\n')
+            (captured_inputs / 'candidate.id').write_text(image_id + '\n')
+            (captured_inputs / 'image-digests.before.jsonl').write_text('')
+            work.write_record(captured_inputs / 'image-digests.observed.json', [])
 
             admission = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed local CLI and temporary operation.
                 [
@@ -174,7 +262,7 @@ class ImageRetirementTests(unittest.TestCase):
             self.assertEqual(0, admission.returncode, admission.stderr)
 
             self.assertEqual(
-                [{'id': image_id, 'tag': None}],
+                [{'id': image_id, 'tag': None, 'digests': []}],
                 work.read_record(captured_inputs / 'request.json')['temporary_images'],
             )
 
@@ -251,6 +339,13 @@ class ImageRetirementOwnerTests(unittest.TestCase):
     def test_successful_removal_publishes_the_removed_id(self) -> None:
         """A successful exact-ID removal publishes a successful terminal record."""
         self._assert_retirement_scenario('normal')
+
+    def test_foreign_aliases_and_container_borrowers_protect_owned_digest_outputs(self) -> None:
+        """Reinspection and borrower checks prevent removal after eligibility changes."""
+
+        for scenario_name in ('foreign-digest', 'raced-digest', 'borrowed'):
+            with self.subTest(scenario_name=scenario_name):
+                self._assert_retirement_scenario(scenario_name)
 
     def test_lost_ack_confirms_retirement_and_retains_command_failure(self) -> None:
         """Confirmed absence completes cleanup while preserving the failed command."""
@@ -341,7 +436,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             receipt = build_run / 'inputs/image.id'
 
             receipt.write_text(image_id + '\n')
-            work.publish_images(checkout_root, build_run, receipt, [image_tag])
+            work.publish_images(checkout_root, build_run, receipt, [image_tag], digest_names=['provider@' + image_id])
 
         return hub_environment
 
@@ -443,13 +538,18 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                         'Id': image_id,
                         'Labels': {},
                         'RepoTags': [tags[image_id]],
-                        'RepoDigests': [],
+                        'RepoDigests': ['provider@' + image_id] + (
+                            ['foreign/retained@' + image_id]
+                            if mode == 'foreign-digest' or (mode == 'raced-digest' and state.get('old_inspections', 0) == 2)
+                            else []
+                        ),
                     }))
                     if mode == 'partial-inspect':
                         print('injected partial inspection failure', file=sys.stderr)
                         raise SystemExit(19)
             elif arguments[:1] == ['ps']:
-                pass
+                if mode == 'borrowed':
+                    print('d' * 64)
             elif arguments[:2] == ['image', 'rm']:
                 image_id = arguments[-1]
                 if image_id != os.environ['RETIREMENT_OLD_ID']:
@@ -507,6 +607,9 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             'fail-present': (7, None, True),
             'query-fail': (7, None, False),
             'partial-inspect': (19, 'failure', True),
+            'foreign-digest': (0, 'success', True),
+            'raced-digest': (0, 'success', True),
+            'borrowed': (0, 'success', True),
         }
 
         (expected_exit_status, expected_outcome, old_remains) = expected_results[scenario_name]
@@ -584,7 +687,16 @@ exec bash "$@"
 
             expected_removed_ids = (
                 []
-                if scenario_name in ('partial-inspect', 'initial-inspect', 'recheck-inspect', 'cancel-inspect')
+                if scenario_name
+                in (
+                    'partial-inspect',
+                    'initial-inspect',
+                    'recheck-inspect',
+                    'cancel-inspect',
+                    'foreign-digest',
+                    'raced-digest',
+                    'borrowed',
+                )
                 else [old_id]
             )
 
@@ -592,7 +704,7 @@ exec bash "$@"
 
             if scenario_name == 'partial-inspect':
                 expected_inspected_ids = [old_id]
-            elif scenario_name == 'initial-inspect':
+            elif scenario_name in ('initial-inspect', 'foreign-digest', 'borrowed'):
                 expected_inspected_ids = [old_id, current_id]
 
             self.assertEqual(expected_inspected_ids, inspected_ids)
@@ -628,7 +740,11 @@ exec bash "$@"
                 if build_output['images'][0]['id'] == current_id
             )
 
-            self.assertEqual(expected_outcome == 'success', old_output.get('images_retired') is True)
+            self.assertEqual(
+                (expected_outcome == 'success') and (not old_remains),
+                old_output.get('images_retired') is True
+            )
+
             self.assertNotIn('images_retired', current_output)
 
             retirement_runs = list((checkout_root / 'tmp').glob('*_retire*'))

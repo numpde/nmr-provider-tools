@@ -76,6 +76,49 @@ def image_id(digest_text: object) -> str:
     return digest_text
 
 
+def created_digest_aliases(captured_inputs: Path, manifest_digest: str, output_tags: list[str]) -> list[str]:
+    """Attribute only new native digest aliases of this declared build output."""
+    previous_aliases = set()
+
+    for inventory_line in (captured_inputs / 'image-digests.before.jsonl').read_text().splitlines():
+        inventory_entry = json.loads(inventory_line)
+        inventory_repository = inventory_entry['Repository']
+        image_digest = inventory_entry['Digest']
+
+        if not (isinstance(inventory_repository, str) and inventory_repository):
+            raise ValueError('Cannot record build digest aliases: the previous inventory repository must be a nonempty string')
+
+        if image_digest != '<none>':
+            previous_aliases.add(inventory_repository + '@' + image_id(image_digest))
+
+    observed_aliases = read_record(captured_inputs / 'image-digests.observed.json')
+
+    if not (
+        (observed_aliases is None) or
+        (
+            isinstance(observed_aliases, list) and
+            all(
+                isinstance(digest_alias, str)
+                for digest_alias in observed_aliases
+            )
+        )
+    ):
+        raise ValueError('Cannot record build digest aliases: the resulting image must report a list of digest names or null')
+
+    output_repositories = {
+        (output_tag.rsplit(':', 1)[0] if ':' in output_tag.rsplit('/', 1)[-1] else output_tag)
+        for output_tag in output_tags
+    }
+
+    return sorted(
+        set(observed_aliases or [])
+        & {
+            (output_repository + '@' + manifest_digest)
+            for output_repository in output_repositories
+        } - previous_aliases
+    )
+
+
 def digest(input_file: Path) -> str:
     """Hash exact captured bytes without loading a wheel into memory."""
 
@@ -2441,6 +2484,16 @@ def main(phase_arguments: list[str]) -> None:
 
             write_record(captured_inputs / 'image-tags.json', image_tags)
 
+            # Classic Docker reports the config ID from inspect, while the
+            # native build digest names the manifest used by RepoDigests.
+            image_digests = created_digest_aliases(
+                captured_inputs,
+                read_image_id(captured_inputs / 'candidate.id'),
+                image_tags
+            )
+
+            write_record(captured_inputs / 'image-digests.json', image_digests)
+
             with run_lock(Path(operation_directory).parent.parent):
                 operation_request = read_record(captured_inputs / 'request.json')
 
@@ -2451,7 +2504,7 @@ def main(phase_arguments: list[str]) -> None:
                         raise ValueError('Cannot admit a temporary image: request temporary_images must be a list')
 
                     temporary_images.extend(
-                        {'id': image_identity, 'tag': image_tag}
+                        {'id': image_identity, 'tag': image_tag, 'digests': image_digests}
                         for image_tag in (image_tags or [None])
                     )
 

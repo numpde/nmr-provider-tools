@@ -1,7 +1,7 @@
 """Decide which recorded images may be removed.
 
 Python compares build records with Docker's image metadata. It preserves current
-images and images with unknown ownership, extra tags or published digest names.
+images and images with unknown ownership, extra tags or unowned digest names.
 The companion shell obtains that metadata, checks for containers still using
 each candidate, and asks Docker to remove its exact ID without force. Keeping
 commands there lets the existing shell owner handle interruption and cleanup.
@@ -220,11 +220,7 @@ def select_images(inspected_images: list[dict[str, Any]], image_ownership: dict[
     for inspected_image in inspected_images:
         image_id = inspected_image['Id']
 
-        if (
-            (image_id not in image_ownership['owned']) or
-            (image_id in protected_images) or
-            (inspected_image['RepoDigests'])
-        ):
+        if (image_id not in image_ownership['owned']) or (image_id in protected_images):
             continue
 
         # Docker refuses removal by ID while several tags still name it. Never
@@ -232,12 +228,14 @@ def select_images(inspected_images: list[dict[str, Any]], image_ownership: dict[
         if len(inspected_image['RepoTags'] or []) > 1:
             continue
 
-        known_tags = image_ownership['owned'][image_id]
+        known_aliases = image_ownership['owned'][image_id]
 
-        if not (isinstance(known_tags, list) and all(isinstance(image_tag, str) for image_tag in known_tags)):
-            raise ValueError('Cannot retire images: ownership must declare its exact original tags')
+        if not (isinstance(known_aliases, list) and all(isinstance(image_alias, str) for image_alias in known_aliases)):
+            raise ValueError('Cannot retire images: ownership must declare its exact original aliases')
 
-        if all((image_tag in known_tags) for image_tag in (inspected_image['RepoTags'] or [])):
+        observed_aliases = (inspected_image['RepoTags'] or []) + (inspected_image['RepoDigests'] or [])
+
+        if all((image_alias in known_aliases) for image_alias in observed_aliases):
             obsolete_images.append(image_id)
 
     return list(dict.fromkeys(obsolete_images))

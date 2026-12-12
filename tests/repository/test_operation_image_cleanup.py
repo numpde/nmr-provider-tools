@@ -103,6 +103,8 @@ if [[ $3 == build && $PROOF_PRIMARY_STATUS == 0 ]]; then
             '''' 0 > "$operation_record_run/inputs/image.id"
     printf '["fixture:owned"]\n'''
             '''' > "$operation_record_run/inputs/image-tags.json"
+    printf '[]\n'''
+            '''' > "$operation_record_run/inputs/image-digests.json"
 fi
 if [[ $6 == true ]]; then operation_effect_pending=true; fi
 export NMR_SELECTED_DOCKER_ENDPOINT=unix:///later-selection.sock

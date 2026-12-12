@@ -240,6 +240,14 @@ operation_call() {
     return "$status"
 }
 
+operation_read() {
+    # Inventories are larger than fixed metadata receipts. Bound their output
+    # while retaining the common call owner and its cancellation evidence.
+    local description=$1
+    shift
+    operation_call "$description" 30 stdio bash -eu -c 'ulimit -f 2048; exec "$@"' bash "$@"
+}
+
 operation_metadata() {
     "$operation_engine_enabled" || { printf '%s\n' 'Cannot inspect Docker from a host-only operation.' >&2; return 2; }
     # A cancellation can invoke the caller's EXIT trap before these locals
@@ -616,7 +624,8 @@ if phase_output.exists():
 if request['operation'] == 'build' and status == 0:
     # Build admission writes these from exact builder/inspect evidence, never
     # from a mutable tag lookup. Keep work.py's build publication authority.
-    publish_images(root, run, run / 'inputs/image.id', read_record(run / 'inputs/image-tags.json'))
+    publish_images(root, run, run / 'inputs/image.id', read_record(run / 'inputs/image-tags.json'),
+                   digest_names=read_record(run / 'inputs/image-digests.json'))
 else:
     complete_run(root, run, facts, 'failure' if status else 'success')
 print(str(run).removesuffix('.in-progress') + ('.failed' if status else ''))

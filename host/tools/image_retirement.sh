@@ -6,13 +6,6 @@
 # A repository may supply its image-ownership facts through retirement_facts.
 retirement_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
-# Bound metadata written by an engine client without limiting later cleanup.
-retirement_read() {
-    local description=$1
-    shift
-    operation_call "$description" 30 stdio bash -eu -c 'ulimit -f 2048; exec "$@"' bash "$@"
-}
-
 retirement_facts() {
     operation_call 'render image declarations' 30 stdio "${engine[@]}" compose \
         --project-directory "$retirement_root" --env-file /dev/null \
@@ -23,7 +16,7 @@ retirement_facts() {
 }
 
 retirement_inspect() {
-    retirement_read 'inspect exact image' "${engine[@]}" image inspect --format \
+    operation_read 'inspect exact image' "${engine[@]}" image inspect --format \
         '{"Id":{{json .Id}},"Labels":{{json (index .Config "Labels")}},"RepoTags":{{json .RepoTags}},"RepoDigests":{{json .RepoDigests}}}' "$@"
 }
 
@@ -37,7 +30,7 @@ retirement_inspect_or_absent() {
     # Other owners share this engine. A stale inventory is harmless only when
     # a fresh successful observation proves this exact image already absent.
     if "$inference_retirement_confirmed" && ! "$retain_operation" \
-        && retirement_read 'observe failed image inspection' "${engine[@]}" image ls --all --quiet --no-trunc \
+        && operation_read 'observe failed image inspection' "${engine[@]}" image ls --all --quiet --no-trunc \
             > "$retirement_run/inputs/absence-image-ids" \
         && operation_call 'confirm inspected image absence' 30 stdio python3 -I -S -B \
             "$retirement_tools/../hub/image_retirement.py" absent "$retirement_run" "$identifier"; then
@@ -66,7 +59,7 @@ image_retirement_run() {
     operation_call 'admit settled image owners' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" guard "$retirement_run" "$retirement_root" "$endpoint"
     retirement_facts > "$retirement_run/inputs/ownership.json"
-    retirement_read 'inventory engine images' "${engine[@]}" image ls --all --quiet --no-trunc \
+    operation_read 'inventory engine images' "${engine[@]}" image ls --all --quiet --no-trunc \
         > "$retirement_run/inputs/image-ids"
     operation_call 'select owned engine images' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" inventory "$retirement_run" \
@@ -84,7 +77,7 @@ image_retirement_run() {
         > "$retirement_run/inputs/candidates"
     mapfile -t candidates < "$retirement_run/inputs/candidates"
     for identifier in "${candidates[@]}"; do
-        retirement_read 'inspect image borrowers' "${engine[@]}" ps --all --quiet --no-trunc \
+        operation_read 'inspect image borrowers' "${engine[@]}" ps --all --quiet --no-trunc \
             --filter "ancestor=$identifier" > "$retirement_run/inputs/borrowers"
         [[ ! -s $retirement_run/inputs/borrowers ]] || continue
         retirement_inspect_or_absent "$identifier" "$retirement_run/inputs/current-image.jsonl"
@@ -101,7 +94,7 @@ image_retirement_run() {
         if [[ $removal_status != 0 ]]; then
             # Cleanup owns absence, while the log retains the failed command.
             if "$inference_retirement_confirmed" && ! "$retain_operation" \
-                && retirement_read 'observe failed image removal' "${engine[@]}" image ls --all --quiet --no-trunc \
+                && operation_read 'observe failed image removal' "${engine[@]}" image ls --all --quiet --no-trunc \
                     > "$retirement_run/inputs/absence-image-ids" \
                 && operation_call 'confirm image absence' 30 stdio python3 -I -S -B \
                     "$retirement_tools/../hub/image_retirement.py" absent "$retirement_run" "$identifier" \
@@ -119,7 +112,7 @@ image_retirement_run() {
         operation_call 'record removed image' 30 stdio python3 -I -S -B \
             "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$identifier"
     done
-    retirement_read 'verify final image inventory' "${engine[@]}" image ls --all --quiet --no-trunc \
+    operation_read 'verify final image inventory' "${engine[@]}" image ls --all --quiet --no-trunc \
         > "$retirement_run/inputs/final-image-ids"
     operation_call 'mark fully absent build outputs retired' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" mark-retired "$retirement_run" \

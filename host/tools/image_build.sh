@@ -77,6 +77,10 @@ image_build_run() {
         [[ -f $native_group_path ]] || continue
         prior_native_groups+=("${native_group_path##*/}")
     done
+    # A cache hit may reuse a pulled image. Only newly created digest aliases
+    # can become this build's ownership facts, never every alias seen afterward.
+    operation_read 'observe pre-build image digests' "${engine[@]}" image ls --all --digests --no-trunc --format \
+        '{"Repository":{{json .Repository}},"Digest":{{json .Digest}}}' > "$build_stage/image-digests.before.jsonl"
     # Local image identity describes runnable bytes. Per-build attestations vary
     # even on cache hits; retain provenance in this operation's metadata instead.
     local -x BUILDX_METADATA_PROVENANCE=min
@@ -110,6 +114,7 @@ image_build_run() {
     package_project identity "$operation_record_run" "$image_profile" build-result.json
     read -r built_image_id < "$build_stage/candidate.id"
     operation_metadata "$build_stage/image-observed" image inspect --format '{{.Id}}' "$built_image_id"
+    operation_metadata "$build_stage/image-digests.observed.json" image inspect --format '{{json .RepoDigests}}' "$built_image_id"
     package_project admit "$operation_record_run" "$image_profile"
     operation_effect_pending=false
     operation_auto_retire_images=true
