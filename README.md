@@ -479,6 +479,23 @@ only portable wheels can reuse the native and CUDA installation layer.
 `make tests/images/identity DOCKER_CONTEXT=<context>` checks this with small valid
 wheel fixtures and real BuildKit cache observations. It requires committed,
 unchanged candidate host sources and uses only the acquired Python base offline.
+It also checks automatic reference release between two producers of identical
+image bytes, with the other producer and public Compose names preserved.
+
+Repository checks consume a retained source snapshot. Host path/type metadata
+keeps ignored Python cache artifacts visible without exposing their payloads or
+private Git and deployment data. Editing the working checkout after capture
+does not change the code inspected by a running suite.
+The launcher and its source-projection helper are trusted host orchestration.
+They select the read-only worker grants. This lane does not contain a hostile
+checkout or provide a sandbox for running untrusted launchers.
+Reserved private paths are excluded before capture. Git membership and ignores
+govern other public source, including authored examples in nested `secrets`
+directories.
+
+Pass `--policy ruffer.toml` when using the Ruffer controller against SDK files,
+or use `make -f ../ruffer/Makefile rules/check POLICY=ruffer.toml` for discovery.
+A completed format operation is separate from its reported code findings.
 
 Profiles declaring `os-packages` ask APT for the archive set compatible with the
 captured base and pinned direct OS packages. Acquisition reuses matching cached

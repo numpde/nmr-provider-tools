@@ -89,6 +89,12 @@ class LauncherTests(unittest.TestCase):
         shutil.copyfile(ROOT / "Makefile", checkout_root / "Makefile")
         shutil.copytree(ROOT / "operations/checker", checkout_root / "operations/checker")
         shutil.copytree(ROOT / "operations/testing", checkout_root / "operations/testing")
+
+        shutil.copytree(
+            ROOT / 'packages/acquisition/acquisition_tool',
+            checkout_root / 'packages/acquisition/acquisition_tool'
+        )
+
         shutil.copytree(ROOT / "tests/repository", checkout_root / "tests/repository")
         (checkout_root / ".work").mkdir()
         (checkout_root / "future-source").mkdir()
@@ -419,6 +425,11 @@ class LauncherTests(unittest.TestCase):
             hub_environment = issued_hub(self, root)
 
             shutil.copytree(ROOT / "packages/type-requirements", root / "packages/type-requirements")
+
+            shutil.copytree(
+                ROOT / 'packages/acquisition/acquisition_tool',
+                root / 'packages/acquisition/acquisition_tool'
+            )
 
             (root / "future-source").mkdir()
             (root / ".work").mkdir()

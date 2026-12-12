@@ -16,12 +16,16 @@ require_container()
 # have separate rendering and deployment checks; this inventory owns image sources.
 import re
 
+import json
+
 import shlex
 import subprocess
 import tempfile
 import unittest
 import pathlib
 from unittest.mock import patch
+
+from operations.testing.repository_source import PRIVATE_ROOT_ENTRIES, SOURCE_TREE_MANIFEST, read_source_entries
 
 from . import sources
 from .source_inventory import SourceInventoryError, discover_source_files, inventory_delta, require_exact_inventory
@@ -34,61 +38,42 @@ def has_external_frontend(source):
     return (re.search(r"(?im)^\s*#\s*syntax\s*=", source) is not None)
 
 
-ROOT_ENTRY_MANIFEST = pathlib.Path("/repository-source-inventory/root-entries")
-
-# The coordinator explicitly keeps checkout control, credentials and writable
-# acquisition/runtime state outside source-check authority. Capturing their
-# names in the manifest proves classification without exposing their contents.
-PRIVATE_ROOT_ENTRIES = frozenset({".git", ".agents", ".codex", ".aws", "secrets", "release-artifacts", "tmp"})
-
-
 def root_entry_visibility_findings(manifest, root):
-    """Reject omitted public entries and root links hidden by engine binds.
-
-    The contained runner captures type/name metadata using host find, with
-    %y-tab-%f-NUL records. This retains the source suite's complete tree proof
-    while granting only public source contents to the checker.
-    """
-    records = manifest.split("\0")
-
-    if (not records) or (records[-1] != ""):
-        raise ValueError("root-entry manifest must end with NUL")
-
+    """Check frozen source bodies and explicit metadata-only host entries."""
     expected = {}
     findings = []
 
-    for record in records[:-1]:
-        (kind, separator, name) = record.partition("\t")
+    for entry in read_source_entries(manifest):
+        (relative_path, kind, exposure) = (entry['path'], entry['kind'], entry['exposure'])
+        source_entry = root / relative_path
+        root_entry = ('/' not in relative_path)
 
-        if (not separator) or (not name) or ("/" in name) or (name in {".", ".."}):
-            raise ValueError("root-entry manifest has an invalid root name")
+        if root_entry:
+            expected[relative_path] = kind
 
-        if name in expected:
-            raise ValueError("root-entry manifest repeats a root name")
+            if (relative_path not in PRIVATE_ROOT_ENTRIES) and (kind not in {'f', 'd'}):
+                findings.append(f'{source_entry=}: public source root is not a regular file or directory')
+                continue
 
-        expected[name] = kind
+        if exposure == 'metadata':
+            if source_entry.exists() or source_entry.is_symlink():
+                findings.append(f'{source_entry=}: metadata-only host entry is exposed to repository checks')
 
-        if name in PRIVATE_ROOT_ENTRIES:
             continue
 
-        if kind not in {"f", "d"}:
-            findings.append(f"{name}: public source root is not a regular file or directory")
-            continue
-
-        root_entry_path = root / name
-
-        if not root_entry_path.exists():
-            findings.append(f"{name}: public source root is invisible to repository checks")
+        if not source_entry.exists() and not source_entry.is_symlink():
+            findings.append(f'{source_entry=}: captured public source is invisible to repository checks')
         elif (
-            root_entry_path.is_symlink() or
-            ((kind == "f") and (not root_entry_path.is_file())) or
-            ((kind == "d") and (not root_entry_path.is_dir()))
+            ((kind == 'l') != source_entry.is_symlink()) or
+            ((kind == 'f') and not source_entry.is_file()) or
+            ((kind == 'd') and not source_entry.is_dir()) or
+            (kind == 'o')
         ):
-            findings.append(f"{name}: visible source root type disagrees with host inventory")
+            findings.append(f'{source_entry=}, {kind=}: visible source type disagrees with host inventory')
 
     for root_entry_path in sorted(root.iterdir()):
         if root_entry_path.name not in expected:
-            findings.append(f"{root_entry_path.name}: visible root entry is absent from host inventory")
+            findings.append(f'{root_entry_path=}: visible root entry is absent from host inventory')
 
     return findings
 
@@ -196,37 +181,82 @@ class SourceInventoryUnitTests(unittest.TestCase):
 
     def test_root_visibility_reports_new_source_caches_and_hidden_links(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
+            root = pathlib.Path(directory) / 'public'
+
+            root.mkdir()
 
             (root / "tools").mkdir()
             (root / "stale.txt").write_text("fixture")
-            manifest = "d\ttools\0f\tnew-source.py\0d\t.pytest_cache\0l\tlinked.py\0d\t.work\0d\t.aws\0d\tsecrets\0"
+            manifest = pathlib.Path(directory) / 'entries.json'
 
-            self.assertEqual(
-                [
-                    "new-source.py: public source root is invisible to repository checks",
-                    ".pytest_cache: public source root is invisible to repository checks",
-                    "linked.py: public source root is not a regular file or directory",
-                    ".work: public source root is invisible to repository checks",
-                    "stale.txt: visible root entry is absent from host inventory",
-                ],
-                root_entry_visibility_findings(manifest, root),
+            manifest.write_text(
+                json.dumps(
+                    {
+                        'entries': [
+                            {'kind': kind, 'path': name, 'exposure': exposure}
+                            for (kind, name, exposure) in (
+                                ('d', 'tools', 'source'),
+                                ('f', 'new-source.py', 'source'),
+                                ('d', '.pytest_cache', 'source'),
+                                ('l', 'linked.py', 'source'),
+                                ('d', '.work', 'source'),
+                                ('d', '.aws', 'metadata'),
+                                ('d', 'secrets', 'metadata'),
+                                ('d', '.idea', 'metadata'),
+                            )
+                        ]
+                    }
+                )
             )
+
+            findings = root_entry_visibility_findings(manifest, root)
+
+            self.assertEqual(5, len(findings))
+
+            for (name, reason) in (
+                ('new-source.py', 'invisible'),
+                ('.pytest_cache', 'invisible'),
+                ('linked.py', 'not a regular file or directory'),
+                ('.work', 'invisible'),
+                ('stale.txt', 'absent from host inventory'),
+            ):
+                self.assertTrue(any(((name in finding) and (reason in finding)) for finding in findings), findings)
 
     def test_root_visibility_rejects_malformed_duplicate_and_mismatched_records(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
+            root = pathlib.Path(directory) / 'public'
 
-            for manifest in ("f\tname", "f\t../escape\0", "f\tname\0f\tname\0", "f\t\0"):
-                with self.subTest(manifest=manifest), self.assertRaises(ValueError):
+            root.mkdir()
+            manifest = pathlib.Path(directory) / 'entries.json'
+
+            for payload in (
+                'not JSON',
+                json.dumps({'entries': [
+                    {'kind': 'f', 'path': name, 'exposure': 'source'}
+                    for name in ['../escape']
+                ]}),
+                json.dumps(
+                    {'entries': [
+                        {'kind': 'f', 'path': name, 'exposure': 'source'}
+                        for name in ['name', 'name']
+                    ]}
+                ),
+                json.dumps({'entries': [{'kind': 'f', 'path': '', 'exposure': 'source'}]}),
+            ):
+                manifest.write_text(payload)
+
+                with self.subTest(payload=payload), self.assertRaises(ValueError):
                     root_entry_visibility_findings(manifest, root)
 
             (root / "file").write_text("fixture")
 
-            self.assertEqual(
-                ["file: visible source root type disagrees with host inventory"],
-                root_entry_visibility_findings("d\tfile\0", root),
-            )
+            manifest.write_text(json.dumps({'entries': [{'kind': 'd', 'path': 'file', 'exposure': 'source'}]}))
+            findings = root_entry_visibility_findings(manifest, root)
+
+            self.assertEqual(1, len(findings))
+            self.assertIn('type disagrees', findings[0])
+            manifest.write_text(json.dumps({'entries': [{'kind': 'f', 'path': 'file', 'exposure': 'metadata'}]}))
+            self.assertIn('metadata-only', root_entry_visibility_findings(manifest, root)[0])
 
     def test_discovery_is_recursive_and_inventory_delta_is_directional(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -321,7 +351,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
 class SourceInventoryRepositoryTests(unittest.TestCase):
     def test_host_root_inventory_is_complete_and_visible_to_source_checks(self):
         self.assertTrue(
-            ROOT_ENTRY_MANIFEST.is_file(),
+            SOURCE_TREE_MANIFEST.is_file(),
             msg="repository checks require a read-only host root-entry inventory"
         )
 
@@ -333,7 +363,7 @@ class SourceInventoryRepositoryTests(unittest.TestCase):
                 msg=f"{private_checkout_root=} must stay outside the checker"
             )
 
-        findings = root_entry_visibility_findings(ROOT_ENTRY_MANIFEST.read_bytes().decode("utf-8"), ROOT)
+        findings = root_entry_visibility_findings(SOURCE_TREE_MANIFEST, ROOT)
 
         self.assertEqual([], findings, msg="\n".join(findings))
 

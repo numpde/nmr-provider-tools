@@ -7,6 +7,8 @@ source "$shared/docker_context.sh"
 select_docker_context
 source "$shared/container_operation.sh"
 operation_begin "$root" test acquisition-identity tests.json
+operation_call 'qualify host source capture' untimed stdio \
+    python3 -I -S -B "$root/tests/acquisition_identity/test_source_capture.py" "$root"
 # Use the ordinary build's complete bootstrap environment. This test neither
 # reparses a dependency lock nor creates an unrecorded image of its own.
 bootstrap_image=$(python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" selected-image \

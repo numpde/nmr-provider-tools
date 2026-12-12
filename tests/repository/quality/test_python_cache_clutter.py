@@ -15,6 +15,10 @@ require_container()
 
 import unittest
 import pathlib
+import json
+import tempfile
+
+from operations.testing.repository_source import SOURCE_TREE_MANIFEST, read_source_entries
 
 from .sources import REPOSITORY_ROOT
 
@@ -27,33 +31,53 @@ PYTHON_TOOL_CACHE_DIRS = (
 )
 
 
-def _python_cache_artifacts() -> list[str]:
-    artifacts: list[pathlib.Path] = []
+def _python_cache_artifacts(manifest: pathlib.Path = SOURCE_TREE_MANIFEST) -> list[str]:
+    """Inspect host names so the frozen Git source cannot hide ignored clutter."""
+    scanned_roots = {*PYTHON_CACHE_ROOTS, 'containers', 'src', 'packages', 'examples', 'mocks'}
+    artifacts = []
 
-    for cache_name in PYTHON_TOOL_CACHE_DIRS:
-        cache_path = REPOSITORY_ROOT / cache_name
+    for entry in read_source_entries(manifest):
+        relative_path = pathlib.PurePosixPath(entry['path'])
 
-        if cache_path.exists():
-            artifacts.append(cache_path)
+        if (
+            ((len(relative_path.parts) == 1) and (relative_path.name in PYTHON_TOOL_CACHE_DIRS)) or
+            (
+                (relative_path.parts[0] in scanned_roots) and
+                (
+                    (relative_path.name in ('__pycache__', *PYTHON_TOOL_CACHE_DIRS)) or
+                    (relative_path.suffix in ('.pyc', '.pyo'))
+                )
+            )
+        ):
+            artifacts.append(entry['path'])
 
-    for root_name in (*PYTHON_CACHE_ROOTS, "containers", "src", "packages", "examples", "mocks"):
-        root = REPOSITORY_ROOT / root_name
-
-        if not root.exists():
-            continue
-
-        artifacts.extend(root.rglob("__pycache__"))
-        artifacts.extend(root.rglob("*.pyc"))
-        artifacts.extend(root.rglob("*.pyo"))
-
-        for cache_name in PYTHON_TOOL_CACHE_DIRS:
-            artifacts.extend(root.rglob(cache_name))
-
-    return sorted(cache_artifact_path.relative_to(REPOSITORY_ROOT).as_posix() for cache_artifact_path in artifacts)
+    return sorted(artifacts)
 
 
 class PythonCacheClutterTests(unittest.TestCase):
     maxDiff = None
+
+    def test_ignored_cache_metadata_remains_visible_without_cache_payloads(self) -> None:
+        """Snapshot filtering must not turn host bytecode clutter into a pass."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture_root = pathlib.Path(directory)
+            manifest = fixture_root / 'source-tree.json'
+            cache_paths = ['host/__pycache__', 'host/__pycache__/module.pyc', 'tests/link.pyo']
+
+            manifest.write_text(
+                json.dumps(
+                    {
+                        'entries': [
+                            {'path': path, 'kind': 'd' if path.endswith('__pycache__') else 'f', 'exposure': 'metadata'}
+                            for path in cache_paths
+                        ]
+                    }
+                )
+            )
+
+            self.assertEqual(cache_paths, _python_cache_artifacts(manifest))
+            self.assertFalse((fixture_root / 'host').exists())
 
     def test_scanned_python_roots_exist(self) -> None:
         missing_roots = [root_name for root_name in PYTHON_CACHE_ROOTS if not (REPOSITORY_ROOT / root_name).is_dir()]

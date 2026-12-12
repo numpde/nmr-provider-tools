@@ -59,10 +59,12 @@ source "$root/operations/checker/image_identity.sh"
 # Preview is symbolic; only a real run selects and inspects a completed image.
 image=PRINT
 mounts=()
+source_metadata_tool=$root/operations/testing/repository_source.py
+private_source_roots=$(python3 -I -S -B "$source_metadata_tool" private-roots)
 shopt -s dotglob nullglob
 for entry in ./*; do
     name=${entry#./}
-    case "$name" in .git|.agents|.codex|.aws|secrets|release-artifacts|tmp) continue ;; esac
+    if [[ $'\n'$private_source_roots$'\n' == *$'\n'"$name"$'\n'* ]]; then continue; fi
     if [[ -L $entry || ! -f $entry && ! -d $entry || $name =~ [[:cntrl:],] ]]; then
         printf 'Cannot grant repository source %q: public entries must be regular files or directories with mountable names.\n' "$name" >&2
         exit 2
@@ -81,10 +83,13 @@ if [[ $printing == 1 ]]; then
 else
     operation_begin "$root" test "$1" tests.json
     test_hub=$operation_record_run/inputs/hub
+    operation_call --controller 'capture public repository test source' untimed stdio \
+        bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
+        python3 -I -S -B "$source_metadata_tool" snapshot "$root" "$operation_record_run"
+    mapfile -d '' -t mounts < "$operation_record_run/inputs/source-mounts.argv"
     checker_admit_tools
     image=$checker_image
-    metadata=$operation_directory/root-entries
-    find . -mindepth 1 -maxdepth 1 -printf '%y\t%f\0' > "$metadata"
+    metadata=$operation_record_run/inputs/source-tree.json
     chmod 444 "$metadata"
 fi
 arguments=(--init --pull=never --network=none --read-only
