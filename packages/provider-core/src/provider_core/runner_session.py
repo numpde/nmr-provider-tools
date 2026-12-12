@@ -13,6 +13,7 @@ import time
 import errno
 import threading
 from dataclasses import dataclass
+from typing import Self
 
 from provider_core.failure_collection import FailureCollector
 from provider_core.runner_protocol import DocumentReader, GreetingReader, LifecycleRejected
@@ -95,7 +96,7 @@ class RunnerSession:
         self._connect_started = False
 
     @classmethod
-    def from_config(cls, configuration: Mapping[str, object]) -> "RunnerSession":
+    def from_config(cls, configuration: Mapping[str, object]) -> Self:
         """Bind a session to the configured runner's private lease identity."""
         lease_path = configuration["lease_file"]
         lease_fd = os.open(lease_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)

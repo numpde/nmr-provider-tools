@@ -17,7 +17,7 @@ from enum import Enum
 from functools import partial
 import reprlib
 from types import MappingProxyType
-from typing import Never, Protocol
+from typing import Never, Protocol, Self
 from uuid import uuid4
 
 from provider_core.contribution import (
@@ -747,7 +747,7 @@ class ResultConsumption:
         self._acceptance: asyncio.Task[None] | None = None
         self._release: ResultRelease | None = None
 
-    async def __aenter__(self) -> ResultConsumption:
+    async def __aenter__(self) -> Self:
         """Retain this owner without starting its receiver."""
 
         return self

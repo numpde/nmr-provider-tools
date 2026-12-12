@@ -8,7 +8,6 @@ import asyncio
 from collections.abc import Callable
 from concurrent.futures import CancelledError as FutureCancelledError, Future, ThreadPoolExecutor
 import time
-from typing import TypeVar
 
 from provider_core.runner_protocol import LifecycleRejected
 from provider_core.runner_session import OriginalWorkerExit, Retirement, RunnerSession
@@ -18,15 +17,16 @@ from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_instance
 
 
-_OriginalResult = TypeVar("_OriginalResult")
-
-
-def _observe_completion(wrapped: asyncio.Future[_OriginalResult]) -> None:
+def _observe_completion[_OriginalResult](wrapped: asyncio.Future[_OriginalResult]) -> None:
     if not wrapped.cancelled():
         wrapped.exception()
 
 
-async def await_original(original: Future[_OriginalResult], *, deadline: float | None) -> _OriginalResult:
+async def await_original[_OriginalResult](
+    original: Future[_OriginalResult],
+    *,
+    deadline: float | None
+) -> _OriginalResult:
     """Observe caller-owned thread work, preserving its exact result or failure.
 
     deadline is an absolute monotonic cap, or explicit None to join without a
@@ -136,7 +136,9 @@ class AsyncRunnerSession:
         return self._failure(self._exit_task) or self._failure(self._exit_reader)
 
     @staticmethod
-    def _failure(original: Future[_OriginalResult] | asyncio.Future[_OriginalResult] | None) -> BaseException | None:
+    def _failure[_OriginalResult](
+        original: Future[_OriginalResult] | asyncio.Future[_OriginalResult] | None,
+    ) -> BaseException | None:
         if original is None:
             return None
 
@@ -160,14 +162,14 @@ class AsyncRunnerSession:
 
         return self._deadline
 
-    def _release(self, original: Future[_OriginalResult]) -> None:
+    def _release[_OriginalResult](self, original: Future[_OriginalResult]) -> None:
         self._executor.shutdown(wait=False)
 
     def _setup_completed(self, original: Future[None]) -> None:
         if self._failure(original) is not None:
             self._release(original)
 
-    def _start(
+    def _start[_OriginalResult](
         self,
         operation: Callable[..., _OriginalResult],
         completed: Callable[[Future[_OriginalResult]], None],
@@ -183,7 +185,11 @@ class AsyncRunnerSession:
 
         return original
 
-    async def _wait(self, original: Future[_OriginalResult], deadline: float | None) -> _OriginalResult:
+    async def _wait[_OriginalResult](
+        self,
+        original: Future[_OriginalResult],
+        deadline: float | None
+    ) -> _OriginalResult:
         try:
             return await await_original(original, deadline=deadline)
         except FutureCancelledError:
