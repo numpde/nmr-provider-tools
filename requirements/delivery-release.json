@@ -1,11 +1,11 @@
 {
-  "source_revision": "e4c424bf3eed7e6be8cf705816e53003bd35465c",
+  "source_revision": "aba26ee8c67fc25fcdac8ce7eca043b115bd5f97",
   "sources": {
     "nmr-diagnostics": {
       "sha256": "8f854147f053122a1126ff2694e3fb39bd6efc7a9319bdfd64520ff10e986794",
       "wheel": "https://github.com/numpde/nmr-provider-tools/releases/download/nmr-diagnostics-v0.1.3/nmr_diagnostics-0.1.3-py3-none-any.whl"
     }
   },
-  "version": "0.17.29",
-  "wheel_sha256": "d6c597f94bb40dc99edf9e0a1c8af511829325cbbd0e4969affee97d9e9d058b"
+  "version": "0.17.30",
+  "wheel_sha256": "fe77f841b19599c318692af477393ae8cdd80165ac53afd5b01bfd6852d91500"
 }

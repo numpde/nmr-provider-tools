@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "requirements/delivery.pyproject.toml": "b40943c51867fc1f3c23b9ef5e09f599cdbbc8c0073e43f6c0166ec14c9e31d1"
+    "requirements/delivery.pyproject.toml": "9e16407fea34f4dfe17e3ad4bfe40870647017fd0f22e32d2c668e9317a41568"
   },
   "metadata": {
     "188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90": "66e81ac2e41775b5ebddcfbb9f4ae77158e4c5739fd52d231e14f2fffda9c8de",
@@ -17,10 +17,10 @@
     "b0431303acaea1089ad4b3e9ce4e6518193def1118d4073ca848635ee4ea2e96": "558bafb9093a8e790175d9ecff9688382981d744877dad86fd6770db0f4dc918",
     "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39": "7306933907768b0098784e56dfd678242f52383ff3e35c10a4c150539393d6ec",
     "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026": "b184ac9cd097e2bb7f90d42799346cc91c276095d000d95d7f7ddd407d0c887e",
-    "d6c597f94bb40dc99edf9e0a1c8af511829325cbbd0e4969affee97d9e9d058b": "ce37e309015e88436dfae7f9b00007ae2d0b83b1c4a6bea5e0c2a1419a189a7b",
     "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad": "febb9b0f8f3e80d57c8199c304f35c4336e8581d1d18d7983c92766b82793b25",
     "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0": "614985b278f601b8ef863f82783b991cc3ada4b89f592eb71c7c48c5f2ef2298",
-    "f1d62fb172db35c6478c9323da34ff37d1f3d37d7d44337a9d94ba8c583e5730": "bb1956097beb504f190f8ea20c859b5dfea567679a247ce252d7813dd73f361d"
+    "f1d62fb172db35c6478c9323da34ff37d1f3d37d7d44337a9d94ba8c583e5730": "bb1956097beb504f190f8ea20c859b5dfea567679a247ce252d7813dd73f361d",
+    "fe77f841b19599c318692af477393ae8cdd80165ac53afd5b01bfd6852d91500": "42df91c9e236099991bd405883c159a8d8ab3ba2655ec94878f2244a17acdc8e"
   },
   "requested-groups": [],
   "resolution": {
@@ -183,16 +183,16 @@
         ]
       },
       {
-        "index": "https://github.com/numpde/nmr-provider-tools/releases/download/v0.17.29/provider_core-0.17.29-py3-none-any.whl",
+        "index": "https://github.com/numpde/nmr-provider-tools/releases/download/v0.17.30/provider_core-0.17.30-py3-none-any.whl",
         "name": "provider-core",
-        "version": "0.17.29",
+        "version": "0.17.30",
         "wheels": [
           {
             "hashes": {
-              "sha256": "d6c597f94bb40dc99edf9e0a1c8af511829325cbbd0e4969affee97d9e9d058b"
+              "sha256": "fe77f841b19599c318692af477393ae8cdd80165ac53afd5b01bfd6852d91500"
             },
-            "name": "provider_core-0.17.29-py3-none-any.whl",
-            "url": "https://github.com/numpde/nmr-provider-tools/releases/download/v0.17.29/provider_core-0.17.29-py3-none-any.whl"
+            "name": "provider_core-0.17.30-py3-none-any.whl",
+            "url": "https://github.com/numpde/nmr-provider-tools/releases/download/v0.17.30/provider_core-0.17.30-py3-none-any.whl"
           }
         ]
       },
