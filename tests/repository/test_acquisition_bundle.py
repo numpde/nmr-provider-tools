@@ -84,6 +84,10 @@ for module in pkgutil.walk_packages([str(root / 'hub')], prefix='hub.'):
     imported = importlib.import_module(module.name)
     assert pathlib.Path(imported.__file__).is_relative_to(root), imported.__file__
     print(module.name)
+from hub.image_build import copy_input, digest, export_wheels, wheel_destinations
+selection = [{'source_path': '/pool/backend.whl', 'filename': 'backend.whl', 'sha256': 'a' * 64}]
+mapped = wheel_destinations(selection, '/stage/wheels')
+assert mapped['artifacts'][0]['destination'] == '/stage/wheels/backend.whl', mapped
 ''',
                 str(extracted),
             ],

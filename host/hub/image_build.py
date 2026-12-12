@@ -19,6 +19,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from hub import artifacts, complete_environment, image_identity
 
+# Provider preparation recipes use this import surface across SDK updates.
+from hub.artifacts import copy_input as copy_input, digest as digest
+
+from hub.complete_environment import export_wheels as export_wheels, wheel_destinations as wheel_destinations
+
 from hub.work import (
     read_image_id,
     read_record,
