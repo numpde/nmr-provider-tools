@@ -4,10 +4,42 @@ set -euo pipefail
 umask 077
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-bundle=${HUB_RELEASE_ROOT:?Run through make tests/images/identity}
-source "$bundle/tools/package.sh"
-source "$bundle/tools/container_operation.sh"
+: "${HUB_RELEASE_ROOT:?Run through make tests/images/identity}"
+# Qualify one committed candidate owner set. Released tools remain the admitted
+# worker dependency, rather than supplying an older half of the shell/Python API.
+candidate_revision=$(git -C "$root" rev-parse --verify HEAD)
+require_committed_candidate() {
+    local candidate_status observed_revision
+    candidate_status=$(git -C "$root" status --porcelain --untracked-files=all -- host packages/acquisition/acquisition_tool packages/type-requirements/src)
+    observed_revision=$(git -C "$root" rev-parse --verify HEAD)
+    [[ -z $candidate_status && $observed_revision == "$candidate_revision" ]] || {
+        printf '%s\n' 'Cannot qualify image owners: the candidate tools and source dependencies must remain committed and unchanged during this check.' >&2
+        return 2
+    }
+}
+require_committed_candidate
+source "$root/host/tools/package.sh"
+source "$root/host/tools/container_operation.sh"
+package_project() {
+    # Isolated Python ignores PYTHONPATH. Supply only the two package roots
+    # that the release assembler places beside this same canonical projection.
+    operation_call 'candidate package/build projection' untimed stdio python3 -I -S -B -c '
+import pathlib
+import runpy
+import sys
+
+root = pathlib.Path(sys.argv[1])
+script = root / "host/hub/image_build.py"
+sys.path[:0] = [str(root / "packages/acquisition"), str(root / "packages/type-requirements/src")]
+sys.argv = [str(script), *sys.argv[2:]]
+runpy.run_path(str(script), run_name="__main__")
+' "$root" "$@"
+}
 operation_begin --exclusive "$root" test images-identity result.json
+[[ $operation_source_revision == "$candidate_revision" ]] || {
+    printf '%s\n' 'Cannot qualify image owners: the source revision changed before the operation captured its candidate.' >&2
+    exit 2
+}
 
 run=$operation_record_run
 source_root=$run/inputs/repository
@@ -15,9 +47,8 @@ fixture=$run/inputs/identity-fixture
 mkdir -p "$fixture" "$run/outputs/identity"
 run_nonce=${run##*/}
 
-# Use one committed source revision for the declaration and the canonical shell
-# owner. package_project remains the authenticated installed release projection.
-package_project source "$root" "$run" compose/images.yaml host/tools/image_build.sh
+# Context and recipe bytes come from the same committed candidate as its owners.
+package_project source "$root" "$run" compose/images.yaml host/images/python.Dockerfile tests/repository/fixtures/image_cache.py
 
 # diagnostics-runtime declares the same immutable Python base used by the small
 # standard-library fixture. Resolve that captured reference only from this
@@ -34,11 +65,11 @@ compose = json.load(open(sys.argv[1], encoding='utf-8'))
 print(compose['x-build-targets']['diagnostics-runtime']['image'])
 PY
 IFS= read -r base_reference < "$run/inputs/identity-base.ref"
-base_image=$(python3 -I -S -B "$bundle/hub/image_build.py" acquired-image \
-    "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$base_reference")
+package_project acquired-image "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$base_reference" > "$run/inputs/identity-base.id"
+read -r base_image < "$run/inputs/identity-base.id"
 
-# Load released package projection before the committed canonical build owner.
-source "$source_root/host/tools/image_build.sh"
+# The same-checkout package and operation owners are already loaded.
+source "$root/host/tools/image_build.sh"
 cat > "$fixture/Dockerfile" <<'EOF_DOCKERFILE'
 ARG PYTHON_BASE
 FROM ${PYTHON_BASE}
@@ -68,18 +99,18 @@ PY
 }
 
 build_and_retain() {
-    local plan_name=$1
+    local plan_name=$1 result_group=${2-identity}
     local output_alias="nmr-provider-tools/identity:${run##*/}-$plan_name"
     image_build_run identity "$plan_name.json"
     # image.id is written only after the exact loaded candidate is inspected and
     # admitted. Bind it immediately so operation_finish owns its removal.
     local admitted_image
     read -r admitted_image < "$run/inputs/image.id"
-    operation_bind_image "$admitted_image" "$output_alias"
+    if [[ $result_group == identity ]]; then operation_bind_image "$admitted_image" "$output_alias"; fi
     cp -- "$run/inputs/scratch/build-result.json" \
-        "$run/outputs/identity/$plan_name.metadata.json"
-    printf '%s\n' "$admitted_image" > "$run/outputs/identity/$plan_name.image-id"
-    cp -- "$run/logs/build.log" "$run/outputs/identity/$plan_name.build.log"
+        "$run/outputs/$result_group/$plan_name.metadata.json"
+    printf '%s\n' "$admitted_image" > "$run/outputs/$result_group/$plan_name.image-id"
+    cp -- "$run/logs/build.log" "$run/outputs/$result_group/$plan_name.build.log"
 }
 
 write_plan same-a
@@ -114,13 +145,19 @@ for name, result in metadata.items():
         raise SystemExit(f'Cannot qualify local image identity: {name} did not retain Buildx provenance in its metadata')
 PY
 
-assert_payload() {
-    local name=$1 expected=$2 image_id
-    read -r image_id < "$run/outputs/identity/$name.image-id"
+image_probe() {
+    local image_id=$1 entrypoint=$2
+    shift 2
     operation_run 60 --pull never --network none --read-only --cap-drop ALL \
         --security-opt no-new-privileges:true --pids-limit 64 --memory 128m \
         --user 65534:65534 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m \
-        --entrypoint cat "$image_id" /identity-sentinel
+        --entrypoint "$entrypoint" "$image_id" "$@"
+}
+
+assert_payload() {
+    local name=$1 expected=$2 image_id
+    read -r image_id < "$run/outputs/identity/$name.image-id"
+    image_probe "$image_id" cat /identity-sentinel
     cmp -s "$operation_log_directory/stdout.log" <(printf '%s\n' "$expected") || {
         printf 'Image %s did not contain its expected sentinel payload.\n' "$name" >&2
         return 2
@@ -130,4 +167,21 @@ assert_payload() {
 assert_payload same-a "$same_payload"
 assert_payload changed "$changed_payload"
 
-printf -v operation_success 'Runnable image identity and retained native provenance passed.\n'
+mkdir -p -- "$run/outputs/cache"
+image_probe "$base_image" python -I -B -c 'import sysconfig; print(sysconfig.get_platform().replace("-", "_").replace(".", "_"))'
+read -r native_platform < "$operation_log_directory/stdout.log"
+python3 -I -S -B "$source_root/tests/repository/fixtures/image_cache.py" prepare "$run" \
+    "$source_root/host/images/python.Dockerfile" "$base_image" "$native_platform"
+for scenario_name in cache-baseline cache-portable cache-platform; do
+    package_project installation-layers "$run/inputs/$scenario_name"
+    build_and_retain "$scenario_name" cache
+done
+python3 -I -S -B "$source_root/tests/repository/fixtures/image_cache.py" check "$run"
+
+read -r installed_image < "$run/outputs/cache/cache-portable.image-id"
+image_probe "$installed_image" python -I -B -c \
+    'import sys,cache_native_probe,cache_portable_probe; assert cache_native_probe.VALUE==sys.argv[1]; assert cache_portable_probe.VALUE==sys.argv[2]' \
+    "$run_nonce:native-a" "$run_nonce:portable-b"
+require_committed_candidate
+
+printf -v operation_success 'Runnable image identity, retained native provenance and portable-update cache reuse passed.\n'

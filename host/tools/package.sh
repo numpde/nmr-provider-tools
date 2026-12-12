@@ -106,6 +106,7 @@ package_install() {
     package_project installation "$package_run"
     mapfile -d '' -t install_arguments < "$package_stage/command.argv"
     package_worker offline "$package_base" false installation -B /stage/wheelhouse.pyz "${install_arguments[@]}"
+    package_project installation-layers "$package_run"
     package_project os-capture "$package_run"
 }
 

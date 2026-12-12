@@ -1,0 +1,196 @@
+"""One checked lock supplies complete, independently cached installation inputs."""
+
+import hashlib
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.container_guard import require_container
+
+require_container()
+
+from hub import image_build  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub.work import read_record, write_record  # ruffer: ignore[ruff-E402] -- Container admission.
+from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
+
+
+class InstallationLayersTests(unittest.TestCase):
+    """Partition exact artifacts without solving or maintaining another lock."""
+
+    def prepare_run(self, artifacts: list[tuple[str, bytes]]) -> Path:
+        """Materialize the checked selection and its existing offline pip map."""
+        operation_run = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        captured_inputs = operation_run / 'inputs'
+
+        (captured_inputs / 'wheels').mkdir(parents=True)
+        (captured_inputs / 'scratch').mkdir()
+        selected_entries = []
+        requirement_lines = []
+
+        for (wheel_filename, wheel_contents) in artifacts:
+            wheel_hash = hashlib.sha256(wheel_contents).hexdigest()
+
+            selected_entries.append({'filename': wheel_filename, 'sha256': wheel_hash})
+            requirement_lines.append(f'{(Path("/wheels") / wheel_filename).as_uri()} --hash=sha256:{wheel_hash}\n')
+            (captured_inputs / 'wheels' / wheel_filename).write_bytes(wheel_contents)
+
+        write_record(captured_inputs / 'checked.json', {'artifact_entries': selected_entries})
+        (captured_inputs / 'scratch/install.txt').write_text(''.join(requirement_lines))
+
+        return operation_run
+
+    def test_exact_partition_preserves_order_and_captured_wheel_bytes_without_copying(self) -> None:
+        """Portable Python tags and platform tags produce disjoint complete contexts."""
+
+        artifacts = [
+            ('application-1.0+local-py3-none-any.whl', b'application'),
+            ('native-1.0-cp314-abi3-manylinux_2_17_x86_64.whl', b'native'),
+            ('helper-2.0-py2.py3-none-any.whl', b'helper'),
+        ]
+
+        operation_run = self.prepare_run(artifacts)
+        captured_inputs = operation_run / 'inputs'
+        complete_lines = (captured_inputs / 'scratch/install.txt').read_text().splitlines(keepends=True)
+
+        image_build.installation_layers(operation_run)
+        platform_directory = captured_inputs / 'installation/platform'
+        portable_directory = captured_inputs / 'installation/portable'
+
+        self.assertEqual(complete_lines[1], (platform_directory / 'install.txt').read_text())
+        self.assertEqual(complete_lines[0] + complete_lines[2], (portable_directory / 'install.txt').read_text())
+        self.assertEqual(''.join(complete_lines), (captured_inputs / 'scratch/install.txt').read_text())
+
+        for (wheel_filename, wheel_contents) in artifacts:
+            layer_directory = portable_directory if wheel_filename.endswith('-none-any.whl') else platform_directory
+            retained_wheel = captured_inputs / 'wheels' / wheel_filename
+            layered_wheel = layer_directory / wheel_filename
+
+            self.assertEqual(wheel_contents, layered_wheel.read_bytes())
+            self.assertEqual(retained_wheel.stat().st_ino, layered_wheel.stat().st_ino)
+            self.assertEqual(retained_wheel.stat().st_dev, layered_wheel.stat().st_dev)
+
+    def test_empty_categories_still_have_valid_installation_maps(self) -> None:
+        """Complete environments may contain only portable, only native or no wheels."""
+
+        for artifacts in (
+            [],
+            [('helper-1.0-py3-none-any.whl', b'helper')],
+            [('native-1.0-cp314-cp314-linux_x86_64.whl', b'native')],
+        ):
+            with self.subTest(artifacts=artifacts):
+                operation_run = self.prepare_run(artifacts)
+
+                image_build.installation_layers(operation_run)
+
+                for layer_name in ('platform', 'portable'):
+                    self.assertTrue((operation_run / 'inputs/installation' / layer_name / 'install.txt').is_file())
+
+    def test_incomplete_duplicate_extra_or_mismatched_maps_fail_before_context_creation(self) -> None:
+        """No usable partial layer may hide a discrepancy in the complete selection."""
+
+        for discrepancy in ('missing', 'duplicate', 'extra', 'hash'):
+            with self.subTest(discrepancy=discrepancy):
+                operation_run = self.prepare_run([('helper-1.0-py3-none-any.whl', b'helper')])
+                requirements_path = operation_run / 'inputs/scratch/install.txt'
+                original_requirements = requirements_path.read_text()
+
+                requirements_path.write_text(
+                    {
+                        'missing': '',
+                        'duplicate': original_requirements * 2,
+                        'extra': original_requirements
+                        + 'file:///wheels/unselected.whl --hash=sha256:'
+                        + 'f' * 64
+                        + '\n',
+                        'hash': original_requirements.replace(hashlib.sha256(b'helper').hexdigest(), 'f' * 64),
+                    }[discrepancy]
+                )
+
+                with self.assertRaisesRegex(ValueError, 'Cannot prepare installation layers'):
+                    image_build.installation_layers(operation_run)
+
+                self.assertFalse((operation_run / 'inputs/installation').exists())
+
+    def test_portable_updates_leave_platform_inputs_identical_and_native_updates_change_them(self) -> None:
+        """The cache inputs follow actual artifact changes rather than whole-lock bytes."""
+        observed_platform_inputs = []
+
+        for (portable_version, native_contents) in (('1.0', b'native'), ('2.0', b'native'), ('2.0', b'changed native')):
+            operation_run = self.prepare_run(
+                [
+                    (f'application-{portable_version}-py3-none-any.whl', portable_version.encode()),
+                    ('native-1.0-cp314-cp314-linux_x86_64.whl', native_contents),
+                ]
+            )
+
+            image_build.installation_layers(operation_run)
+            platform_directory = operation_run / 'inputs/installation/platform'
+
+            observed_platform_inputs.append({path.name: path.read_bytes() for path in platform_directory.iterdir()})
+
+        self.assertEqual(observed_platform_inputs[0], observed_platform_inputs[1])
+        self.assertNotEqual(observed_platform_inputs[1], observed_platform_inputs[2])
+
+    def test_bake_uses_independent_contexts_derived_by_the_common_owner(self) -> None:
+        """The stable installation has no input path to portable wheel bytes."""
+        operation_run = self.prepare_run([])
+        captured_inputs = operation_run / 'inputs'
+
+        write_record(captured_inputs / 'package.json', {'base-id': 'sha256:' + 'a' * 64})
+        write_record(captured_inputs / 'base-observed', {'os': 'linux', 'architecture': 'amd64'})
+        (captured_inputs / 'python.Dockerfile').write_bytes((ROOT / 'host/images/python.Dockerfile').read_bytes())
+        image_build.environment_plan(operation_run, 'fixture')
+        contexts = read_record(captured_inputs / 'bake.json')['target']['fixture']['contexts']
+
+        self.assertEqual(str(captured_inputs / 'installation/platform'), contexts['platform_wheels'])
+        self.assertEqual(str(captured_inputs / 'installation/portable'), contexts['portable_wheels'])
+        self.assertNotIn('wheels', contexts)
+        self.assertNotIn('installation', contexts)
+
+
+class ImageQualificationCandidateTests(unittest.TestCase):
+    """Reject mixed or uncommitted candidate owners before engine dispatch."""
+
+    def test_dirty_owner_chain_stops_before_loading_or_dispatching_helpers(self) -> None:
+        """A recorded HEAD must describe the code used by the native proof."""
+
+        with tempfile.TemporaryDirectory() as directory_name:
+            checkout_root = Path(directory_name)
+            script = checkout_root / 'host/tools/image_identity_test.sh'
+
+            script.parent.mkdir(parents=True)
+            script.write_bytes((ROOT / 'host/tools/image_identity_test.sh').read_bytes())
+
+            rejected = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed Bash entrypoint and owned fixture paths.
+                [
+                    '/bin/bash',
+                    '-c',
+                    r'''git() {
+    if [[ $3 == status ]]; then
+        printf '%s\n' ' M host/tools/package.sh'
+    else
+        printf '%s\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    fi
+}
+export -f git
+exec /bin/bash "$1"
+''',
+                    'candidate-proof-fixture',
+                    str(script),
+                ],
+                env=os.environ
+                | {
+                    'HUB_RELEASE_ROOT': str(checkout_root / 'released'),
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+
+            self.assertEqual(2, rejected.returncode, rejected.stderr)
+            self.assertIn('must remain committed and unchanged', rejected.stderr)
+            self.assertNotIn('No such file', rejected.stderr)
+            self.assertFalse((checkout_root / 'tmp').exists())

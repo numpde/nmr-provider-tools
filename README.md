@@ -460,6 +460,14 @@ acquisition and builds leave committed dependency intent unchanged. SDK artifact
 recipes select the completed environment records and install only the candidate
 wheel into a disposable layer; they never resolve another dependency graph.
 
+The common image recipe installs platform-specific wheels before portable Python
+wheels. Both contexts are derived from the same complete checked lock and its
+installation map, with one dependency check after both installations. Updating
+only portable wheels can reuse the native and CUDA installation layer.
+`make tests/images/identity DOCKER_CONTEXT=<context>` checks this with small valid
+wheel fixtures and real BuildKit cache observations. It requires committed,
+unchanged candidate host sources and uses only the acquired Python base offline.
+
 Profiles declaring `os-packages` ask APT for the archive set compatible with the
 captured base and pinned direct OS packages. Acquisition reuses matching cached
 archives and publishes that set after worker retirement. Offline builds verify

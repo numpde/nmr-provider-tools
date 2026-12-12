@@ -4,9 +4,13 @@ FROM ${PYTHON_BASE} AS installed
 RUN --network=none --mount=from=os_packages,target=/os_packages \
     set -eu; set -- /os_packages/*.deb; \
     if [ -f "$1" ]; then dpkg --install "$@"; fi
-RUN --network=none --mount=from=wheels,target=/wheels \
-    --mount=from=installation,target=/installation \
-    python -m pip install --no-index --no-deps --require-hashes -r /installation/install.txt \
+# Native and CUDA dependencies stay cached when portable Python wheels change.
+# Both projections come from the same complete checked environment. Only the
+# final installed stage is complete and eligible for use by other targets.
+RUN --network=none --mount=from=platform_wheels,target=/wheels \
+    python -m pip install --no-index --no-deps --require-hashes -r /wheels/install.txt
+RUN --network=none --mount=from=portable_wheels,target=/wheels \
+    python -m pip install --no-index --no-deps --require-hashes -r /wheels/install.txt \
     && python -m pip check
 # Scientific libraries use getpwuid even with numeric container users.
 RUN getent group 65532 >/dev/null || groupadd --gid 65532 scientific

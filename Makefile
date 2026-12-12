@@ -293,7 +293,7 @@ help:
 	  'make hub/verify Authenticate the installed shared tools offline.' \
 	  'make hub/bootstrap/update Regenerate the checked-in cold bootstrap from the authenticated release.' \
 	  'make tests/acquisition/identity WHEELHOUSE=<cache-dir> Test cold identity mapping and retirement receipts offline.' \
-	  'make tests/images/identity DOCKER_CONTEXT=<context> Check runnable image identity and retained provenance offline.' \
+	  'make tests/images/identity DOCKER_CONTEXT=<context> Check runnable identity, provenance and portable-update cache reuse offline.' \
 	  'make tests/acquisition/owner Test common session cancellation, streams and retirement offline.' \
 	  'make tests/acquisition/compose Test Compose worker results, cancellation and retirement offline.' \
 	  'make checks/base-image/download NETWORK_INTERFACE=<interface> Acquire declared immutable images into the selected Docker store.' \

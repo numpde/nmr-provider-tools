@@ -1251,8 +1251,8 @@ def environment_plan(
     environment_target.update(
         target='installed',
         contexts={
-            'wheels': str(captured_inputs / 'wheels'),
-            'installation': str(captured_inputs / 'scratch'),
+            'platform_wheels': str(captured_inputs / 'installation/platform'),
+            'portable_wheels': str(captured_inputs / 'installation/portable'),
             'os_packages': str(captured_inputs / 'os_packages'),
         },
     )
@@ -1503,6 +1503,61 @@ def installed_arguments(operation_run: Path) -> None:
             '/stage/destinations.json',
         ],
     )
+
+
+def installation_layers(operation_run: Path) -> None:
+    """Split one checked installation map into independent native/portable inputs."""
+    captured_inputs = operation_run / 'inputs'
+    selected_artifacts = read_record(captured_inputs / 'checked.json')['artifact_entries']
+
+    remaining_artifacts = {
+        (Path('/wheels') / artifact['filename']).as_uri(): artifact
+        for artifact in selected_artifacts
+    }
+
+    if not (len(remaining_artifacts) == len(selected_artifacts)):
+        raise ValueError('Cannot prepare installation layers: each selected wheel must have a distinct destination')
+
+    layer_entries = {'platform': [], 'portable': []}
+
+    for (line_number, requirement_line) in enumerate(
+        (captured_inputs / 'scratch/install.txt').read_text().splitlines(keepends=True),
+        start=1
+    ):
+        requirement_parts = requirement_line.split()
+        selected_artifact = remaining_artifacts.pop(requirement_parts[0], None) if requirement_parts else None
+
+        if not (
+            (selected_artifact is not None) and
+            (requirement_parts[1:] == ['--hash=sha256:' + selected_artifact['sha256']])
+        ):
+            raise ValueError(f'Cannot prepare installation layers: {line_number=} must identify one selected wheel with its checked hash')
+
+        layer_name = 'portable' if selected_artifact['filename'].endswith('-none-any.whl') else 'platform'
+
+        layer_entries[layer_name].append((selected_artifact['filename'], requirement_line))
+
+    if remaining_artifacts:
+        missing_wheel_count = len(remaining_artifacts)
+
+        raise ValueError(f'Cannot prepare installation layers: {missing_wheel_count=} selected wheels are absent from the complete map')
+
+    for (layer_name, selected_lines) in layer_entries.items():
+        layer_directory = captured_inputs / 'installation' / layer_name
+
+        layer_directory.mkdir(parents=True)
+
+        (layer_directory / 'install.txt').write_text(
+            ''.join(
+                requirement_line
+                for (_filename, requirement_line) in selected_lines
+            )
+        )
+
+        for (wheel_filename, _requirement_line) in selected_lines:
+            # Both paths belong to this captured run. The shared wheel pool
+            # remains separate, and no second multi-GB payload is copied.
+            os.link(captured_inputs / 'wheels' / wheel_filename, layer_directory / wheel_filename)
 
 
 def os_package_name(package_name: str) -> str:
@@ -2440,6 +2495,8 @@ def main(phase_arguments: list[str]) -> None:
             )
         case ['installation', operation_directory]:
             installed_arguments(Path(operation_directory))
+        case ['installation-layers', operation_directory]:
+            installation_layers(Path(operation_directory))
         case ['os-capture', operation_directory]:
             retain_os_packages(Path(operation_directory))
         case ['os-acquire', os_pool_directory, download_directory, *package_specifications]:
