@@ -750,25 +750,6 @@ def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Pat
     (captured_inputs / 'destinations.json').write_text(json.dumps(wheel_destinations_map))
 
 
-def installed_arguments(operation_run: Path) -> None:
-    """Keep the complete selection while relocating verified wheels into BuildKit."""
-
-    artifacts.write_arguments(
-        operation_run / 'inputs/command.argv',
-        [
-            'check',
-            '--lock',
-            '/stage/wheelhouse.lock',
-            '--pool',
-            '/pool',
-            '--requirements',
-            '/scratch/install.txt',
-            '--destination-map',
-            '/stage/destinations.json',
-        ],
-    )
-
-
 def installation_layers(operation_run: Path) -> None:
     """Split one checked installation map into independent native/portable inputs."""
     captured_inputs = operation_run / 'inputs'

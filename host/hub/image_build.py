@@ -1557,8 +1557,6 @@ def main(phase_arguments: list[str]) -> None:
                 run_directory=Path(operation_directory),
                 wheel_pool=Path(wheel_directory),
             )
-        case ['installation', operation_directory]:
-            complete_environment.installed_arguments(Path(operation_directory))
         case ['installation-layers', operation_directory]:
             complete_environment.installation_layers(Path(operation_directory))
         case ['os-capture', operation_directory]:

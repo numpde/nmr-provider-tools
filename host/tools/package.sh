@@ -103,12 +103,11 @@ package_check() {
 package_install() {
     # Wheelhouse checks the captured complete lock and emits the exact offline
     # installation map. BuildKit consumes only those retained wheel bytes.
-    local -a install_arguments=()
     package_check
     package_project export "$package_root" "$package_run" "$package_pool"
-    package_project installation "$package_run"
-    mapfile -d '' -t install_arguments < "$package_stage/command.argv"
-    package_worker offline "$package_base" false installation -B /stage/wheelhouse.pyz "${install_arguments[@]}"
+    package_worker offline "$package_base" false installation -B /stage/wheelhouse.pyz check \
+        --lock /stage/wheelhouse.lock --pool /pool --requirements /scratch/install.txt \
+        --destination-map /stage/destinations.json
     package_project installation-layers "$package_run"
     package_project os-capture "$package_run"
 }
