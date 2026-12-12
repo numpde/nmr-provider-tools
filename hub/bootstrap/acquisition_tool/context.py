@@ -21,6 +21,32 @@ from pathlib import PurePosixPath
 from typing import BinaryIO
 
 
+_PRIVATE_SOURCE_COMPONENTS = ('.agents', '.aws', '.codex')
+
+PRIVATE_SOURCE_PATHS = (
+    *_PRIVATE_SOURCE_COMPONENTS,
+    '.idea',
+    'release-artifacts',
+    'secrets',
+    'tmp',
+    'weights',
+    'config/deployments',
+)
+
+
+def is_private_source_path(relative_path: str) -> bool:
+    """Identify private path components and exact root-relative private trees."""
+    source_path = PurePosixPath(relative_path)
+
+    if any((component in _PRIVATE_SOURCE_COMPONENTS) for component in source_path.parts):
+        return True
+
+    return any(
+        ((relative_path == private_path) or relative_path.startswith(private_path + '/'))
+        for private_path in PRIVATE_SOURCE_PATHS
+    )
+
+
 def _context_files(context_manifest: object) -> dict[str, tuple[pathlib.Path, str, bool]]:
     # repo-check: retain-type-guard -- The standard-library-only context entrypoint cannot import require_instance.
     if not isinstance(context_manifest, (required_field_type := list)):
@@ -440,7 +466,6 @@ def materialize_checkout(*, repository_root: pathlib.Path, capture_directory: pa
     followed; initialized Gitlinks receive the same independent capture. Repeat
     the inventory after capture so an editor race cannot publish mixed inputs.
     """
-    private_roots = ('.agents', '.aws', '.codex', 'secrets', 'weights', 'config/deployments')
 
     # An uninitialized submodule otherwise makes Git silently select its parent.
     # Admit the actual checkout before capturing its files or object database.
@@ -465,10 +490,7 @@ def materialize_checkout(*, repository_root: pathlib.Path, capture_directory: pa
     for committed_path in committed_paths.split(b'\0'):
         relative_path = committed_path.decode()
 
-        if any(
-            ((relative_path == private_root) or relative_path.startswith(private_root + '/'))
-            for private_root in private_roots
-        ):
+        if is_private_source_path(relative_path):
             raise ValueError(f'Tracked private input cannot enter a test snapshot: {relative_path}')
 
     submodule_paths = set()
@@ -485,10 +507,7 @@ def materialize_checkout(*, repository_root: pathlib.Path, capture_directory: pa
         for encoded_path in sorted(set(listed_paths.split(b'\0')) - {b''}):
             relative_path = str(_source_relative(encoded_path.decode()))
 
-            if any(
-                ((relative_path == private_root) or relative_path.startswith(private_root + '/'))
-                for private_root in private_roots
-            ):
+            if is_private_source_path(relative_path):
                 if encoded_path in tracked_paths:
                     raise ValueError(f'Tracked private input cannot enter a test snapshot: {relative_path}')
 

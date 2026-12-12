@@ -18,8 +18,8 @@
     },
     "acquisition_tool/context.py": {
       "mode": 420,
-      "sha256": "0824f4bf4c97bb64f1a2f3daab8ccf0b675f61a8d65b59777bb58fe4ae25da78",
-      "size": 28176
+      "sha256": "30700e006deeaf9603d5f1de5242590e5f9d1798fc38dd39d5d58635ce4f2d26",
+      "size": 28523
     },
     "acquisition_tool/dns.py": {
       "mode": 420,
@@ -48,8 +48,8 @@
     },
     "hub/work.py": {
       "mode": 420,
-      "sha256": "719178eb7ac9464e90087d9600fe9f0ae1ea486758fa26faf627c139d08b474d",
-      "size": 51184
+      "sha256": "50702a29288d29f8ae153645c20cdf3b07fdfd310ca6da9e6274d582b4fb0470",
+      "size": 52270
     },
     "provider_core/__init__.py": {
       "mode": 420,
@@ -138,8 +138,8 @@
     },
     "tools/hub.mk": {
       "mode": 420,
-      "sha256": "a98bf04896eeac6026dcd8b0cf92add611894b3f1d34bf8c7cc8d44bb265d6a6",
-      "size": 11754
+      "sha256": "6982b65b78215fc8041b16951712b8684f7b91b12241cbf35a627e6e7857cbdb",
+      "size": 11872
     },
     "tools/inference_native.sh": {
       "mode": 420,
@@ -148,8 +148,8 @@
     },
     "tools/operator.sh": {
       "mode": 420,
-      "sha256": "cecbf50ba3d01ea04ca4653d5f0ac5d96d8da9b0e9202656a8a954ccc6a9a850",
-      "size": 9379
+      "sha256": "fc2516c5822968dd4a5a6219bb8042b110378788f2d4c34d671fd1b58b449947",
+      "size": 9493
     },
     "type_requirements.py": {
       "mode": 420,
@@ -157,6 +157,6 @@
       "size": 5494
     }
   },
-  "release_version": "0.17.26",
-  "source_revision": "214815b7e463137e5ccbcb11c48a61cc697f7f24"
+  "release_version": "0.17.27",
+  "source_revision": "c95e93cc5917230ae3e60e7d27df5f6a8714cf8e"
 }

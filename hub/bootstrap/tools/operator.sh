@@ -27,6 +27,7 @@ choose() {
         fi
         if ! { exec 3<>/dev/tty; } 2>/dev/null; then
             printf 'Supply %s=<value> on the make command line; a terminal is required to ask for it.\n' "$name" >&2
+            if [[ ${#options[@]} != 0 ]]; then printf 'Available %s values: %s\n' "$name" "${options[*]}" >&2; fi
             return 2
         fi
         if [[ $name == WHEELHOUSE && -z $choices ]]; then

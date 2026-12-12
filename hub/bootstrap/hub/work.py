@@ -497,8 +497,14 @@ def publish_images(
     run_directory: Path,  # ruffer: ignore[same-type-keyword-only] -- Published positional API.
     receipt_path: Path,  # ruffer: ignore[same-type-keyword-only] -- Published positional API.
     tag_names: list[str] | None,
+    *,
+    digest_names: list[str] | None = None,
 ) -> None:
-    """Record the builder's IID receipt and original tags, never mutable tag lookup."""
+    """Record the builder's IID, declared tags and attributed native digest names.
+
+    Engine-operation callers retain their checkout lease through publication.
+    The standalone CLI acquires that lease before calling this function.
+    """
     request_facts = read_record(run_directory / 'inputs/request.json')
 
     if not ((request_facts['operation'], request_facts['output']) == ('build', 'images.json')):
@@ -519,7 +525,7 @@ def publish_images(
         run_directory,
         {
             'images': [
-                {'id': image_id, 'tag': tag_name}
+                {'id': image_id, 'tag': tag_name, **({'digests': digest_names} if digest_names else {})}
                 for tag_name in (tag_names or [None])
             ],
         },
@@ -717,7 +723,7 @@ def _remove_run_logs(run_directory: Path) -> None:
 
 
 def unretired_image_facts(retained_run: RetainedRun) -> set[tuple[str | None, str, str | None]]:
-    """Return exact admitted image ownership facts not yet confirmed absent."""
+    """Return exact image/alias ownership facts not yet confirmed absent."""
     output_facts = retained_run.output_facts
 
     if (output_facts is None) or (output_facts.get('images_retired') is True):
@@ -768,6 +774,18 @@ def unretired_image_facts(retained_run: RetainedRun) -> set[tuple[str | None, st
             raise ValueError(f'Cannot clean runs: {retained_run.run_directory} has malformed image ownership facts')
 
         image_facts.add((engine_endpoint, image_id, image_tag))
+        digest_aliases = image_output.get('digests', [])
+
+        if not (
+            isinstance(digest_aliases, list) and
+            all(
+                (isinstance(alias, str) and (re.fullmatch(r'[^\s@]+@sha256:[0-9a-f]{64}', alias) is not None))
+                for alias in digest_aliases
+            )
+        ):
+            raise ValueError(f'Cannot clean runs: {retained_run.run_directory=} has malformed digest ownership facts')
+
+        image_facts.update((engine_endpoint, image_id, alias) for alias in digest_aliases)
 
     return image_facts
 
@@ -1291,7 +1309,11 @@ def _dispatch_cli_action(command_options: argparse.Namespace) -> None:
         case 'publish':
             image_tags = [] if command_options.untagged else command_options.tag
 
-            publish_images(repository_root, command_options.directory, command_options.image_id_file, image_tags)
+            # This entrypoint has no parent operation holding the image lease.
+            # A new current image must not appear inside another transaction's
+            # capture, deployment selection or retirement decision.
+            with directory_lease(repository_root, exclusive=True):
+                publish_images(repository_root, command_options.directory, command_options.image_id_file, image_tags)
         case 'complete' | 'fail':
             _complete_run_from_arguments(repository_root, command_options)
 
