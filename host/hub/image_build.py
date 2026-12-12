@@ -483,15 +483,6 @@ def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name
 
     write_record(captured_inputs / 'sources.json', source_inventory)
 
-    artifacts.write_arguments(
-        captured_inputs / 'external-images.argv',
-        [
-            context_value.removeprefix('docker-image://')
-            for context_value in captured_target['contexts'].values()
-            if context_value.startswith('docker-image://')
-        ],
-    )
-
     environment_plan(run_directory, profile_name, captured_target)
 
     with run_lock(repository_root):
@@ -555,7 +546,6 @@ def environment_plan(
             contexts={'uv': 'docker-image://' + environment_inputs['resolver-id']}
         )
 
-        (captured_inputs / 'resolver.txt').write_text(environment_inputs['resolver-id'] + '\n')
         write_record(captured_inputs / 'resolver-bake.json', {'target': {'resolver': environment_target}})
 
         return
@@ -573,8 +563,6 @@ def environment_plan(
         # A library/tool suite needs the complete environment itself; it has no
         # application assembly and therefore needs no placeholder Dockerfile.
         write_record(captured_inputs / 'bake.json', {'target': {profile_name: environment_target}})
-
-        artifacts.write_arguments(captured_inputs / 'external-images.argv', [environment_inputs['base-id']])
 
         return
 
