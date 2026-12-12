@@ -447,12 +447,17 @@ that selection, acquire its wheels and build the immutable environment:
 make packages/intent
 make packages/stage PROFILE=<role> DOCKER_CONTEXT=science \
   WHEELHOUSE=/path/to/wheelhouse NETWORK_INTERFACE=<wlan-interface>
-make packages/apply PROFILE=<role> STAGE=<reviewed-run> DOCKER_CONTEXT=science \
-  WHEELHOUSE=/path/to/wheelhouse
+make packages/apply PROFILE=<role> DOCKER_CONTEXT=science
 make packages/acquire PROFILE=<role> DOCKER_CONTEXT=science \
   WHEELHOUSE=/path/to/wheelhouse NETWORK_INTERFACE=<wlan-interface>
 make build PROFILE=<role> DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse
 ```
+
+Applying a stage uses its exact retained lock and current dependency intent. It
+does not need a wheel pool, acquired images or a resolver. Compatible stages can
+be shared by build-profile aliases of the same complete environment on the same
+engine. With several pending stages, select `STAGE` explicitly or choose from the
+terminal menu. Reapplying an already selected lock does not rewrite the file.
 
 Acquisition uses the Tool's verified artifact publication. Offline checks and
 builds read the shared cache with networking disabled. Lock refresh is explicit;

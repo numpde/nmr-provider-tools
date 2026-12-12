@@ -1,0 +1,509 @@
+"""Reviewed lock application selects matching intent without execution prerequisites."""
+
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.container_guard import require_container
+
+require_container()
+
+from hub import image_build, work  # ruffer: ignore[ruff-E402] -- Container admission.
+from tests.repository.fixtures.hub import issued_hub  # ruffer: ignore[ruff-E402] -- Container admission.
+from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
+
+
+class PackageApplicationTests(unittest.TestCase):
+    """Keep selection and application on the same exact captured environment."""
+
+    def setUp(self) -> None:
+        self.checkout_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.engine_endpoint = 'unix:///fixture.sock'
+        self.base_reference = 'docker.io/library/python:fixture@sha256:' + 'a' * 64
+
+        self.declaration = {
+            'project': 'pyproject.toml',
+            'lock': 'wheelhouse.lock',
+            'base': self.base_reference,
+            'groups': [],
+        }
+
+        (self.checkout_root / 'pyproject.toml').write_text(
+            '[project]\n'
+            'name="fixture"\n'
+            'version="1.0"\n'
+            'dependencies=[]\n'
+        )
+
+        (self.checkout_root / 'wheelhouse.lock').write_bytes(b'previous reviewed bytes')
+
+    def capture(
+        self,
+        *,
+        operation: str,
+        profile: str = 'alias',
+        declaration: dict | None = None,
+        engine: str | None = None
+    ) -> Path:
+        """Capture only real intent with deliberately absent workers and wheel pool."""
+
+        operation_run = work.allocate_run(
+            self.checkout_root,
+            operation,
+            {'profile': profile, 'engine': engine or self.engine_endpoint, 'dependencies': []},
+            'result.json',
+        )
+
+        work.write_record(
+            operation_run / 'inputs/package.json',
+            self.declaration if declaration is None else declaration
+        )
+
+        image_build.capture_package(
+            repository_root=self.checkout_root,
+            operation_run=operation_run,
+            wheel_pool=self.checkout_root / 'nonexistent-pool',
+            package_action='apply',
+        )
+
+        return operation_run
+
+    def stage(self, contents: bytes = b'new reviewed bytes', *, profile: str = 'original') -> str:
+        """Publish an opaque exact lock result with its captured dependency intent."""
+        operation_run = self.capture(operation='lock', profile=profile)
+
+        (operation_run / 'inputs/wheelhouse.lock').write_bytes(contents)
+
+        completed_run = work.complete_run(
+            self.checkout_root,
+            operation_run,
+            {'sha256': hashlib.sha256(contents).hexdigest(), 'target': 'wheelhouse.lock'},
+            'success',
+        )
+
+        return completed_run.name
+
+    def test_alias_profiles_share_one_stage_and_reapplication_preserves_the_file(self) -> None:
+        """The complete environment owns the lock, and convergence repeats no write."""
+        selected_stage = self.stage()
+        operation_run = self.capture(operation='lock-apply')
+        captured_inputs = operation_run / 'inputs'
+
+        self.assertFalse((captured_inputs / 'base.txt').exists())
+        self.assertFalse((captured_inputs / 'tool.json').exists())
+        self.assertNotIn('wheelhouse', work.read_record(captured_inputs / 'request.json'))
+
+        self.assertEqual(
+            [selected_stage],
+            image_build.reviewed_lock_choices(repository_root=self.checkout_root, operation_run=operation_run),
+        )
+
+        image_build.apply_lock(
+            repository_root=self.checkout_root,
+            operation_run=operation_run,
+            selected_run=selected_stage
+        )
+
+        self.assertTrue(work.read_record(operation_run / 'result.json')['changed'])
+        lock_path = self.checkout_root / 'wheelhouse.lock'
+        original_identity = (lock_path.stat().st_ino, lock_path.stat().st_mtime_ns)
+        repeat_run = self.capture(operation='lock-apply')
+
+        image_build.apply_lock(
+            repository_root=self.checkout_root,
+            operation_run=repeat_run,
+            selected_run=selected_stage
+        )
+
+        self.assertFalse(work.read_record(repeat_run / 'result.json')['changed'])
+        self.assertEqual(original_identity, (lock_path.stat().st_ino, lock_path.stat().st_mtime_ns))
+        self.assertEqual(b'new reviewed bytes', lock_path.read_bytes())
+
+    def test_test_environment_capture_keeps_os_inputs_without_requiring_a_resolver(self) -> None:
+        """The test owner materializes images after its shared check capture."""
+        pool = self.checkout_root / 'pool'
+
+        pool.mkdir()
+        (pool / 'wheelhouse.pyz').write_bytes(b'qualified tool fixture')
+        (self.checkout_root / 'builds').mkdir()
+
+        work.write_record(
+            self.checkout_root / 'builds/wheelhouse-release.json',
+            {
+                'name': 'wheelhouse.pyz',
+                'sha256': image_build.digest(pool / 'wheelhouse.pyz'),
+            },
+        )
+
+        work.write_record(
+            self.checkout_root / 'wheelhouse.lock',
+            {
+                'inputs': {'pyproject.toml': image_build.digest(self.checkout_root / 'pyproject.toml')},
+                'requested-groups': [],
+            },
+        )
+
+        (self.checkout_root / 'os.lock').write_text('libfixture=1.0\n')
+
+        operation_run = work.allocate_run(
+            self.checkout_root,
+            'test',
+            {'profile': 'alias', 'engine': self.engine_endpoint, 'dependencies': []},
+            'result.json',
+        )
+
+        work.write_record(
+            operation_run / 'inputs/package.json',
+            self.declaration
+            | {
+                'resolver': 'ghcr.io/astral-sh/uv:fixture@sha256:' + 'b' * 64,
+                'os-packages': 'os.lock',
+            },
+        )
+
+        with patch.object(image_build, 'acquired_image', autospec=True, return_value='sha256:' + 'c' * 64) as acquired:
+            image_build.capture_package(
+                repository_root=self.checkout_root,
+                operation_run=operation_run,
+                wheel_pool=pool,
+                package_action='check',
+            )
+
+        self.assertEqual([self.base_reference], [invocation.args[2] for invocation in acquired.call_args_list])
+        self.assertEqual(b'libfixture=1.0\n', (operation_run / 'inputs/os-packages.lock').read_bytes())
+
+    def test_pending_stage_is_preferred_over_an_already_applied_equivalent(self) -> None:
+        """History does not force a menu when exactly one pending result exists."""
+        selected_stage = self.stage()
+        first_apply = self.capture(operation='lock-apply')
+
+        image_build.apply_lock(
+            repository_root=self.checkout_root,
+            operation_run=first_apply,
+            selected_run=selected_stage
+        )
+
+        pending_stage = self.stage(b'next reviewed bytes')
+        next_apply = self.capture(operation='lock-apply')
+
+        self.assertEqual(
+            [pending_stage],
+            image_build.reviewed_lock_choices(repository_root=self.checkout_root, operation_run=next_apply),
+        )
+
+    def test_changed_intent_engine_or_lock_is_excluded_and_refused_by_the_same_rule(self) -> None:
+        """No stage can bypass a mismatch through discovery or explicit selection."""
+        selected_stage = self.stage()
+        original_project = (self.checkout_root / 'pyproject.toml').read_bytes()
+
+        for discrepancy in (
+            'project',
+            'lock',
+            'base',
+            'groups',
+            'constraints',
+            'input-bytes',
+            'current-lock',
+            'engine',
+        ):
+            with self.subTest(discrepancy=discrepancy):
+                (self.checkout_root / 'pyproject.toml').write_bytes(original_project)
+                (self.checkout_root / 'wheelhouse.lock').write_bytes(b'previous reviewed bytes')
+                declaration = dict(self.declaration)
+                engine = None
+
+                if discrepancy == 'project':
+                    (self.checkout_root / 'other.toml').write_bytes(original_project)
+                    declaration['project'] = 'other.toml'
+                elif discrepancy == 'lock':
+                    (self.checkout_root / 'other.lock').write_bytes(b'previous reviewed bytes')
+                    declaration['lock'] = 'other.lock'
+                elif discrepancy == 'base':
+                    declaration['base'] = 'docker.io/library/python:other@sha256:' + 'b' * 64
+                elif discrepancy == 'groups':
+                    declaration['groups'] = ['other']
+                elif discrepancy == 'constraints':
+                    (self.checkout_root / 'constraints.lock').write_bytes(b'other constraints')
+                    declaration['constraints'] = 'constraints.lock'
+                elif discrepancy == 'input-bytes':
+                    (self.checkout_root / 'pyproject.toml').write_bytes(original_project + b'\n'
+                        b'# changed intent\n')
+                elif discrepancy == 'current-lock':
+                    (self.checkout_root / 'wheelhouse.lock').write_bytes(b'unreviewed replacement')
+                else:
+                    engine = 'unix:///other.sock'
+
+                operation_run = self.capture(operation='lock-apply', declaration=declaration, engine=engine)
+                current_bytes = (self.checkout_root / declaration['lock']).read_bytes()
+
+                self.assertEqual(
+                    [],
+                    image_build.reviewed_lock_choices(repository_root=self.checkout_root, operation_run=operation_run),
+                )
+
+                with self.assertRaisesRegex(ValueError, 'Cannot apply'):
+                    image_build.apply_lock(
+                        repository_root=self.checkout_root,
+                        operation_run=operation_run,
+                        selected_run=selected_stage
+                    )
+
+                self.assertEqual(current_bytes, (self.checkout_root / declaration['lock']).read_bytes())
+
+    def test_corrupt_or_missing_selected_stage_never_replaces_the_current_lock(self) -> None:
+        """A successful receipt cannot authorize changed payload bytes."""
+        selected_stage = self.stage()
+
+        (self.checkout_root / 'tmp' / selected_stage / 'inputs/wheelhouse.lock').write_bytes(b'corrupt retained result')
+
+        for (stage_name, message) in ((selected_stage, 'retained lock bytes'), ('missing-stage', 'not a retained stage')):
+            with self.subTest(stage_name=stage_name):
+                operation_run = self.capture(operation='lock-apply')
+
+                with self.assertRaisesRegex(ValueError, message):
+                    image_build.apply_lock(
+                        repository_root=self.checkout_root,
+                        operation_run=operation_run,
+                        selected_run=stage_name
+                    )
+
+                self.assertEqual(b'previous reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
+
+    def test_real_apply_owner_automatically_selects_one_stage_without_a_pool_or_images(self) -> None:
+        """The actual shared CLI requires no package runtime for an exact file apply."""
+        hub_environment = issued_hub(self, self.checkout_root)
+
+        (self.checkout_root / 'compose').mkdir()
+
+        work.write_record(
+            self.checkout_root / 'compose/images.yaml',
+            {
+                'x-build-targets': {
+                    'alias': {
+                        'image': self.base_reference,
+                        'x-package': {
+                            'project': '../pyproject.toml',
+                            'lock': '../wheelhouse.lock',
+                            'groups': [],
+                            'base': self.base_reference,
+                            'resolver': 'ghcr.io/astral-sh/uv:fixture@sha256:' + 'b' * 64,
+                        },
+                    }
+                },
+                'services': {'alias': {'image': self.base_reference}},
+            },
+        )
+
+        compose_path = self.checkout_root / 'compose/images.yaml'
+        compose = work.read_record(compose_path)
+        compose['x-build-targets']['no-python'] = {'image': self.base_reference}
+        compose['services']['no-python'] = {'image': self.base_reference}
+
+        work.write_record(compose_path, compose)
+
+        selected_stage = self.stage()
+        owner_root = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'owner'
+
+        shutil.copytree(hub_environment['HUB_RELEASE_ROOT'], owner_root)
+        client_path = owner_root / 'tools/docker_client.sh'
+        client_source = client_path.read_text()
+
+        client_path.write_text(
+            client_source
+            + r'''
+docker_client_prepare() {
+    docker_client_directory=$PROOF_CLIENT
+    mkdir -m 700 -- "$docker_client_directory"
+    engine=("$PROOF_PYTHON" -B "$PROOF_ENGINE")
+}
+docker_client_cleanup() { rmdir -- "$docker_client_directory"; }
+'''
+        )
+
+        fake_engine = owner_root / 'engine.py'
+
+        fake_engine.write_text('''import json,sys
+from pathlib import Path
+arguments=sys.argv[1:]
+if arguments[0]=='compose':
+    print(Path(arguments[arguments.index('-f')+1]).read_text())
+elif arguments[0]=='ps':
+    pass
+else:
+    raise SystemExit('Unexpected execution prerequisite: '+repr(arguments))
+''')
+
+        program = r'''set -euo pipefail
+git() { printf '%s\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; }
+export -f git
+exec bash "$1/tools/package.sh" "$2" unix:///fixture.sock apply - none --profile alias
+'''
+
+        applied = (
+            subprocess.run(  # ruffer: ignore[ruff-S603] -- Actual owner with only the engine process port replaced.
+                ['/bin/bash', '-c', program, 'package-apply-fixture', str(owner_root), str(self.checkout_root)],
+                env=os.environ
+                | hub_environment
+                | {
+                    'PROOF_CLIENT': str(owner_root / 'client'),
+                    'PROOF_PYTHON': sys.executable,
+                    'PROOF_ENGINE': str(fake_engine),
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30,
+            )
+        )
+
+        self.assertEqual(0, applied.returncode, applied.stderr)
+        self.assertIn(selected_stage, applied.stdout)
+        self.assertEqual(b'new reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
+        apply_run = next((self.checkout_root / 'tmp').glob('*_lock-apply'))
+        result = work.read_record(apply_run / 'result.json')
+
+        self.assertEqual('success', result['outcome'])
+        self.assertEqual(selected_stage, result['source_run'])
+
+        makefile = self.checkout_root / 'Makefile'
+
+        makefile.write_text(
+            f'REPOSITORY_ROOT := {self.checkout_root}\n'
+            f'include {self.checkout_root}/hub/bootstrap/tools/hub.mk\n'
+            f'override provider_tools := {owner_root}/tools\n'
+            f'override provider_inputs := export NMR_SELECTED_DOCKER_ENDPOINT=unix:///fixture.sock; source "{owner_root}/tools/operator.sh" "{self.checkout_root}"\n'
+            f'override provider_profiles := printf "%s\\n" alias no-python\n'
+        )
+
+        make_program = r'''set -euo pipefail
+git() { printf '%s\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; }
+export -f git
+exec make --no-print-directory -C "$@"
+'''
+
+        environment = (
+            os.environ
+            | hub_environment
+            | {
+                'PROOF_CLIENT': str(owner_root / 'client'),
+                'PROOF_PYTHON': sys.executable,
+                'PROOF_ENGINE': str(fake_engine),
+            }
+        )
+
+        def run_make(
+            *,
+            profile: str = 'alias',
+            stage: str | None = None,
+            fail_receipt: bool = False
+        ) -> subprocess.CompletedProcess[str]:
+            """Use the same public recipe for normal, ambiguous and recovery calls."""
+            selections = ['PROFILE=' + profile]
+
+            if stage is not None:
+                selections.append('STAGE=' + stage)
+
+            return subprocess.run(  # ruffer: ignore[ruff-S603] -- Actual recipe with fixed discovery and engine ports.
+                [
+                    '/bin/bash',
+                    '-c',
+                    make_program,
+                    'package-apply-make',
+                    str(self.checkout_root),
+                    'packages/apply',
+                    *selections,
+                ],
+                env=environment | {'PROOF_FAIL_APPLY_RESULT': '1' if fail_receipt else ''},
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30,
+            )
+
+        repeated = run_make()
+
+        self.assertEqual(0, repeated.returncode, repeated.stderr)
+        self.assertIn(selected_stage, repeated.stdout)
+
+        first_pending = self.stage(b'first pending bytes')
+        second_pending = self.stage(b'second pending bytes')
+
+        ambiguous = run_make()
+
+        self.assertNotEqual(0, ambiguous.returncode)
+        self.assertIn('Available STAGE values', ambiguous.stderr)
+        self.assertIn(first_pending, ambiguous.stderr)
+        self.assertIn(second_pending, ambiguous.stderr)
+        self.assertEqual(b'new reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
+
+        empty_selection = run_make(stage='')
+
+        self.assertNotEqual(0, empty_selection.returncode)
+        self.assertIn('explicit stage name is empty', empty_selection.stderr)
+        self.assertEqual(b'new reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
+
+        selected = run_make(stage=first_pending)
+
+        self.assertEqual(0, selected.returncode, selected.stderr)
+        self.assertEqual(b'first pending bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
+
+        no_environment = run_make(profile='no-python')
+
+        self.assertNotEqual(0, no_environment.returncode)
+        self.assertIn('declares no x-package environment', no_environment.stderr)
+        self.assertEqual(b'first pending bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
+
+        recovery_stage = self.stage(b'recovered reviewed bytes')
+        projection_path = owner_root / 'hub/image_build.py'
+
+        projection_path.rename(projection_path.with_name('apply_projection_implementation.py'))
+
+        projection_path.write_text('''import os,sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from hub import apply_projection_implementation as projection
+_original_write_record = projection.write_record
+def write_record(record_path, facts):
+    if os.environ.get('PROOF_FAIL_APPLY_RESULT') and record_path.name == 'result.json' and 'source_run' in facts:
+        raise OSError('injected failure after lock replacement')
+    return _original_write_record(record_path, facts)
+projection.write_record=write_record
+projection.main(sys.argv[1:])
+''')
+
+        failed_receipt = run_make(fail_receipt=True)
+
+        self.assertNotEqual(0, failed_receipt.returncode)
+        self.assertIn('injected failure after lock replacement', failed_receipt.stderr)
+        self.assertEqual(b'recovered reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
+
+        failed_run = next(
+            candidate
+            for candidate in (self.checkout_root / 'tmp').glob('*_lock-apply.failed')
+            if
+            (candidate / 'inputs/selected-run.json').exists() and
+            (work.read_record(candidate / 'inputs/selected-run.json')['requested_run'] == recovery_stage)
+        )
+
+        observed_result = work.read_record(failed_run / 'result.json')
+
+        self.assertEqual('failure', observed_result['outcome'])
+        self.assertEqual(observed_result['selected_sha256'], observed_result['observed_sha256'])
+        self.assertFalse(list((self.checkout_root / 'tmp').glob('*_lock-apply.in-progress')))
+        applied_identity = (self.checkout_root / 'wheelhouse.lock').stat()
+
+        recovered = run_make()
+
+        self.assertEqual(0, recovered.returncode, recovered.stderr)
+        final_identity = (self.checkout_root / 'wheelhouse.lock').stat()
+
+        self.assertEqual(
+            (applied_identity.st_ino, applied_identity.st_mtime_ns),
+            (final_identity.st_ino, final_identity.st_mtime_ns)
+        )

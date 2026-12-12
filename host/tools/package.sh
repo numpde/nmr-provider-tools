@@ -47,6 +47,10 @@ package_capture() {
         package_project capture "$checkout_root" "$package_run" - "$package_action"
         return
     fi
+    if [[ $package_action == apply ]]; then
+        package_project capture "$checkout_root" "$package_run" - "$package_action"
+        return
+    fi
     wheel_pool=$(realpath -e -- "$wheel_pool")
     [[ -d $wheel_pool && $wheel_pool != "$checkout_root" && $wheel_pool != "$checkout_root/"* && $checkout_root != "$wheel_pool/"* && ! $wheel_pool =~ [[:cntrl:],] && ! $checkout_root =~ [[:cntrl:],] ]] || {
         printf '%s\n' 'Select a wheel pool outside the checkout and its ancestors, with no control characters or commas in either mount path.' >&2
@@ -54,7 +58,6 @@ package_capture() {
     }
     package_pool=$wheel_pool
     package_project capture "$checkout_root" "$package_run" "$wheel_pool" "$package_action"
-    if [[ $package_action == apply ]]; then return; fi
     # Non-Python targets have no environment worker or Python identity probe.
     if [[ $package_action == build && ! -e $package_stage/base.txt ]]; then return; fi
     read -r package_base < "$package_stage/base.txt"
@@ -167,26 +170,28 @@ package_main() {
     set -euo pipefail
     umask 077
     [[ $# -ge 7 ]] || { printf '%s\n' 'Usage: package.sh ROOT ENDPOINT ACTION POOL ROUTE {--profile NAME|--project PATH ...} [--stage RUN] [--upgrade-package NAME]' >&2; exit 2; }
-    local checkout_root=$1 engine_endpoint=$2 package_action=$3 wheel_pool=$4 selected_stage= package_index
+    local checkout_root=$1 engine_endpoint=$2 package_action=$3 wheel_pool=$4 selected_stage= package_index stage_supplied=false
     package_route=$5
     shift 5
     local -a selection_arguments=() upgrade_packages=() worker_arguments=() exact_packages=()
     while [[ $# -gt 0 ]]; do
         case $1 in
-            --stage) selected_stage=$2; shift 2 ;;
+            --stage)
+                [[ $# -ge 2 ]] || { printf '%s\n' 'Cannot apply a package lock: --stage requires a retained run name.' >&2; exit 2; }
+                selected_stage=$2; stage_supplied=true; shift 2 ;;
             --upgrade-package) upgrade_packages+=("$2"); shift 2 ;;
             *) selection_arguments+=("$1"); shift ;;
         esac
     done
     case $package_action in prepare|stage|lock|apply|acquire|check|tool) ;; *) printf 'Unknown package operation: %s\n' "$package_action" >&2; exit 2 ;; esac
-    if [[ $package_action != apply && -n $selected_stage ]]; then
+    if [[ $package_action != apply && $stage_supplied == true ]]; then
         printf '%s\n' '--stage belongs only to apply.' >&2; exit 2
     fi
     if [[ ${#upgrade_packages[@]} != 0 && $package_action != lock && $package_action != stage ]]; then
         printf '%s\n' '--upgrade-package belongs only to lock or stage.' >&2; exit 2
     fi
-    if [[ $package_action == apply && -z $selected_stage ]]; then
-        printf '%s\n' 'Package apply requires --stage with the exact successful lock run basename.' >&2; exit 2
+    if [[ $stage_supplied == true && -z $selected_stage ]]; then
+        printf '%s\n' 'Cannot apply a package lock: the explicit stage name is empty.' >&2; exit 2
     fi
     package_begin "$package_action" "$checkout_root" "$engine_endpoint" "$wheel_pool" "${selection_arguments[@]}"
     case $package_action in
@@ -194,7 +199,24 @@ package_main() {
             cp -- "$package_tools/../acquisition_tool/adapters/public_release.py" "$package_stage/public_release.py"
             package_worker online "$package_base" true tool -B /stage/public_release.py --declaration /stage/tool.json --pool /pool
             ;;
-        apply) package_apply "$selected_stage" ;;
+        apply)
+            if [[ $stage_supplied == false ]]; then
+                local -a compatible_stages=()
+                package_project stage-choices "$package_root" "$package_run" > "$package_stage/compatible-stages"
+                mapfile -t compatible_stages < "$package_stage/compatible-stages"
+                case ${#compatible_stages[@]} in
+                    0) printf '%s\n' 'Cannot apply a package lock: no retained successful stage matches the captured environment and current lock. Run packages/stage for this environment.' >&2; exit 2 ;;
+                    1) selected_stage=${compatible_stages[0]} ;;
+                    *)
+                        source "$package_tools/operator.sh" "$package_root"
+                        local REPRO_EXPLICIT_INPUTS= REPRO_STAGE=
+                        selected_stage=$(choose STAGE "${compatible_stages[*]}")
+                        ;;
+                esac
+            fi
+            printf 'Selected package stage: %s\n' "$selected_stage"
+            package_apply "$selected_stage"
+            ;;
         stage|lock)
             package_resolver
             package_project arguments "$package_run" "$package_action" "${upgrade_packages[@]}"

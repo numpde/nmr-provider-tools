@@ -23,7 +23,16 @@ from typing import Any
 # Direct isolated scripts and package imports use the same dependency root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hub.work import directory_lease, read_image_id, read_record, run_lock, run_snapshot, selected_output, write_record
+from hub.work import (
+    RetainedRun,
+    directory_lease,
+    read_image_id,
+    read_record,
+    run_lock,
+    run_snapshot,
+    selected_output,
+    write_record,
+)
 
 from acquisition_tool.context import (
     materialize_git,
@@ -522,15 +531,16 @@ def _require_committed_dependencies(
             raise ValueError(f'Cannot build: dependency input {relative_path} differs from the selected commit')
 
 
-def capture_package(*, repository_root: Path, operation_run: Path, wheel_pool: Path, package_action: str) -> None:
-    """Capture editable intent; builds also require it to match their selected commit."""
+def _capture_package_workers(
+    *,
+    repository_root: Path,
+    operation_run: Path,
+    wheel_pool: Path,
+    package_action: str,
+    environment_inputs: dict[str, Any],
+) -> None:
+    """Materialize execution inputs only for actions that actually run workers."""
     captured_inputs = operation_run / 'inputs'
-    environment_inputs = read_record(captured_inputs / 'package.json')
-
-    if environment_inputs is None:
-        (captured_inputs / 'scratch').mkdir(mode=0o700)
-
-        return
 
     with run_lock(operation_run.parent.parent):
         operation_request = read_record(captured_inputs / 'request.json')
@@ -545,9 +555,10 @@ def capture_package(*, repository_root: Path, operation_run: Path, wheel_pool: P
     (captured_inputs / 'base.txt').write_text(selected_base + '\n')
     environment_inputs['base-id'] = selected_base
 
-    if 'resolver' in environment_inputs:
+    if (package_action in ('stage', 'lock')) and ('resolver' in environment_inputs):
         environment_inputs['resolver-id'] = acquired_image(owning_root, engine_endpoint, environment_inputs['resolver'])
 
+    # The test owner also captures with check before materializing an image.
     if 'os-packages' in environment_inputs:
         os_lock_relative = environment_inputs['os-packages']
 
@@ -578,28 +589,47 @@ def capture_package(*, repository_root: Path, operation_run: Path, wheel_pool: P
 
         write_arguments(captured_inputs / 'os-packages.argv', os_packages)
 
+    tool_release = json.loads(read_regular_file(repository_root / 'builds/wheelhouse-release.json')[0])
+    tool_filename = tool_release['name']
+
+    if not (Path(tool_filename).name == tool_filename):
+        raise ValueError('Wheelhouse release name must be a filename in the selected pool')
+
+    write_record(captured_inputs / 'tool.json', tool_release)
+
+    # Bootstrap must work before source-built dependencies or the tool exist.
+    if package_action == 'tool':
+        return
+
+    tool_sha256 = copy_input(input_path=wheel_pool / tool_filename, captured_path=captured_inputs / 'wheelhouse.pyz')
+
+    if not (tool_sha256 == tool_release['sha256']):
+        raise ValueError(f'Cannot use Wheelhouse {tool_filename}: captured bytes differ from its release SHA-256')
+
+    environment_inputs['tool_sha256'] = tool_sha256
+
+
+def capture_package(*, repository_root: Path, operation_run: Path, wheel_pool: Path, package_action: str) -> None:
+    """Capture dependency intent; applying a reviewed lock needs no package workers."""
+    captured_inputs = operation_run / 'inputs'
+    environment_inputs = read_record(captured_inputs / 'package.json')
+
+    if environment_inputs is None:
+        (captured_inputs / 'scratch').mkdir(mode=0o700)
+
+        return
+
     if package_action != 'apply':
-        tool_release = json.loads(read_regular_file(repository_root / 'builds/wheelhouse-release.json')[0])
-        tool_filename = tool_release['name']
-
-        if not (Path(tool_filename).name == tool_filename):
-            raise ValueError('Wheelhouse release name must be a filename in the selected pool')
-
-        write_record(captured_inputs / 'tool.json', tool_release)
-
-        # Bootstrap must work before source-built dependencies or the tool exist.
-        if package_action == 'tool':
-            return
-
-        tool_sha256 = copy_input(
-            input_path=wheel_pool / tool_filename,
-            captured_path=captured_inputs / 'wheelhouse.pyz'
+        _capture_package_workers(
+            repository_root=repository_root,
+            operation_run=operation_run,
+            wheel_pool=wheel_pool,
+            package_action=package_action,
+            environment_inputs=environment_inputs,
         )
 
-        if not (tool_sha256 == tool_release['sha256']):
-            raise ValueError(f'Cannot use Wheelhouse {tool_filename}: captured bytes differ from its release SHA-256')
-
-        environment_inputs['tool_sha256'] = tool_sha256
+        if package_action == 'tool':
+            return
 
     input_hashes = _capture_dependency_inputs(
         repository_root=repository_root,
@@ -722,6 +752,65 @@ def resolved_lock(operation_run: Path) -> None:
     )
 
 
+def reviewed_lock_problem(
+    retained_run: RetainedRun,
+    operation_request: dict[str, Any],
+    environment_inputs: dict[str, Any],
+) -> str | None:
+    """Own the same eligibility rule for stage discovery and final application."""
+    reviewed_request = retained_run.request_facts
+    reviewed_result = retained_run.output_facts
+
+    if not (
+        ((reviewed_request['operation'], reviewed_request['engine']) == ('lock', operation_request['engine'])) and
+        (reviewed_result is not None) and
+        (reviewed_result['outcome'] == 'success')
+    ):
+        return 'select a successful lock run for the selected engine'
+
+    reviewed_inputs = read_record(retained_run.run_directory / 'inputs/package.json')
+
+    if not (
+        all(
+            (reviewed_inputs.get(environment_field) == environment_inputs.get(environment_field))
+            for environment_field in ('project', 'lock', 'base', 'groups', 'constraints', 'input_hashes')
+        ) and
+        (
+            environment_inputs['previous_lock_sha256']
+            in (reviewed_inputs['previous_lock_sha256'], reviewed_result['sha256'])
+        )
+    ):
+        return 'the declaration, dependency inputs or current lock changed since review'
+
+    return None
+
+
+def reviewed_lock_choices(*, repository_root: Path, operation_run: Path) -> list[str]:
+    """Offer compatible pending stages, or one already-applied equivalent result."""
+    captured_inputs = operation_run / 'inputs'
+    operation_request = read_record(captured_inputs / 'request.json')
+    environment_inputs = read_record(captured_inputs / 'package.json')
+    candidates = []
+
+    with run_lock(repository_root) as runs_directory:
+        (retained_runs, _protected_runs) = run_snapshot(runs_directory)
+
+        for retained_run in retained_runs.values():
+            if reviewed_lock_problem(retained_run, operation_request, environment_inputs) is None:
+                candidates.append(
+                    (
+                        retained_run.output_facts['sha256'] != environment_inputs['previous_lock_sha256'],
+                        retained_run.completed_at,
+                        retained_run.run_directory.name,
+                    )
+                )
+
+    candidates.sort(reverse=True)
+    pending_stages = [run_name for (pending, _completed_at, run_name) in candidates if pending]
+
+    return pending_stages or [run_name for (_pending, _completed_at, run_name) in candidates[:1]]
+
+
 def apply_lock(*, repository_root: Path, operation_run: Path, selected_run: str | None) -> None:
     """Copy an exact reviewed result under the run lock, then replace one lock atomically."""
     captured_inputs = operation_run / 'inputs'
@@ -733,33 +822,18 @@ def apply_lock(*, repository_root: Path, operation_run: Path, selected_run: str 
 
         with run_lock(repository_root) as runs_directory:
             (retained_runs, _protected_runs) = run_snapshot(runs_directory)
-            (reviewed_run, reviewed_request, reviewed_result, _completed_at) = retained_runs[selected_run]
+            retained_run = retained_runs.get(selected_run)
 
-            if not (
-                (
-                    (reviewed_request['operation'], reviewed_request['profile'], reviewed_request['engine'])
-                    == ('lock', operation_request['profile'], operation_request['engine'])
-                ) and
-                (reviewed_result is not None) and
-                (reviewed_result['outcome'] == 'success')
-            ):
-                raise ValueError(f'Cannot apply {selected_run}: select a successful lock run for this environment and engine')
+            if retained_run is None:
+                raise ValueError(f'Cannot apply package lock: selected_run={reprlib.repr(selected_run)} is not a retained stage')
 
-            reviewed_inputs = read_record(reviewed_run / 'inputs/package.json')
+            selection_problem = reviewed_lock_problem(retained_run, operation_request, environment_inputs)
 
-            if not all(
-                (reviewed_inputs.get(environment_field) == environment_inputs.get(environment_field))
-                for environment_field in (
-                    'project',
-                    'lock',
-                    'base',
-                    'groups',
-                    'constraints',
-                    'input_hashes',
-                    'previous_lock_sha256',
-                )
-            ):
-                raise ValueError(f'Cannot apply {selected_run}: declaration, dependency inputs or current lock changed since review')
+            if selection_problem is not None:
+                raise ValueError(f'Cannot apply {selected_run}: {selection_problem}')
+
+            reviewed_run = retained_run.run_directory
+            reviewed_result = retained_run.output_facts
 
             if not (
                 copy_input(
@@ -782,20 +856,28 @@ def apply_lock(*, repository_root: Path, operation_run: Path, selected_run: str 
         raise ValueError(f'Cannot replace {lock_path}: the existing lock changed during the operation')
 
     lock_bytes = read_regular_file(captured_inputs / 'wheelhouse.lock')[0]
+    selected_sha256 = hashlib.sha256(lock_bytes).hexdigest()
 
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    if current_lock_sha256 != selected_sha256:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.NamedTemporaryFile(dir=lock_path.parent, prefix='.wheelhouse-', delete=False) as lock_stream:
-        temporary_lock = Path(lock_stream.name)
+        with tempfile.NamedTemporaryFile(dir=lock_path.parent, prefix='.wheelhouse-', delete=False) as lock_stream:
+            temporary_lock = Path(lock_stream.name)
 
-        try:
-            lock_stream.write(lock_bytes)
-            lock_stream.flush()
+            try:
+                lock_stream.write(lock_bytes)
+                lock_stream.flush()
+                os.fsync(lock_stream.fileno())
+                os.fchmod(lock_stream.fileno(), 0o644)
+                temporary_lock.replace(lock_path)
+            finally:
+                temporary_lock.unlink(missing_ok=True)
+
+    else:
+        # A previous replacement may have completed before its durability or
+        # result receipt did. Convergence still establishes the same flushes.
+        with open_regular_file(lock_path) as lock_stream:
             os.fsync(lock_stream.fileno())
-            os.fchmod(lock_stream.fileno(), 0o644)
-            temporary_lock.replace(lock_path)
-        finally:
-            temporary_lock.unlink(missing_ok=True)
 
     parent_descriptor = os.open(lock_path.parent, os.O_RDONLY | os.O_DIRECTORY)
 
@@ -808,8 +890,9 @@ def apply_lock(*, repository_root: Path, operation_run: Path, selected_run: str 
         operation_run / 'result.json',
         {
             'path': environment_inputs['lock'],
-            'sha256': hashlib.sha256(lock_bytes).hexdigest(),
+            'sha256': selected_sha256,
             'source_run': selected_run,
+            'changed': current_lock_sha256 != selected_sha256,
         },
     )
 
@@ -2464,6 +2547,14 @@ def main(phase_arguments: list[str]) -> None:
             package_arguments(Path(operation_directory), package_action, upgrade_packages)
         case ['resolved', operation_directory]:
             resolved_lock(Path(operation_directory))
+        case ['stage-choices', repository_directory, operation_directory]:
+            sys.stdout.writelines(
+                (run_name + '\n')
+                for run_name in reviewed_lock_choices(
+                    repository_root=Path(repository_directory),
+                    operation_run=Path(operation_directory)
+                )
+            )
         case ['apply', repository_directory, operation_directory, *reviewed_selection]:
             (selected_run,) = reviewed_selection or [None]
 
