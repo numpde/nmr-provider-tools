@@ -5,6 +5,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
 
 from tools.container_guard import require_container
@@ -148,6 +149,83 @@ class InstallationLayersTests(unittest.TestCase):
         self.assertEqual(str(captured_inputs / 'installation/portable'), contexts['portable_wheels'])
         self.assertNotIn('wheels', contexts)
         self.assertNotIn('installation', contexts)
+
+
+class EnvironmentPlanTests(unittest.TestCase):
+    def test_plan_derivation_preserves_inputs_and_needs_no_filesystem(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            captured_inputs = Path(directory) / 'absent/inputs'
+
+            application = {
+                'context': 'source',
+                'dockerfile': 'source/Dockerfile',
+                'contexts': {},
+                'args': {'MODEL': 'fixed'},
+            }
+
+            checked_environment = (
+                {'base-id': 'sha256:' + 'a' * 64, 'resolver': 'declared', 'resolver-id': 'sha256:' + 'b' * 64},
+                {'os': 'linux', 'architecture': 'amd64'},
+            )
+
+            for (captured_target, environment, resolver, expected_targets) in (
+                (application, None, False, {'fixture'}),
+                (None, checked_environment, False, {'fixture'}),
+                (application, checked_environment, False, {'fixture', 'fixture-environment'}),
+                (None, checked_environment, True, {'resolver'}),
+            ):
+                with self.subTest(
+                    environment=(environment is not None),
+                    application=(captured_target is not None),
+                    resolver=resolver
+                ):
+                    original_target = deepcopy(captured_target)
+
+                    targets = image_build._environment_targets(
+                        captured_inputs,
+                        'fixture',
+                        captured_target=captured_target,
+                        checked_environment=environment,
+                        resolver=resolver,
+                    )
+
+                    self.assertEqual(expected_targets, set(targets))
+                    self.assertEqual(original_target, captured_target)
+                    self.assertFalse(captured_inputs.parent.exists())
+
+                    for target in targets.values():
+                        self.assertEqual('none', target['network'])
+                        self.assertIs(False, target['pull'])
+
+                    if environment is not None:
+                        environment_name = (
+                            'resolver' if resolver else 'fixture-environment' if captured_target else 'fixture'
+                        )
+
+                        environment_target = targets[environment_name]
+
+                        self.assertEqual(['linux/amd64'], environment_target['platforms'])
+                        self.assertEqual(checked_environment[0]['base-id'], environment_target['args']['PYTHON_BASE'])
+                        self.assertEqual(str(captured_inputs / 'python.Dockerfile'), environment_target['dockerfile'])
+
+                    if (environment is not None) and (captured_target is not None):
+                        self.assertEqual('target:fixture-environment', targets['fixture']['contexts']['environment'])
+                        self.assertEqual('fixed', targets['fixture']['args']['MODEL'])
+
+    def test_application_cannot_replace_the_checked_platform_or_environment(self) -> None:
+        checked_environment = ({'base-id': 'sha256:' + 'a' * 64}, {'os': 'linux', 'architecture': 'amd64'})
+
+        for application in (
+            {'contexts': {}, 'platforms': ['linux/arm64']},
+            {'contexts': {'environment': 'docker-image://unrelated'}},
+        ):
+            with self.subTest(application=application), self.assertRaises(ValueError):
+                image_build._environment_targets(
+                    Path('/absent/inputs'),
+                    'fixture',
+                    captured_target=application,
+                    checked_environment=checked_environment,
+                )
 
 
 class ImageQualificationCandidateTests(unittest.TestCase):

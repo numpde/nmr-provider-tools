@@ -11,6 +11,7 @@ import os
 import re
 import reprlib
 import sys
+from copy import deepcopy
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -498,18 +499,18 @@ def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name
         write_record(captured_inputs / 'request.json', build_request)
 
 
-def environment_plan(
-    operation_run: Path,
+def _environment_targets(
+    captured_inputs: Path,
     profile_name: str,
-    captured_target: dict[str, Any] | None = None,
     *,
-    resolver: bool = False
-) -> None:
-    """Derive the environment/resolver stage from declared images and one lock."""
-    captured_inputs = operation_run / 'inputs'
-    environment_inputs = read_record(captured_inputs / 'package.json')
+    captured_target: dict[str, Any] | None,
+    checked_environment: tuple[dict[str, Any], dict[str, Any]] | None,
+    resolver: bool = False,
+) -> dict[str, Any]:
+    """Derive the complete offline Bake graph without reading or writing files."""
+    captured_target = deepcopy(captured_target)
 
-    if environment_inputs is None:
+    if checked_environment is None:
         # The domain Dockerfile owns its non-Python assembly. The transaction
         # still fixes captured context, offline execution and exact publication.
         if captured_target is None:
@@ -518,20 +519,12 @@ def environment_plan(
         captured_target['network'] = 'none'
         captured_target['pull'] = False
 
-        write_record(captured_inputs / 'bake.json', {'target': {profile_name: captured_target}})
+        return {profile_name: captured_target}
 
-        return
-
+    (environment_inputs, observed_base) = checked_environment
     recipe_path = captured_inputs / 'python.Dockerfile'
-    observed_base = read_record(captured_inputs / 'base-observed')
     base_platform = observed_base['os'] + '/' + observed_base['architecture']
-
-    if not recipe_path.exists():
-        artifacts.copy_input(input_path=captured_inputs / 'hub/images/python.Dockerfile', captured_path=recipe_path)
-
     empty_context = captured_inputs / 'empty'
-
-    empty_context.mkdir(exist_ok=True)
 
     environment_target = {
         'context': str(empty_context),
@@ -551,9 +544,7 @@ def environment_plan(
             contexts={'uv': 'docker-image://' + environment_inputs['resolver-id']}
         )
 
-        write_record(captured_inputs / 'resolver-bake.json', {'target': {'resolver': environment_target}})
-
-        return
+        return {'resolver': environment_target}
 
     environment_target.update(
         target='installed',
@@ -567,9 +558,7 @@ def environment_plan(
     if captured_target is None:
         # A library/tool suite needs the complete environment itself; it has no
         # application assembly and therefore needs no placeholder Dockerfile.
-        write_record(captured_inputs / 'bake.json', {'target': {profile_name: environment_target}})
-
-        return
+        return {profile_name: environment_target}
 
     requested_platforms = captured_target.get('platforms') or [base_platform]
 
@@ -591,10 +580,41 @@ def environment_plan(
     captured_target['network'] = 'none'
     captured_target['pull'] = False
 
-    write_record(
-        captured_inputs / 'bake.json',
-        {'target': {environment_name: environment_target, profile_name: captured_target}},
+    return {environment_name: environment_target, profile_name: captured_target}
+
+
+def environment_plan(
+    operation_run: Path,
+    profile_name: str,
+    captured_target: dict[str, Any] | None = None,
+    *,
+    resolver: bool = False
+) -> None:
+    """Capture recipe files and publish the single offline environment plan."""
+    captured_inputs = operation_run / 'inputs'
+    environment_inputs = read_record(captured_inputs / 'package.json')
+    checked_environment = None
+
+    if environment_inputs is not None:
+        checked_environment = (environment_inputs, read_record(captured_inputs / 'base-observed'))
+        recipe_path = captured_inputs / 'python.Dockerfile'
+
+        if not recipe_path.exists():
+            artifacts.copy_input(input_path=captured_inputs / 'hub/images/python.Dockerfile', captured_path=recipe_path)
+
+        (captured_inputs / 'empty').mkdir(exist_ok=True)
+
+    targets = _environment_targets(
+        captured_inputs,
+        profile_name,
+        captured_target=captured_target,
+        checked_environment=checked_environment,
+        resolver=resolver,
     )
+
+    plan_filename = 'resolver-bake.json' if resolver and (checked_environment is not None) else 'bake.json'
+
+    write_record(captured_inputs / plan_filename, {'target': targets})
 
 
 def prepare_build_aliases(operation_run: Path, plan_filename: str, profile_name: str) -> None:
