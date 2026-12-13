@@ -781,11 +781,11 @@ def observed_service_images(
 def capacity_probe(
     probe_prefix: str | Path,
     capacity_request: tuple[str, bytes] | None,
-    application_program: str
+    application: list[str]
 ) -> None:
     """Capture one private request for the existing offline deployment probe.
 
-    Application adapters own the request bytes and Python program; this owner
+    Application adapters own the request bytes and Python arguments; this owner
     fixes their transport grants. The shell owns execution and retirement.
     """
     probe_prefix = Path(probe_prefix)
@@ -840,7 +840,7 @@ def capacity_probe(
         ],
     )
 
-    write_argv(probe_prefix.with_suffix('.application'), ['-B', '-c', application_program, '/request.json'])
+    write_argv(probe_prefix.with_suffix('.application'), ['-B', *application, '/request.json'])
 
 
 def _probe_mount(mount_kind: str, source: str, target: str, *, readonly: bool = True) -> list[str]:

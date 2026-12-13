@@ -9,12 +9,16 @@ from provider_core.container_guard import require_container
 
 require_container()
 
+import argparse
+import importlib
+import json
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from nmr_diagnostics import Sensitive, Sensitivity
 
 from provider_core.deployment_errors import SourceCapacityRejected
+from provider_core.diagnostics import failure_evidence, write_stderr
 from provider_core.type_requirements import require_type
 
 
@@ -33,7 +37,9 @@ def _positive_bytes(byte_count, field):
 def _container_path(path_text):
     container_path = PurePosixPath(path_text)
 
-    if not ((container_path.anchor == "/") and (str(container_path) == path_text) and (".." not in container_path.parts)):
+    if not (
+        (container_path.anchor == "/") and (str(container_path) == path_text) and (".." not in container_path.parts)
+    ):
         path_text = Sensitive(path_text, Sensitivity.OPERATOR)
 
         raise SourceCapacityRejected(t"Cannot identify source storage: {path_text=} must be a normalized absolute container path")
@@ -55,7 +61,7 @@ def _tmpfs_bytes(size):
         raise SourceCapacityRejected(t"Cannot deploy source reader: {size=} must be a fixed tmpfs byte count, optionally followed by K, M or G")
 
     (number, suffix) = matched.groups()
-    units = {"": 1, "k": 1024, "m": 1024 ** 2, "g": 1024 ** 3}
+    units = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}
 
     return _positive_bytes(int(number) * units[suffix.lower()], "tmpfs size")
 
@@ -178,3 +184,42 @@ def require_source_capacity(service, *, scratch_path, retained_bytes, staging_by
         memory_bytes = Sensitive(memory_bytes, Sensitivity.OPERATOR)
 
         raise SourceCapacityRejected(t"Cannot deploy source reader: {required_bytes=} exceeds {memory_bytes=}; tmpfs usage is charged to container memory")
+
+
+def main() -> None:
+    """Check captured allowances using the selected image's native reader hook."""
+    parser = argparse.ArgumentParser(description=__doc__)
+
+    parser.add_argument("reader_module", help="Installed module exposing source_staging_bytes")
+    parser.add_argument("request", type=Path)
+    arguments = parser.parse_args()
+    reader = importlib.import_module(arguments.reader_module)
+    request = json.loads(arguments.request.read_bytes())
+
+    try:
+        require_source_capacity(
+            request["service"],
+            scratch_path=request["scratch_path"],
+            retained_bytes=request["retained_bytes"],
+            staging_bytes=reader.source_staging_bytes(),
+            working_bytes=request["working_bytes"],
+        )
+    except SourceCapacityRejected as error:
+        write_stderr(
+            json
+            .dumps(
+                {
+                    "operation": "check source deployment capacity",
+                    "failure": failure_evidence(error, secrets=()),
+                }
+            )
+            .encode()
+        )
+
+        raise SystemExit(2) from None
+
+    print("true")
+
+
+if __name__ == "__main__":
+    main()

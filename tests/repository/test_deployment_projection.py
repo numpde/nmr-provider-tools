@@ -69,26 +69,23 @@ class CapacityProbeTests(unittest.TestCase):
         return argument_bytes.decode().removesuffix('\0').split('\0') if argument_bytes else []
 
     def test_distinct_application_requests_share_one_literal_transport(self) -> None:
-        for (application_index, (request_bytes, application_program)) in enumerate(
+        for (application_index, (request_bytes, application)) in enumerate(
             (
-                (b'"[uploads]\\nretained_bytes = 4096\\n"', "print('first $()')"),
-                (b'{"configuration":"opaque","environment":{"MODE":"mock"}}', "print('second 雪')"),
+                (b'"[uploads]\\nretained_bytes = 4096\\n"', ['-m', 'first', '$()']),
+                (b'{"configuration":"opaque","environment":{"MODE":"mock"}}', ['-m', 'second', '雪']),
             )
         ):
             with self.subTest(application_index=application_index):
                 probe_prefix = self.capture_directory / f'probe-{application_index}'
                 image_reference = f'qualified-{application_index}:local'
 
-                capacity_probe(probe_prefix, (image_reference, request_bytes), application_program)
+                capacity_probe(probe_prefix, (image_reference, request_bytes), application)
                 self.assertEqual(request_bytes, probe_prefix.with_suffix('.json').read_bytes())
                 self.assertEqual([image_reference], self.arguments(probe_prefix, '.image'))
                 self.assertEqual([], self.arguments(probe_prefix, '.options'))
                 self.assertEqual([], self.arguments(probe_prefix, '.volumes'))
 
-                self.assertEqual(
-                    ['-B', '-c', application_program, '/request.json'],
-                    self.arguments(probe_prefix, '.application')
-                )
+                self.assertEqual(['-B', *application, '/request.json'], self.arguments(probe_prefix, '.application'))
 
                 self.assertEqual(
                     [
@@ -132,7 +129,7 @@ class CapacityProbeTests(unittest.TestCase):
                 '-B',
                 '-c',
                 'import os, sys; from hub.deployment import capacity_probe; '
-                'os.umask(0); capacity_probe(sys.argv[1], ("image", b"private"), "print(1)")',
+                'os.umask(0); capacity_probe(sys.argv[1], ("image", b"private"), ["-m", "probe"])',
                 str(probe_prefix),
             ],
             cwd=Path(__file__).resolve().parents[2],
@@ -147,7 +144,7 @@ class CapacityProbeTests(unittest.TestCase):
     def test_no_source_declaration_cannot_form_a_runnable_probe(self) -> None:
         probe_prefix = self.capture_directory / 'no-source'
 
-        capacity_probe(probe_prefix, None, 'must not run')
+        capacity_probe(probe_prefix, None, ['-m', 'must-not-run'])
         self.assertEqual([], self.arguments(probe_prefix, '.image'))
         self.assertEqual([], self.arguments(probe_prefix, '.volumes'))
 
@@ -175,7 +172,7 @@ class CapacityProbeTests(unittest.TestCase):
                     request_path.write_bytes(original_request.read_bytes())
 
                 with self.assertRaises(FileExistsError):
-                    capacity_probe(probe_prefix, ('image', b'replacement'), 'print(1)')
+                    capacity_probe(probe_prefix, ('image', b'replacement'), ['-m', 'probe'])
 
                 self.assertEqual(b'original request', original_request.read_bytes())
                 self.assertEqual(b'original request', request_path.read_bytes())
@@ -186,7 +183,7 @@ class CapacityProbeTests(unittest.TestCase):
         probe_prefix = self.capture_directory / 'ambiguous,path'
 
         with self.assertRaisesRegex(ValueError, 'comma') as refusal:
-            capacity_probe(probe_prefix, ('image', b'private'), 'print(1)')
+            capacity_probe(probe_prefix, ('image', b'private'), ['-m', 'probe'])
 
         self.assertIn("mount_field='source'", str(refusal.exception))
         self.assertEqual([], list(self.capture_directory.iterdir()))
@@ -197,7 +194,7 @@ class CapacityProbeTests(unittest.TestCase):
         probe_prefix.with_suffix('.image').write_bytes(b'previous-image\0')
 
         with self.assertRaises(FileExistsError):
-            capacity_probe(probe_prefix, ('replacement', b'new request'), 'print(1)')
+            capacity_probe(probe_prefix, ('replacement', b'new request'), ['-m', 'probe'])
 
         self.assertEqual(['previous-image'], self.arguments(probe_prefix, '.image'))
         self.assertEqual(b'new request', probe_prefix.with_suffix('.json').read_bytes())

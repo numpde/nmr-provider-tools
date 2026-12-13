@@ -1,5 +1,10 @@
 """Deployment refuses storage contradictions before any engine mutation."""
 
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from nmr_diagnostics import Sensitivity, render, snapshot
@@ -9,6 +14,53 @@ from provider_core.deployment_errors import SourceCapacityRejected
 
 
 MIB = 1024 * 1024
+
+
+class SourceCapacityCommandTests(unittest.TestCase):
+    def test_installed_reader_hook_controls_admission_and_preserves_unexpected_failures(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        request = directory / "request.json"
+
+        request.write_text(
+            json.dumps(
+                {
+                    "service": {"tmpfs": ["/tmp:size=576m"], "mem_limit": 1024 * MIB},
+                    "scratch_path": "/tmp/native-scratch",
+                    "retained_bytes": 256 * MIB,
+                    "working_bytes": 64 * MIB,
+                }
+            )
+        )
+
+        for (hook_body, expected_status) in (
+            (f"return {256 * MIB}", 0),
+            (f"return {257 * MIB}", 2),
+            ('raise RuntimeError("reader hook failed")', 1),
+        ):
+            with self.subTest(hook_body=hook_body):
+                (directory / "reader.py").write_text("def source_staging_bytes():\n"
+                    "    " + hook_body + "\n")
+
+                result = subprocess.run(
+                    [sys.executable, "-B", "-m", "provider_core.deployment_capacity", "reader", str(request)],
+                    cwd=directory,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+                self.assertEqual(expected_status, result.returncode, msg=result.stderr)
+
+                if expected_status == 0:
+                    self.assertIs(True, json.loads(result.stdout))
+                    self.assertEqual("", result.stderr)
+                elif expected_status == 2:
+                    self.assertEqual("", result.stdout)
+                    self.assertEqual("check source deployment capacity", json.loads(result.stderr)["operation"])
+                    self.assertIn("exceeding", result.stderr)
+                else:
+                    self.assertEqual("", result.stdout)
+                    self.assertIn("RuntimeError: reader hook failed", result.stderr)
 
 
 class SourceCapacityTests(unittest.TestCase):
