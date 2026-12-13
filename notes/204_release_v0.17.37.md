@@ -14,3 +14,8 @@ This host-tool correction preserves the primary operation result, cleanup
 ownership and transparent reporting of independent retirement failures. Runtime
 SDK dependencies do not need upgrading solely for this change. It does not
 rebuild or qualify scientific model images or activate deployments.
+
+The supported nmr-input operator lane passes under host 0.17.37 and its automatic
+image-retirement operation succeeds after the captured test source is released.
+Native NMRNet and SECS installed-command checks also complete their automatic
+retirement under the corrected host release.

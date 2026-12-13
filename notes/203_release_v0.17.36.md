@@ -26,3 +26,11 @@ required evidence through the ordinary build owner.
 This is a host-tool update. Runtime dependency locks do not need changing solely
 to adopt it. Package and host checks do not qualify scientific model execution
 or activate a provider deployment.
+
+Local cross-release qualification built the NMRNet checker and SECS checkpoint
+tool with host 0.17.36, then ran their installed commands through the normal test
+owner with host 0.17.37. Each test selected the exact image ID from its earlier
+build. The isolated NMRNet command excludes mounted source from imports. The
+SECS command uses the installed tool and image adapters without loading a
+checkpoint. Both operations completed automatic image retirement successfully.
+This qualifies representative build-to-use paths across a host release change.
