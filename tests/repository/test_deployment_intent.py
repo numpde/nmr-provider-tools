@@ -172,8 +172,13 @@ class DeploymentIntentTests(unittest.TestCase):
         deployment_intent.startup_requests(self.run)
 
         write_record(
-            self.run / 'inputs/startup-images.jsonl',
-            {'id': self.model['services']['provider']['image'], 'user': '65532:65532'},
+            self.run / 'inputs/startup-images.json',
+            {
+                self.model['services']['provider']['image']: {
+                    'id': self.model['services']['provider']['image'],
+                    'user': '65532:65532',
+                }
+            },
         )
 
         deployment_intent.startup_probes(self.run)
@@ -187,8 +192,13 @@ class DeploymentIntentTests(unittest.TestCase):
         deployment_intent.startup_requests(self.run)
 
         write_record(
-            self.run / 'inputs/startup-images.jsonl',
-            {'id': self.model['services']['provider']['image'], 'user': '65532:65532'},
+            self.run / 'inputs/startup-images.json',
+            {
+                self.model['services']['provider']['image']: {
+                    'id': self.model['services']['provider']['image'],
+                    'user': '65532:65532',
+                }
+            },
         )
 
         with patch('hub.deployment_intent.service_probe', side_effect=ValueError('unsupported grant')):

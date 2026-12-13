@@ -266,6 +266,9 @@ elif args[:2] == ['image', 'inspect']:
             ref if ref.startswith('sha256:') else 'sha256:' + ('d' if (root / 'alias-moved').exists() else 'b') * 64
         )
 
+        if (failure == 'image-observation') and args[3].startswith('{"id":'):
+            identity = 'sha256:' + 'd' * 64
+
         if args[3].startswith('{"Id":'):
             print(json.dumps({'Id': identity, 'Labels': {}, 'RepoTags': ['provider:fixture'], 'RepoDigests': []}))
         else:

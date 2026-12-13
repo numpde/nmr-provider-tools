@@ -79,11 +79,18 @@ def startup_probes(operation_run: Path) -> None:
     inputs = operation_run / 'inputs'
     plans = read_record(inputs / 'startup-plan.json')
     roles = [os.fsdecode(role) for role in (inputs / 'startup-roles.argv').read_bytes().split(b'\0')[:-1]]
-    images = [json.loads(line) for line in (inputs / 'startup-images.jsonl').read_text().splitlines()]
+    images = read_record(inputs / 'startup-images.json')
+
+    references = [
+        os.fsdecode(reference)
+        for reference in (inputs / 'startup-images.argv').read_bytes().split(b'\0')[:-1]
+    ]
+
     rendered = read_record(inputs / 'rendered.json')
     prefixes = []
 
-    for (index, (role, image)) in enumerate(zip(roles, images, strict=True)):
+    for (index, (role, reference)) in enumerate(zip(roles, references, strict=True)):
+        image = images[reference]
         projected = deepcopy(rendered)
 
         # A configuration digest needs no model accelerator. Other declared

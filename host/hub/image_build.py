@@ -1247,11 +1247,82 @@ def _deployment_inspection_images(operation_run: Path, output: Path, references:
         elif reference in admitted.values():
             selected_images.append(reference)
         elif reference in graph_images:
-            selected_images.append(image_identity.immutable_image(reference))
+            if reference.startswith('sha256:'):
+                selected_images.append(image_identity.image_id(reference))
+            else:
+                selected_images.append(
+                    image_identity.acquired_image(
+                        operation_run.parent.parent,
+                        read_record(operation_run / 'inputs/request.json')['engine'],
+                        reference,
+                    )
+                )
         else:
             raise ValueError(f'Cannot inspect deployment image {reference!r}: it is outside this run\'s selected service graph')
 
     artifacts.write_arguments(output, selected_images)
+
+
+def _deployment_inspection_facts(operation_run: Path, output: Path, references: list[str]) -> None:
+    """Bind engine observations to this operation's admitted image requests."""
+    expected_images = Path(str(output) + '.argv').read_bytes().decode().split('\0')[:-1]
+    requested_images = dict(zip(references, expected_images, strict=True))
+    observed_images = {}
+
+    for (observation_index, line) in enumerate(Path(str(output) + '.raw.jsonl').read_text().splitlines()):
+        try:
+            observation = json.loads(line)
+            raw_id = observation['id']
+        except (json.JSONDecodeError, KeyError, TypeError) as malformed_observation:
+            raise ValueError(
+                f'Cannot bind deployment images: engine {observation_index=} must be a JSON object with an image ID.'
+            ) from malformed_observation
+
+        observed_id = image_identity.image_id(raw_id)
+
+        if (observed_id in observed_images) and (observed_images[observed_id] != observation):
+            raise ValueError(f'Cannot bind deployment images: conflicting observations for {observed_id=}')
+
+        observed_images[observed_id] = observation
+
+    expected_ids = set(expected_images)
+    observed_ids = set(observed_images)
+
+    if observed_ids != expected_ids:
+        missing_ids = sorted(expected_ids - observed_ids)
+        unexpected_ids = sorted(observed_ids - expected_ids)
+
+        raise ValueError(
+            f'Cannot bind deployment images: {missing_ids=}, {unexpected_ids=}. '
+            f'Engine observations must cover exactly the requested image IDs.'
+        )
+
+    images_by_reference = {reference: observed_images[image_id] for (reference, image_id) in requested_images.items()}
+
+    inputs = operation_run / 'inputs'
+    rendered = read_record(inputs / 'rendered.json')
+    admitted = read_record(inputs / 'image-selection/deployment.json')['services']
+
+    for (role, selection) in admitted.items():
+        reference = rendered['services'][role]['image']
+
+        if reference in images_by_reference:
+            observed_id = images_by_reference[reference]['id']
+            selected_id = image_identity.image_id(selection['image'])
+
+            if selection['reference'] != reference:
+                raise ValueError(
+                    f'Cannot bind deployment {role=}: captured and admitted image references differ. '
+                    f'They must come from the same deployment selection before probing.'
+                )
+
+            if observed_id != selected_id:
+                raise ValueError(
+                    f'Cannot bind deployment {role=}: {observed_id=} differs from {selected_id=}. '
+                    f'Engine observations must match the admitted role before probing.'
+                )
+
+    write_record(output, images_by_reference)
 
 
 def record_test_image(operation_run: Path) -> None:
@@ -1496,6 +1567,8 @@ def main(phase_arguments: list[str]) -> None:
             _deployment_selection_override(Path(operation_directory))
         case ['deployment-inspection-images', operation_directory, output_path, *references]:
             _deployment_inspection_images(Path(operation_directory), Path(output_path), references)
+        case ['deployment-inspection-facts', operation_directory, output_path, *references]:
+            _deployment_inspection_facts(Path(operation_directory), Path(output_path), references)
         case ['build-aliases', operation_directory, plan_filename, profile_name]:
             prepare_build_aliases(Path(operation_directory), plan_filename, profile_name)
         case ['select', repository_directory, operation_directory, *selection_arguments]:

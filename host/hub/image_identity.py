@@ -30,7 +30,7 @@ def image_id(digest_text: object) -> str:
     """Admit the immutable reference returned by this build invocation."""
 
     if not ((type(digest_text) is str) and (re.fullmatch(r'sha256:[0-9a-f]{64}', digest_text) is not None)):
-        raise ValueError('Cannot admit Bake output: expected one complete immutable image ID')
+        raise ValueError('Cannot admit image identity: require sha256: followed by 64 lowercase hexadecimal digits')
 
     return digest_text
 

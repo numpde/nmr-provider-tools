@@ -19,7 +19,9 @@ deployment_images() {
     mapfile -d '' -t admitted_images < "$output.argv"
     _deployment_client image inspect --format \
         '{"id":{{json .Id}},"user":{{json (index .Config "User")}},"labels":{{json (index .Config "Labels")}},"os":{{json .Os}},"architecture":{{json .Architecture}}}' \
-        "${admitted_images[@]}" > "$output"
+        "${admitted_images[@]}" > "$output.raw.jsonl"
+    deployment_plan python3 -I -S -B "$deployment_tools/../hub/image_build.py" \
+        deployment-inspection-facts "$run" "$output" "$@"
 }
 
 deployment_volumes() {
@@ -162,13 +164,14 @@ deployment_run() {
         # these IDs, and the derived override gives Compose the same images.
         source "$deployment_tools/image_build.sh"
         image_select_deployment
-        deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
         deployment_plan python3 -B -m hub.deployment_intent startup-requests "$run"
         mapfile -d '' -t startup_images < "$run/inputs/startup-images.argv"
-        : > "$run/inputs/startup-images.jsonl"
         if [[ ${#startup_images[@]} != 0 ]]; then
-            deployment_images "$run/inputs/startup-images.jsonl" "${startup_images[@]}"
+            deployment_images "$run/inputs/startup-images.json" "${startup_images[@]}"
+        else
+            printf '{}\n' > "$run/inputs/startup-images.json"
         fi
+        deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
         deployment_plan python3 -B -m hub.deployment_intent startup-probes "$run"
         mapfile -d '' -t startup_probes < "$run/inputs/startup-probes.argv"
         for probe in "${startup_probes[@]}"; do deployment_probe "$probe"; done

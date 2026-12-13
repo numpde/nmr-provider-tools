@@ -44,14 +44,16 @@ source "$HUB_RELEASE_ROOT/tools/deployment.sh"
 deployment_compose_argv() { printf 'compose\0--project-directory\0%s\0' "$1" > "$3"; }
 deployment_admit() {
     [[ ! -v GIT_DIR && ! -v GIT_WORK_TREE && ! -v GIT_CONFIG_COUNT ]]
+    deployment_images "$3/inputs/image-facts.json" provider:fixture
     for name in projection native config; do
         deployment_plan python3 -B -c '
 import json,sys
-from hub.deployment import service_probe
+from pathlib import Path
+from hub.deployment import observed_service_images,service_probe
 rendered = json.load(open(sys.argv[1]))
-image = {"id": rendered["services"]["provider"]["image"], "user": "65532:65532"}
+image = observed_service_images(rendered, ("provider",), image_facts_path=Path(sys.argv[4]))["provider"]
 service_probe(rendered, "provider", image, sys.argv[2], [sys.argv[3]], [])
-' "$2" "$3/inputs/$name" "$name"
+' "$2" "$3/inputs/$name" "$name" "$3/inputs/image-facts.json"
     done
     if [[ ${TEST_FAILURE-} == volume ]]; then printf 'missing-checkpoint\0' > "$3/inputs/config.volumes"; fi
     deployment_probe projection
@@ -391,6 +393,31 @@ printf 'unreachable\n' > "$root/after-owner"
 
         self.assertFalse((self.run_directory() / 'inputs/containers.jsonl').exists())
         self.assertFalse(any((self.run_directory() / 'logs').glob('containers.*.partial')))
+
+    def test_wrong_engine_image_refuses_before_probes_or_deployment_effects(self):
+        for phase in ('domain', 'startup'):
+            with self.subTest(phase=phase):
+                if phase == 'startup':
+                    rendered = read_record(self.root / 'rendered.json')
+
+                    rendered['services']['provider']['labels'] = {
+                        'io.nmr-provider-tools.status': json.dumps({'provider': {'config': '/config.toml'}}),
+                    }
+
+                    write_record(self.root / 'rendered.json', rendered)
+
+                result = self.execute(TEST_FAILURE='image-observation')
+
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn('unexpected_ids=', result.stderr)
+                commands = self.commands()
+
+                self.assertFalse(any(('create' in command) for command in commands))
+                self.assertFalse(any(('stop' in command) for command in commands))
+                self.assertFalse(any(('up' in command) for command in commands))
+                facts_name = 'startup-images.json' if phase == 'startup' else 'image-facts.json'
+
+                self.assertFalse((self.run_directory() / 'inputs' / facts_name).exists())
 
     def test_new_deployment_does_not_stop_any_provider(self):
         result = self.execute()

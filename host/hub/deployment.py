@@ -1,7 +1,7 @@
 """Project checked container membership and retirement into deployment decisions."""
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import ExitStack
 import json
 import os
@@ -758,24 +758,26 @@ def capacity_native_request(
 
 def observed_service_images(
     rendered_deployment: dict[str, Any],
+    roles: Iterable[str],
     *,
-    references_path: Path,
     image_facts_path: Path
 ) -> dict[str, dict[str, Any]]:
-    """Join the ordered engine inspection to the services that requested it."""
-    image_references = references_path.read_bytes().decode().split('\0')
-    inspected_images = [json.loads(inspection_line) for inspection_line in image_facts_path.read_text().splitlines()]
+    """Project verified observations into the roles selected by the application."""
+    images_by_reference = json.loads(image_facts_path.read_bytes())
 
-    if image_references[-1] == '':
-        image_references.pop()
+    role_images = {}
 
-    images_by_reference = dict(zip(image_references, inspected_images, strict=True))
+    for role in roles:
+        reference = rendered_deployment['services'][role]['image']
 
-    return {
-        role_name: images_by_reference[service_definition['image']]
-        for (role_name, service_definition) in rendered_deployment['services'].items()
-        if service_definition['image'] in images_by_reference
-    }
+        try:
+            role_images[role] = images_by_reference[reference]
+        except KeyError as missing_observation:
+            raise ValueError(
+                f'Cannot prepare deployment {role=}: its selected image has no verified engine observation.'
+            ) from missing_observation
+
+    return role_images
 
 
 def capacity_probe(
