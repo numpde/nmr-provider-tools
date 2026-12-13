@@ -48,6 +48,42 @@ class PackageApplicationTests(unittest.TestCase):
 
         (self.checkout_root / 'wheelhouse.lock').write_bytes(b'previous reviewed bytes')
 
+    def test_capture_preserves_caller_directory_after_captured_source_is_removed(self) -> None:
+        captured_source = self.checkout_root / 'captured-source'
+
+        captured_source.mkdir()
+        operation_run = self.checkout_root / 'operation'
+
+        (operation_run / 'inputs').mkdir(parents=True)
+        trace = self.checkout_root / 'capture.argv'
+        tools_root = Path(__file__).resolve().parents[2] / 'host/tools'
+
+        program = r'''set -euo pipefail
+source "$1/package.sh"
+operation_record_run=$2
+captured_source=$3
+capture_trace=$4
+package_project() {
+    [[ $2 == "$captured_source" && $3 == "$operation_record_run" ]]
+    if [[ $1 == capture ]]; then printf '%s\n' "$2" > "$capture_trace"; fi
+}
+package_capture apply "$3" -
+rm -rf -- "$3"
+exec bash -c 'pwd -P'
+'''
+
+        completed = subprocess.run(
+            ['bash', '-c', program, 'bash', str(tools_root), str(operation_run), str(captured_source), str(trace)],
+            cwd=self.checkout_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertEqual(str(self.checkout_root), completed.stdout.strip())
+        self.assertEqual(str(captured_source), trace.read_text().strip())
+
     def capture(
         self,
         *,

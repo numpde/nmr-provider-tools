@@ -30,7 +30,6 @@ package_capture() {
     package_root=$checkout_root package_pool=$wheel_pool
     package_run=$operation_record_run
     package_stage=$package_run/inputs
-    cd -- "$checkout_root"
     package_project hub-source "$checkout_root" "$package_run"
     for selection_argument in "$@"; do
         if [[ $selection_argument == --profile || $selection_argument == --profile=* ]]; then
