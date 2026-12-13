@@ -16,6 +16,83 @@ from unittest.mock import patch
 from acquisition_tool import context
 
 
+class FilePublicationTests(unittest.TestCase):
+    """Publication never replaces a path or disguises an uncertain effect."""
+
+    def setUp(self):
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.source = self.root / "staged"
+        self.destination = self.root / "published"
+
+        self.source.write_bytes(b"verified artifact")
+
+    def test_cli_publishes_the_same_inode_and_keeps_staged_output(self):
+        output = io.StringIO()
+
+        with patch("sys.stdout", output):
+            self.assertEqual(0, context.main(["publish-file", str(self.source), str(self.destination)]))
+
+        metadata = self.source.stat()
+
+        self.assertEqual(self.source.read_bytes(), self.destination.read_bytes())
+        self.assertEqual(metadata.st_ino, self.destination.stat().st_ino)
+
+        self.assertEqual(
+            {"destination": str(self.destination), "device": metadata.st_dev, "inode": metadata.st_ino},
+            json.loads(output.getvalue()),
+        )
+
+    def test_existing_files_and_symlinks_are_never_replaced(self):
+        for symlink in (False, True):
+            with self.subTest(symlink=symlink):
+                if symlink:
+                    self.destination.symlink_to(self.source)
+                else:
+                    self.destination.write_bytes(b"existing artifact")
+
+                try:
+                    before = self.destination.lstat()
+
+                    with self.assertRaises(FileExistsError):
+                        context.publish_file(self.source, self.destination)
+
+                    self.assertEqual(before.st_ino, self.destination.lstat().st_ino)
+                    self.assertEqual(b"verified artifact", self.source.read_bytes())
+                finally:
+                    self.destination.unlink()
+
+    def test_nonregular_sources_are_rejected_before_publication(self):
+        link = self.root / "symlink"
+
+        link.symlink_to(self.source)
+
+        for source in (link, self.root):
+            with self.subTest(source=source):
+                with self.assertRaises(ValueError):
+                    context.publish_file(source, self.destination)
+
+                self.assertFalse(self.destination.exists())
+
+    def test_sync_failure_preserves_the_effect_and_original_error(self):
+        failure = OSError("directory sync failed")
+        descriptors = []
+
+        def fail_sync(descriptor):
+            descriptors.append(descriptor)
+            raise failure
+
+        with patch.object(context.os, "fsync", side_effect=fail_sync):
+            with self.assertRaises(OSError) as refusal:
+                context.publish_file(self.source, self.destination)
+
+        self.assertIs(failure, refusal.exception)
+        self.assertIn("before confirmation failed", " ".join(failure.__notes__))
+        self.assertEqual(self.source.stat().st_ino, self.destination.stat().st_ino)
+
+        with self.assertRaises(OSError):
+            os.fstat(descriptors[0])
+
+
 class ContextTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -56,10 +133,8 @@ class ContextTests(unittest.TestCase):
             "a//b",
             "a/",
             "a\\b",
-            (
-                "a\n"
-                "b"
-            ),
+            ("a\n"
+                "b"),
         ]:
             with self.subTest(destination=destination):
                 output = io.BytesIO()

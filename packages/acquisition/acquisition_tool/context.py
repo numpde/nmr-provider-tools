@@ -612,6 +612,36 @@ def materialize_checkout(*, repository_root: pathlib.Path, capture_directory: pa
     return hashlib.sha256(json.dumps([source_revision, captured_inventory, submodule_hashes]).encode()).hexdigest()
 
 
+def publish_file(staged_file: pathlib.Path, destination_file: pathlib.Path) -> None:
+    """Link completed output without replacement and sync its directory entry.
+
+    The recipe owns syncing file contents and retiring the worker before calling
+    this host primitive, as it owns scientific admission and the destination.
+    """
+    source_metadata = staged_file.lstat()
+
+    if not stat.S_ISREG(source_metadata.st_mode):
+        raise ValueError(f"Cannot publish {staged_file=!s}: source must be a regular file")
+
+    os.link(staged_file, destination_file, follow_symlinks=False)
+
+    try:
+        parent_descriptor = os.open(destination_file.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+        try:
+            os.fsync(parent_descriptor)
+        finally:
+            os.close(parent_descriptor)
+
+        published_metadata = destination_file.lstat()
+
+        if (published_metadata.st_dev, published_metadata.st_ino) != (source_metadata.st_dev, source_metadata.st_ino):
+            raise ValueError(f"Cannot confirm {destination_file=!s}: destination changed after publication")
+    except (OSError, ValueError) as error:
+        error.add_note(f"Publication created {destination_file=!s} before confirmation failed")
+        raise
+
+
 def publish_directory(staged_directory: pathlib.Path, destination_directory: pathlib.Path) -> None:
     """Atomically install a completed directory without replacing any destination.
 
@@ -651,14 +681,18 @@ def main(command_arguments: Sequence[str] | None = None) -> int:
     """Write the admitted context to stdout and report export failures on stderr."""
     command_arguments = list(sys.argv[1:] if command_arguments is None else command_arguments)
 
-    if command_arguments[:1] == ["publish-directory"]:
-        publication_parser = argparse.ArgumentParser(description="Install a completed directory without replacement")
+    if command_arguments[:1] in (["publish-directory"], ["publish-file"]):
+        publication_parser = argparse.ArgumentParser(description="Install completed output without replacement")
 
         publication_parser.add_argument("source", type=pathlib.Path)
         publication_parser.add_argument("destination", type=pathlib.Path)
         publication = publication_parser.parse_args(command_arguments[1:])
 
-        publish_directory(publication.source, publication.destination)
+        if command_arguments[0] == "publish-file":
+            publish_file(publication.source, publication.destination)
+        else:
+            publish_directory(publication.source, publication.destination)
+
         observed_publication = publication.destination.lstat()
 
         print(
