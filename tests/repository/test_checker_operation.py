@@ -1232,12 +1232,18 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                     hub_inputs=release_root,
                 )
 
-    def current_image_fixture(self):
+    def current_image_fixture(self, *, sdk_context=None):
         (project, release_root, bake_target) = self.context_capture_fixture()
+
+        if sdk_context is not None:
+            bake_target['contexts']['hub'] = str(release_root / sdk_context)
+
         hub_pin = read_record(project / 'hub/release.json')
         engine = 'unix:///fixture.sock'
         request = {'profile': 'worker', 'engine': engine, 'revision': 'a' * 40, 'hub': hub_pin, 'dependencies': []}
         build_run = allocate_run(project, 'build', request, 'images.json')
+
+        shutil.copytree(release_root / 'images', build_run / 'inputs/hub/images')
 
         (captured_target, source_inventory) = image_build.capture_target(
             repository_root=project,
@@ -1267,11 +1273,26 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             build_run / 'inputs/package.json',
             {
                 'input_hashes': {'pyproject.toml': artifacts.digest(project / 'pyproject.toml')},
+                'base-id': 'sha256:' + 'c' * 64,
                 'lock': 'pylock.toml',
                 'previous_lock_sha256': artifacts.digest(project / 'pylock.toml'),
                 'os-packages': 'os-packages.lock',
             },
         )
+
+        write_record(build_run / 'inputs/base-observed', {'os': 'linux', 'architecture': 'amd64'})
+        image_build.environment_plan(build_run, 'worker', captured_target)
+        captured_inputs = build_run / 'inputs'
+        build_request = read_record(captured_inputs / 'request.json')
+
+        build_request['shared_inputs'] = image_build._shared_build_inputs(
+            captured_inputs,
+            read_record(captured_inputs / 'bake.json')['target'],
+            hub_inputs=captured_inputs / 'hub',
+            python_recipe=captured_inputs / 'python.Dockerfile',
+        )
+
+        write_record(captured_inputs / 'request.json', build_request)
 
         published_id = 'sha256:' + 'b' * 64
 
@@ -1282,16 +1303,128 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         self.enterContext(patch.dict(os.environ, {'HUB_RELEASE_ROOT': str(release_root)}))
 
         def selection(revision='a' * 40):
-            selection_run = allocate_run(project, 'deployment', request | {'revision': revision}, 'deployment.json')
+            selection_run = allocate_run(
+                project,
+                'deployment',
+                request | {'revision': revision, 'hub': read_record(project / 'hub/release.json')},
+                'deployment.json',
+            )
+
+            current_release = pathlib.Path(os.environ['HUB_RELEASE_ROOT'])
+
+            shutil.copytree(current_release / 'images', selection_run / 'inputs/hub/images')
             inputs = selection_run / 'inputs/image-selection/worker'
 
             inputs.mkdir(parents=True)
-            write_record(inputs / 'target.json', {'target': {'worker': bake_target}})
+            selected_target = json.loads(json.dumps(bake_target))
+            selected_target['dockerfile'] = str(current_release / 'images/python.Dockerfile')
+
+            if sdk_context is not None:
+                selected_target['contexts']['hub'] = str(current_release / sdk_context)
+
+            write_record(inputs / 'target.json', {'target': {'worker': selected_target}})
             write_record(selection_run / 'inputs/images.json', {'x-build-targets': {'worker': service}})
 
             return selection_run
 
         return (project, engine, published_id, published_run, selection)
+
+    def test_current_image_reuses_unchanged_inputs_across_host_releases_and_paths(self):
+        (project, engine, expected, published_run, selection) = self.current_image_fixture()
+        prior_inputs = {path.name: path.read_bytes() for path in (published_run / 'inputs').iterdir() if path.is_file()}
+        current_release = self.directory / 'new release'
+
+        shutil.copytree(pathlib.Path(os.environ['HUB_RELEASE_ROOT']) / 'images', current_release / 'images')
+        (current_release / 'unrelated-host-tool.py').write_text('HOST_ONLY = True\n')
+        pin_path = project / 'hub/release.json'
+        pin = read_record(pin_path) | {'version': '1.2.4', 'archive_sha256': 'd' * 64, 'manifest_sha256': 'e' * 64}
+
+        write_record(pin_path, pin)
+
+        with patch.dict(os.environ, {'HUB_RELEASE_ROOT': str(current_release)}):
+            selection_run = selection()
+            target_path = selection_run / 'inputs/image-selection/worker/target.json'
+            target_record = read_record(target_path)
+            target_record['target']['worker']['tags'] = ['fixture:new-output-tag']
+
+            write_record(target_path, target_record)
+            provenance = selection_run / 'inputs/image.source.json'
+
+            self.assertEqual(
+                expected,
+                image_build.current_build_image(
+                    project,
+                    'worker',
+                    engine,
+                    selection_run=selection_run,
+                    provenance_path=provenance
+                ),
+            )
+
+        self.assertEqual(published_run.name, read_record(provenance)['run'])
+
+        self.assertEqual(
+            prior_inputs,
+            {
+                path.name: path.read_bytes()
+                for path in (published_run / 'inputs').iterdir()
+                if path.is_file()
+            },
+        )
+
+        self.assertFalse((published_run / 'inputs/hub').exists())
+        self.assertTrue((published_run / 'inputs/base-observed').is_file())
+
+    def test_current_image_rejects_changed_sdk_recipe_and_generated_environment_stage(self):
+        (project, engine, _expected, published_run, selection) = self.current_image_fixture()
+        recipe = pathlib.Path(os.environ['HUB_RELEASE_ROOT']) / 'images/python.Dockerfile'
+        original_recipe = recipe.read_bytes()
+
+        recipe.write_bytes(original_recipe + b'\n'
+            b'ENV REPLAY_EVIDENCE=changed\n')
+
+        with self.assertRaisesRegex(ValueError, 'SDK build inputs'):
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+        recipe.write_bytes(original_recipe)
+        plan_path = published_run / 'inputs/bake.json'
+        plan = read_record(plan_path)
+        plan['target']['worker-environment']['args']['PYTHON_BASE'] = 'sha256:' + 'd' * 64
+
+        write_record(plan_path, plan)
+
+        with self.assertRaisesRegex(ValueError, 'effective build plan'):
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+    def test_current_image_replays_the_current_environment_builder(self):
+        (project, engine, _expected, _published_run, selection) = self.current_image_fixture()
+        original_builder = image_build._environment_targets
+
+        def changed_builder(*arguments, **options):
+            targets = original_builder(*arguments, **options)
+            targets['worker-environment']['network'] = 'host'
+
+            return targets
+
+        with patch.object(image_build, '_environment_targets', autospec=True, side_effect=changed_builder):
+            with self.assertRaisesRegex(ValueError, 'effective build plan'):
+                image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+    def test_current_image_compares_only_the_declared_sdk_subtree(self):
+        (project, engine, expected, _published_run, selection) = self.current_image_fixture(sdk_context='images')
+        current_release = pathlib.Path(os.environ['HUB_RELEASE_ROOT'])
+
+        (current_release / 'unrelated-host-tool.py').write_text('HOST_ONLY = True\n')
+
+        self.assertEqual(
+            expected,
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+        )
+
+        (current_release / 'images/new-context-input').write_text('BUILD_INPUT = True\n')
+
+        with self.assertRaisesRegex(ValueError, 'SDK build inputs'):
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection())
 
     def test_current_image_survives_unrelated_changes_and_later_failed_attempt(self):
         (project, engine, expected, published_run, selection) = self.current_image_fixture()
@@ -1449,7 +1582,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         target_path.unlink()
         write_record(target_path, target_record)
 
-        with self.assertRaisesRegex(ValueError, 'recipe'):
+        with self.assertRaisesRegex(ValueError, 'effective build plan'):
             image_build.current_build_image(project, 'worker', engine, selection_run=selection_run)
 
         selection_run = selection()
@@ -1468,6 +1601,8 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         request = read_record(request_path)
         request['hub'] = request['hub'] | {'archive_sha256': 'd' * 64}
 
+        del request['shared_inputs']
+
         write_record(request_path, request)
         (published_run / 'inputs/compose.json').write_text('PRIVATE-OLD-LAYOUT-CANARY')
 
@@ -1479,7 +1614,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         self.assertIn("profile_name='worker'", message)
         self.assertIn('candidate_count=1', message)
         self.assertIn('host_release=', message)
-        self.assertIn("rejection_reasons=['host tool release']", message)
+        self.assertIn("rejection_reasons=['missing shared build inputs']", message)
         self.assertNotIn('PRIVATE-OLD-LAYOUT-CANARY', message)
 
     def test_current_image_reports_changed_committed_source_contexts(self):
@@ -1547,7 +1682,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         bake_path = build_run / 'inputs/bake.json'
         bake = read_record(bake_path)
         bake['target']['worker']['contexts']['artifact'] = str(original)
-        bake['target']['worker']['args'] = {'ARTIFACT_ID': 'same'}
+        bake['target']['worker'].setdefault('args', {})['ARTIFACT_ID'] = 'same'
 
         bake_path.write_text(json.dumps(bake))
 

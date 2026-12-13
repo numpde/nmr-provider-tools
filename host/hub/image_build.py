@@ -10,6 +10,7 @@ import json
 import os
 import re
 import reprlib
+import stat
 import sys
 from copy import deepcopy
 from pathlib import Path, PurePosixPath
@@ -294,13 +295,19 @@ def capture_target(
     runner_uses_named_contexts = shared_python_recipe and (bake_target.get('target') == 'runner')
 
     for (context_name, context_value) in declared_contexts.items():
-        if context_name == 'contexts.hub':
-            if (release_root is None) or (hub_inputs is None) or (Path(context_value) != release_root):
-                raise ValueError('Cannot capture the hub build context: it must name this command\'s authenticated release.')
-
-            captured_target['contexts']['hub'] = str(hub_inputs)
+        if (
+            (context_name != 'context') and
+            (release_root is not None) and
+            (hub_inputs is not None) and
+            Path(context_value).is_relative_to(release_root)
+        ):
+            relative_context = resolve_context_path(release_root, context_value)
+            captured_target['contexts'][context_name.removeprefix('contexts.')] = str(hub_inputs / relative_context)
 
             continue
+
+        if context_name == 'contexts.hub':
+            raise ValueError('Cannot capture the hub build context: it must name this command\'s authenticated release or a subtree.')
 
         if context_value.startswith('target:'):
             raise ValueError(f'Cannot capture context {context_name}: declare an immutable image or source context instead of unresolved Bake dependency {context_value}')
@@ -476,13 +483,7 @@ def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name
 
     artifacts.write_arguments(captured_inputs / 'borrowed-contexts.argv', borrowed_contexts)
 
-    for (context_name, context_value) in captured_target['contexts'].items():
-        if context_value.startswith('docker-image://'):
-            captured_target['contexts'][context_name] = 'docker-image://' + image_identity.acquired_image(
-                repository_root,
-                build_request['engine'],
-                context_value.removeprefix('docker-image://')
-            )
+    _resolve_image_contexts(captured_target, repository_root, build_request['engine'])
 
     source_inventory = json.loads((captured_inputs / 'sources.json').read_text())
     source_inventory['contexts'] = context_inventory
@@ -495,6 +496,13 @@ def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name
         build_request = read_record(captured_inputs / 'request.json')
         build_request['source_sha256'] = artifacts.digest(captured_inputs / 'sources.json')
         build_request['bake_sha256'] = artifacts.digest(captured_inputs / 'bake.json')
+
+        build_request['shared_inputs'] = _shared_build_inputs(
+            captured_inputs,
+            read_record(captured_inputs / 'bake.json')['target'],
+            hub_inputs=captured_inputs / 'hub',
+            python_recipe=captured_inputs / 'python.Dockerfile',
+        )
 
         write_record(captured_inputs / 'request.json', build_request)
 
@@ -890,60 +898,130 @@ def selected_build_image(
         return next(iter(selected_ids))
 
 
-def _build_target_inputs(
-    target: dict[str, Any],
+def _resolve_image_contexts(target: dict[str, Any], repository_root: Path, engine_endpoint: str) -> None:
+    """Bind immutable named contexts through the acquisition owner once."""
+
+    for (context_name, reference) in target.get('contexts', {}).items():
+        if reference.startswith('docker-image://'):
+            target['contexts'][context_name] = 'docker-image://' + image_identity.acquired_image(
+                repository_root,
+                engine_endpoint,
+                reference.removeprefix('docker-image://')
+            )
+
+
+def _rebase_build_target(
     captured_target: dict[str, Any],
     source_capture: Path,
-    hub_inputs: Path
+    hub_inputs: Path,
+    recorded_inputs: Path,
 ) -> dict[str, Any]:
-    """Compare recipe inputs without output tags or retained-directory names."""
+    """Relocate only captured source and SDK paths into a prior run namespace."""
 
-    def captured_path(value: str) -> list[str]:
+    def captured_path(value: str) -> str:
         path = Path(value)
 
         if path.is_relative_to(source_capture):
-            return ['source', path.relative_to(source_capture).as_posix()]
+            return str(recorded_inputs / 'source-capture' / path.relative_to(source_capture))
 
         if path.is_relative_to(hub_inputs):
-            return ['hub', path.relative_to(hub_inputs).as_posix()]
+            return str(recorded_inputs / 'hub' / path.relative_to(hub_inputs))
 
-        raise ValueError(f'Cannot compare build input {value}: it is outside its retained source and hub')
+        raise ValueError(f'Cannot rebase build {value=}: it is outside its captured source and SDK')
 
-    semantic_target = dict(target)
-
-    semantic_target.pop('tags', None)
+    semantic_target = deepcopy(captured_target)
     semantic_target['context'] = captured_path(captured_target['context'])
     semantic_target['dockerfile'] = captured_path(captured_target['dockerfile'])
 
     semantic_target['contexts'] = {
-        name: (
-            reference if reference.startswith('docker-image://') else captured_path(captured_target['contexts'][name])
-        )
-        for (name, reference) in target.get('contexts', {}).items()
+        name: (reference if reference.startswith('docker-image://') else captured_path(reference))
+        for (name, reference) in captured_target.get('contexts', {}).items()
     }
 
     return semantic_target
 
 
-def _borrowed_build_files(directory: Path) -> dict[str, tuple[str, bool]]:
-    """Compare the borrowed producer bytes, rather than its dated run name."""
+def _build_context_inputs(directory: Path) -> dict[str, dict[str, str | int]]:
+    """Inventory every context node without following links or hiding walk errors."""
     inventory = {}
+    pending_directories = [directory]
 
-    for (parent, directories, filenames) in os.walk(directory, followlinks=False):
-        for name in directories:
-            if (Path(parent) / name).is_symlink():
-                raise ValueError(f'Cannot compare borrowed build input: directory link {Path(parent) / name}')
+    while pending_directories:
+        parent = pending_directories.pop()
+        parent_metadata = parent.lstat()
 
-        for name in filenames:
-            path = Path(parent) / name
+        if not stat.S_ISDIR(parent_metadata.st_mode):
+            raise ValueError(f'Cannot compare build context {parent=}: it must be a real directory')
 
-            with open_regular_file(path) as stream:
-                inventory[path.relative_to(directory).as_posix()] = (
-                    hashlib.file_digest(stream, 'sha256').hexdigest(),
-                    bool(os.fstat(stream.fileno()).st_mode & 0o111),
-                )
+        inventory[parent.relative_to(directory).as_posix()] = {
+            'kind': 'directory',
+            'mode': stat.S_IMODE(parent_metadata.st_mode),
+        }
+
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+
+                if entry.is_symlink():
+                    raise ValueError(f'Cannot compare build context {path=}: links are not captured inputs')
+
+                if entry.is_dir(follow_symlinks=False):
+                    pending_directories.append(path)
+                    continue
+
+                with open_regular_file(path) as stream:
+                    inventory[path.relative_to(directory).as_posix()] = {
+                        'kind': 'file',
+                        'sha256': hashlib.file_digest(stream, 'sha256').hexdigest(),
+                        'mode': stat.S_IMODE(os.fstat(stream.fileno()).st_mode),
+                    }
 
     return inventory
+
+
+def _shared_build_inputs(
+    plan_inputs: Path,
+    targets: dict[str, Any],
+    *,
+    hub_inputs: Path,
+    python_recipe: Path,
+) -> dict[str, Any]:
+    """Capture SDK bytes supplied to the actual graph, independent of release tags."""
+    recipes = {}
+    contexts = {}
+    environment_builder = None
+
+    for (name, target) in targets.items():
+        recipe = Path(target['dockerfile'])
+
+        if recipe == (plan_inputs / 'python.Dockerfile'):
+            recipes[name] = artifacts.digest(python_recipe)
+            environment_builder = artifacts.digest(Path(complete_environment.__file__))
+        elif recipe.is_relative_to(plan_inputs / 'hub'):
+            relative_recipe = resolve_context_path(hub_inputs, recipe.relative_to(plan_inputs / 'hub').as_posix())
+            recipes[name] = artifacts.digest(hub_inputs / relative_recipe)
+
+        for (context_name, reference) in target.get('contexts', {}).items():
+            context = Path(reference)
+
+            if context.is_relative_to(plan_inputs / 'hub'):
+                relative_context = resolve_context_path(hub_inputs, context.relative_to(plan_inputs / 'hub').as_posix())
+                contexts.setdefault(name, {})[context_name] = _build_context_inputs(hub_inputs / relative_context)
+
+    return {'recipes': recipes, 'contexts': contexts, 'environment_builder': environment_builder}
+
+
+def _untagged_targets(targets: dict[str, Any]) -> dict[str, Any]:
+    """Output locators do not change the bytes produced by a Bake graph."""
+
+    return {
+        name: {
+            key: value
+            for (key, value) in target.items()
+            if key != 'tags'
+        }
+        for (name, target) in targets.items()
+    }
 
 
 def _package_image_inputs(repository_root: Path, service: dict[str, Any]) -> dict[str, Any] | None:
@@ -1002,7 +1080,14 @@ def current_build_image(
         hub_inputs=selection_inputs / 'hub',
     )
 
-    current_recipe = _build_target_inputs(current_target, captured_target, current_capture, selection_inputs / 'hub')
+    _resolve_image_contexts(captured_target, repository_root, engine_endpoint)
+    current_package = _package_image_inputs(repository_root, current_service)
+
+    current_base = (
+        image_identity.acquired_image(repository_root, engine_endpoint, current_package['base'])
+        if current_package is not None
+        else None
+    )
 
     with run_lock(repository_root) as retained_parent:
         (retained_runs, protected_runs) = run_snapshot(retained_parent)
@@ -1036,10 +1121,10 @@ def current_build_image(
                 rejected_inputs.add('released or retired evidence')
                 continue
 
-            # A different hub cannot match this invocation; do not interpret
-            # its captured evidence using the current build-record layout.
-            if build_request.get('hub') != current_hub:
-                rejected_inputs.add('host tool release')
+            # Legacy records lack the actual input footprint needed for replay.
+            # Do not interpret their captured layout through the current reader.
+            if 'shared_inputs' not in build_request:
+                rejected_inputs.add('missing shared build inputs')
                 continue
 
             build_inputs = build_directory / 'inputs'
@@ -1050,9 +1135,10 @@ def current_build_image(
             try:
                 prior_service = read_record(build_inputs / 'compose.json')['x-build-targets'][profile_name]
                 prior_sources = read_record(build_inputs / 'sources.json')
-                prior_target = read_record(build_inputs / 'target.json')['target'][profile_name]
-                prior_captured = read_record(build_inputs / 'bake.json')['target'][profile_name]
+                prior_targets = read_record(build_inputs / 'bake.json')['target']
+                prior_captured = prior_targets[profile_name]
                 package_inputs = read_record(build_inputs / 'package.json')
+                observed_base = read_record(build_inputs / 'base-observed') if package_inputs is not None else None
 
                 prior_os_packages = (
                     artifacts.digest(build_inputs / 'os-packages.lock')
@@ -1067,11 +1153,10 @@ def current_build_image(
                 continue
 
             if (
+                (current_package != _package_image_inputs(repository_root, prior_service)) or
                 (
-                    _package_image_inputs(repository_root, current_service)
-                    != _package_image_inputs(repository_root, prior_service)
-                ) or
-                (current_service.get('x-build-inputs', {}) != prior_service.get('x-build-inputs', {}))
+                    current_service.get('x-build-inputs', {}) != prior_service.get('x-build-inputs', {})
+                )
             ):
                 rejected_inputs.add('package or producer declarations')
                 continue
@@ -1082,18 +1167,11 @@ def current_build_image(
 
             recorded_inputs = build_directory.with_name(build_directory.name + '.in-progress') / 'inputs'
 
-            prior_recipe = _build_target_inputs(
-                prior_target,
-                prior_captured,
-                recorded_inputs / 'source-capture',
-                recorded_inputs / 'hub'
-            )
-
-            if prior_recipe != current_recipe:
-                rejected_inputs.add('recipe')
-                continue
-
             if package_inputs is not None:
+                if package_inputs['base-id'] != current_base:
+                    rejected_inputs.add('base image')
+                    continue
+
                 if any(
                     (artifacts.digest(repository_root / name) != expected)
                     for (name, expected) in package_inputs['input_hashes'].items()
@@ -1113,6 +1191,13 @@ def current_build_image(
                 ):
                     rejected_inputs.add('OS package lock')
                     continue
+
+            replayed_target = _rebase_build_target(
+                captured_target,
+                current_capture,
+                selection_inputs / 'hub',
+                recorded_inputs,
+            )
 
             borrowed_matches = True
 
@@ -1154,21 +1239,40 @@ def current_build_image(
                 if not (current_borrowed.is_dir() and prior_borrowed.is_dir()):
                     raise ValueError(f'Cannot select borrowed build context {name}: its retained producer directory is absent')
 
-                if _borrowed_build_files(current_borrowed) != _borrowed_build_files(prior_borrowed):
+                if _build_context_inputs(current_borrowed) != _build_context_inputs(prior_borrowed):
                     borrowed_matches = False
 
                     break
 
-                if any(
-                    (prior_captured.get('args', {}).get(argument) != str(selected_producer_run.output_facts[fact]))
-                    for (argument, fact) in producer.get('args', {}).items()
-                ):
-                    borrowed_matches = False
+                replayed_target['contexts'][name] = str(prior_borrowed)
 
-                    break
+                for (argument, fact) in producer.get('args', {}).items():
+                    replayed_target.setdefault('args', {})[argument] = str(selected_producer_run.output_facts[fact])
 
             if not borrowed_matches:
                 rejected_inputs.add('producer outputs')
+                continue
+
+            replayed_targets = _environment_targets(
+                recorded_inputs,
+                profile_name,
+                captured_target=replayed_target,
+                checked_environment=(package_inputs, observed_base) if package_inputs is not None else None,
+            )
+
+            if _untagged_targets(replayed_targets) != _untagged_targets(prior_targets):
+                rejected_inputs.add('effective build plan')
+                continue
+
+            shared_inputs = _shared_build_inputs(
+                recorded_inputs,
+                replayed_targets,
+                hub_inputs=selection_inputs / 'hub',
+                python_recipe=selection_inputs / 'hub/images/python.Dockerfile',
+            )
+
+            if shared_inputs != build_request['shared_inputs']:
+                rejected_inputs.add('SDK build inputs')
                 continue
 
             selected_ids = {image_identity.image_id(output['id']) for output in build_facts['images']}

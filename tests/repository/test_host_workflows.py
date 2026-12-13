@@ -237,6 +237,7 @@ class RunLifecycleTests(unittest.TestCase):
             work.write_record(build_run / 'inputs' / selector_name, {})
 
         work.write_record(build_run / 'inputs/package.json', {'os-packages': 'os-packages.lock'})
+        work.write_record(build_run / 'inputs/base-observed', {'os': 'linux', 'architecture': 'amd64'})
         (build_run / 'inputs/os-packages.lock').write_text('example=1\n')
         (build_run / 'inputs/image.id').write_text('sha256:' + 'a' * 64 + '\n')
 
@@ -269,6 +270,7 @@ class RunLifecycleTests(unittest.TestCase):
         self.assertFalse((published / 'inputs/hub').exists())
         self.assertTrue((published / 'inputs/compose.json').is_file())
         self.assertTrue((published / 'inputs/os-packages.lock').is_file())
+        self.assertTrue((published / 'inputs/base-observed').is_file())
         self.assertEqual('published output', (published / 'outputs/producer-data').read_text())
         self.assertNotIn('inputs_released', work.read_record(published / 'images.json'))
 
