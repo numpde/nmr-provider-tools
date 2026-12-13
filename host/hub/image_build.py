@@ -1007,15 +1007,19 @@ def current_build_image(
             reverse=True,
         )
 
+        rejected_inputs = set()
+
         for (build_directory, build_request, build_facts, _completed) in build_candidates:
             # A retired ID cannot be selected, and released source payload is
             # no longer evidence for this current-input comparison.
             if (build_facts.get('images_retired') is True) or (build_facts.get('inputs_released') is True):
+                rejected_inputs.add('released or retired evidence')
                 continue
 
             # A different hub cannot match this invocation; do not interpret
             # its captured evidence using the current build-record layout.
             if build_request.get('hub') != current_hub:
+                rejected_inputs.add('host tool release')
                 continue
 
             build_inputs = build_directory / 'inputs'
@@ -1039,6 +1043,7 @@ def current_build_image(
                 if build_directory.name in protected_runs:
                     raise
 
+                rejected_inputs.add('missing retained evidence')
                 continue
 
             if (
@@ -1048,9 +1053,11 @@ def current_build_image(
                 ) or
                 (current_service.get('x-build-inputs', {}) != prior_service.get('x-build-inputs', {}))
             ):
+                rejected_inputs.add('package or producer declarations')
                 continue
 
             if prior_sources['contexts'] != current_inventory:
+                rejected_inputs.add('source contexts')
                 continue
 
             recorded_inputs = build_directory.with_name(build_directory.name + '.in-progress') / 'inputs'
@@ -1063,6 +1070,7 @@ def current_build_image(
             )
 
             if prior_recipe != current_recipe:
+                rejected_inputs.add('recipe')
                 continue
 
             if package_inputs is not None:
@@ -1070,9 +1078,11 @@ def current_build_image(
                     (artifacts.digest(repository_root / name) != expected)
                     for (name, expected) in package_inputs['input_hashes'].items()
                 ):
+                    rejected_inputs.add('dependency inputs')
                     continue
 
                 if artifacts.digest(repository_root / package_inputs['lock']) != package_inputs['previous_lock_sha256']:
+                    rejected_inputs.add('complete environment lock')
                     continue
 
                 if (
@@ -1081,6 +1091,7 @@ def current_build_image(
                         artifacts.digest(repository_root / package_inputs['os-packages']) != prior_os_packages
                     )
                 ):
+                    rejected_inputs.add('OS package lock')
                     continue
 
             borrowed_matches = True
@@ -1137,6 +1148,7 @@ def current_build_image(
                     break
 
             if not borrowed_matches:
+                rejected_inputs.add('producer outputs')
                 continue
 
             selected_ids = {image_identity.image_id(output['id']) for output in build_facts['images']}
@@ -1154,7 +1166,15 @@ def current_build_image(
 
             return selected_id
 
-    raise ValueError(f'Cannot select {profile_name}: no successful retained image matches its current source, recipe and dependency inputs')
+    candidate_count = len(build_candidates)
+    host_release = current_hub['version']
+    rejection_reasons = sorted(rejected_inputs)
+
+    raise ValueError(
+        f'Cannot select {profile_name=}: no successful retained image matches its current source, recipe and dependency inputs. '
+        f'{candidate_count=}, {host_release=}. First failed checks, grouped across candidates: {rejection_reasons=}. '
+        f'Build this declared profile with the current inputs before using it.'
+    )
 
 
 def deployment_build_profiles(rendered: dict[str, Any], declarations: dict[str, Any]) -> dict[str, str]:

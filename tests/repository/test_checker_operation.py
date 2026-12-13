@@ -1372,7 +1372,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             with self.subTest(released_fact=released_fact):
                 write_record(output_path, original_facts | {released_fact: True})
 
-                with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
+                with self.assertRaisesRegex(ValueError, 'released or retired evidence'):
                     image_build.current_build_image(project, 'worker', engine, selection_run=selection())
 
         write_record(output_path, original_facts)
@@ -1420,10 +1420,15 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         with self.assertRaises(FileNotFoundError):
             image_build.current_build_image(project, 'worker', engine, selection_run=selection())
 
-    def test_current_image_refuses_changed_source_dependency_recipe_and_hub(self):
+    def test_current_image_explains_changed_source_dependency_recipe_and_hub(self):
         (project, engine, _expected, _published_run, selection) = self.current_image_fixture()
 
-        for relative_name in ('model/binding.py', 'pyproject.toml', 'pylock.toml', 'os-packages.lock'):
+        for (relative_name, rejected_input) in (
+            ('model/binding.py', 'Selected source differs from commit'),
+            ('pyproject.toml', 'dependency inputs'),
+            ('pylock.toml', 'complete environment lock'),
+            ('os-packages.lock', 'OS package lock'),
+        ):
             with self.subTest(changed_input=relative_name):
                 source = project / relative_name
                 original = source.read_bytes()
@@ -1431,7 +1436,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                 source.write_bytes(original + b'\n')
 
                 try:
-                    with self.assertRaises(ValueError):
+                    with self.assertRaisesRegex(ValueError, rejected_input):
                         image_build.current_build_image(project, 'worker', engine, selection_run=selection())
                 finally:
                     source.write_bytes(original)
@@ -1444,7 +1449,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         target_path.unlink()
         write_record(target_path, target_record)
 
-        with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
+        with self.assertRaisesRegex(ValueError, 'recipe'):
             image_build.current_build_image(project, 'worker', engine, selection_run=selection_run)
 
         selection_run = selection()
@@ -1456,6 +1461,49 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         with self.assertRaisesRegex(ValueError, 'different hub release'):
             image_build.current_build_image(project, 'worker', engine, selection_run=selection_run)
+
+    def test_current_image_reports_other_release_candidates_without_reading_their_layout(self):
+        (project, engine, _expected, published_run, selection) = self.current_image_fixture()
+        request_path = published_run / 'inputs/request.json'
+        request = read_record(request_path)
+        request['hub'] = request['hub'] | {'archive_sha256': 'd' * 64}
+
+        write_record(request_path, request)
+        (published_run / 'inputs/compose.json').write_text('PRIVATE-OLD-LAYOUT-CANARY')
+
+        with self.assertRaises(ValueError) as refusal:
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+        message = str(refusal.exception)
+
+        self.assertIn("profile_name='worker'", message)
+        self.assertIn('candidate_count=1', message)
+        self.assertIn('host_release=', message)
+        self.assertIn("rejection_reasons=['host tool release']", message)
+        self.assertNotIn('PRIVATE-OLD-LAYOUT-CANARY', message)
+
+    def test_current_image_reports_changed_committed_source_contexts(self):
+        (project, engine, _expected, _published_run, selection) = self.current_image_fixture()
+        source = project / 'model/binding.py'
+
+        source.write_text('MODEL = "changed committed source"\n')
+        committed_sources = json.loads(self.capture_source_environment['PROOF_COMMITTED_SOURCE'])
+        committed_sources['model/binding.py'] = source.read_text()
+        self.capture_source_environment['PROOF_COMMITTED_SOURCE'] = json.dumps(committed_sources)
+
+        with self.assertRaisesRegex(ValueError, 'source contexts'):
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+    def test_current_image_reports_no_successful_candidates_without_claiming_changed_inputs(self):
+        (project, engine, _expected, published_run, selection) = self.current_image_fixture()
+
+        shutil.rmtree(published_run)
+
+        with self.assertRaises(ValueError) as refusal:
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+        self.assertIn('candidate_count=0', str(refusal.exception))
+        self.assertIn('rejection_reasons=[]', str(refusal.exception))
 
     def test_current_image_compares_borrowed_bytes_and_consumed_facts_without_run_names(self):
         (project, engine, expected, build_run, selection) = self.current_image_fixture()
