@@ -27,6 +27,7 @@ from provider_core.interpreter import (
 )
 
 from provider_core.diagnostic_reporting import ReportingSettings
+from provider_core.diagnostics import failure_evidence
 from tests.fakes.conversation import call, interpreter_test_limits, endpoint
 
 
@@ -206,23 +207,36 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         )
 
         for setting_name in setting_names:
-            with self.subTest(setting_name=setting_name):
-                endpoint_factory = Mock()
+            for (rejection_case, rejected_value) in (
+                ('zero', 0),
+                ('long_negative', -(10**128)),
+                ('unformattable_negative', -(1 << 16384)),
+            ):
+                with self.subTest(setting_name=setting_name, rejection_case=rejection_case):
+                    endpoint_factory = Mock()
 
-                limits = interpreter_test_limits() | {
-                    "interpretation_budget_seconds": 30,
-                    "reject_combined_messages_and_tools_over_bytes": 16384,
-                    setting_name: 0,
-                }
+                    limits = interpreter_test_limits() | {
+                        "interpretation_budget_seconds": 30,
+                        "reject_combined_messages_and_tools_over_bytes": 16384,
+                        setting_name: rejected_value,
+                    }
 
-                with self.assertRaises(expected_exception=ValueError):
-                    Interpreter(
-                        endpoint_factories=(endpoint_factory,),
-                        secrets=(),
-                        **limits,
-                    )
+                    with self.assertRaises(expected_exception=ValueError) as refusal:
+                        Interpreter(
+                            endpoint_factories=(endpoint_factory,),
+                            secrets=(),
+                            **limits,
+                        )
 
-                endpoint_factory.assert_not_called()
+                    endpoint_factory.assert_not_called()
+                    projected = json.dumps(failure_evidence(refusal.exception, secrets=()))
+
+                    self.assertIn(setting_name, projected)
+                    self.assertIn('positive', projected)
+                    self.assertNotIn('setting_value', projected)
+
+                    if rejection_case == 'long_negative':
+                        self.assertNotIn(str(rejected_value), projected)
 
     @unittest.skipIf(os.environ.get("PRIVACY_TESTS", "1") == "0", "Privacy tests disabled")
     async def test_private_initial_context_is_rejected_before_any_model_or_science(self):

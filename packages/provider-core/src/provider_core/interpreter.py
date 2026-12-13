@@ -45,6 +45,7 @@ from provider_core.tools import require_finite_number
 from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_instance, require_type
 from provider_core.validation.upstream.http import read_retry_after, successful_connect_status
+from provider_core.validation.errors import ValueRejected
 
 # Two remaining-time floats may change decimal length before the next request.
 # repo-check: allow-module-constant
@@ -59,6 +60,17 @@ type Document = dict[str, Any]
 type ModelFailure = tuple[int, BaseException]
 type CorrectionFailure = tuple[int, int, DiagnosticSnapshot]
 type RecordKind = Literal["rejected_proposal", "tool_observation", "unverified_interpretation_problem"]
+
+
+def _require_policy_seconds(seconds: object, *, setting_name: str) -> None:
+    try:
+        require_positive_seconds(seconds)
+    except ValueError as cause:
+        rejected_setting = Sensitive(setting_name, Sensitivity.PUBLIC)
+
+        raise ValueRejected(
+            t"Cannot configure interpretation: {rejected_setting=} requires positive finite seconds within the native clock range."
+        ) from cause
 
 
 class ToolDispatch(Protocol):
@@ -246,14 +258,10 @@ class Interpreter:
         if not (endpoint_factories):
             raise ValueError(f"{endpoint_factories=} should be nonempty")
 
-        require_positive_seconds(interpretation_budget_seconds)
-
-        require_type(reject_combined_messages_and_tools_over_bytes, int)
-
-        if not (0 < reject_combined_messages_and_tools_over_bytes):
-            raise ValueError(f"{reject_combined_messages_and_tools_over_bytes=} should be positive")
+        _require_policy_seconds(interpretation_budget_seconds, setting_name="interpretation_budget_seconds")
 
         for (setting_name, setting_value) in (
+            ("reject_combined_messages_and_tools_over_bytes", reject_combined_messages_and_tools_over_bytes),
             ("end_model_visit_after_turns", end_model_visit_after_turns),
             ("end_model_visit_after_rejections", end_model_visit_after_rejections),
             ("total_http_attempts_per_turn", total_http_attempts_per_turn),
@@ -263,9 +271,11 @@ class Interpreter:
             require_type(setting_value, int)
 
             if not (0 < setting_value):
-                raise ValueError(f"{setting_name=}; {setting_value=} should be positive")
+                rejected_setting = Sensitive(setting_name, Sensitivity.PUBLIC)
 
-        require_positive_seconds(connection_timeout_seconds)
+                raise ValueRejected(t"Cannot configure interpretation: {rejected_setting=} requires a positive integer.")
+
+        _require_policy_seconds(connection_timeout_seconds, setting_name="connection_timeout_seconds")
 
         require_instance(secrets, tuple)
 
