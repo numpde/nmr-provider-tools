@@ -111,10 +111,7 @@ class PublicationTests(unittest.TestCase):
         control_root = self.root / "bootstrap/acquisition"
 
         shutil.copytree("host/tools", control_root / "tools")
-        (control_root / "hub").mkdir()
-
-        for name in ("__init__.py", "work.py"):
-            shutil.copyfile(pathlib.Path("host/hub") / name, control_root / "hub" / name)
+        shutil.copytree("host/hub", control_root / "hub")
 
         sdk_recipe = self.root / "packages/provider-core/sdk_build/provider_core.sh"
 

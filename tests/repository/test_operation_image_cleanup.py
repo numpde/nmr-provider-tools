@@ -37,21 +37,9 @@ class OperationImageCleanupTests(unittest.TestCase):
         hub_environment = issued_hub(self, checkout_root)
         owner_root = fixture_root / 'owner'
         owner_tools = owner_root / 'tools'
-        owner_hub = owner_root / 'hub'
 
-        owner_tools.mkdir(parents=True)
-        owner_hub.mkdir()
-
-        for source_filename in (
-            'container_operation.sh',
-            'docker_client.sh',
-            'image_lifecycle.sh',
-            'inference_native.sh',
-        ):
-            shutil.copyfile(ROOT / 'host/tools' / source_filename, owner_tools / source_filename)
-
-        for source_filename in ('__init__.py', 'work.py'):
-            shutil.copyfile(ROOT / 'host/hub' / source_filename, owner_hub / source_filename)
+        for owner in ('tools', 'hub'):
+            shutil.copytree(ROOT / 'host' / owner, owner_root / owner)
 
         (owner_tools / 'image_retirement.sh').write_text(r'''#!/bin/bash
 set -euo pipefail

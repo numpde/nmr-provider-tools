@@ -25,10 +25,9 @@ class AcquisitionScopeTests(unittest.TestCase):
 
         shutil.copytree(repository / 'packages/acquisition/acquisition_tool', bundle / 'acquisition_tool')
         shutil.copytree(repository / 'packages/acquisition/compose', bundle / 'compose')
-        (bundle / 'tools').mkdir()
-        shutil.copyfile(repository / 'host/tools/inference_native.sh', bundle / 'tools/inference_native.sh')
-        shutil.copyfile(repository / 'host/tools/docker_client.sh', bundle / 'tools/docker_client.sh')
-        shutil.copyfile(repository / 'host/tools/container_operation.sh', bundle / 'tools/container_operation.sh')
+
+        for owner in ('tools', 'hub'):
+            shutil.copytree(repository / 'host' / owner, bundle / owner)
 
         return bundle
 
@@ -718,8 +717,9 @@ return 2
                                 continue
 
                             if (
-                                (len(argv) == 10) and
-                                (argv[:5] == [b'python3', b'-I', b'-S', b'-B', b'-c']) and
+                                (len(argv) == 9) and
+                                (argv[:4] == [b'python3', b'-I', b'-S', b'-B']) and
+                                (pathlib.Path(os.fsdecode(argv[4])).name == 'operation_report.py') and
                                 (argv[-3:] == [b'', b'', b'']) and
                                 argv[-4].endswith(b'scope reporter barrier\n') and
                                 (str(root / 'retired.logs').encode() in argv[-4]) and

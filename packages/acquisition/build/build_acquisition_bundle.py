@@ -62,6 +62,7 @@ SOURCE_FILES = MappingProxyType(
         "images/python.Dockerfile": False,
         "tools/image_lifecycle.sh": False,
         "hub/work.py": True,
+        "hub/operation_report.py": False,
         "tools/operator.sh": True,
         "tools/acquire.sh": False,
         "tools/weights.sh": False,

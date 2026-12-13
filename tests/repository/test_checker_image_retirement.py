@@ -569,22 +569,9 @@ class ImageRetirementOwnerTests(unittest.TestCase):
         """Copy exact owners and replace only the Docker client process seam."""
         owner_root = fixture_root / 'host'
         tools_directory = owner_root / 'tools'
-        hub_directory = owner_root / 'hub'
 
-        tools_directory.mkdir(parents=True)
-        hub_directory.mkdir()
-
-        for source_filename in (
-            'image_retirement.sh',
-            'container_operation.sh',
-            'docker_client.sh',
-            'inference_native.sh',
-            'image_lifecycle.sh',
-        ):
-            shutil.copyfile(ROOT / 'host/tools' / source_filename, tools_directory / source_filename)
-
-        for source_filename in ('__init__.py', 'image_retirement.py', 'image_identity.py', 'work.py'):
-            shutil.copyfile(ROOT / 'host/hub' / source_filename, hub_directory / source_filename)
+        for owner in ('tools', 'hub'):
+            shutil.copytree(ROOT / 'host' / owner, owner_root / owner)
 
         client_path = tools_directory / 'docker_client.sh'
         client_source = client_path.read_text()

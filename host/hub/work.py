@@ -1199,6 +1199,64 @@ def _parse_resource_lease(command_options: list[str]) -> NoReturn:
     )
 
 
+def _finish_operation_from_arguments(repository_root: Path, command_options: argparse.Namespace) -> None:
+    """Publish the shell owner's settled workers through the existing run owner."""
+    operation_run = command_options.directory
+    status = command_options.exit_status
+    capture_status = command_options.log_capture_status
+    workers = []
+
+    for worker_result in command_options.workers:
+        (identifier, client_status, container_status, log_status, collected) = worker_result.split()
+
+        workers.append(
+            {
+                'container_id': identifier,
+                'client_exit_status': None if client_status == 'unknown' else int(client_status),
+                'container_exit_status': None if container_status == 'unknown' else int(container_status),
+                'log_capture_status': int(log_status),
+                'logs_collected': collected == 'true',
+                'logs': f'logs/worker-{len(workers) + 1}',
+            }
+        )
+
+    facts = {
+        'exit_status': status,
+        'log_capture_status': capture_status,
+        'logs_collected': (capture_status == 0) and
+        bool(workers) and
+        all(
+            worker['logs_collected']
+            for worker in workers
+        ),
+        'workers': workers,
+        'engine_log_rotation_bytes': command_options.engine_log_rotation_bytes,
+        'log_file_limit_bytes': command_options.log_file_limit_bytes,
+        'operation_log_limit_bytes': command_options.operation_log_limit_bytes,
+        'worker_limit': command_options.worker_limit,
+    }
+
+    request = read_record(operation_run / 'inputs/request.json')
+    phase_output = operation_run / request['output']
+
+    if phase_output.exists():
+        facts = read_record(phase_output) | facts
+
+    if (request['operation'] == 'build') and (status == 0):
+        # The build owner recorded exact builder/inspect evidence, never a tag lookup.
+        publish_images(
+            repository_root,
+            operation_run,
+            operation_run / 'inputs/image.id',
+            read_record(operation_run / 'inputs/image-tags.json'),
+            digest_names=read_record(operation_run / 'inputs/image-digests.json'),
+        )
+    else:
+        complete_run(repository_root, operation_run, facts, 'failure' if status else 'success')
+
+    print(str(operation_run).removesuffix('.in-progress') + ('.failed' if status else ''))
+
+
 def _parse_cli_arguments() -> argparse.Namespace:
     """Build and parse the retained-run CLI while preserving its public flags."""
     argument_parser = argparse.ArgumentParser(description=__doc__)
@@ -1244,6 +1302,22 @@ def _parse_cli_arguments() -> argparse.Namespace:
 
     fail_parser.add_argument('directory', type=Path)
     fail_parser.add_argument('--exit-status', type=int, required=True)
+
+    operation_parser = action_parsers.add_parser('finish-operation')
+
+    operation_parser.add_argument('directory', type=Path)
+
+    for argument_name in (
+        'exit_status',
+        'log_capture_status',
+        'engine_log_rotation_bytes',
+        'log_file_limit_bytes',
+        'operation_log_limit_bytes',
+        'worker_limit',
+    ):
+        operation_parser.add_argument(argument_name, type=int)
+
+    operation_parser.add_argument('workers', nargs='*')
 
     return argument_parser.parse_args()
 
@@ -1321,6 +1395,8 @@ def _dispatch_cli_action(command_options: argparse.Namespace) -> None:
                 publish_images(repository_root, command_options.directory, command_options.image_id_file, image_tags)
         case 'complete' | 'fail':
             _complete_run_from_arguments(repository_root, command_options)
+        case 'finish-operation':
+            _finish_operation_from_arguments(repository_root, command_options)
 
 
 def main() -> None:

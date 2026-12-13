@@ -613,42 +613,10 @@ operation_retain_container() {
 }
 
 operation_publish_record() {
-    python3 -I -S -B - "$operation_tools" "$operation_project_root" "$operation_record_run" "$1" "$operation_log_status" \
-        "$operation_engine_log_rotation_bytes" "$operation_log_file_limit_bytes" "$operation_log_limit_bytes" "$operation_worker_limit" \
-        "${operation_worker_results[@]}" <<'PY'
-import pathlib
-import sys
-
-tools, root, run = map(pathlib.Path, sys.argv[1:4])
-sys.path.insert(0, str(tools.parent))
-from hub.work import complete_run, publish_images, read_record
-
-status, capture_status = map(int, sys.argv[4:6])
-rotation_bytes, file_bytes, total_bytes, worker_limit = map(int, sys.argv[6:10])
-workers = []
-for worker_result in sys.argv[10:]:
-    identifier, client_status, container_status, log_status, collected = worker_result.split()
-    workers.append({'container_id': identifier, 'client_exit_status': None if client_status == 'unknown' else int(client_status),
-                    'container_exit_status': None if container_status == 'unknown' else int(container_status),
-                    'log_capture_status': int(log_status), 'logs_collected': collected == 'true',
-                    'logs': f'logs/worker-{len(workers) + 1}'})
-facts = {'exit_status': status, 'log_capture_status': capture_status,
-         'logs_collected': capture_status == 0 and bool(workers) and all(worker['logs_collected'] for worker in workers),
-         'workers': workers, 'engine_log_rotation_bytes': rotation_bytes,
-         'log_file_limit_bytes': file_bytes, 'operation_log_limit_bytes': total_bytes, 'worker_limit': worker_limit}
-request = read_record(run / 'inputs/request.json')
-phase_output = run / request['output']
-if phase_output.exists():
-    facts = read_record(phase_output) | facts
-if request['operation'] == 'build' and status == 0:
-    # Build admission writes these from exact builder/inspect evidence, never
-    # from a mutable tag lookup. Keep work.py's build publication authority.
-    publish_images(root, run, run / 'inputs/image.id', read_record(run / 'inputs/image-tags.json'),
-                   digest_names=read_record(run / 'inputs/image-digests.json'))
-else:
-    complete_run(root, run, facts, 'failure' if status else 'success')
-print(str(run).removesuffix('.in-progress') + ('.failed' if status else ''))
-PY
+    python3 -I -S -B "$operation_tools/../hub/work.py" --root "$operation_project_root" \
+        finish-operation "$operation_record_run" "$1" "$operation_log_status" \
+        "$operation_engine_log_rotation_bytes" "$operation_log_file_limit_bytes" \
+        "$operation_log_limit_bytes" "$operation_worker_limit" "${operation_worker_results[@]}"
 }
 
 # The published owner retires its probe and original native client before
@@ -746,49 +714,8 @@ operation_report() {
         report_path=$operation_directory/finalization.log
     fi
     inference_native 'operation reporting' 2 stdio \
-        python3 -I -S -B -c '
-import os
-import sys
-
-diagnostic, cause_path, report_path = sys.argv[1:4]
-status = 0
-if cause_path:
-    try:
-        with open(cause_path, "rb") as source:
-            captured = source.read(4097)
-    except OSError as error:
-        diagnostic += f"Cannot read captured cleanup stderr at {cause_path}: {error}\n"
-        status = 1
-    else:
-        if captured:
-            text = captured[:4096].decode("utf-8", errors="backslashreplace")
-            rendered = []
-            for char in text:
-                if char.isprintable() or char in "\n\t":
-                    rendered.append(char)
-                else:
-                    rendered.append(ascii(char)[1:-1])
-            text = "".join(rendered)
-            diagnostic += f"Cleanup stderr (control characters escaped; captured prefix at {cause_path}):\n{text}"
-            if not text.endswith("\n"):
-                diagnostic += "\n"
-            if len(captured) > 4096:
-                diagnostic += "Cleanup stderr truncated after 4096 bytes.\n"
-if report_path:
-    retained = diagnostic + f"Rendered operation error retained at {report_path}.\n"
-    try:
-        descriptor = os.open(report_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as record:
-            record.write(retained)
-    except OSError as error:
-        diagnostic += f"Cannot retain rendered operation error at {report_path}: {error}\n"
-        status = 1
-    else:
-        diagnostic = retained
-sys.stderr.write(diagnostic)
-sys.stdout.write(sys.argv[4])
-raise SystemExit(status)
-' "$1" "$cause_path" "$report_path" "$2" || report_status=$?
+        python3 -I -S -B "$operation_tools/../hub/operation_report.py" \
+        "$1" "$cause_path" "$report_path" "$2" || report_status=$?
     if [[ $report_status != 0 ]]; then
         printf -v operation_diagnostic '%sOperation stderr delivery failed (status %s; reporter retired: %s).\n%s' \
             "$operation_diagnostic" "$report_status" "$inference_retirement_confirmed" "$inference_diagnostic"

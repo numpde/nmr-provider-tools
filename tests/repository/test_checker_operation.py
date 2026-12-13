@@ -415,16 +415,8 @@ operation_run 1 inert-image
     def identity_invocation(self, scenario):
         shadow = self.directory / "identity-checkout"
 
-        (shadow / "host/tools").mkdir(parents=True)
-
-        shutil.copyfile(ROOT / "host/tools/inference_native.sh", shadow / "host/tools/inference_native.sh")
-
-        for name in (
-            "container_operation.sh",
-            "docker_client.sh",
-            "image_lifecycle.sh",
-        ):
-            shutil.copyfile(ROOT / "host/tools" / name, shadow / "host/tools" / name)
+        for owner in ('tools', 'hub'):
+            shutil.copytree(ROOT / 'host' / owner, shadow / 'host' / owner)
 
         acquisition = shadow / "bootstrap/acquisition/acquisition_tool"
 
@@ -729,30 +721,17 @@ exit 23
         for directory in (project, pool, bundle):
             directory.mkdir()
 
-        for relative in (
-            "container_operation.sh",
-            "image_lifecycle.sh",
-            "inference_native.sh",
-            "work.py",
-            "__init__.py",
-            "image_build.sh",
-            "image_build.py",
-            "complete_environment.py",
-            "artifacts.py",
-            "image_identity.py",
-            "package.sh",
-        ):
-            destination = bundle / ("hub" if relative.endswith(".py") else "tools") / relative
+        for owner in ('tools', 'hub', 'images'):
+            shutil.copytree(ROOT / 'host' / owner, bundle / owner)
 
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / "host" / ("hub" if relative.endswith(".py") else "tools") / relative, destination)
+        # This engine models build publication. Automatic retirement has its
+        # own transaction tests and must not infer absence from this inventory.
+        (bundle / 'tools/image_retirement.sh').write_text('#!/usr/bin/env bash\n'
+            'exit 0\n')
 
         acquisition = bundle / "acquisition_tool"
 
-        acquisition.mkdir()
-
-        for name in ("__init__.py", "context.py", "source_update.py"):
-            shutil.copyfile(ROOT / "packages/acquisition/acquisition_tool" / name, acquisition / name)
+        shutil.copytree(ROOT / 'packages/acquisition/acquisition_tool', acquisition)
 
         with (acquisition / "context.py").open("a") as adapter:
             adapter.write(r"""
@@ -834,8 +813,6 @@ docker_client_prepare() {
             )
         )
 
-        (bundle / "images").mkdir()
-        shutil.copyfile(ROOT / "host/images/python.Dockerfile", bundle / "images/python.Dockerfile")
         shutil.copyfile(ROOT / "packages/type-requirements/src/type_requirements.py", bundle / "type_requirements.py")
 
         # Identity projection is an already qualified external port. The real
@@ -854,8 +831,7 @@ docker_client_prepare() {
 '''
         )
 
-        with (bundle / "hub/work.py").open("a") as publication:
-            publication.write(r'''
+        publication = r'''
 _fixture_publish_images = publish_images
 def publish_images(*arguments, **keywords):
     import time
@@ -865,7 +841,18 @@ def publish_images(*arguments, **keywords):
         while not (evidence / 'publish.release').exists():
             time.sleep(.01)
     return _fixture_publish_images(*arguments, **keywords)
-''')
+'''
+
+        work_path = bundle / 'hub/work.py'
+        work_source = work_path.read_text()
+
+        entrypoint = (
+            "\n"
+            "if __name__ == '__main__':\n"
+        )
+
+        self.assertEqual(1, work_source.count(entrypoint))
+        work_path.write_text(work_source.replace(entrypoint, publication + entrypoint))
 
         payload_files = {}
 
