@@ -46,7 +46,7 @@ if [[ ${0##*/} == rm ]]; then
   fi
   exec /bin/rm "$@"
 fi
-if [[ ! -v READINESS_ROLE && " $* " != *" logs "* ]]; then exec 2>>"$ENGINE_STATE/engine-error"; fi
+# The invoking operation owns stderr capture.
 if [[ ${0##*/} == stat ]]; then
   if [[ $# == 4 && $1 == -c && $2 == '%s' && $3 == -- && $4 == */create-1 ]]; then
     printf '%s\n' "${ACQUISITION_STDOUT_STAT_FAULT:?}" > "$ENGINE_STATE/stat-fault-reached"
@@ -143,6 +143,7 @@ case "$operation" in
       exit 0
     fi
     if [[ -v FAIL_CREATE_ROLE && $FAIL_CREATE_ROLE == "$role" ]]; then
+      printf '%s\n' 'private create failure canary' >&2
       case "${FAILED_CREATE_OUTPUT:?}" in
         empty) [[ -v HOLD_FAILED_CREATE && $HOLD_FAILED_CREATE == 1 ]] || exit 97 ;;
         exact) printf '%s\n' "$identifier" ;;

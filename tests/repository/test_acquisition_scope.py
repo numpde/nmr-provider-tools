@@ -908,6 +908,80 @@ return 2
                     self.assertEqual(b'', completed_process.stdout)
                     self.assertEqual(b'', completed_process.stderr)
 
+    def test_pending_container_receipts_are_admitted_before_opening(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            identifier = 'a' * 64
+            stdout_receipt = root / 'stdout'
+
+            stdout_receipt.write_text(identifier + '\n')
+
+            for receipt_shape in (
+                'fifo',
+                'missing',
+                'directory',
+                'symlink',
+                'empty',
+                'oversized',
+                'mismatch',
+                'canonical',
+            ):
+                receipt = root / receipt_shape
+
+                match receipt_shape:
+                    case 'fifo':
+                        os.mkfifo(receipt)
+                    case 'directory':
+                        receipt.mkdir()
+                    case 'symlink':
+                        receipt.symlink_to(root / 'fifo')
+                    case 'empty':
+                        receipt.touch()
+                    case 'oversized':
+                        receipt.write_text(identifier + 'x' * 4096)
+                    case 'mismatch':
+                        receipt.write_text('b' * 64 + '\n')
+                    case 'canonical':
+                        receipt.write_text(identifier + '\n')
+
+                for cancelled in (False, True):
+                    with self.subTest(receipt_shape=receipt_shape, cancelled=cancelled):
+                        admission = subprocess.run(
+                            [
+                                'bash',
+                                '-eu',
+                                '-o',
+                                'pipefail',
+                                '-c',
+                                '''source host/tools/container_operation.sh
+operation_pending_cid=$1
+operation_pending_receipt=$2
+operation_created_containers=()
+declare -A operation_removal_state=()
+create_pending=true
+status=0
+operation_admit_pending_container "$3" || status=$?
+printf '%s %s %s\\n' "$status" "$create_pending" "${#operation_created_containers[@]}"
+''',
+                                'receipt-admission',
+                                str(receipt),
+                                str(stdout_receipt),
+                                str(cancelled).lower(),
+                            ],
+                            capture_output=True,
+                            timeout=2,
+                            check=False,
+                        )
+
+                        self.assertEqual(0, admission.returncode, admission.stderr)
+
+                        self.assertEqual(
+                            b'0 false 1\n' if receipt_shape == 'canonical' else b'2 true 0\n',
+                            admission.stdout
+                        )
+
+                        self.assertEqual(b'', admission.stderr)
+
     def test_unknown_or_capped_create_output_size_retains_unadmitted_gateway(self):
         cases = (
             ('failure', {'ACQUISITION_STDOUT_STAT_FAULT': 'failure'}),
@@ -984,6 +1058,8 @@ return 2
                 self.assertEqual(2, caller_process.returncode, msg=(stdout, stderr))
                 self.assertEqual(['2 yes'], (root / 'caller-exit').read_text().splitlines())
                 self.assertIn(b'status 23', stderr)
+                self.assertNotIn(b'Private engine stderr path:', stderr)
+                self.assertNotIn(b'private create failure canary', stdout + stderr)
                 identifiers = [f'{container_number:064x}' for container_number in range(1, index + 1)]
 
                 self.assertEqual(
@@ -1053,6 +1129,11 @@ return 2
                     self.assertTrue(operation.is_dir())
                     self.assertTrue(client.is_dir())
                     self.assertIn(b'status 23', stderr)
+                    private_stderr = operation / f'create-{index}.stderr'
+
+                    self.assertIn(str(private_stderr).encode(), stderr)
+                    self.assertEqual(b'private create failure canary\n', private_stderr.read_bytes())
+                    self.assertNotIn(b'private create failure canary', stdout + stderr)
                     identifiers = [f'{container_number:064x}' for container_number in range(1, index + 1)]
 
                     self.assertEqual(

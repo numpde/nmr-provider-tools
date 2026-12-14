@@ -290,7 +290,7 @@ operation_container_receipt() {
 
 operation_admit_pending_container() {
     local identifier cancelled=${1-false}
-    [[ -n $operation_pending_cid ]] || return 2
+    operation_private_receipt "$operation_pending_cid" || return 2
     IFS= read -r -N 64 identifier < "$operation_pending_cid" || return 2
     operation_container_receipt "$identifier" "$operation_pending_cid" || return 2
     # A cancelled create may own its CID before stdout. Contradictory nonempty
@@ -359,6 +359,8 @@ operation_create() {
     if "$inference_retirement_confirmed" && operation_admit_pending_container false; then :; else
         retain_operation=true
         operation_diagnostic+=$'Cannot admit container creation: stdout and private CID disagree; retained inputs require inspection.\n'
+        printf -v operation_diagnostic '%sPrivate engine stderr path: %q.\n' \
+            "$operation_diagnostic" "$creation_receipt.stderr"
         if [[ $create_status == 0 ]]; then create_status=2; fi
     fi
     return "$create_status"
