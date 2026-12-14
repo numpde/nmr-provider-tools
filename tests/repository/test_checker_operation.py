@@ -1497,7 +1497,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
     def test_current_image_skips_build_runs_with_released_or_retired_facts(self):
         """Released payload and confirmed-absent IDs cannot be selected as current images."""
-        (project, engine, _expected, published_run, selection) = self.current_image_fixture()
+        (project, engine, expected, published_run, selection) = self.current_image_fixture()
         output_path = published_run / 'images.json'
         original_facts = read_record(output_path)
 
@@ -1509,6 +1509,24 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                     image_build.current_build_image(project, 'worker', engine, selection_run=selection())
 
         write_record(output_path, original_facts)
+
+        newer = allocate_run(project, 'build', read_record(published_run / 'inputs/request.json'), 'images.json')
+        receipt = newer / 'inputs/image.id'
+
+        receipt.write_text('sha256:' + 'c' * 64 + '\n')
+        publish_images(project, newer, receipt, ['fixture:worker'])
+        newer = newer.with_name(newer.name.removesuffix('.in-progress'))
+        newer_output = newer / 'images.json'
+        newer_facts = read_record(newer_output)
+
+        for released_fact in ('inputs_released', 'images_retired'):
+            with self.subTest(newest_released_fact=released_fact):
+                write_record(newer_output, newer_facts | {released_fact: True})
+
+                self.assertEqual(
+                    expected,
+                    image_build.current_build_image(project, 'worker', engine, selection_run=selection()),
+                )
 
     def test_current_image_skips_missing_legacy_history_but_preserves_integrity_failures(self) -> None:
         """Pruned history is unusable; corrupt history and missing protected evidence still fail."""

@@ -62,14 +62,14 @@ def acquired_image(repository_root: Path, engine_endpoint: str, image_reference:
         (retained_runs, _protected) = run_snapshot(retained_parent)
 
         acquisitions = [
-            (completed_at, run_directory.name, selected_image['id'])
-            for (run_directory, run_request, output_facts, completed_at) in retained_runs.values()
+            (*retained_run.completion_order, selected_image['id'])
+            for retained_run in retained_runs.values()
             if
-            (run_request['operation'] == 'image-acquire') and
-            (run_request['engine'] == engine_endpoint) and
-            (output_facts is not None) and
-            (output_facts['outcome'] == 'success')
-            for selected_image in output_facts['images']
+            (retained_run.request_facts['operation'] == 'image-acquire') and
+            (retained_run.request_facts['engine'] == engine_endpoint) and
+            (retained_run.output_facts is not None) and
+            (retained_run.output_facts['outcome'] == 'success')
+            for selected_image in retained_run.output_facts['images']
             if selected_image['reference'] == image_reference
         ]
 

@@ -115,7 +115,7 @@ def owned_outputs(
                 continue
 
             profile_name = run_request['profile']
-            build_selection = (retained_run.completed_at, run_directory.name, output_ids)
+            build_selection = (*retained_run.completion_order, output_ids)
 
             if (
                 (profile_name in declared_profiles) and

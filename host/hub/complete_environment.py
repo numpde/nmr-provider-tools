@@ -550,8 +550,7 @@ def reviewed_lock_choices(*, repository_root: Path, operation_run: Path) -> list
             if reviewed_lock_problem(retained_run, operation_request, environment_inputs) is None:
                 candidates.append(
                     (
-                        retained_run.completed_at,
-                        retained_run.run_directory.name,
+                        *retained_run.completion_order,
                         retained_run.output_facts['sha256'],
                     )
                 )

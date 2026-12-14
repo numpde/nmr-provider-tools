@@ -491,6 +491,26 @@ class RunLifecycleTests(unittest.TestCase):
         self.assertTrue(selected_build.exists())
         self.assertEqual(['provider'], work.recent_profiles(self.root))
 
+    def test_equal_completion_times_use_the_run_name_as_tie_break(self) -> None:
+        request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
+        runs = []
+
+        for _ in range(2):
+            run = work.allocate_run(self.root, 'build', request, 'images.json')
+            receipt = run / 'inputs/image.id'
+
+            receipt.write_text('sha256:' + 'a' * 64 + '\n')
+            runs.append((run, receipt))
+            self.now += timedelta(seconds=1)
+
+        for (run, receipt) in runs:
+            work.publish_images(self.root, run, receipt, ['provider:fixture'])
+
+        (selected_output, _) = work.latest_output(self.root, 'build', 'unix:///fixture.sock', 'provider')
+        expected_run = runs[-1][0].with_name(runs[-1][0].name.removesuffix('.in-progress'))
+
+        self.assertEqual(expected_run / 'images.json', selected_output)
+
     def test_completion_order_controls_suggestions_and_selected_run_protection(self) -> None:
         """The latest completion selects output, and retention preserves its dependency chain."""
         build_request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}

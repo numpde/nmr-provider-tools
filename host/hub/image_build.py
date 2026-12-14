@@ -1102,7 +1102,7 @@ def current_build_image(
                     profile_name=profile_name,
                 )
             ),
-            key=lambda retained_run: (retained_run.completed_at, retained_run.run_directory.name),
+            key=lambda retained_run: retained_run.completion_order,
             reverse=True,
         )
 
@@ -1211,10 +1211,7 @@ def current_build_image(
 
                     break
 
-                selected_producer_run = max(
-                    producer_runs,
-                    key=lambda retained_run: (retained_run.completed_at, retained_run.run_directory.name)
-                )
+                selected_producer_run = max(producer_runs, key=lambda retained_run: retained_run.completion_order)
 
                 producer_path = PurePosixPath(producer['path'])
 
