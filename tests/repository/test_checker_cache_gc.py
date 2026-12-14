@@ -56,6 +56,12 @@ class EngineCacheGCTests(unittest.TestCase):
         updated["builder"]["gc"]["defaultMaxUsedSpace"] = "24GB"
 
         self.assertEqual(["10GB", "24GB", "20GB"], limits(updated))
+        updated["builder"]["gc"]["defaultMinFreeSpace"] = "70GB"
+
+        self.assertEqual(limits(updated), limits(configured(updated)))
+        partial = {"builder": {"gc": {"defaultMinFreeSpace": "70GB"}}}
+
+        self.assertEqual(["10GB", "32GB", "70GB"], limits(configured(partial)))
         updated["builder"]["gc"]["enabled"] = False
 
         self.assertIsNone(limits(updated))
@@ -198,6 +204,7 @@ class EngineCacheGCTests(unittest.TestCase):
                 command_environment.pop(inherited_name, None)
 
             periodic_command = shlex.split(command_line)
+
             manual_environment = command_environment | {
                 "DOCKER_CONTEXT_INPUT_ORIGIN": "command line",
                 "DOCKER_CONTEXT_INPUT": "science",
@@ -206,12 +213,13 @@ class EngineCacheGCTests(unittest.TestCase):
                 "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/unselected.sock",
             }
 
-            for mode, command, environment in (
+            for (mode, command, environment) in (
                 ("periodic", periodic_command, command_environment),
                 ("manual", periodic_command[:-3], manual_environment),
             ):
                 with self.subTest(mode=mode):
                     probe.unlink(missing_ok=True)
+
                     completed_process = subprocess.run(
                         command,
                         capture_output=True,
@@ -237,6 +245,7 @@ class EngineCacheGCTests(unittest.TestCase):
             probe.unlink()
             rebound_command = periodic_command.copy()
             rebound_command[-2] = "unix:///tmp/previous-engine.sock"
+
             refused = subprocess.run(
                 rebound_command,
                 capture_output=True,
@@ -245,6 +254,7 @@ class EngineCacheGCTests(unittest.TestCase):
                 timeout=15,
                 check=False,
             )
+
             self.assertEqual(2, refused.returncode, msg=refused.stderr)
             self.assertIn("selects another engine", refused.stderr)
             self.assertFalse(probe.exists(), "A timer must not prune after its context changes engine")

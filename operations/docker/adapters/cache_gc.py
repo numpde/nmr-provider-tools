@@ -16,7 +16,7 @@ def configure_gc(
     max_used_space: str,
     min_free_space: str,
 ) -> dict[str, Any]:
-    """Write caller-selected GC values into a copy of the native configuration."""
+    """Fill missing GC thresholds from the profile, preserving native choices."""
 
     proposed_configuration = json.loads(json.dumps(document))
 
@@ -30,7 +30,8 @@ def configure_gc(
 
     gc_settings["enabled"] = enabled
 
-    gc_settings.update(zip(GC_THRESHOLD_FIELDS, (reserved_space, max_used_space, min_free_space)))
+    for (threshold_name, profile_default) in zip(GC_THRESHOLD_FIELDS, (reserved_space, max_used_space, min_free_space)):
+        gc_settings.setdefault(threshold_name, profile_default)
 
     return proposed_configuration
 
