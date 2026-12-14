@@ -44,6 +44,7 @@ def main() -> None:
             owner.install_setup(Path(target))
         elif action == 'admit':
             pin = owner.read_pin(Path(target) / 'inputs/release.json')
+
             owner._admit_archive(
                 archive_bytes=Path(fault_path).read_bytes(),
                 expected_archive_sha256=pin['archive_sha256'],
