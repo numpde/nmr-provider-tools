@@ -137,6 +137,10 @@ Setup downloads the public archive through that host's network settings, authent
 its bytes and manifest, and atomically installs it. A matching installation is reused
 without networking. The frozen pin prevents an edit during transfer from retargeting
 the operation. Setup retains its own logs and result and needs neither Git nor `gh`.
+Release assets use the byte ceiling and socket timeout in the versioned SDK
+`defaults.toml` under `[acquisition]`. Streaming enforces the ceiling even when
+the response omits its length. A declared HTTP body must arrive completely
+before its bytes can supply a release selection.
 Use `make hub/import ARCHIVE=<path>` for the same admission from offline bytes.
 Select a different public release with:
 

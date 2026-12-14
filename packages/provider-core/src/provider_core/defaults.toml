@@ -51,6 +51,12 @@ configuration_refresh_seconds = 5.0
 [logging]
 level = "INFO"
 
+# Host release downloads use the same bounded copy as standalone small tools.
+# Their versioned policy is separate from the fixed standalone-tool contract.
+[acquisition]
+maximum_release_asset_bytes = 8388608
+release_timeout_seconds = 60.0
+
 [diagnostics]
 operator = ["public", "input", "operator"]
 job = ["public", "input"]

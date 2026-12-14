@@ -185,10 +185,12 @@ class HubInstallationTests(unittest.TestCase):
             *,
             timeout_seconds: float,
             proxy_port: int,
+            maximum_bytes: int,
         ) -> None:
             self.assertEqual('numpde/nmr-provider-tools', repository)
             self.assertEqual(f'v{self.update_version}', tag)
             self.assertGreater(timeout_seconds, 0)
+            self.assertGreater(maximum_bytes, 0)
             self.assertEqual(43127, proxy_port)
             self.assertIn(asset_name, assets)
             destination.write_bytes(assets[asset_name])
@@ -550,6 +552,7 @@ class HubInstallationTests(unittest.TestCase):
             run / 'inputs',
             timeout_seconds=60,
             proxy_port=43127,
+            maximum_bytes=8 * 1024 * 1024,
         )
 
         self.assertFalse(selector.exists(), 'Resolution must not edit the checkout before joined success.')

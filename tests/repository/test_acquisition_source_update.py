@@ -28,6 +28,13 @@ from tests.repository import test_acquisition_bundle as bundle_tests
 from tests.repository.quality.sources import ROOT
 
 
+def asset_response(payload: bytes) -> io.BytesIO:
+    response = io.BytesIO(payload)
+    response.headers = {"Content-Length": str(len(payload))}
+
+    return response
+
+
 class SourceUpdateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -879,7 +886,7 @@ class SourceUpdateTests(unittest.TestCase):
         self.assertEqual("127.0.0.1", proxy_endpoint.hostname)
         self.assertGreater(proxy_endpoint.port, 0)
 
-        return io.BytesIO(self.archive.read_bytes())
+        return asset_response(self.archive.read_bytes())
 
     def test_remote_setup_downloads_one_asset_through_the_common_admission_path(self) -> None:
         run = self.source_updates.begin_setup(self.checkout)
@@ -952,6 +959,7 @@ class SourceUpdateTests(unittest.TestCase):
             *,
             timeout_seconds: float,
             proxy_port: int,
+            maximum_bytes: int,
         ) -> None:
             proxy_connections.append(socket.create_connection(("127.0.0.1", proxy_port), timeout=2))
 
@@ -978,7 +986,7 @@ class SourceUpdateTests(unittest.TestCase):
             setup_thread.start()
 
             try:
-                self.assertTrue(transfer_returned.wait(timeout=3))
+                self.assertTrue(transfer_returned.wait(timeout=3), f"{setup_failures=}")
                 self.assertTrue(closing_route.wait(timeout=3))
                 self.assertFalse(setup_finished.wait(timeout=0.15))
                 self.assertFalse(handler_finished.is_set())
@@ -1005,7 +1013,7 @@ class SourceUpdateTests(unittest.TestCase):
             patch.object(self.public_release.urllib.request, 'build_opener') as opener,
             self.assertRaises(ValueError),
         ):
-            opener.return_value.open.return_value = io.BytesIO(b'untrusted response bytes')
+            opener.return_value.open.return_value = asset_response(b'untrusted response bytes')
 
             self.downloader.setup(run=run, network_interface='lo')
 
@@ -1148,6 +1156,7 @@ class PinnedSourceRouteTests(unittest.TestCase):
                         pathlib.Path(destination_directory) / "source.tar.gz",
                         timeout_seconds=2,
                         proxy_port=proxy_address[1],
+                        maximum_bytes=4096,
                     )
             finally:
                 tunnel_probe.shutdown()
@@ -1198,6 +1207,28 @@ class PinnedSourceRouteTests(unittest.TestCase):
 class WheelhouseReleaseTests(unittest.TestCase):
     """Explicit Tool updates derive their pin only from retained public bytes."""
 
+    def test_release_verification_uses_the_callers_transfer_budget(self):
+        bundle = b'x' * (8 * 1024 * 1024 + 1)
+        checksum = hashlib.sha256(bundle).hexdigest()
+        metadata = f'{checksum}  wheelhouse.pyz\n'.encode()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            retained = pathlib.Path(temporary)
+
+            with patch.object(public_release.urllib.request, 'build_opener') as opener:
+                opener.return_value.open.side_effect = [asset_response(metadata), asset_response(bundle)]
+
+                descriptor = public_release.resolve_wheelhouse_release(
+                    '0.3.3',
+                    retained,
+                    timeout_seconds=3,
+                    proxy_port=43127,
+                    maximum_bytes=len(bundle)
+                )
+
+            self.assertEqual(checksum, descriptor['sha256'])
+            self.assertEqual(bundle, (retained / 'wheelhouse.pyz').read_bytes())
+
     def test_release_uses_owned_proxy_and_retains_both_verified_downloads(self):
         bundle = b"published Tool bundle\n"
         checksum = hashlib.sha256(bundle).hexdigest()
@@ -1211,13 +1242,14 @@ class WheelhouseReleaseTests(unittest.TestCase):
             retained = pathlib.Path(temporary)
 
             with patch.object(public_release.urllib.request, "build_opener") as opener:
-                opener.return_value.open.side_effect = [io.BytesIO(assets[name]) for name in assets]
+                opener.return_value.open.side_effect = [asset_response(assets[name]) for name in assets]
 
                 descriptor = public_release.resolve_wheelhouse_release(
                     "0.3.3",
                     retained,
                     timeout_seconds=23,
                     proxy_port=27123,
+                    maximum_bytes=4096,
                 )
 
             self.assertEqual(
@@ -1259,7 +1291,7 @@ class WheelhouseReleaseTests(unittest.TestCase):
                 retained = pathlib.Path(temporary)
 
                 with patch.object(public_release.urllib.request, "build_opener") as opener:
-                    opener.return_value.open.side_effect = [io.BytesIO(metadata), io.BytesIO(bundle)]
+                    opener.return_value.open.side_effect = [asset_response(metadata), asset_response(bundle)]
 
                     with self.assertRaises(ValueError):
                         public_release.resolve_wheelhouse_release(
@@ -1267,6 +1299,7 @@ class WheelhouseReleaseTests(unittest.TestCase):
                             retained,
                             timeout_seconds=23,
                             proxy_port=27123,
+                            maximum_bytes=4096,
                         )
 
                 self.assertEqual(expected_downloads, opener.return_value.open.call_count)
@@ -1283,10 +1316,79 @@ class WheelhouseReleaseTests(unittest.TestCase):
                             pathlib.Path(temporary),
                             timeout_seconds=23,
                             proxy_port=27123,
+                            maximum_bytes=4096,
                         )
 
                 transfer.assert_not_called()
                 self.assertEqual([], list(pathlib.Path(temporary).iterdir()))
+
+
+class ReleaseDownloadTests(unittest.TestCase):
+    """Release transfer admission observes actual HTTP framing and written bytes."""
+
+    def test_release_download_bounds_streams_and_refuses_truncated_declared_bodies(self):
+        class AssetHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+
+                if self.server.declared_length is not None:
+                    self.send_header('Content-Length', str(self.server.declared_length))
+
+                self.end_headers()
+                self.wfile.write(self.server.response_body)
+                self.close_connection = True
+
+            def log_message(self, _format, *_arguments):
+                pass
+
+        payload = b'{"valid": "metadata prefix"}'
+
+        cases = (
+            ('complete', payload, len(payload), len(payload), None),
+            ('unframed', payload, None, len(payload), None),
+            ('truncated valid prefix', payload, len(payload) + 1, len(payload) + 1, ValueError),
+            ('unframed oversized', payload, None, len(payload) - 1, ValueError),
+            ('framed oversized', payload, len(payload), len(payload) - 1, ValueError),
+            ('empty', b'', 0, 0, None),
+            ('invalid length', payload, 'invalid', len(payload), ValueError),
+            ('negative length', payload, -1, len(payload), ValueError),
+        )
+
+        with http.server.HTTPServer(('127.0.0.1', 0), AssetHandler) as origin:
+            serving_thread = threading.Thread(target=origin.serve_forever, kwargs={'poll_interval': 0.01})
+
+            serving_thread.start()
+
+            try:
+                for (scenario, body, declared_length, maximum_bytes, expected_error) in cases:
+                    with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temporary:
+                        origin.response_body = body
+                        origin.declared_length = declared_length
+                        destination = pathlib.Path(temporary) / 'release-asset'
+                        connection = http.client.HTTPConnection(*origin.server_address, timeout=3)
+
+                        try:
+                            connection.request('GET', '/')
+
+                            with patch.object(public_release.urllib.request, 'build_opener') as opener:
+                                opener.return_value.open.return_value = connection.getresponse()
+                                arguments = ('example/repository', 'v1.0.0', 'release-asset', destination)
+                                options = {'timeout_seconds': 3, 'proxy_port': 43127, 'maximum_bytes': maximum_bytes}
+
+                                if expected_error is None:
+                                    public_release.download_asset(*arguments, **options)
+                                    self.assertEqual(body, destination.read_bytes())
+                                else:
+                                    with self.assertRaises(expected_error):
+                                        public_release.download_asset(*arguments, **options)
+
+                                    self.assertLessEqual(destination.stat().st_size, maximum_bytes)
+                        finally:
+                            connection.close()
+            finally:
+                origin.shutdown()
+                serving_thread.join(timeout=3)
+                self.assertFalse(serving_thread.is_alive())
 
 
 class SizedPublicArtifactTests(unittest.TestCase):
@@ -1477,7 +1579,7 @@ class VerifiedPublicArtifactTests(unittest.TestCase):
         with patch.object(public_release.urllib.request, "build_opener") as opener:
             opener.return_value.open.return_value = io.BytesIO(oversized)
 
-            with self.assertRaisesRegex(ValueError, "8 MiB"):
+            with self.assertRaisesRegex(ValueError, "maximum_bytes="):
                 self.fetch()
 
         self.assertEqual([], list(self.pool.iterdir()))
@@ -1485,7 +1587,7 @@ class VerifiedPublicArtifactTests(unittest.TestCase):
 
         destination.write_bytes(oversized)
 
-        with self.assertRaisesRegex(ValueError, "8 MiB"):
+        with self.assertRaisesRegex(ValueError, "maximum_bytes="):
             self.fetch()
 
         self.assertEqual(len(oversized), destination.stat().st_size)
