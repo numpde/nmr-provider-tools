@@ -368,6 +368,16 @@ produce a degraded report and a nonzero exit status; raw configuration, API
 bodies and arbitrary probe output never enter the public report. Their bounded
 diagnostics stay with the operation record.
 
+`make qualify DEPLOYMENT=<name> DOCKER_CONTEXT=<context>` runs the same offline
+admission as `up`, using the selected deployment's current immutable images,
+declared configuration, filesystem grants and startup probes. It retains the
+result under `tmp/` and stops before service inventory, recovery or replacement.
+Use it for integration qualification after building the declared images and
+supplying that deployment's inputs. It starts disposable offline probes, without
+publishing Hello or running a Job. Model correctness and live API acceptance
+remain separate evidence. `make config` only renders Compose and does not run
+this admission.
+
 Normal `make up` keeps domain admission, then compares complete service
 membership, selected immutable images, declarations and bounded startup-file
 identities. An identical deployment returns without another provider stop or
@@ -427,7 +437,7 @@ adoption are tracked in the [cutover checklist](notes/157_uniform_infrastructure
 | During setup | Bootstrap code | Downloads using that host's network settings, checks the archive and manifest hashes, and atomically installs the tools. Verifies and reuses an existing matching installation. Retains the setup result and logs. |
 | Preparing execution | Host operator | Runs ordinary acquisition and build commands using the committed locks. |
 | During those commands | Shared tools | Own leases, captured inputs, transfers, workers, logs, outcomes and cleanup. Provider recipes supply scientific decisions and required resources. |
-| Qualifying a deployment | Provider maintainer or host operator | Runs the existing domain checks on the current immutable images, including real GPU science for GPU roles. Public acquisition and a successful build alone are insufficient. |
+| Qualifying a deployment | Provider maintainer or host operator | Runs `make qualify` on the actual deployment inputs, then the applicable scientific checks, including real GPU science for GPU roles. Public acquisition and a successful build alone are insufficient. |
 | Starting the service | Host operator | Runs the ordinary deployment command for that host. |
 | During startup | Shared deployment code and provider application | The deployment code selects successful images matching current declared inputs, checks configuration on those exact IDs, and starts the same IDs. The application initializes and registers its availability with the API. |
 | Accepting the rollout | Host operator | Checks normal status and logs, then confirms fresh API acceptance after provider startup. A running process alone does not prove registration or scientific correctness. |

@@ -125,7 +125,7 @@ deployment_run() {
     local probe pending_run evidence_directory
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
-    case "$operation" in up|down|config|status|logs) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
+    case "$operation" in up|down|qualify|config|status|logs) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
     cd -- "$root"
     bundle=$(dirname -- "$deployment_tools")
     export PYTHONPATH=$root:$bundle
@@ -133,6 +133,7 @@ deployment_run() {
     source "$deployment_tools/container_operation.sh"
     case "$operation" in
         up|down) operation_begin --exclusive "$root" deployment "$deployment/$operation" deployment.json ;;
+        qualify) operation_begin --exclusive "$root" inspection "$deployment/$operation" deployment.json ;;
         *) operation_begin "$root" inspection "$deployment/$operation" deployment.json ;;
     esac
     # These names are the existing domain-adapter contract. The operation owner
@@ -159,7 +160,7 @@ deployment_run() {
     _deployment_client "${compose[@]}" config --format json \
         > "$run/inputs/rendered.json" 2> "$run/logs/config.log"
 
-    if [[ $operation == up ]]; then
+    if [[ $operation == up || $operation == qualify ]]; then
         # Resolve one current image set before domain probes. Probes inspect
         # these IDs, and the derived override gives Compose the same images.
         source "$deployment_tools/image_build.sh"
@@ -175,6 +176,11 @@ deployment_run() {
         deployment_plan python3 -B -m hub.deployment_intent startup-probes "$run"
         mapfile -d '' -t startup_probes < "$run/inputs/startup-probes.argv"
         for probe in "${startup_probes[@]}"; do deployment_probe "$probe"; done
+        if [[ $operation == qualify ]]; then
+            printf '%s\n' '{"operation":"qualify","admitted":true,"mutation_attempted":false}' > "$run/deployment.json"
+            operation_success='Offline deployment admission passed; no deployed services were changed.'
+            exit 0
+        fi
         deployment_plan python3 -B -m hub.deployment_intent prepare "$run"
         compose+=(-f "$run/inputs/images.override.json" -f "$run/inputs/intent.override.json")
     fi

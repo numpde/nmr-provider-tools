@@ -7,16 +7,17 @@ require_container()
 import fcntl
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
 import unittest
+from itertools import product
+from pathlib import Path
 from unittest.mock import patch
 
-from hub.image_build import capture_target
+from hub.image_build import capture_contexts
 from hub.work import allocate_run, publish_images, read_record, write_record
 from tests.repository.fixtures.hub import issued_hub
 
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class DeploymentTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix='mol-deployment-')
 
         self.addCleanup(self.temporary.cleanup)
@@ -135,39 +136,34 @@ printf 'unreachable\n' > "$root/after-owner"
             'images.json',
         )
 
-        with patch.dict(os.environ, self.environment):
-            (captured_target, inventory) = capture_target(
-                repository_root=self.root,
-                source_revision='0' * 40,
-                bake_target=self.bake_target,
-                capture_directory=build_run / 'inputs/source-capture',
-            )
-
         for (name, record) in {
             'compose.json': declarations,
             'target.json': {'target': {'provider': self.bake_target}},
-            'bake.json': {'target': {'provider': captured_target}},
-            'sources.json': {'contexts': inventory},
+            'sources.json': {'contexts': []},
             'package.json': None,
         }.items():
             write_record(build_run / 'inputs' / name, record)
+
+        with patch.dict(os.environ, self.environment):
+            capture_contexts(repository_root=self.root, run_directory=build_run, profile_name='provider')
 
         (build_run / 'inputs/image.id').write_text(self.published_image + '\n')
         publish_images(self.root, build_run, build_run / 'inputs/image.id', ['provider:fixture'])
 
         self.command = ['bash', str(self.root / 'make/deploy.sh'), 'up', 'unix:///fixture.sock', 'local']
 
-    def execute(self, **changes):
+    def execute(self, **changes: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             self.command,
             cwd=self.root,
             env=self.environment | changes,
             capture_output=True,
             text=True,
-            timeout=20
+            timeout=20,
+            check=False,
         )
 
-    def commands(self):
+    def commands(self) -> list[list[str]]:
         return [
             json.loads(command_path.read_text())
             for command_path in sorted((self.root / 'commands').glob('*.json'))
@@ -444,9 +440,56 @@ printf 'unreachable\n' > "$root/after-owner"
             ),
         )
 
+    def test_qualification_runs_admission_on_selected_images_without_service_effects(self) -> None:
+        """The normal qualification target probes real grants without touching a deployment."""
+        self.command = ['make', 'qualify', 'DEPLOYMENT=local', 'DOCKER_CONTEXT=science']
+
+        (self.root / 'Makefile').write_text('REPOSITORY_ROOT := $(CURDIR)\n'
+            'include hub/bootstrap/tools/hub.mk\n')
+
+        qualification = self.execute(TEST_CONTAINERS='provider\n', TEST_MOVE_ALIAS='1')
+
+        self.assertEqual(0, qualification.returncode, msg=qualification.stderr)
+        self.assertEqual(['projection', 'native', 'config'], (self.root / 'probes').read_text().splitlines())
+        commands = self.commands()
+        workers = [command for command in commands if 'create' in command]
+
+        self.assertEqual(3, len(workers))
+
+        for worker in workers:
+            self.assertIn(self.published_image, worker)
+            self.assertEqual('none', worker[worker.index('--network') + 1])
+            self.assertEqual('65532:65532', worker[worker.index('--user') + 1])
+            self.assertIn(f'type=bind,src={self.root}/provider.toml,dst=/config.toml,readonly', worker)
+
+        self.assertFalse(
+            any(
+                (
+                    ('stop' in command) or
+                    (('compose' in command) and
+                    any(
+                        (action in command)
+                        for action in ('ps', 'up', 'down')
+                    ))
+                )
+                for command in commands
+            )
+        )
+
+        self.assertFalse(any((self.root / 'engine-workers').glob('*.json')))
+        qualification_run = next((self.root / 'tmp').glob('*_inspection'))
+        receipt = read_record(qualification_run / 'deployment.json')
+
+        self.assertEqual('qualify', receipt['operation'])
+        self.assertTrue(receipt['admitted'])
+        self.assertFalse(receipt['mutation_attempted'])
+        self.assertFalse((qualification_run / 'inputs/intent.override.json').exists())
+
     def test_failed_capacity_or_config_never_reaches_inventory_or_mutation(self) -> None:
-        for failure_phase in ('create', 'projection', 'native', 'config'):
-            with self.subTest(failure_phase=failure_phase):
+        for (operation_name, failure_phase) in product(('up', 'qualify'), ('create', 'projection', 'native', 'config')):
+            with self.subTest(operation=operation_name, failure_phase=failure_phase):
+                self.command[2] = operation_name
+
                 self.reset_commands()
                 command_result = self.execute(TEST_FAILURE=failure_phase)
 
@@ -465,10 +508,12 @@ printf 'unreachable\n' > "$root/after-owner"
                     )
                 )
 
-        for run in self.deployment_runs():
+        failed_runs = self.deployment_runs() + list((self.root / 'tmp').glob('*_inspection*'))
+
+        for run in failed_runs:
             self.assertFalse((run / 'logs/containers.after.jsonl').exists())
 
-        self.assertTrue(all(path.name.endswith('.failed') for path in self.deployment_runs()))
+        self.assertTrue(all(path.name.endswith('.failed') for path in failed_runs))
 
     def test_unadmitted_preflight_container_stays_unfinished(self) -> None:
         """A mismatched private CID cannot establish container ownership."""
