@@ -12,7 +12,7 @@ import sys
 import tempfile
 import tomllib
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 
 from acquisition_tool.context import (
     open_regular_file,
@@ -749,11 +749,45 @@ def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Pat
     (captured_inputs / 'destinations.json').write_text(json.dumps(wheel_destinations_map))
 
 
+class SelectedWheel(TypedDict):
+    """The compact wheel identity retained by export and consumed by installation."""
+
+    filename: str
+    sha256: str
+
+
+class InstallationFile(TypedDict):
+    """One context file supplied as generated text or verified artifact bytes."""
+
+    mode: int
+    text: NotRequired[str]
+    sha256: NotRequired[str]
+
+
+class InstallationContext(TypedDict):
+    """The directory permissions and complete file set consumed by BuildKit."""
+
+    mode: int
+    files: dict[str, InstallationFile]
+
+
+def os_installation_context(os_archives: dict[str, str]) -> InstallationContext:
+    """Project the verified OS selection without computing unrelated wheel layers."""
+
+    return {
+        'mode': 0o700,
+        'files': {
+            os_package_name(name): {'sha256': digest, 'mode': 0o644}
+            for (name, digest) in os_archives.items()
+        },
+    }
+
+
 def installation_plan(
-    selected_artifacts: list[dict[str, Any]],
+    selected_artifacts: list[SelectedWheel],
     requirements: str,
     os_archives: dict[str, str],
-) -> dict[str, Any]:
+) -> dict[str, InstallationContext]:
     """Describe the exact offline contexts without opening artifact payloads."""
 
     remaining_artifacts = {
@@ -785,7 +819,7 @@ def installation_plan(
 
         raise ValueError(f'Cannot prepare installation layers: {missing_wheel_count=} selected wheels are absent from the complete map')
 
-    contexts = {}
+    contexts: dict[str, InstallationContext] = {}
 
     for (layer_name, selected_lines) in layer_entries.items():
         contexts[layer_name] = {
@@ -802,13 +836,7 @@ def installation_plan(
             },
         }
 
-    contexts['os_packages'] = {
-        'mode': 0o700,
-        'files': {
-            os_package_name(name): {'sha256': digest, 'mode': 0o644}
-            for (name, digest) in os_archives.items()
-        },
-    }
+    contexts['os_packages'] = os_installation_context(os_archives)
 
     return contexts
 
@@ -980,7 +1008,7 @@ def retain_os_packages(operation_run: Path, *, acquisition_directory: Path | Non
     os_context.mkdir(exist_ok=True)
 
     if not (captured_inputs / 'os-pool.txt').exists():
-        os_context.chmod(installation_plan([], '', {})['os_packages']['mode'])
+        os_context.chmod(os_installation_context({})['mode'])
         write_record(captured_inputs / 'os-archives.json', {})
 
         return
@@ -990,7 +1018,7 @@ def retain_os_packages(operation_run: Path, *, acquisition_directory: Path | Non
     package_source = os_pool if acquisition_directory is None else acquisition_directory
     package_digests = read_record(package_source / 'selection.json')
     published_archives = {}
-    os_plan = installation_plan([], '', package_digests)['os_packages']
+    os_plan = os_installation_context(package_digests)
 
     os_context.chmod(os_plan['mode'])
 
