@@ -5,6 +5,7 @@ from tools.container_guard import require_container
 require_container()
 
 import hashlib
+import gzip
 import http.client
 import http.server
 import importlib
@@ -423,10 +424,10 @@ class SourceUpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             self.source_updates.verify(self.source)
 
-        self.assertIn("acquisition_rel_path='acquisition_tool/old.py'", str(caught.exception))
+        self.assertIn("acquisition_tool/old.py", str(caught.exception))
 
         self.assertIn(
-            f"actual_size={len(recorded_bytes) + 1} ≠ release_size={len(recorded_bytes)}",
+            f"actual_size={len(recorded_bytes) + 1} exceeds maximum_bytes={len(recorded_bytes)}",
             str(caught.exception)
         )
 
@@ -440,6 +441,140 @@ class SourceUpdateTests(unittest.TestCase):
         self.assertIn("acquisition_rel_path='acquisition_tool/old.py'", str(caught.exception))
         self.assertIn(f"actual_sha256='{hashlib.sha256(modified_bytes).hexdigest()}'", str(caught.exception))
         self.assertIn(f"release_sha256='{release_sha256}'", str(caught.exception))
+
+    def assert_source_read_refused(self, *, action, target, fault_path):
+        result = subprocess.run(
+            [
+                sys.executable,
+                '-I',
+                '-S',
+                '-B',
+                str(ROOT / 'tests/repository/fixtures/bounded_source_read.py'),
+                self.source_updates.__file__,
+                action,
+                str(target),
+                str(fault_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+
+        self.assertEqual(0, result.returncode, f'{action=} {target=} {result.stdout=} {result.stderr=}')
+
+    def test_source_file_roles_refuse_oversized_inputs_before_allocation(self):
+        retained_run = self.source_updates.begin_setup(self.checkout, archive=self.archive)
+
+        cases = (
+            ('source member', self.source / 'acquisition_tool/old.py', 'verify', self.source),
+            ('manifest', self.source / 'acquisition-manifest.json', 'verify', self.source),
+            ('selector', self.pin, 'pin', self.pin),
+            ('offline archive', self.archive, 'capture', self.checkout),
+            ('retained archive', retained_run / 'inputs/release.tar.gz', 'install', retained_run),
+            ('growing member', self.source / 'acquisition_tool/old.py', 'growing', self.source),
+        )
+
+        for (role, fault_path, action, target) in cases:
+            with self.subTest(role=role):
+                original_bytes = fault_path.read_bytes()
+
+                try:
+                    if action != 'growing':
+                        with fault_path.open('wb') as fault_file:
+                            fault_file.truncate(512 * 1024 * 1024)
+
+                    self.assert_source_read_refused(action=action, target=target, fault_path=fault_path)
+                finally:
+                    fault_path.write_bytes(original_bytes)
+
+        self.assertEqual('1.0.0', self.source_updates.verify(self.source)['release_version'])
+        self.assertEqual('2.0.0', self.source_updates.read_pin(self.pin)['version'])
+
+    def test_manifest_size_claims_cannot_increase_the_payload_memory_budget(self):
+        manifest_path = self.source / 'acquisition-manifest.json'
+        payload_path = self.source / 'acquisition_tool/old.py'
+        original_manifest = manifest_path.read_bytes()
+        original_payload = payload_path.read_bytes()
+
+        for oversized_file in (False, True):
+            with self.subTest(oversized_file=oversized_file):
+                try:
+                    manifest = json.loads(original_manifest)
+                    manifest['payload_files']['acquisition_tool/old.py']['size'] = 512 * 1024 * 1024
+
+                    manifest_path.write_text(json.dumps(manifest))
+
+                    if oversized_file:
+                        with payload_path.open('wb') as payload_file:
+                            payload_file.truncate(512 * 1024 * 1024)
+
+                    self.assert_source_read_refused(action='verify', target=self.source, fault_path=payload_path)
+                finally:
+                    manifest_path.write_bytes(original_manifest)
+                    payload_path.write_bytes(original_payload)
+
+    def test_compressed_archive_expansion_is_bounded_before_payload_allocation(self):
+        shared_payload = b'\0' * (4 * 1024 * 1024)
+        self.new = {f'acquisition_tool/member-{index}.py': shared_payload for index in range(128)}
+
+        self.write_archive(extra=())
+        retained_run = self.source_updates.begin_setup(self.checkout, archive=self.archive)
+
+        self.assert_source_read_refused(
+            action='install',
+            target=retained_run,
+            fault_path=retained_run / 'inputs/release.tar.gz'
+        )
+
+        pin = self.source_updates.read_pin(self.pin)
+
+        self.assertFalse((self.source_updates.host_directory() / 'releases' / pin['archive_sha256']).exists())
+
+    def test_sparse_archive_logical_payloads_share_the_expansion_budget(self):
+        member_bytes = self.source_updates.policy_default('acquisition', 'maximum_payload_file_bytes')
+        archive_budget = self.source_updates.policy_default('acquisition', 'maximum_archive_expanded_bytes')
+        member_count = archive_budget // member_bytes + 1
+        shared_payload = b'\0' * member_bytes
+        payload = {f'acquisition_tool/sparse-{index}.py': shared_payload for index in range(member_count)}
+        manifest_bytes = json.dumps(self.manifest('2.0.0', payload)).encode()
+        manifest_member = tarfile.TarInfo('acquisition-manifest.json')
+        manifest_member.size = len(manifest_bytes)
+        tar_bytes = bytearray(manifest_member.tobuf(format=tarfile.GNU_FORMAT))
+
+        tar_bytes.extend(manifest_bytes)
+        tar_bytes.extend(b'\0' * (-len(manifest_bytes) % 512))
+
+        for name in payload:
+            sparse_member = tarfile.TarInfo(name)
+            sparse_member.type = tarfile.GNUTYPE_SPARSE
+            header = bytearray(sparse_member.tobuf(format=tarfile.GNU_FORMAT))
+
+            # GNU sparse headers retain logical size at 483..495. Empty extents
+            # represent a zero-filled file without physical payload bytes.
+            header[483:495] = tarfile.itn(member_bytes, 12, format=tarfile.GNU_FORMAT)
+
+            header[148:156] = b'        '
+            header[148:156] = f'{sum(header):06o}\0 '.encode('ascii')
+
+            tar_bytes.extend(header)
+
+        tar_bytes.extend(b'\0' * 1024)
+        self.archive.write_bytes(gzip.compress(tar_bytes))
+        pin = json.loads(self.pin.read_bytes())
+        pin['archive_sha256'] = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        pin['manifest_sha256'] = hashlib.sha256(manifest_bytes).hexdigest()
+
+        self.pin.write_text(json.dumps(pin))
+        retained_run = self.source_updates.begin_setup(self.checkout, archive=self.archive)
+
+        self.assertLess(len(tar_bytes), archive_budget)
+
+        self.assert_source_read_refused(
+            action='admit',
+            target=retained_run,
+            fault_path=retained_run / 'inputs/release.tar.gz'
+        )
 
     def test_verify_cli_preserves_payload_mismatch_evidence(self):
         acquisition_file = self.source / "acquisition_tool/old.py"
