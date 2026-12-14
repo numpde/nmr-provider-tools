@@ -1096,16 +1096,10 @@ def current_build_image(
             (
                 retained_run
                 for retained_run in retained_runs.values()
-                if
-                (retained_run.output_facts is not None) and
-                (retained_run.output_facts['outcome'] == 'success') and
-                (
-                    (
-                        retained_run.request_facts['operation'],
-                        retained_run.request_facts['engine'],
-                        retained_run.request_facts['profile'],
-                    )
-                    == ('build', engine_endpoint, profile_name)
+                if retained_run.successful_for(
+                    operation_name='build',
+                    engine_endpoint=engine_endpoint,
+                    profile_name=profile_name,
                 )
             ),
             key=lambda retained_run: (retained_run.completed_at, retained_run.run_directory.name),
@@ -1205,16 +1199,10 @@ def current_build_image(
                 producer_runs = [
                     retained_run
                     for retained_run in retained_runs.values()
-                    if
-                    (retained_run.output_facts is not None) and
-                    (retained_run.output_facts['outcome'] == 'success') and
-                    (
-                        (
-                            retained_run.request_facts['operation'],
-                            retained_run.request_facts['engine'],
-                            retained_run.request_facts['profile'],
-                        )
-                        == (producer['operation'], engine_endpoint, producer['profile'])
+                    if retained_run.successful_for(
+                        operation_name=producer['operation'],
+                        engine_endpoint=engine_endpoint,
+                        profile_name=producer['profile'],
                     )
                 ]
 
