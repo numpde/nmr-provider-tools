@@ -6,9 +6,9 @@ import asyncio
 import os
 import pathlib
 import tempfile
-import time
 from dataclasses import dataclass
 from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -538,19 +538,26 @@ class ScientificCallTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first=1, second=acquire.call_count)
 
     async def test_synchronous_admission_cannot_dispatch_after_the_deadline(self):
-        calculate = self.call(error_policy={"total_seconds": 0.02}, method=Calculator.calculate)
+        total_seconds = 60
+        calculate = self.call(error_policy={"total_seconds": total_seconds}, method=Calculator.calculate)
+        clock_seconds = asyncio.get_running_loop().time()
         original_open = self.host.open_analysis
         analyses = []
 
         def slow_open(**options):
+            nonlocal clock_seconds
             analysis = original_open(**options)
 
             analyses.append(analysis)
-            time.sleep(0.03)
+            clock_seconds += total_seconds + 1
 
             return analysis
 
         with (
+            patch(
+                target="provider_core.scientific_call.get_running_loop",
+                return_value=SimpleNamespace(time=lambda: clock_seconds),
+            ),
             patch.object(target=self.host, attribute="open_analysis", side_effect=slow_open),
             patch(target="provider_core.scientific_call.Submission.submit") as submit,
             self.assertRaises(expected_exception=TimeoutError),
