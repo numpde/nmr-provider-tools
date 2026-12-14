@@ -141,8 +141,8 @@ Release assets use the byte ceiling and socket timeout in the versioned SDK
 `defaults.toml` under `[acquisition]`. Streaming enforces the ceiling even when
 the response omits its length. A declared HTTP body must arrive completely
 before its bytes can supply a release selection.
-Offline archives use the same ceiling. Local control documents use the metadata
-ceiling. Payload reads obey both the file ceiling and their declared sizes.
+Offline archives use the same ceiling. Source pins, manifests and selectors use
+the metadata ceiling. Payload reads obey both the file ceiling and their declared sizes.
 Archive expansion is bounded before parsing its entries. Reads remain bounded
 if a file grows after its initial size check.
 Use `make hub/import ARCHIVE=<path>` for the same admission from offline bytes.
