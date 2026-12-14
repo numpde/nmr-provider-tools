@@ -84,7 +84,8 @@ class BuildContextInputsTests(unittest.TestCase):
                 logical,
                 target,
                 hub_inputs=sdk,
-                python_recipe=sdk / 'images/python.Dockerfile'
+                python_recipe=sdk / 'images/python.Dockerfile',
+                build_request={}
             )
 
             (sdk / 'unrelated.py').write_text('HOST_ONLY = True\n')
@@ -95,7 +96,8 @@ class BuildContextInputsTests(unittest.TestCase):
                     logical,
                     target,
                     hub_inputs=sdk,
-                    python_recipe=sdk / 'images/python.Dockerfile'
+                    python_recipe=sdk / 'images/python.Dockerfile',
+                    build_request={}
                 ),
             )
 
@@ -107,7 +109,8 @@ class BuildContextInputsTests(unittest.TestCase):
                     logical,
                     target,
                     hub_inputs=sdk,
-                    python_recipe=sdk / 'images/python.Dockerfile'
+                    python_recipe=sdk / 'images/python.Dockerfile',
+                    build_request={}
                 ),
             )
 
@@ -118,5 +121,6 @@ class BuildContextInputsTests(unittest.TestCase):
                     logical,
                     target,
                     hub_inputs=sdk,
-                    python_recipe=sdk / 'images/python.Dockerfile'
+                    python_recipe=sdk / 'images/python.Dockerfile',
+                    build_request={}
                 )

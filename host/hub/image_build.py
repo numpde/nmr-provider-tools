@@ -497,11 +497,18 @@ def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name
         build_request['source_sha256'] = artifacts.digest(captured_inputs / 'sources.json')
         build_request['bake_sha256'] = artifacts.digest(captured_inputs / 'bake.json')
 
+        if read_record(captured_inputs / 'package.json') is not None:
+            build_request['environment_inputs'] = {
+                'requirements': (captured_inputs / 'scratch/install.txt').read_text(),
+                'os_archives': read_record(captured_inputs / 'os-archives.json'),
+            }
+
         build_request['shared_inputs'] = _shared_build_inputs(
             captured_inputs,
             read_record(captured_inputs / 'bake.json')['target'],
             hub_inputs=captured_inputs / 'hub',
             python_recipe=captured_inputs / 'python.Dockerfile',
+            build_request=build_request,
         )
 
         write_record(captured_inputs / 'request.json', build_request)
@@ -985,18 +992,28 @@ def _shared_build_inputs(
     *,
     hub_inputs: Path,
     python_recipe: Path,
+    build_request: dict[str, Any],
 ) -> dict[str, Any]:
     """Capture SDK bytes supplied to the actual graph, independent of release tags."""
     recipes = {}
     contexts = {}
     environment_builder = None
+    environment = None
 
     for (name, target) in targets.items():
         recipe = Path(target['dockerfile'])
 
         if recipe == (plan_inputs / 'python.Dockerfile'):
             recipes[name] = artifacts.digest(python_recipe)
-            environment_builder = artifacts.digest(Path(complete_environment.__file__))
+
+            if 'environment_inputs' in build_request:
+                environment = complete_environment.installation_plan(
+                    build_request['wheels'],
+                    **build_request['environment_inputs']
+                )
+            else:
+                # Compacted older records lack the exact ordered installation map.
+                environment_builder = artifacts.digest(Path(complete_environment.__file__))
         elif recipe.is_relative_to(plan_inputs / 'hub'):
             relative_recipe = resolve_context_path(hub_inputs, recipe.relative_to(plan_inputs / 'hub').as_posix())
             recipes[name] = artifacts.digest(hub_inputs / relative_recipe)
@@ -1008,7 +1025,14 @@ def _shared_build_inputs(
                 relative_context = resolve_context_path(hub_inputs, context.relative_to(plan_inputs / 'hub').as_posix())
                 contexts.setdefault(name, {})[context_name] = _build_context_inputs(hub_inputs / relative_context)
 
-    return {'recipes': recipes, 'contexts': contexts, 'environment_builder': environment_builder}
+    shared_inputs = {'recipes': recipes, 'contexts': contexts}
+
+    if environment is not None:
+        shared_inputs['environment'] = environment
+    else:
+        shared_inputs['environment_builder'] = environment_builder
+
+    return shared_inputs
 
 
 def _untagged_targets(targets: dict[str, Any]) -> dict[str, Any]:
@@ -1254,6 +1278,7 @@ def current_build_image(
                 replayed_targets,
                 hub_inputs=selection_inputs / 'hub',
                 python_recipe=selection_inputs / 'hub/images/python.Dockerfile',
+                build_request=build_request,
             )
 
             if shared_inputs != build_request['shared_inputs']:

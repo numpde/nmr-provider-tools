@@ -1244,15 +1244,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         build_run = allocate_run(project, 'build', request, 'images.json')
 
         shutil.copytree(release_root / 'images', build_run / 'inputs/hub/images')
-
-        (captured_target, source_inventory) = image_build.capture_target(
-            repository_root=project,
-            source_revision=request['revision'],
-            bake_target=bake_target,
-            capture_directory=build_run / 'inputs/source-capture',
-            release_root=release_root,
-            hub_inputs=build_run / 'inputs/hub',
-        )
+        self.enterContext(patch.dict(os.environ, {'HUB_RELEASE_ROOT': str(release_root)}))
 
         service = {
             'image': 'fixture:worker',
@@ -1262,8 +1254,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         write_record(build_run / 'inputs/compose.json', {'x-build-targets': {'worker': service}})
         write_record(build_run / 'inputs/target.json', {'target': {'worker': bake_target}})
-        write_record(build_run / 'inputs/bake.json', {'target': {'worker': captured_target}})
-        write_record(build_run / 'inputs/sources.json', {'contexts': source_inventory})
+        write_record(build_run / 'inputs/sources.json', {'contexts': []})
         os_lock = project / 'os-packages.lock'
 
         os_lock.write_text('libexample=1\n')
@@ -1281,26 +1272,38 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         )
 
         write_record(build_run / 'inputs/base-observed', {'os': 'linux', 'architecture': 'amd64'})
-        image_build.environment_plan(build_run, 'worker', captured_target)
         captured_inputs = build_run / 'inputs'
         build_request = read_record(captured_inputs / 'request.json')
+        wheel_filename = 'fixture-1.0-py3-none-any.whl'
+        wheel = {'filename': wheel_filename, 'sha256': hashlib.sha256(b'fixture wheel').hexdigest()}
 
-        build_request['shared_inputs'] = image_build._shared_build_inputs(
-            captured_inputs,
-            read_record(captured_inputs / 'bake.json')['target'],
-            hub_inputs=captured_inputs / 'hub',
-            python_recipe=captured_inputs / 'python.Dockerfile',
+        (captured_inputs / 'wheels').mkdir()
+        (captured_inputs / 'wheels' / wheel_filename).write_bytes(b'fixture wheel')
+        (captured_inputs / 'scratch').mkdir()
+
+        (captured_inputs / 'scratch/install.txt').write_text(
+            f'file:///wheels/{wheel_filename} --hash=sha256:{wheel["sha256"]}\n'
         )
 
+        build_request['wheels'] = [wheel]
+
         write_record(captured_inputs / 'request.json', build_request)
+        image_build.complete_environment.installation_layers(build_run)
+        os_pool = captured_inputs / 'os-pool'
+
+        os_pool.mkdir()
+        (os_pool / 'fixture.deb').write_bytes(b'fixture archive')
+        write_record(os_pool / 'selection.json', {'fixture.deb': hashlib.sha256(b'fixture archive').hexdigest()})
+        (captured_inputs / 'os-pool.txt').write_text(str(os_pool))
+        image_build.complete_environment.retain_os_packages(build_run)
+
+        image_build.capture_contexts(repository_root=project, run_directory=build_run, profile_name='worker')
 
         published_id = 'sha256:' + 'b' * 64
 
         (build_run / 'inputs/image.id').write_text(published_id + '\n')
         publish_images(project, build_run, build_run / 'inputs/image.id', ['fixture:worker'])
         published_run = build_run.with_name(build_run.name.removesuffix('.in-progress'))
-
-        self.enterContext(patch.dict(os.environ, {'HUB_RELEASE_ROOT': str(release_root)}))
 
         def selection(revision='a' * 40):
             selection_run = allocate_run(
@@ -1408,6 +1411,70 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         with patch.object(image_build, '_environment_targets', autospec=True, side_effect=changed_builder):
             with self.assertRaisesRegex(ValueError, 'effective build plan'):
+                image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+    def test_current_image_ignores_unconsumed_environment_helper_bytes(self):
+        (project, engine, expected, _published_run, selection) = self.current_image_fixture()
+        helper_source = self.directory / 'complete_environment.py'
+
+        helper_source.write_bytes(
+            pathlib.Path(image_build.complete_environment.__file__).read_bytes() + b'\n'
+            b'# Host-only review display change.\n'
+        )
+
+        with patch.object(image_build.complete_environment, '__file__', str(helper_source)):
+            self.assertEqual(
+                expected,
+                image_build.current_build_image(project, 'worker', engine, selection_run=selection()),
+            )
+
+    def test_current_image_rejects_changed_installation_projection_without_payloads(self):
+        (project, engine, _expected, published_run, selection) = self.current_image_fixture()
+
+        self.assertFalse((published_run / 'inputs/installation').exists())
+        original_plan = image_build.complete_environment.installation_plan
+
+        for context in ('portable', 'os_packages'):
+            with self.subTest(context=context):
+
+                def changed_plan(*arguments, **options):
+                    plan = original_plan(*arguments, **options)
+
+                    if context == 'portable':
+                        plan[context]['files']['install.txt']['text'] += '# Changed installation output\n'
+                    else:
+                        plan[context]['files']['fixture.deb']['mode'] = 0o600
+
+                    return plan
+
+                with patch.object(image_build.complete_environment, 'installation_plan', side_effect=changed_plan):
+                    with self.assertRaisesRegex(ValueError, 'SDK build inputs'):
+                        image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+    def test_current_image_keeps_conservative_builder_check_for_legacy_records(self):
+        (project, engine, expected, published_run, selection) = self.current_image_fixture()
+        request_path = published_run / 'inputs/request.json'
+        request = read_record(request_path)
+
+        del request['environment_inputs']
+        shared_inputs = request['shared_inputs']
+
+        del shared_inputs['environment']
+        shared_inputs['environment_builder'] = artifacts.digest(pathlib.Path(image_build.complete_environment.__file__))
+
+        write_record(request_path, request)
+
+        self.assertEqual(
+            expected,
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+        )
+
+        helper_source = self.directory / 'legacy-builder.py'
+
+        helper_source.write_text('# No historical output receipt is available\n')
+
+        with patch.object(image_build.complete_environment, '__file__', str(helper_source)):
+            with self.assertRaisesRegex(ValueError, 'SDK build inputs'):
                 image_build.current_build_image(project, 'worker', engine, selection_run=selection())
 
     def test_current_image_compares_only_the_declared_sdk_subtree(self):

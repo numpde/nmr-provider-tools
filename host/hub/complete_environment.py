@@ -749,10 +749,12 @@ def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Pat
     (captured_inputs / 'destinations.json').write_text(json.dumps(wheel_destinations_map))
 
 
-def installation_layers(operation_run: Path) -> None:
-    """Split one checked installation map into independent native/portable inputs."""
-    captured_inputs = operation_run / 'inputs'
-    selected_artifacts = read_record(captured_inputs / 'checked.json')['artifact_entries']
+def installation_plan(
+    selected_artifacts: list[dict[str, Any]],
+    requirements: str,
+    os_archives: dict[str, str],
+) -> dict[str, Any]:
+    """Describe the exact offline contexts without opening artifact payloads."""
 
     remaining_artifacts = {
         (Path('/wheels') / artifact['filename']).as_uri(): artifact
@@ -764,10 +766,7 @@ def installation_layers(operation_run: Path) -> None:
 
     layer_entries = {'platform': [], 'portable': []}
 
-    for (line_number, requirement_line) in enumerate(
-        (captured_inputs / 'scratch/install.txt').read_text().splitlines(keepends=True),
-        start=1
-    ):
+    for (line_number, requirement_line) in enumerate(requirements.splitlines(keepends=True), start=1):
         requirement_parts = requirement_line.split()
         selected_artifact = remaining_artifacts.pop(requirement_parts[0], None) if requirement_parts else None
 
@@ -779,29 +778,63 @@ def installation_layers(operation_run: Path) -> None:
 
         layer_name = 'portable' if selected_artifact['filename'].endswith('-none-any.whl') else 'platform'
 
-        layer_entries[layer_name].append((selected_artifact['filename'], requirement_line))
+        layer_entries[layer_name].append((selected_artifact, requirement_line))
 
     if remaining_artifacts:
         missing_wheel_count = len(remaining_artifacts)
 
         raise ValueError(f'Cannot prepare installation layers: {missing_wheel_count=} selected wheels are absent from the complete map')
 
+    contexts = {}
+
     for (layer_name, selected_lines) in layer_entries.items():
+        contexts[layer_name] = {
+            'mode': 0o700,
+            'files': {
+                'install.txt': {'text': ''.join(
+                    line
+                    for (_artifact, line) in selected_lines
+                ), 'mode': 0o600},
+                **{
+                    artifact['filename']: {'sha256': artifact['sha256'], 'mode': 0o644}
+                    for (artifact, _line) in selected_lines
+                },
+            },
+        }
+
+    contexts['os_packages'] = {
+        'mode': 0o700,
+        'files': {
+            os_package_name(name): {'sha256': digest, 'mode': 0o644}
+            for (name, digest) in os_archives.items()
+        },
+    }
+
+    return contexts
+
+
+def installation_layers(operation_run: Path) -> None:
+    """Write the same installation projection that image selection replays."""
+    captured_inputs = operation_run / 'inputs'
+    selected_artifacts = read_record(captured_inputs / 'request.json')['wheels']
+    plan = installation_plan(selected_artifacts, (captured_inputs / 'scratch/install.txt').read_text(), {})
+
+    for layer_name in ('platform', 'portable'):
         layer_directory = captured_inputs / 'installation' / layer_name
 
         layer_directory.mkdir(parents=True)
+        layer_directory.chmod(plan[layer_name]['mode'])
 
-        (layer_directory / 'install.txt').write_text(
-            ''.join(
-                requirement_line
-                for (_filename, requirement_line) in selected_lines
-            )
-        )
+        for (filename, entry) in plan[layer_name]['files'].items():
+            destination = layer_directory / filename
 
-        for (wheel_filename, _requirement_line) in selected_lines:
-            # Both paths belong to this captured run. The shared wheel pool
-            # remains separate, and no second multi-GB payload is copied.
-            os.link(captured_inputs / 'wheels' / wheel_filename, layer_directory / wheel_filename)
+            if 'text' in entry:
+                destination.write_text(entry['text'])
+            else:
+                # Both paths belong to this captured run, separate from the pool.
+                os.link(captured_inputs / 'wheels' / filename, destination)
+
+            destination.chmod(entry['mode'])
 
 
 def os_package_name(package_name: str) -> str:
@@ -947,6 +980,9 @@ def retain_os_packages(operation_run: Path, *, acquisition_directory: Path | Non
     os_context.mkdir(exist_ok=True)
 
     if not (captured_inputs / 'os-pool.txt').exists():
+        os_context.chmod(installation_plan([], '', {})['os_packages']['mode'])
+        write_record(captured_inputs / 'os-archives.json', {})
+
         return
 
     os_pool = Path((captured_inputs / 'os-pool.txt').read_text().strip())
@@ -954,9 +990,12 @@ def retain_os_packages(operation_run: Path, *, acquisition_directory: Path | Non
     package_source = os_pool if acquisition_directory is None else acquisition_directory
     package_digests = read_record(package_source / 'selection.json')
     published_archives = {}
+    os_plan = installation_plan([], '', package_digests)['os_packages']
 
-    for (archive_name, expected_digest) in package_digests.items():
-        package_name = os_package_name(archive_name)
+    os_context.chmod(os_plan['mode'])
+
+    for (package_name, entry) in os_plan['files'].items():
+        expected_digest = entry['sha256']
 
         observed_digest = artifacts.copy_input(
             input_path=package_source / package_name,
@@ -965,6 +1004,8 @@ def retain_os_packages(operation_run: Path, *, acquisition_directory: Path | Non
 
         if not (observed_digest == expected_digest):
             raise ValueError(f'Cannot retain OS package {package_name!r}: archive bytes differ from the selected SHA256')
+
+        (os_context / package_name).chmod(entry['mode'])
 
         if acquisition_directory is not None:
             with tempfile.TemporaryDirectory(prefix='.os-publish-', dir=os_pool) as cache_staging_directory:
@@ -983,6 +1024,8 @@ def retain_os_packages(operation_run: Path, *, acquisition_directory: Path | Non
                 staged_archive.replace(os_pool / cached_name)
 
             published_archives[cached_name] = expected_digest
+
+    write_record(captured_inputs / 'os-archives.json', package_digests)
 
     if acquisition_directory is not None:
         with directory_lease(os_pool, exclusive=True, blocking=True):

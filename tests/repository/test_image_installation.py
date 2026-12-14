@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -37,7 +38,7 @@ class InstallationLayersTests(unittest.TestCase):
             requirement_lines.append(f'{(Path("/wheels") / wheel_filename).as_uri()} --hash=sha256:{wheel_hash}\n')
             (captured_inputs / 'wheels' / wheel_filename).write_bytes(wheel_contents)
 
-        write_record(captured_inputs / 'checked.json', {'artifact_entries': selected_entries})
+        write_record(captured_inputs / 'request.json', {'wheels': selected_entries})
         (captured_inputs / 'scratch/install.txt').write_text(''.join(requirement_lines))
 
         return operation_run
@@ -56,6 +57,44 @@ class InstallationLayersTests(unittest.TestCase):
         complete_lines = (captured_inputs / 'scratch/install.txt').read_text().splitlines(keepends=True)
 
         complete_environment.installation_layers(operation_run)
+        os_pool = operation_run / 'os-pool'
+
+        os_pool.mkdir()
+        (os_pool / 'fixture.deb').write_bytes(b'fixture archive')
+        os_archives = {'fixture.deb': hashlib.sha256(b'fixture archive').hexdigest()}
+
+        write_record(os_pool / 'selection.json', os_archives)
+        (captured_inputs / 'os-pool.txt').write_text(str(os_pool))
+        complete_environment.retain_os_packages(operation_run)
+
+        projection = complete_environment.installation_plan(
+            read_record(captured_inputs / 'request.json')['wheels'],
+            ''.join(complete_lines),
+            read_record(captured_inputs / 'os-archives.json'),
+        )
+
+        self.assertEqual(os_archives, read_record(captured_inputs / 'os-archives.json'))
+
+        for (context_name, context) in projection.items():
+            directory = (
+                captured_inputs / 'os_packages'
+                if context_name == 'os_packages'
+                else captured_inputs / 'installation' / context_name
+            )
+
+            self.assertEqual(context['mode'], stat.S_IMODE(directory.stat().st_mode))
+            self.assertEqual(set(context['files']), {path.name for path in directory.iterdir()})
+
+            for (filename, entry) in context['files'].items():
+                path = directory / filename
+
+                self.assertEqual(entry['mode'], stat.S_IMODE(path.stat().st_mode))
+
+                if 'text' in entry:
+                    self.assertEqual(entry['text'], path.read_text())
+                else:
+                    self.assertEqual(entry['sha256'], hashlib.sha256(path.read_bytes()).hexdigest())
+
         platform_directory = captured_inputs / 'installation/platform'
         portable_directory = captured_inputs / 'installation/portable'
 
