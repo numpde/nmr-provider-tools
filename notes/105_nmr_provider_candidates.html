@@ -13,6 +13,7 @@
     td:first-child { font-weight: 600; }
     td:nth-child(2) { white-space: nowrap; }
     a { color: #175b99; }
+    .availability-note { margin: .5rem 0 0; font-size: .9em; }
     @media (max-width: 800px) { table { min-width: 1200px; } body { margin: 1rem auto; } }
   </style>
 </head>
@@ -534,7 +535,7 @@
         "url": "https://doi.org/10.1145/3770855.3818935"
       }
     ],
-    "description": "Set Transformer encodes unordered ¹H/¹³C peak lists; a T5 decoder generates SMILES, optionally conditioned on molecular formula.",
+    "description": "A Set Transformer encodes unordered ¹H and/or ¹³C peak lists, and a T5 decoder generates SMILES with optional molecular-formula conditioning.",
     "datasets": [
       {
         "id": "nmrspec",
@@ -688,7 +689,9 @@
         "approximate": true
       },
       "wholeModelParameterCount": null
-    }
+    },
+    "availabilityNote": "The original checkpoints use the main branch. The merged ¹H/¹³C/formula checkpoint requires the bugfix branch with corrected peak masking and the expanded vocabulary.",
+    "availabilitySource": "https://huggingface.co/little1d/C-H-Formula"
   },
   {
     "method": "UltraNMR",
@@ -931,11 +934,15 @@
         "url": "https://doi.org/10.1002/anie.7185622"
       }
     ],
-    "description": "Two Transformer models: spect2mol generates SMILES from ¹H and/or ¹³C peak lists, with optional formula and solvent conditioning; mol2spec predicts separate ¹H and ¹³C peak lists from SMILES.",
+    "description": "The spect2mol Transformer generates SMILES from ¹H and/or ¹³C peak lists with optional formula and solvent conditioning. Separate mol2spec models predict ¹H and ¹³C peak lists from SMILES.",
     "datasets": [
       {
         "id": "nmrexp-prism",
         "role": "training / validation / test"
+      },
+      {
+        "id": "prism-photochemistry",
+        "role": "separate inverse-model fine-tuning experiment"
       }
     ],
     "code": [
@@ -951,7 +958,7 @@
     "checkpoints": [
       {
         "text": "spect2mol",
-        "url": "https://doi.org/10.5281/zenodo.23600371",
+        "url": "https://zenodo.org/records/23600371/files/spec2mol_best.pt?download=1",
         "size": {
           "value": 649.81,
           "unit": "MB",
@@ -965,17 +972,13 @@
           "source": "https://doi.org/10.1002/anie.7185622",
           "approximate": true
         },
-        "releaseVerification": "unverified",
-        "releaseSource": "https://github.com/alhqlearn/PRISM#data--checkpoints",
-        "claimedDeposits": [
-          "https://doi.org/10.5281/zenodo.23600371",
-          "https://doi.org/10.5281/zenodo.20271514"
-        ],
+        "releaseVerification": "listed",
+        "releaseSource": "https://zenodo.org/records/23600371",
         "fileName": "spec2mol_best.pt"
       },
       {
         "text": "mol2spec ¹H",
-        "url": "https://doi.org/10.5281/zenodo.23600371",
+        "url": "https://zenodo.org/records/23600371/files/mol2spec_H1_best.pt?download=1",
         "size": {
           "value": 263.83,
           "unit": "MB",
@@ -987,18 +990,15 @@
           "count": 22000000,
           "scope": "model",
           "source": "https://doi.org/10.1002/anie.7185622",
-          "approximate": false
+          "approximate": true
         },
-        "releaseVerification": "unverified",
-        "releaseSource": "https://github.com/alhqlearn/PRISM#data--checkpoints",
-        "claimedDeposits": [
-          "https://doi.org/10.5281/zenodo.23600371",
-          "https://doi.org/10.5281/zenodo.20271514"
-        ]
+        "releaseVerification": "listed",
+        "releaseSource": "https://zenodo.org/records/23600371",
+        "fileName": "mol2spec_H1_best.pt"
       },
       {
         "text": "mol2spec ¹³C",
-        "url": "https://doi.org/10.5281/zenodo.23600371",
+        "url": "https://zenodo.org/records/23600371/files/mol2spec_C13_best.pt?download=1",
         "size": {
           "value": 262.65,
           "unit": "MB",
@@ -1010,14 +1010,11 @@
           "count": 22000000,
           "scope": "model",
           "source": "https://doi.org/10.1002/anie.7185622",
-          "approximate": false
+          "approximate": true
         },
-        "releaseVerification": "unverified",
-        "releaseSource": "https://github.com/alhqlearn/PRISM#data--checkpoints",
-        "claimedDeposits": [
-          "https://doi.org/10.5281/zenodo.23600371",
-          "https://doi.org/10.5281/zenodo.20271514"
-        ]
+        "releaseVerification": "listed",
+        "releaseSource": "https://zenodo.org/records/23600371",
+        "fileName": "mol2spec_C13_best.pt"
       }
     ],
     "authors": {
@@ -1044,7 +1041,10 @@
         "solvent"
       ],
       "source": "https://github.com/alhqlearn/PRISM/blob/main/README.md"
-    }
+    },
+    "checkpointsReleaseVerified": "https://zenodo.org/records/23600371",
+    "availabilityNote": "Code is MIT-licensed. The data and model archive declares CC BY 4.0 and lists the inverse and both forward checkpoints. Use this archive for the filenames shown here.",
+    "availabilitySource": "https://zenodo.org/records/23600371"
   },
   {
     "method": "ChefNMR2",
@@ -2319,6 +2319,558 @@
         }
       ]
     }
+  },
+  {
+    "method": "NMR-RISE",
+    "integrated": false,
+    "year": "2026",
+    "authors": {
+      "display": "Yuxuan Zhang et al.",
+      "names": [
+        "Yuxuan Zhang",
+        "Haifan Zhou",
+        "Puqing Deng",
+        "Ting Wu",
+        "Christophe Len",
+        "Yi-Hung Chen",
+        "Hanyu Gao"
+      ],
+      "source": [
+        "https://github.com/yuxuanzhang-1024/NMR-RISE/blob/main/README.md"
+      ]
+    },
+    "publications": [],
+    "description": "NMR2Mol generates structures from molecular formula and ¹H and/or ¹³C peaks, Mol2NMR predicts their atom-specific shifts, and MolRef revises candidates using the observed spectra. Spectral agreement and model scores rank the candidates, with optional language-model reranking.",
+    "datasets": [
+      {
+        "id": "nmr-rise-uspto",
+        "role": "simulated training and initialization for NMRBank variants"
+      },
+      {
+        "id": "nmr-rise-nmrbank",
+        "role": "experimental NMRBank fine-tuning and evaluation"
+      },
+      {
+        "id": "nmr-rise-nmrexp",
+        "role": "separate NMRexp training and evaluation variants"
+      },
+      {
+        "id": "nmrshiftdb2-nmr-rise",
+        "role": "Mol2NMR initialization before target-corpus adaptation"
+      }
+    ],
+    "code": [
+      {
+        "text": "GitHub",
+        "url": "https://github.com/yuxuanzhang-1024/NMR-RISE"
+      }
+    ],
+    "checkpoints": [
+      {
+        "text": "NMRexp · NMR2Mol",
+        "url": "https://huggingface.co/Napister/NMR-RISE/blob/main/runs/nmr2mol/NMRExp/multitask_nmr2mol/version_0/checkpoints/best.ckpt",
+        "size": {
+          "value": 712935853,
+          "unit": "B",
+          "scope": "NMRexp NMR2Mol checkpoint file",
+          "source": "https://huggingface.co/api/models/Napister/NMR-RISE/tree/main/runs/nmr2mol/NMRExp/multitask_nmr2mol/version_0/checkpoints",
+          "approximate": false
+        }
+      },
+      {
+        "text": "NMRexp · MolRef",
+        "url": "https://huggingface.co/Napister/NMR-RISE/blob/main/runs/nmr2mol/NMRExp/multitask_molref_10/version_0/checkpoints/best.ckpt"
+      },
+      {
+        "text": "NMRexp · Mol2NMR",
+        "url": "https://huggingface.co/Napister/NMR-RISE/blob/main/runs/mol2nmr/NMRExp/full_cc_pred_rmse_4/checkpoint_best.pt"
+      },
+      {
+        "text": "All dataset variants",
+        "url": "https://huggingface.co/Napister/NMR-RISE/tree/main/runs"
+      }
+    ],
+    "availabilityNote": "Code and checkpoints are public. No explicit repository license was found in the reviewed release.",
+    "availabilitySource": "https://github.com/yuxuanzhang-1024/NMR-RISE"
+  },
+  {
+    "method": "FragNMR-Elucidator",
+    "integrated": false,
+    "year": "2026",
+    "authors": null,
+    "publications": [],
+    "description": "Selects an unordered multiset of fragments from ¹H and/or ¹³C peaks, joins their attachment sites under valence constraints, and ranks the resulting structures against the spectra. Structure-only PubChem pretraining precedes NMRexp fine-tuning, with optional molecular formula and proton annotations.",
+    "datasets": [
+      {
+        "id": "fragnmr-pubchem",
+        "role": "fragment reconstruction pretraining"
+      },
+      {
+        "id": "fragnmr-nmrexp",
+        "role": "spectral fine-tuning and candidate-ranking training"
+      },
+      {
+        "id": "fragnmr-ncdata149",
+        "role": "external experimental evaluation"
+      }
+    ],
+    "code": [
+      {
+        "text": "GitHub",
+        "url": "https://github.com/CROWD-lpy/FragNMR-Elucidator"
+      }
+    ],
+    "checkpoints": [
+      {
+        "text": "NMRexp",
+        "url": "https://huggingface.co/CROWD-lpy/FragNMR-Elucidator/blob/main/data/checkpoints/nmrexp/last.pt",
+        "size": {
+          "value": 710589238,
+          "unit": "B",
+          "scope": "NMRexp checkpoint file",
+          "source": "https://huggingface.co/api/models/CROWD-lpy/FragNMR-Elucidator/tree/main/data/checkpoints/nmrexp",
+          "approximate": false
+        }
+      },
+      {
+        "text": "PubChem pretraining",
+        "url": "https://huggingface.co/CROWD-lpy/FragNMR-Elucidator/blob/main/data/checkpoints/pubchem/last.pt"
+      }
+    ],
+    "availabilityNote": "Code, processed data and checkpoints are public. No explicit repository license was found in the reviewed release.",
+    "availabilitySource": "https://github.com/CROWD-lpy/FragNMR-Elucidator"
+  },
+  {
+    "method": "NMR-CRAFT",
+    "integrated": false,
+    "year": "2026",
+    "authors": null,
+    "publications": [],
+    "description": "A bidirectional language model combines formula-conditioned structure generation from ¹H/¹³C spectra with structure-to-spectrum likelihood scoring. The full workflow retrieves database candidates, recombines molecular fragments and reranks the combined candidate pool.",
+    "datasets": [
+      {
+        "id": "nmrgym-269999",
+        "role": "released NMR-LM training and workflow evaluation on 27,054 test cases"
+      },
+      {
+        "id": "nmrspec-nmrtrans-release-splits",
+        "role": "workflow evaluation on 21,298 test cases"
+      },
+      {
+        "id": "simnmr-pubchem",
+        "role": "spectral retrieval database"
+      }
+    ],
+    "code": [
+      {
+        "text": "GitHub",
+        "url": "https://github.com/weizhang-ustc/NMR-CRAFT"
+      }
+    ],
+    "checkpoints": [
+      {
+        "text": "NMRGym NMR-LM",
+        "url": "https://huggingface.co/Anonymouszzzz/NMR-LM",
+        "size": {
+          "value": 8411558400,
+          "unit": "B",
+          "scope": "model.safetensors",
+          "source": "https://huggingface.co/api/models/Anonymouszzzz/NMR-LM/tree/main",
+          "approximate": false
+        },
+        "parameters": {
+          "count": 4205751296,
+          "scope": "released BF16 model weights",
+          "source": "https://huggingface.co/api/models/Anonymouszzzz/NMR-LM",
+          "approximate": false
+        }
+      }
+    ],
+    "availabilityNote": "Code is MIT-licensed and the model card declares MIT. The repository states that separately applicable base-model terms also govern the weights.",
+    "availabilitySource": "https://github.com/weizhang-ustc/NMR-CRAFT/blob/main/THIRD_PARTY_NOTICES.md"
+  },
+  {
+    "method": "NMRReasoner",
+    "integrated": false,
+    "year": "2026",
+    "authors": null,
+    "publications": [],
+    "description": "Task-specific language models emit structured chemical reasoning followed by either a structure from formula and NMR measurements or ¹H/¹³C shift predictions from a structure. The release provides several reasoning-template variants and candidate voting for structure predictions.",
+    "datasets": [
+      {
+        "id": "nmrreasoner-multinmr",
+        "role": "task-specific training and test datasets"
+      }
+    ],
+    "code": [
+      {
+        "text": "GitHub",
+        "url": "https://github.com/WJmodels/NMRReasoner"
+      }
+    ],
+    "checkpoints": [
+      {
+        "text": "Structure · MultiNMR-200k",
+        "url": "https://zenodo.org/records/18512922"
+      },
+      {
+        "text": "Structure · MultiNMR-2.2M",
+        "url": "https://zenodo.org/records/18463408"
+      },
+      {
+        "text": "Structure · MultiNMR-real200k",
+        "url": "https://zenodo.org/records/18512949"
+      },
+      {
+        "text": "Shifts · MultiNMR-200k",
+        "url": "https://zenodo.org/records/18512943"
+      },
+      {
+        "text": "Shifts · MultiNMR-2.2M",
+        "url": "https://zenodo.org/records/18463435"
+      },
+      {
+        "text": "Shifts · MultiNMR-real200k",
+        "url": "https://zenodo.org/records/18512951"
+      }
+    ],
+    "availabilityNote": "The Zenodo model archives declare CC BY 4.0. No explicit code-license file was found in the reviewed GitHub repository.",
+    "availabilitySource": "https://github.com/WJmodels/NMRReasoner"
+  },
+  {
+    "method": "Simply2D",
+    "integrated": false,
+    "year": "2026",
+    "authors": {
+      "display": "Nicolas Kratena et al.",
+      "names": [
+        "Nicolas Kratena",
+        "Pia Gartlgruber",
+        "David Fröschl",
+        "Peter Gärtner"
+      ],
+      "source": [
+        "https://researchdata.tuwien.ac.at/records/3grjr-bv496"
+      ]
+    },
+    "publications": [
+      {
+        "text": "ChemRxiv",
+        "url": "https://doi.org/10.26434/chemrxiv.15013622/v1"
+      }
+    ],
+    "description": "A family of 2D graph models predicts atom-indexed ¹³C, ¹H, ¹⁹F, ³¹P, ¹¹B and ²⁹Si chemical shifts from molecular structures. Training uses curated experimental spectra with iterative atom–peak assignment.",
+    "datasets": [
+      {
+        "id": "nmrexp-c-13c",
+        "role": "curated source corpus for ¹³C training"
+      },
+      {
+        "id": "simply2d-other-nuclei",
+        "role": "¹H and heteronucleus training corpora"
+      },
+      {
+        "id": "simply2d-ol500",
+        "role": "external ¹³C/¹H evaluation"
+      },
+      {
+        "id": "simply2d-np400",
+        "role": "external natural-product evaluation"
+      }
+    ],
+    "code": [
+      {
+        "text": "GitHub",
+        "url": "https://github.com/KratenaLab/simply2d"
+      },
+      {
+        "text": "Archived code",
+        "url": "https://researchdata.tuwien.ac.at/records/3grjr-bv496"
+      }
+    ],
+    "checkpoints": [
+      {
+        "text": "¹³C checkpoints",
+        "url": "https://researchdata.tuwien.ac.at/records/3grjr-bv496",
+        "size": {
+          "value": 972.7,
+          "unit": "MiB",
+          "scope": "archive with relabelling rounds 0–2",
+          "source": "https://researchdata.tuwien.ac.at/records/3grjr-bv496",
+          "approximate": true
+        }
+      },
+      {
+        "text": "¹H checkpoints",
+        "url": "https://researchdata.tuwien.ac.at/records/3grjr-bv496",
+        "size": {
+          "value": 1.9,
+          "unit": "GiB",
+          "scope": "¹H archive",
+          "source": "https://researchdata.tuwien.ac.at/records/3grjr-bv496",
+          "approximate": true
+        }
+      },
+      {
+        "text": "Heteronucleus checkpoints",
+        "url": "https://researchdata.tuwien.ac.at/records/3grjr-bv496",
+        "size": {
+          "value": 146.5,
+          "unit": "MiB",
+          "scope": "archive with four nuclei, controls and shared trunk",
+          "source": "https://researchdata.tuwien.ac.at/records/3grjr-bv496",
+          "approximate": true
+        }
+      }
+    ],
+    "availabilityNote": "Code is MIT licensed. Data and model weights are CC BY 4.0.",
+    "availabilitySource": "https://researchdata.tuwien.ac.at/records/3grjr-bv496"
+  },
+  {
+    "method": "NIMIS",
+    "integrated": false,
+    "year": "2026",
+    "authors": {
+      "display": "Anna Marija Sumrova & Jonathan M. Goodman",
+      "names": [
+        "Anna Marija Sumrova",
+        "Jonathan M. Goodman"
+      ],
+      "source": [
+        "https://arxiv.org/abs/2611.25629"
+      ]
+    },
+    "publications": [
+      {
+        "text": "arXiv",
+        "url": "https://arxiv.org/abs/2611.25629"
+      }
+    ],
+    "description": "Groups ¹H mixture peaks by component using a Transformer with J-coupling information and slot attention. Chemical shifts, integrals and J values produce a component label and confidence score for each peak.",
+    "datasets": [
+      {
+        "id": "nimis-synthetic-mixtures",
+        "role": "training"
+      }
+    ],
+    "code": [
+      {
+        "text": "GitHub",
+        "url": "https://github.com/annamarijasumrova/NIMIS"
+      }
+    ],
+    "checkpoints": [
+      {
+        "text": "Final checkpoint",
+        "url": "https://github.com/annamarijasumrova/NIMIS/blob/main/weights/nimis_final_weights.pt",
+        "size": {
+          "value": 11482635,
+          "unit": "B",
+          "scope": "checkpoint",
+          "source": "https://api.github.com/repos/annamarijasumrova/NIMIS/contents/weights",
+          "approximate": false
+        }
+      }
+    ],
+    "availabilityNote": "MIT repository with a released checkpoint. The README still has a placeholder for the mixture-dataset download.",
+    "availabilitySource": "https://github.com/annamarijasumrova/NIMIS/blob/main/README.md"
+  },
+  {
+    "method": "HSQC-Atlas",
+    "integrated": false,
+    "year": "2026",
+    "authors": {
+      "display": "Sirsha Debnath et al.",
+      "names": [
+        "Sirsha Debnath",
+        "Daniel Domingo-Fernández",
+        "Shweta Bhandare",
+        "Venkat Macherla",
+        "Subbaraju Gottumukkala",
+        "August Allen",
+        "Biswapriya B Misra"
+      ],
+      "source": [
+        "https://github.com/enveda/HSQC-Atlas/blob/main/README.md"
+      ]
+    },
+    "publications": [
+      {
+        "text": "ChemRxiv",
+        "url": "https://doi.org/10.26434/chemrxiv.15012960/v1"
+      }
+    ],
+    "description": "A set encoder maps HSQC peaks to molecular fingerprints, and peak matching against corrected simulated spectra refines structure-library retrieval. Optional formula or m/z filters restrict candidates. The accompanying database contains experimental HSQC spectra of plant natural products.",
+    "datasets": [
+      {
+        "id": "hsqc-atlas-experimental",
+        "role": "experimental reference library and fine-tuning source"
+      },
+      {
+        "id": "hsqc-atlas-simulated-plants",
+        "role": "pretraining and predicted reference library"
+      }
+    ],
+    "code": [
+      {
+        "text": "GitHub",
+        "url": "https://github.com/enveda/HSQC-Atlas"
+      }
+    ],
+    "checkpoints": [],
+    "availabilityNote": "MIT code and a CC BY-SA 4.0 database release. A downloadable trained checkpoint is not confirmed.",
+    "availabilitySource": "https://github.com/enveda/HSQC-Atlas/blob/main/README.md"
+  },
+  {
+    "method": "BLIND",
+    "integrated": false,
+    "year": "2026",
+    "authors": {
+      "display": "Ivan Zlobin et al.",
+      "names": [
+        "Ivan Zlobin",
+        "Ivan Bespalov",
+        "Maksim Shandybo",
+        "Nikolai Rekut",
+        "Yulia Nelyubina",
+        "Denis Chusov",
+        "Oleg Afanasyev",
+        "Valentin Novikov"
+      ],
+      "source": [
+        "https://www.researchgate.net/publication/409520647_Bimodal_Learning_from_Imperfect_NMR_Data_BLIND_A_chemistry-ignorant_model_for_autonomous_structure_elucidation_from_NMR",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC13734130/pdf/"
+      ]
+    },
+    "publications": [
+      {
+        "text": "ChemRxiv (preprint)",
+        "url": "https://doi.org/10.26434/chemrxiv.15006080/v1"
+      }
+    ],
+    "description": "Bimodal Transformer generates candidate molecular structures, including stereochemistry, from ¹H and/or ¹³C NMR descriptions. It can operate from spectral data alone, without a molecular formula.",
+    "datasets": [
+      {
+        "id": "blind-literature-training",
+        "role": "experimental training corpus (author-reported)"
+      }
+    ],
+    "code": [],
+    "checkpoints": [],
+    "availabilityNote": "Web predictor available. Public inference code, weights and a documented programmatic API were not confirmed.",
+    "availabilitySource": "https://odanchem.org/predict-multimodal-compound-search"
+  },
+  {
+    "method": "AILSA",
+    "integrated": false,
+    "year": "2026",
+    "authors": {
+      "display": "Christoph Steinbeck",
+      "names": [
+        "Christoph Steinbeck"
+      ],
+      "source": [
+        "https://github.com/steinbeck/ailsa/blob/master/README.md#license--citation"
+      ]
+    },
+    "publications": [],
+    "description": "Toolkit and Claude Code agents for NMR structure elucidation, using LSD to enumerate structures from 1D/2D constraints and ¹³C shift predictions to rank them. A separate Python entry point matches a ¹³C shift list and molecular formula to reference structures.",
+    "datasets": [
+      {
+        "id": "ailsa-reference-db",
+        "role": "dereplication / shift prediction / candidate ranking"
+      },
+      {
+        "id": "ailsa-nmrxiv-eval",
+        "role": "CASE evaluation, including the 242-case blind subset"
+      }
+    ],
+    "code": [
+      {
+        "text": "GitHub (MIT)",
+        "url": "https://github.com/steinbeck/ailsa"
+      },
+      {
+        "text": "Shift-list API",
+        "url": "https://github.com/steinbeck/ailsa/blob/master/src/ailsa/dereplication/service.py"
+      }
+    ],
+    "checkpoints": [],
+    "availabilityNote": "Full CASE uses LSD and a Claude Code model. Toolkit functions, including dereplicate_from_shifts, can be called independently.",
+    "availabilitySource": "https://github.com/steinbeck/ailsa/blob/master/README.md"
+  },
+  {
+    "method": "checkHNMR",
+    "integrated": false,
+    "year": "2026",
+    "authors": {
+      "display": "Artur V. Eshtukov-Shcheglov",
+      "names": [
+        "Artur V. Eshtukov-Shcheglov"
+      ],
+      "source": [
+        "https://doi.org/10.3762/bxiv.2026.45.v1",
+        "https://github.com/ArturEshtukov-Sheglov/checkHNMR/blob/main/README.md"
+      ]
+    },
+    "publications": [
+      {
+        "text": "Beilstein Archives (preprint)",
+        "url": "https://doi.org/10.3762/bxiv.2026.45.v1"
+      }
+    ],
+    "description": "Rule-based checks of written ¹H NMR descriptions for proton counts, coupling partners, multiplicities and first-order notation, optionally using a proposed structure. Local scripts process published supporting-information PDFs. A browser application performs the same checks.",
+    "datasets": [
+      {
+        "id": "checkhnmr-development",
+        "role": "rule development / regression tests"
+      },
+      {
+        "id": "checkhnmr-synthetic-tests",
+        "role": "generated stress tests"
+      }
+    ],
+    "code": [
+      {
+        "text": "GitHub (MIT)",
+        "url": "https://github.com/ArturEshtukov-Sheglov/checkHNMR"
+      }
+    ],
+    "checkpoints": [],
+    "availabilityNote": "MIT source and a browser application are available.",
+    "availabilitySource": "https://checkhnmr.org/"
+  },
+  {
+    "method": "nmrshiftsearch",
+    "integrated": false,
+    "year": "2026",
+    "authors": {
+      "display": "Alex Greenwood",
+      "names": [
+        "Alex Greenwood"
+      ],
+      "source": [
+        "https://github.com/greenwoodad/nmrshiftsearch/blob/main/README.md#authors",
+        "https://github.com/greenwoodad/nmrshiftsearch/blob/main/LICENSE"
+      ]
+    },
+    "publications": [],
+    "description": "Browser-based retrieval from NMR shift lists using one-to-one Hopcroft–Karp matching and solvent filters. Supports six 1D nuclei and paired ¹H/X shifts. The 2D mode checks shift co-occurrence within records, irrespective of HSQC/HMBC connectivity.",
+    "datasets": [
+      {
+        "id": "nmrshiftsearch-reference-index",
+        "role": "candidate retrieval database"
+      }
+    ],
+    "code": [
+      {
+        "text": "GitHub (MIT)",
+        "url": "https://github.com/greenwoodad/nmrshiftsearch"
+      }
+    ],
+    "checkpoints": [],
+    "availabilityNote": "Static browser application with public source and reference data.",
+    "availabilitySource": "https://greenwoodad.github.io/nmrshiftsearch/"
   }
 ]
   </script>
@@ -2395,7 +2947,7 @@
       "approximate": true
     },
     "kind": "Experimental ¹H + ¹³C",
-    "origin": "Curated paired spectra with canonical-SMILES deduplication; 80/10/10 molecule-disjoint train/validation/test split.",
+    "origin": "NMRexp entries with RDKit-parseable SMILES of at most 600 tokens and both ¹H and ¹³C peak lists. Canonical-SMILES deduplication retains the entry with the most peaks. The approximately 1.19 million pairs form the complete curated corpus for both forward and inverse models. An 80/10/10 split by canonical SMILES gives approximately 952,000 training pairs.",
     "references": [
       {
         "text": "Study",
@@ -2404,6 +2956,10 @@
       {
         "text": "Release",
         "url": "https://github.com/alhqlearn/PRISM"
+      },
+      {
+        "text": "Data and model files",
+        "url": "https://zenodo.org/records/23600371"
       }
     ]
   },
@@ -3396,10 +3952,17 @@
   {
     "id": "nmrtrans-nmrexp-merged",
     "name": "NMRTrans + NMRexp merged (bugfix variant)",
-    "size": null,
+    "size": {
+      "count": 1027524,
+      "unit": "training records"
+    },
     "kind": "Experimental ¹H/¹³C and formulas",
-    "origin": "Alternative NMRTrans checkpoint trained on a union of NMRTrans and NMRexp, with corrected peak masking and a 223-token SMILES vocabulary. Uses a revised train/validation/test split; the published result is evaluated on a cleaned 113,323-record held-out test subset. Neither this test-set count nor the sum of source corpus sizes establishes an exact deduplicated training count.",
+    "origin": "Original NMRTrans data merged with paired experimental ¹H/¹³C NMRexp records, standardized with RDKit and deduplicated by canonical isomeric SMILES before a new split. The author release reports 1,027,524 training records and 128,440 validation records. Evaluation uses a cleaned 113,323-record subset of the corresponding held-out test split. The checkpoint also changes peak masking and the SMILES vocabulary, so its reported accuracy cannot isolate the benefit of the extra data.",
     "references": [
+      {
+        "text": "Training counts and preparation",
+        "url": "https://github.com/little1d/NMRTrans/blob/bugfix/README.md#nmrexp-merged-checkpoint"
+      },
       {
         "text": "Model release",
         "url": "https://huggingface.co/little1d/C-H-Formula"
@@ -3412,7 +3975,12 @@
         "text": "Source NMRexp",
         "url": "https://doi.org/10.1038/s41597-025-06245-5"
       }
-    ]
+    ],
+    "splits": {
+      "training": 1027524,
+      "validation": 128440,
+      "testCleanedSubset": 113323
+    }
   },
   {
     "id": "mmst-zinc-4m",
@@ -3760,6 +4328,489 @@
         "url": "https://doi.org/10.1038/s41467-026-73846-y"
       }
     ]
+  },
+  {
+    "id": "prism-photochemistry",
+    "name": "PRISM photochemistry corpus",
+    "size": {
+      "count": 13198,
+      "unit": "spectrum–structure records"
+    },
+    "kind": "Experimental and model-predicted ¹H/¹³C",
+    "origin": "Photochemical products collected from 535 literature sources from 2012–2025. The corpus contains 3,342 experimental records and 9,856 records with mol2spec-predicted peaks. Of 12,498 training records, 78.9% have predicted spectra before augmentation. There are 200 validation and 500 real-spectrum test records, with 493 unique molecules in the test set. This is a separate adaptation of the inverse model.",
+    "splits": {
+      "training": 12498,
+      "validation": 200,
+      "test": 500
+    },
+    "references": [
+      {
+        "text": "Study",
+        "url": "https://doi.org/10.1002/anie.7185622"
+      },
+      {
+        "text": "Photochemical products and sources",
+        "url": "https://zenodo.org/records/23600371/files/Photochemical_Full_Set.csv?download=1"
+      }
+    ]
+  },
+  {
+    "id": "nmr-rise-uspto",
+    "name": "USPTO-NMR · NMR-RISE training",
+    "size": {
+      "count": 635522,
+      "unit": "training examples"
+    },
+    "kind": "Simulated ¹H/¹³C",
+    "origin": "Processed corpus of 794,403 examples, split into 635,522 training, 79,440 validation and 79,441 test examples. The NMRBank NMR2Mol and MolRef variants initialize from the corresponding USPTO-NMR checkpoints. Counts refer to spectrum–structure examples before MolRef candidate-pair augmentation.",
+    "references": [
+      {
+        "text": "Dataset splits",
+        "url": "https://github.com/yuxuanzhang-1024/NMR-RISE/blob/main/README.md"
+      },
+      {
+        "text": "Training stages",
+        "url": "https://github.com/yuxuanzhang-1024/NMR-RISE/blob/main/scripts/README.md"
+      },
+      {
+        "text": "Data",
+        "url": "https://huggingface.co/Napister/NMR-RISE/tree/main/data/USPTO-NMR"
+      }
+    ]
+  },
+  {
+    "id": "nmr-rise-nmrbank",
+    "name": "NMRBank · NMR-RISE fine-tuning",
+    "size": {
+      "count": 97436,
+      "unit": "training examples"
+    },
+    "kind": "Experimental ¹H/¹³C",
+    "origin": "Processed corpus of 121,795 examples, split into 97,436 training, 12,179 validation and 12,180 test examples. NMR2Mol and MolRef fine-tune the simulated USPTO-NMR models on this experimental subset. Counts refer to spectrum–structure examples before MolRef candidate-pair augmentation.",
+    "references": [
+      {
+        "text": "Dataset splits",
+        "url": "https://github.com/yuxuanzhang-1024/NMR-RISE/blob/main/README.md"
+      },
+      {
+        "text": "Transfer-learning recipe",
+        "url": "https://github.com/yuxuanzhang-1024/NMR-RISE/blob/main/scripts/README.md"
+      },
+      {
+        "text": "Data",
+        "url": "https://huggingface.co/Napister/NMR-RISE/tree/main/data/NMRBank"
+      }
+    ]
+  },
+  {
+    "id": "nmr-rise-nmrexp",
+    "name": "NMRexp · NMR-RISE training",
+    "derivedFrom": "nmrexp",
+    "size": {
+      "count": 983743,
+      "unit": "training examples"
+    },
+    "kind": "Experimental ¹H/¹³C",
+    "origin": "Processed corpus of 1,229,679 examples, split into 983,743 training, 122,968 validation and 122,968 test examples. Separate NMRexp variants of NMR2Mol, MolRef and the adapted Mol2NMR model are released. Counts refer to spectrum–structure examples before MolRef candidate-pair augmentation.",
+    "references": [
+      {
+        "text": "Dataset splits",
+        "url": "https://github.com/yuxuanzhang-1024/NMR-RISE/blob/main/README.md"
+      },
+      {
+        "text": "Training stages",
+        "url": "https://github.com/yuxuanzhang-1024/NMR-RISE/blob/main/scripts/README.md"
+      },
+      {
+        "text": "Data",
+        "url": "https://huggingface.co/Napister/NMR-RISE/tree/main/data/NMRExp"
+      }
+    ]
+  },
+  {
+    "id": "nmrshiftdb2-nmr-rise",
+    "name": "NMRShiftDB2 · NMR-RISE Mol2NMR initialization",
+    "derivedFrom": "nmrshiftdb2",
+    "size": null,
+    "kind": "Assigned chemical shifts for model initialization",
+    "origin": "The nmrshiftdb2_2024 checkpoint initializes Mol2NMR. Subsequent adaptation matches predicted atom-specific shifts to the observed peaks of each target corpus and fine-tunes on those assignments. The initialization subset's size is unspecified in the release instructions.",
+    "references": [
+      {
+        "text": "Training stages",
+        "url": "https://github.com/yuxuanzhang-1024/NMR-RISE/blob/main/scripts/README.md"
+      },
+      {
+        "text": "Released data",
+        "url": "https://huggingface.co/Napister/NMR-RISE/tree/main/data/nmrshiftdb2_2024"
+      }
+    ]
+  },
+  {
+    "id": "fragnmr-pubchem",
+    "name": "PubChem · FragNMR reconstruction pretraining",
+    "size": {
+      "count": 885873,
+      "unit": "processed training rows"
+    },
+    "kind": "Structure-only fragment pretraining",
+    "origin": "The released manifest lists 885,873 PubChem training rows, 46,640 validation rows and 103,395 test rows. Pretraining learns fragment composition and assembly from structures, with NMRexp validation and test structures excluded from the PubChem training source.",
+    "references": [
+      {
+        "text": "Released manifest",
+        "url": "https://huggingface.co/CROWD-lpy/FragNMR-Elucidator/blob/main/data/processed/overall_3000_hard_candidates/manifest.json"
+      },
+      {
+        "text": "Training recipe",
+        "url": "https://github.com/CROWD-lpy/FragNMR-Elucidator/blob/main/README.md"
+      },
+      {
+        "text": "Source structures",
+        "url": "https://ftp.ncbi.nlm.nih.gov/pubchem/Compound/Extras/CID-SMILES.gz"
+      }
+    ]
+  },
+  {
+    "id": "fragnmr-nmrexp",
+    "name": "NMRexp · FragNMR spectral fine-tuning",
+    "derivedFrom": "nmrexp",
+    "size": {
+      "count": 1464706,
+      "unit": "processed training rows"
+    },
+    "kind": "Experimental ¹H and/or ¹³C with structural references",
+    "origin": "The released training configuration uses the corpus with mined candidate negatives. Its manifest contains 1,464,706 training, 160,947 validation and 444,964 test rows. These count processed records, with reference-valid held-out counts reported separately in the manifest.",
+    "references": [
+      {
+        "text": "Released manifest",
+        "url": "https://huggingface.co/CROWD-lpy/FragNMR-Elucidator/blob/main/data/processed/overall_3000_hard_candidates/manifest.json"
+      },
+      {
+        "text": "Checkpoint training configuration",
+        "url": "https://huggingface.co/CROWD-lpy/FragNMR-Elucidator/blob/main/data/checkpoints/nmrexp/config.json"
+      },
+      {
+        "text": "Training recipe",
+        "url": "https://github.com/CROWD-lpy/FragNMR-Elucidator/blob/main/README.md"
+      }
+    ]
+  },
+  {
+    "id": "fragnmr-ncdata149",
+    "name": "FragNMR NCdata external evaluation",
+    "size": {
+      "count": 149,
+      "unit": "evaluation compounds"
+    },
+    "kind": "Experimental NMR",
+    "origin": "External evaluation set assembled from 13 Nature Communications articles. The release separates the molecular formulas and NMR peak lists from the reference SMILES used to score the candidates.",
+    "references": [
+      {
+        "text": "Dataset description",
+        "url": "https://github.com/CROWD-lpy/FragNMR-Elucidator/blob/main/README.md"
+      },
+      {
+        "text": "Inputs and references",
+        "url": "https://github.com/CROWD-lpy/FragNMR-Elucidator/tree/main/test_NCdata/ncdata"
+      }
+    ]
+  },
+  {
+    "id": "nmrreasoner-multinmr",
+    "name": "MultiNMR · NMRReasoner task datasets",
+    "size": null,
+    "kind": "NMR structure-elucidation and chemical-shift reasoning examples",
+    "origin": "Separate structure-elucidation and shift-prediction archives supply Arrow datasets with input questions, reasoning traces and target answers. Model families are labeled MultiNMR-200k, MultiNMR-2.2M and MultiNMR-real200k. Exact training counts and original spectral sources are unspecified in the reviewed release descriptions.",
+    "references": [
+      {
+        "text": "Dataset archive",
+        "url": "https://zenodo.org/records/24297239"
+      },
+      {
+        "text": "Data and training documentation",
+        "url": "https://github.com/WJmodels/NMRReasoner/blob/main/README.md"
+      },
+      {
+        "text": "MultiNMR-200k models",
+        "url": "https://zenodo.org/records/18512922"
+      },
+      {
+        "text": "MultiNMR-2.2M models",
+        "url": "https://zenodo.org/records/18463408"
+      },
+      {
+        "text": "MultiNMR-real200k models",
+        "url": "https://zenodo.org/records/18512949"
+      }
+    ]
+  },
+  {
+    "id": "nmrexp-c-13c",
+    "name": "NMRexp-C · curated ¹³C corpus",
+    "derivedFrom": "nmrexp",
+    "size": {
+      "count": 1441621,
+      "unit": "published ¹³C records"
+    },
+    "kind": "Curated experimental ¹³C",
+    "origin": "NMRexp records checked against the original supporting information, with human review of proposed corrections. Includes 28,282 corrected structures and/or peak lists. The archive distinguishes the published corpus counted here from the corpus used for model training.",
+    "references": [
+      {
+        "text": "Data and curation",
+        "url": "https://researchdata.tuwien.ac.at/records/3grjr-bv496"
+      },
+      {
+        "text": "Reproduction instructions",
+        "url": "https://github.com/KratenaLab/simply2d/blob/main/README.md"
+      }
+    ]
+  },
+  {
+    "id": "simply2d-other-nuclei",
+    "name": "Simply2D · ¹H and heteronucleus corpora",
+    "derivedFrom": "nmrexp",
+    "size": null,
+    "kind": "Curated experimental ¹H, ¹⁹F, ³¹P, ¹¹B and ²⁹Si",
+    "origin": "NMRexp-derived corpora curated separately for each nucleus, with patch lists and model splits. The ³¹P corpus also incorporates Ilm-NMR-P31. Training subsets and assignments are specific to each model.",
+    "references": [
+      {
+        "text": "Data release",
+        "url": "https://researchdata.tuwien.ac.at/records/3grjr-bv496"
+      },
+      {
+        "text": "Curation and sources",
+        "url": "https://github.com/KratenaLab/simply2d/blob/main/curation/heteronuclei/README.md"
+      }
+    ]
+  },
+  {
+    "id": "simply2d-ol500",
+    "name": "OL500 · Simply2D benchmark",
+    "size": {
+      "count": 500,
+      "unit": "compounds"
+    },
+    "kind": "Experimental ¹³C and ¹H",
+    "origin": "Recent Organic Letters compounds excluded from Simply2D training. Provides ¹³C data for 500 compounds and ¹H data for 482 of them.",
+    "references": [
+      {
+        "text": "Benchmark release",
+        "url": "https://researchdata.tuwien.ac.at/records/3grjr-bv496"
+      }
+    ]
+  },
+  {
+    "id": "simply2d-np400",
+    "name": "NP400 · Simply2D benchmark",
+    "size": {
+      "count": 400,
+      "unit": "natural products"
+    },
+    "kind": "Experimental atom-assigned ¹³C",
+    "origin": "Natural products with atom-assigned ¹³C shifts, held outside Simply2D training for external evaluation.",
+    "references": [
+      {
+        "text": "Benchmark release",
+        "url": "https://researchdata.tuwien.ac.at/records/3grjr-bv496"
+      }
+    ]
+  },
+  {
+    "id": "nimis-synthetic-mixtures",
+    "name": "NIMIS · synthetic ¹H mixtures",
+    "derivedFrom": "nmrexp",
+    "size": {
+      "count": 158005,
+      "unit": "reported training mixtures"
+    },
+    "kind": "Simulated mixtures of experimental component peak lists",
+    "origin": "Artificial mixtures assembled from NMRexp spectra of molecules with up to 20 heavy atoms. Peak labels identify the source component. Held-out molecules are used for evaluation. The repository documents the mixture format, but its dataset-download link remains a placeholder.",
+    "references": [
+      {
+        "text": "Study",
+        "url": "https://arxiv.org/abs/2611.25629"
+      },
+      {
+        "text": "Data description",
+        "url": "https://github.com/annamarijasumrova/NIMIS/blob/main/README.md"
+      }
+    ]
+  },
+  {
+    "id": "hsqc-atlas-experimental",
+    "name": "HSQC-Atlas · experimental database",
+    "size": null,
+    "kind": "Experimental ¹H–¹³C HSQC",
+    "origin": "Plant natural-product HSQC peak lists extracted from literature tables, text and images, with structures, paper references and plant metadata. Counts distinguish spectra, cross-peaks and structures, identified by full InChIKey. The released database uses CC BY-SA 4.0.",
+    "references": [
+      {
+        "text": "Study",
+        "url": "https://doi.org/10.26434/chemrxiv.15012960/v1"
+      },
+      {
+        "text": "Database and reproduction data",
+        "url": "https://doi.org/10.5281/zenodo.24566285"
+      },
+      {
+        "text": "Scope and format",
+        "url": "https://github.com/enveda/HSQC-Atlas/blob/main/README.md"
+      }
+    ]
+  },
+  {
+    "id": "hsqc-atlas-simulated-plants",
+    "name": "HSQC-Atlas · simulated plant reference spectra",
+    "size": null,
+    "kind": "MestReNova-predicted HSQC",
+    "origin": "Predicted spectra for COCONUT plant natural products and HSQC-Atlas structures form the retrieval library. Model pretraining uses the simulated training split of the COCONUT plant subset, followed by fine-tuning on measured training spectra.",
+    "references": [
+      {
+        "text": "Data release",
+        "url": "https://doi.org/10.5281/zenodo.24566285"
+      },
+      {
+        "text": "Pretraining configuration",
+        "url": "https://github.com/enveda/HSQC-Atlas/blob/main/hsqc_atlas/model/configs/fp_only_plants.yaml"
+      },
+      {
+        "text": "Fine-tuning configuration",
+        "url": "https://github.com/enveda/HSQC-Atlas/blob/main/hsqc_atlas/model/configs/paper_finetune.yaml"
+      }
+    ]
+  },
+  {
+    "id": "blind-literature-training",
+    "name": "BLIND literature training corpus",
+    "size": {
+      "count": 5500000,
+      "unit": "experimental spectra (author-reported lower bound)"
+    },
+    "kind": "Experimental ¹H/¹³C NMR",
+    "origin": "The authors describe training exclusively on more than 5.5 million experimental spectra extracted from the chemical literature. This is a spectrum count. Unique structures, source-archive identity, public data release and train/validation/test partitions were not established from the accessible abstract.",
+    "references": [
+      {
+        "text": "Preprint",
+        "url": "https://doi.org/10.26434/chemrxiv.15006080/v1"
+      },
+      {
+        "text": "Authors' abstract",
+        "url": "https://www.researchgate.net/publication/409520647_Bimodal_Learning_from_Imperfect_NMR_Data_BLIND_A_chemistry-ignorant_model_for_autonomous_structure_elucidation_from_NMR"
+      }
+    ]
+  },
+  {
+    "id": "ailsa-reference-db",
+    "name": "AILSA reference database",
+    "size": {
+      "count": 1113527,
+      "unit": "reference entries",
+      "asOf": "December 2026"
+    },
+    "kind": "Predicted + experimental ¹³C",
+    "origin": "Combines 1,080,183 cleaned COCONUT structures with 33,344 NMRShiftDB entries. Predicted ¹³C shifts are available for 1,075,213 COCONUT structures through shiftpred 1.2.0. The NMRShiftDB entries carry experimental ¹³C shifts. Used for dereplication, HOSE-code statistics and candidate ranking.",
+    "references": [
+      {
+        "text": "Database release",
+        "url": "https://doi.org/10.6084/m9.figshare.31073554"
+      },
+      {
+        "text": "Composition and provenance",
+        "url": "https://github.com/steinbeck/ailsa/blob/master/README.md#reference-database"
+      },
+      {
+        "text": "Predicted COCONUT shifts",
+        "url": "https://doi.org/10.5281/zenodo.24872451"
+      }
+    ]
+  },
+  {
+    "id": "ailsa-nmrxiv-eval",
+    "name": "AILSA nmrXiv CASE evaluation",
+    "size": {
+      "count": 256,
+      "unit": "runnable NMR datasets"
+    },
+    "kind": "Experimental 1D/2D NMR and molecular formula",
+    "origin": "Evaluation on 256 runnable nmrXiv datasets, supplying Bruker spectra and molecular formula. The authors identify 14 nonblind cases, leaving a 242-case blind subset. Dereplication is disabled for CASE evaluation. Scoring assesses constitution and treats canonical tautomers as equivalent.",
+    "references": [
+      {
+        "text": "Benchmark protocol",
+        "url": "https://github.com/steinbeck/ailsa/blob/master/docs/BENCHMARK.md"
+      },
+      {
+        "text": "Benchmark explorer",
+        "url": "https://steinbeck.github.io/ailsa-benchmark/"
+      }
+    ]
+  },
+  {
+    "id": "checkhnmr-development",
+    "name": "checkHNMR main development corpus",
+    "size": {
+      "count": 15723,
+      "unit": "¹H NMR descriptions"
+    },
+    "kind": "Experimental literature descriptions for rule development",
+    "origin": "15,723 descriptions (15,354 distinct) from 1,583 PubMed Central articles in four journals, published in 2024–2025. Earlier versions also used six other articles and 982 Organic Letters 2026 descriptions. The data informed parsing and checking rules, so they cannot establish accuracy on unseen articles.",
+    "references": [
+      {
+        "text": "Preprint, pp. 18–19",
+        "url": "https://doi.org/10.3762/bxiv.2026.45.v1"
+      },
+      {
+        "text": "Article lists",
+        "url": "https://github.com/ArturEshtukov-Sheglov/checkHNMR/tree/main/docs/development_data"
+      }
+    ]
+  },
+  {
+    "id": "checkhnmr-synthetic-tests",
+    "name": "checkHNMR generated stress tests",
+    "size": null,
+    "kind": "Synthetic ¹H descriptions with known answers",
+    "origin": "Four generators test formatting variation, first-order spin systems, structure-based descriptions and recombination of published writing styles. The paper reports nominally 100,000 descriptions per test, with exclusions and additional seeds listed separately. These generated cases assess software behavior.",
+    "references": [
+      {
+        "text": "Preprint, Table 2",
+        "url": "https://doi.org/10.3762/bxiv.2026.45.v1"
+      },
+      {
+        "text": "Test generators",
+        "url": "https://github.com/ArturEshtukov-Sheglov/checkHNMR/tree/main/tests"
+      }
+    ]
+  },
+  {
+    "id": "nmrshiftsearch-reference-index",
+    "name": "nmrshiftsearch combined reference index",
+    "size": {
+      "count": 1900000,
+      "unit": "unique compounds",
+      "approximate": true
+    },
+    "kind": "Experimental NMR shift lookup database",
+    "origin": "Merged lookup data from NP-MRD, NMRBank, NMRexp and Fulmer et al. impurity tables. NP-MRD contributes experimental shifts only. Peak ranges are averaged and suspected malformed entries are filtered. Coverage spans ¹H, ¹³C, ¹⁹F, ³¹P, ¹¹B and ²⁹Si.",
+    "references": [
+      {
+        "text": "Index and processing",
+        "url": "https://github.com/greenwoodad/nmrshiftsearch/blob/main/README.md"
+      },
+      {
+        "text": "NP-MRD",
+        "url": "https://np-mrd.org/"
+      },
+      {
+        "text": "NMRBank",
+        "url": "https://doi.org/10.1039/D4SC08802F"
+      },
+      {
+        "text": "NMRexp",
+        "url": "https://doi.org/10.1038/s41597-025-06245-5"
+      },
+      {
+        "text": "Impurity reference",
+        "url": "https://doi.org/10.1021/om100106e"
+      }
+    ]
   }
 ]
   </script>
@@ -3820,7 +4871,8 @@
       });
       if (!method.datasets.length) uses.textContent = "—";
       row.append(uses);
-      for (const entries of [method.code, method.checkpoints]) {
+      for (const field of ["code", "checkpoints"]) {
+        const entries = method[field];
         const td = document.createElement("td");
         if (entries.length) {
           links(td, entries);
@@ -3828,12 +4880,22 @@
             const entry = entries.find(value => value.text === anchor.textContent);
             if (entry && entry.releaseVerification === "unverified") {
               anchor.textContent += " (unverified)";
-              anchor.title = "Upstream README cites two conflicting Zenodo deposit IDs";
+              anchor.title = entry.releaseNote || "Checkpoint availability is reported by the authors and has not been verified";
             } else if (entry && entry.codeRef) {
               anchor.title = "Requires code branch: " + entry.codeRef;
             }
           }
         } else td.textContent = "—";
+        if (field === "code" && method.availabilityNote) {
+          const note = document.createElement("p");
+          note.className = "availability-note";
+          note.textContent = method.availabilityNote;
+          if (method.availabilitySource) {
+            note.append(document.createTextNode(" "));
+            note.append(link("Details", method.availabilitySource));
+          }
+          td.append(note);
+        }
         row.append(td);
       }
       for (const field of ["size", "parameters"]) {
@@ -3897,3 +4959,4 @@
   </script>
 </body>
 </html>
+
