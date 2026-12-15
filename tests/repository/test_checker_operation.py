@@ -1620,7 +1620,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         for (relative_name, rejected_input) in (
             ('model/binding.py', 'Selected source differs from commit'),
-            ('pyproject.toml', 'dependency inputs'),
+            ('pyproject.toml', r'dependency inputs .*pyproject\.toml'),
             ('pylock.toml', 'complete environment lock'),
             ('os-packages.lock', 'OS package lock'),
         ):
@@ -1696,11 +1696,12 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         shutil.rmtree(published_run)
 
-        with self.assertRaises(ValueError) as refusal:
+        with self.assertRaises(image_build.NoMatchingBuildError) as refusal:
             image_build.current_build_image(project, 'worker', engine, selection_run=selection())
 
         self.assertIn('candidate_count=0', str(refusal.exception))
-        self.assertIn('rejection_reasons=[]', str(refusal.exception))
+        self.assertIn('No successful build was retained', str(refusal.exception))
+        self.assertNotIn('First failed checks', str(refusal.exception))
 
     def test_current_image_compares_borrowed_bytes_and_consumed_facts_without_run_names(self):
         (project, engine, expected, build_run, selection) = self.current_image_fixture()
@@ -1804,7 +1805,8 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
             selected()
 
-    def test_deployment_profiles_and_override_derive_the_actual_unique_role_mapping(self):
+    def test_deployment_profiles_and_override_derive_the_actual_unique_role_mapping(self) -> None:
+        """Shared services use one selected ID and external images keep their own."""
         auxiliary = 'sha256:' + 'c' * 64
 
         declarations = {
@@ -1836,13 +1838,15 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             sorted((selection_run / 'inputs/image-selection/profiles.argv').read_bytes().decode().split('\0')[:-1]),
         )
 
-        for (profile, image) in expected_ids.items():
-            profile_directory = selection_run / 'inputs/image-selection' / profile
+        write_record(selection_run / 'inputs/request.json', {'engine': 'unix:///fixture.sock'})
+        write_record(selection_run / 'inputs/image-selection/target.json', {'target': {}})
 
-            profile_directory.mkdir()
-            (profile_directory / 'image.id').write_text(image + '\n')
+        with patch.object(image_build, 'current_build_image', autospec=True) as select_image:
+            select_image.side_effect = lambda _root, profile_name, _engine, **_options: expected_ids[profile_name]
 
-        image_build.main(['deployment-image-override', str(selection_run)])
+            image_build.main(['deployment-image-override', str(selection_run)])
+
+        self.assertCountEqual(expected_ids, [call.args[1] for call in select_image.call_args_list])
 
         self.assertEqual(
             {

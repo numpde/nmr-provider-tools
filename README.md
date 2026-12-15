@@ -378,6 +378,14 @@ publishing Hello or running a Job. Model correctness and live API acceptance
 remain separate evidence. `make config` only renders Compose and does not run
 this admission.
 
+If a retained build is missing or out of date, `qualify` and `up` list the
+affected services and the first failed input checks for each unmatched
+profile. The operation keeps this report in `logs/image-selection.log`.
+Run `make build` once per unmatched profile with the same Docker
+context. Supply `WHEELHOUSE` for profiles with a package environment. Then
+repeat `make qualify`. A matching record still needs engine inspection and
+startup checks. Unreadable inputs or corrupt evidence stop selection immediately.
+
 Normal `make up` keeps domain admission, then compares complete service
 membership, selected immutable images, declarations and bounded startup-file
 identities. An identical deployment returns without another provider stop or

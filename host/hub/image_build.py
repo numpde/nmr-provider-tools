@@ -10,6 +10,7 @@ import json
 import os
 import re
 import reprlib
+import shlex
 import stat
 import sys
 from copy import deepcopy
@@ -1065,12 +1066,28 @@ def _package_image_inputs(repository_root: Path, service: dict[str, Any]) -> dic
     )
 
 
+class NoMatchingBuildError(ValueError):
+    """No retained build matches the current inputs of a declared profile."""
+
+
+def _selection_directory(operation_run: Path, profile_name: str) -> Path:
+    if not (profile_name and (Path(profile_name).name == profile_name) and (profile_name not in ('.', '..'))):
+        raise ValueError(f'Cannot select {profile_name=}: expected one local profile name')
+
+    profile_directory = operation_run / 'inputs/image-selection' / profile_name
+
+    profile_directory.mkdir(parents=True, exist_ok=True)
+
+    return profile_directory
+
+
 def current_build_image(
     repository_root: Path,
     profile_name: str,
     engine_endpoint: str,
     *,
     selection_run: Path,
+    bake_targets: dict[str, Any] | None = None,
     provenance_path: Path | None = None,
 ) -> str:
     """Select a published image whose actual role inputs still match this call.
@@ -1080,12 +1097,13 @@ def current_build_image(
     source, recipe or dependencies cannot fall back to an unrelated success.
     """
 
-    if not (profile_name and (Path(profile_name).name == profile_name) and (profile_name not in ('.', '..'))):
-        raise ValueError(f'Cannot select build profile {profile_name!r}: expected one local profile name')
-
     selection_inputs = selection_run / 'inputs'
-    current_directory = selection_inputs / 'image-selection' / profile_name
-    current_target = read_record(current_directory / 'target.json')['target'][profile_name]
+    current_directory = _selection_directory(selection_run, profile_name)
+
+    if bake_targets is None:
+        bake_targets = read_record(current_directory / 'target.json')['target']
+
+    current_target = bake_targets[profile_name]
     current_service = read_record(selection_inputs / 'images.json')['x-build-targets'][profile_name]
     current_request = read_record(selection_inputs / 'request.json')
     current_hub = read_pin(repository_root / 'hub/release.json')
@@ -1190,11 +1208,17 @@ def current_build_image(
                     rejected_inputs.add('base image')
                     continue
 
-                if any(
-                    (artifacts.digest(repository_root / name) != expected)
-                    for (name, expected) in package_inputs['input_hashes'].items()
-                ):
-                    rejected_inputs.add('dependency inputs')
+                changed_dependency = next(
+                    (
+                        dependency_path
+                        for (dependency_path, expected_digest) in package_inputs['input_hashes'].items()
+                        if artifacts.digest(repository_root / dependency_path) != expected_digest
+                    ),
+                    None,
+                )
+
+                if changed_dependency is not None:
+                    rejected_inputs.add(f'dependency inputs ({changed_dependency=})')
                     continue
 
                 if artifacts.digest(repository_root / package_inputs['lock']) != package_inputs['previous_lock_sha256']:
@@ -1304,10 +1328,17 @@ def current_build_image(
     host_release = current_hub['version']
     rejection_reasons = sorted(rejected_inputs)
 
-    raise ValueError(
-        f'Cannot select {profile_name=}: no successful retained image matches its current source, recipe and dependency inputs. '
-        f'{candidate_count=}, {host_release=}. First failed checks, grouped across candidates: {rejection_reasons=}. '
-        f'Build this declared profile with the current inputs before using it.'
+    diagnosis = (
+        f'First failed checks across candidates: {rejection_reasons=}.'
+        if candidate_count
+        else 'No successful build was retained for this profile on the selected engine.'
+    )
+
+    raise NoMatchingBuildError(
+        f'Cannot select {profile_name=}: no successful retained image matches the current inputs. '
+        f'{candidate_count=}, {host_release=}. {diagnosis} '
+        f'Run make build PROFILE={shlex.quote(profile_name)} with the same DOCKER_CONTEXT'
+        + (' and a complete WHEELHOUSE.' if current_package is not None else '.')
     )
 
 
@@ -1345,7 +1376,7 @@ def deployment_image_override(service_profiles: dict[str, str], profile_images: 
 
 
 def _deployment_selection_profiles(operation_run: Path) -> None:
-    """Project the rendered service graph for the shell's current-image selection."""
+    """Select the unique Bake targets for the rendered services."""
     inputs = operation_run / 'inputs'
     selection = inputs / 'image-selection'
 
@@ -1362,10 +1393,42 @@ def _deployment_selection_override(operation_run: Path) -> None:
     selection = inputs / 'image-selection'
     services = read_record(selection / 'services.json')
 
-    profile_images = {
-        profile: read_image_id(selection / profile / 'image.id')
-        for profile in dict.fromkeys(services.values())
-    }
+    profile_images = {}
+    misses = []
+
+    if services:
+        engine_endpoint = read_record(inputs / 'request.json')['engine']
+        bake_targets = read_record(selection / 'target.json')['target']
+
+        for profile_name in dict.fromkeys(services.values()):
+            try:
+                profile_images[profile_name] = current_build_image(
+                    operation_run.parent.parent,
+                    profile_name,
+                    engine_endpoint,
+                    selection_run=operation_run,
+                    bake_targets=bake_targets,
+                )
+            except NoMatchingBuildError as missing_build:
+                affected_services = [
+                    service_name
+                    for (service_name, build_profile) in services.items()
+                    if build_profile == profile_name
+                ]
+
+                misses.append(f'{affected_services=}. {missing_build}')
+
+    if misses:
+        matched_profiles = list(profile_images)
+        report = f'Cannot select deployment images. Input checks passed for {matched_profiles=}.\n' + '\n'.join(misses)
+        selection_error = NoMatchingBuildError(report)
+
+        try:
+            (operation_run / 'logs/image-selection.log').write_text(report + '\n')
+        except OSError as log_error:
+            raise log_error from selection_error
+
+        raise selection_error
 
     rendered = read_record(inputs / 'rendered.json')
     override = deployment_image_override(services, profile_images)
@@ -1706,6 +1769,15 @@ def main(phase_arguments: list[str]) -> None:
             print(image_identity.acquired_image(Path(repository_directory), engine_endpoint, image_reference))
         case ['selected-image', repository_directory, profile_name, engine_endpoint]:
             print(selected_build_image(Path(repository_directory), profile_name, engine_endpoint))
+        case ['image-profile', operation_directory, profile_name]:
+            operation_run = Path(operation_directory)
+            selected_service = read_record(operation_run / 'inputs/images.json')['x-build-targets'][profile_name]
+            profile_directory = _selection_directory(operation_run, profile_name)
+
+            artifacts.write_arguments(
+                profile_directory / 'profiles.argv',
+                [profile_name] if 'build' in selected_service else []
+            )
         case ['current-image', repository_directory, operation_directory, profile_name, engine_endpoint]:
             print(
                 current_build_image(
@@ -1864,4 +1936,7 @@ def main(phase_arguments: list[str]) -> None:
 
 
 if __name__ == '__main__':
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except NoMatchingBuildError as missing_build:
+        raise SystemExit(str(missing_build)) from missing_build

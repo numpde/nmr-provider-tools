@@ -129,7 +129,7 @@ printf 'unreachable\n' > "$root/after-owner"
             path.parent.mkdir(exist_ok=True)
             path.write_text(content)
 
-        self.environment.update(TEST_SOURCES=json.dumps(sources), TEST_BUILD_TARGET=json.dumps(self.bake_target))
+        self.environment['TEST_SOURCES'] = json.dumps(sources)
 
         build_run = allocate_run(
             self.root,
@@ -444,6 +444,43 @@ printf 'unreachable\n' > "$root/after-owner"
                 for command in self.commands()
             ),
         )
+
+    def test_missing_builds_are_reported_together_before_deployment_effects(self) -> None:
+        """Keep a valid selection private when other profiles need a build."""
+        image_declarations = read_record(self.root / 'compose/images.yaml')
+        service_graph = read_record(self.root / 'rendered.json')
+
+        for missing_profile in ('reader', 'worker'):
+            image_reference = f'{missing_profile}:fixture'
+
+            image_declarations['x-build-targets'][missing_profile] = {
+                'image': image_reference,
+                'build': self.bake_target | {'args': {'ROLE': missing_profile}},
+            }
+
+            service_graph['services'][missing_profile] = {'image': image_reference}
+
+        service_graph['services']['second-reader'] = service_graph['services']['reader']
+
+        write_record(self.root / 'compose/images.yaml', image_declarations)
+        write_record(self.root / 'rendered.json', service_graph)
+
+        deployment_attempt = self.execute(TEST_CONTAINERS=DEPLOYED_IDS)
+
+        self.assertNotEqual(0, deployment_attempt.returncode)
+        report = (self.run_directory() / 'logs/image-selection.log').read_text()
+
+        self.assertIn(report, deployment_attempt.stderr)
+        self.assertIn("matched_profiles=['provider']", report)
+        self.assertIn("affected_services=['reader', 'second-reader']", report)
+        self.assertIn('make build PROFILE=reader', report)
+        self.assertIn('make build PROFILE=worker', report)
+        self.assertNotIn('make build PROFILE=provider', report)
+        deployment_inputs = self.run_directory() / 'inputs'
+
+        self.assertFalse((deployment_inputs / 'images.override.json').exists())
+        self.assertFalse((deployment_inputs / 'image-selection/deployment.json').exists())
+        self.assertFalse(any((set(engine_call) & {'create', 'ps', 'stop', 'up'}) for engine_call in self.commands()))
 
     def test_qualification_runs_admission_on_selected_images_without_service_effects(self) -> None:
         """The normal qualification target probes real grants without touching a deployment."""

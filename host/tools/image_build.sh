@@ -16,36 +16,29 @@ image_capture_declaration() {
     mv -- "$declaration.partial" "$declaration"
 }
 
-image_current_inputs() {
-    # The caller's captured Compose declaration owns profile membership. Bake
-    # separately supplies each built profile's authored recipe.
-    local image_profile=$1 declaration_root=${2-$operation_project_root} selection_directory has_build
-    image_capture_declaration "$declaration_root" || return "$?"
-    selection_directory=$operation_record_run/inputs/image-selection/$image_profile
-    mkdir -p -- "$selection_directory"
-    has_build=$(python3 -I -S -B -c \
-        'import json,sys; print("yes" if "build" in json.load(open(sys.argv[1]))["x-build-targets"][sys.argv[2]] else "no")' \
-        "$operation_record_run/inputs/images.json" "$image_profile") || return "$?"
-    if [[ $has_build == yes ]]; then
-        operation_call 'render current image target' 30 stdio "${engine[@]}" buildx bake \
-            -f "$declaration_root/compose/images.yaml" --print "$image_profile" \
-            > "$selection_directory/target.json"
+image_render_targets() {
+    local declaration_root=$1 selection=$2
+    local -a image_profiles=()
+    mapfile -d '' -t image_profiles < "$selection/profiles.argv" || return "$?"
+    # With no explicit targets Bake would render its default group.
+    if ((${#image_profiles[@]})); then
+        operation_call 'render current image targets' 30 stdio "${engine[@]}" buildx bake \
+            -f "$declaration_root/compose/images.yaml" --print -- "${image_profiles[@]}" > "$selection/target.json"
     fi
 }
 
+image_current_inputs() {
+    local image_profile=$1 declaration_root=${2-$operation_project_root} run=$operation_record_run
+    image_capture_declaration "$declaration_root" || return "$?"
+    package_project image-profile "$run" "$image_profile" || return "$?"
+    image_render_targets "$declaration_root" "$run/inputs/image-selection/$image_profile"
+}
+
 image_select_deployment() {
-    # One admitted image set serves the operation's probes and final Compose
-    # override. Membership comes from its retained rendered deployment graph.
-    local image_profile run=$operation_record_run root=$operation_project_root
-    local -a image_profiles=()
-    image_capture_declaration "$root"
-    package_project deployment-profiles "$run"
-    mapfile -d '' -t image_profiles < "$run/inputs/image-selection/profiles.argv"
-    for image_profile in "${image_profiles[@]}"; do
-        image_current_inputs "$image_profile"
-        package_project current-image "$root" "$run" "$image_profile" "$NMR_SELECTED_DOCKER_ENDPOINT" \
-            > "$run/inputs/image-selection/$image_profile/image.id"
-    done
+    local run=$operation_record_run root=$operation_project_root
+    image_capture_declaration "$root" || return "$?"
+    package_project deployment-profiles "$run" || return "$?"
+    image_render_targets "$root" "$run/inputs/image-selection" || return "$?"
     package_project deployment-image-override "$run"
 }
 

@@ -260,8 +260,18 @@ if args[0] == 'compose':
         if failure == 'compose-ack-lost':
             sys.exit(7)
 elif args[:2] == ['buildx', 'bake']:
-    assert ('--print' in args) and (args[-1] == 'provider')
-    print(json.dumps({'target': {'provider': json.loads(os.environ['TEST_BUILD_TARGET'])}}))
+    assert '--print' in args
+    requested_profiles = args[args.index('--') + 1 :]
+    build_declarations = json.loads(pathlib.Path(args[args.index('-f') + 1]).read_text())['x-build-targets']
+
+    bake_targets = {
+        profile_name: (
+            build_declarations[profile_name]['build'] | {'tags': [build_declarations[profile_name]['image']]}
+        )
+        for profile_name in requested_profiles
+    }
+
+    print(json.dumps({'target': bake_targets}))
 elif args[:2] == ['image', 'ls']:
     print('sha256:' + 'b' * 64)
     print('sha256:' + 'c' * 64)
