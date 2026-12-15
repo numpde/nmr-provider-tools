@@ -8,11 +8,9 @@ this does not infer their contents or promise a model reload from Compose up.
 import argparse
 import hashlib
 import json
-import os
-from copy import deepcopy
 from pathlib import Path
 
-from hub.deployment import inspected_containers, service_labels, service_probe, write_argv
+from hub.deployment import inspected_containers, observed_service_images, service_labels, service_probe, write_argv
 from hub.deployment_status import STATUS_LABEL, status_request
 from hub.work import read_record, run_snapshot, write_record
 
@@ -35,10 +33,8 @@ def startup_requests(operation_run: Path) -> None:
     """Project only file grants, using their normal in-container owner identity."""
     inputs = operation_run / 'inputs'
     rendered = read_record(inputs / 'rendered.json')
-    admitted = read_record(inputs / 'image-selection/deployment.json')['services']
     plans = {}
     images = []
-    roles = []
 
     for (role, service) in rendered['services'].items():
         paths = [binding['target'] for table in ('configs', 'secrets') for binding in service.get(table, [])]
@@ -66,11 +62,9 @@ def startup_requests(operation_run: Path) -> None:
             plans[role]['unavailable'] = 'undeclared-sdk'
 
         if paths:
-            roles.append(role)
-            images.append(admitted[role]['image'] if role in admitted else service['image'])
+            images.append(service['image'])
 
     write_record(inputs / 'startup-plan.json', plans)
-    write_argv(inputs / 'startup-roles.argv', roles)
     write_argv(inputs / 'startup-images.argv', images)
 
 
@@ -78,27 +72,18 @@ def startup_probes(operation_run: Path) -> None:
     """Describe isolated SDK digest probes; scientific devices stay unborrowed."""
     inputs = operation_run / 'inputs'
     plans = read_record(inputs / 'startup-plan.json')
-    roles = [os.fsdecode(role) for role in (inputs / 'startup-roles.argv').read_bytes().split(b'\0')[:-1]]
-    images = read_record(inputs / 'startup-images.json')
-
-    references = [
-        os.fsdecode(reference)
-        for reference in (inputs / 'startup-images.argv').read_bytes().split(b'\0')[:-1]
-    ]
-
     rendered = read_record(inputs / 'rendered.json')
+    roles = [role for role in rendered['services'] if plans[role]['paths']]
+    images = observed_service_images(rendered, roles, image_facts_path=inputs / 'startup-images.json')
     prefixes = []
 
-    for (index, (role, reference)) in enumerate(zip(roles, references, strict=True)):
-        image = images[reference]
-        projected = deepcopy(rendered)
+    for (index, (role, image)) in enumerate(images.items()):
+        # Digest probes keep the service's file grants and limits. They need
+        # neither the application's environment nor its accelerator requests.
+        service = rendered['services'][role].copy()
 
-        # A configuration digest needs no model accelerator. Other declared
-        # limits and file grants remain with the existing projector.
-        projected['services'][role].get('deploy', {}).pop('resources', None)
-
-        # The digest program needs file grants, not application environment.
-        projected['services'][role]['environment'] = {'PROVIDER_CORE_IN_CONTAINER': '1', 'PYTHONDONTWRITEBYTECODE': '1'}
+        service.pop('deploy', None)
+        service['environment'] = {'PROVIDER_CORE_IN_CONTAINER': '1', 'PYTHONDONTWRITEBYTECODE': '1'}
 
         prefix = 'startup-' + str(index)
         plan = plans[role]
@@ -106,7 +91,7 @@ def startup_probes(operation_run: Path) -> None:
 
         try:
             service_probe(
-                projected,
+                rendered | {'services': {role: service}},
                 role,
                 image,
                 inputs / prefix,

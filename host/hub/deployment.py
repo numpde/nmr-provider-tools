@@ -9,6 +9,8 @@ import stat
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from hub.work import read_record
+
 
 def write_argv(path: str | Path, arguments: Sequence[str]) -> None:
     """Write literal argv as NUL-separated bytes; the caller never evaluates text."""
@@ -753,7 +755,7 @@ def observed_service_images(
     image_facts_path: Path
 ) -> dict[str, dict[str, Any]]:
     """Project verified observations into the roles selected by the application."""
-    images_by_reference = json.loads(image_facts_path.read_bytes())
+    images_by_reference = read_record(image_facts_path)
 
     role_images = {}
 

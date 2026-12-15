@@ -48,6 +48,16 @@ class DeploymentIntentTests(unittest.TestCase):
             {'provider': {'config_source': '/config.toml', 'probe': 'startup-0'}, 'worker': {'config_source': None}},
         )
 
+        write_record(
+            self.run / 'inputs/startup-images.json',
+            {
+                self.model['services']['provider']['image']: {
+                    'id': self.model['services']['provider']['image'],
+                    'user': '65532:65532',
+                }
+            },
+        )
+
         self.startup('c' * 64)
 
     def startup(self, checksum: str) -> None:
@@ -170,36 +180,44 @@ class DeploymentIntentTests(unittest.TestCase):
 
         write_record(self.run / 'inputs/rendered.json', self.model)
         deployment_intent.startup_requests(self.run)
-
-        write_record(
-            self.run / 'inputs/startup-images.json',
-            {
-                self.model['services']['provider']['image']: {
-                    'id': self.model['services']['provider']['image'],
-                    'user': '65532:65532',
-                }
-            },
-        )
-
         deployment_intent.startup_probes(self.run)
         grants = (self.run / 'inputs/startup-0.grants').read_bytes()
 
         self.assertNotIn(b'private-startup-env-canary', grants)
         self.assertIn(b'PROVIDER_CORE_IN_CONTAINER=1', grants)
 
+    def test_startup_images_follow_roles_when_inspection_arguments_are_reordered(self) -> None:
+        """Reordering an inspection cannot exchange the images receiving file grants."""
+        inputs = self.run / 'inputs'
+        services = self.model['services']
+        worker = services['worker']
+        worker['configs'] = [{'source': 'provider', 'target': '/worker.toml'}]
+
+        worker['labels'] = {
+            deployment_intent.STATUS_LABEL: json.dumps({'worker': {'path': '/status', 'role': 'worker'}})
+        }
+
+        write_record(inputs / 'rendered.json', self.model)
+        deployment_intent.startup_requests(self.run)
+        inspection = inputs / 'startup-images.argv'
+        references = inspection.read_bytes().split(b'\0')[:-1]
+
+        inspection.write_bytes(b''.join((reference + b'\0') for reference in reversed(references)))
+        images = read_record(inputs / 'startup-images.json')
+        images[worker['image']] = {'id': worker['image'], 'user': '1000:1000'}
+
+        write_record(inputs / 'startup-images.json', images)
+        deployment_intent.startup_probes(self.run)
+        plans = read_record(inputs / 'startup-plan.json')
+
+        for (role, service) in services.items():
+            prefix = inputs / plans[role]['probe']
+
+            self.assertEqual(service['image'].encode() + b'\0', prefix.with_suffix('.image').read_bytes())
+
     def test_unsupported_projection_is_optional_evidence(self) -> None:
         """The existing projector may refuse a grant without vetoing deployment."""
         deployment_intent.startup_requests(self.run)
-
-        write_record(
-            self.run / 'inputs/startup-images.json',
-            {
-                self.model['services']['provider']['image']: {
-                    'id': self.model['services']['provider']['image'],
-                    'user': '65532:65532',
-                }
-            },
-        )
 
         with patch('hub.deployment_intent.service_probe', side_effect=ValueError('unsupported grant')):
             deployment_intent.startup_probes(self.run)
