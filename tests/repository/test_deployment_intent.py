@@ -1,5 +1,7 @@
 """Deployment shortcuts require current, complete per-service evidence."""
 
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 import tempfile
 import unittest
@@ -121,6 +123,46 @@ class DeploymentIntentTests(unittest.TestCase):
             '/config.toml',
             read_record(self.run / 'inputs/startup-plan.json')['provider']['config_source']
         )
+
+    def test_status_path_drift_warns_without_blocking_startup_planning(self) -> None:
+        """An inherited label can select the wrong file even when both paths are mounted."""
+        provider_service = self.model['services']['provider']
+        provider_service['volumes'] = [{'type': 'bind', 'source': '/selected', 'target': '/config', 'read_only': True}]
+        provider_service['command'] = ['--config', '/config/provider.toml', '--', '--config', 'private-child-argument']
+
+        write_record(self.run / 'inputs/rendered.json', self.model)
+
+        with redirect_stderr(StringIO()) as warnings:
+            deployment_intent.startup_requests(self.run)
+
+        self.assertIn("status_config='/config.toml' differs from startup", warnings.getvalue())
+        self.assertNotIn('private-child-argument', warnings.getvalue())
+
+        self.assertEqual(
+            '/config.toml',
+            read_record(self.run / 'inputs/startup-plan.json')['provider']['config_source']
+        )
+
+    def test_positional_provider_config_is_compared_before_probing(self) -> None:
+        """Positional providers can also inherit a stale status label."""
+        self.model['services']['provider']['command'] = ['run', '--', '/selected.toml']
+
+        write_record(self.run / 'inputs/rendered.json', self.model)
+
+        with redirect_stderr(StringIO()) as warnings:
+            deployment_intent.startup_requests(self.run)
+
+        self.assertIn('differs from startup', warnings.getvalue())
+
+    def test_status_path_requires_a_grant_even_without_launcher_options(self) -> None:
+        """A status path inside the image cannot identify a missing deployment bind."""
+        self.model['services']['provider'].pop('configs')
+        write_record(self.run / 'inputs/rendered.json', self.model)
+
+        with redirect_stderr(StringIO()) as warnings:
+            deployment_intent.startup_requests(self.run)
+
+        self.assertIn('read-only configuration grant', warnings.getvalue())
 
     def test_provider_bootstrap_change_leaves_worker_intent_stable(self) -> None:
         """Credential rotation invalidates the provider without recreating workers."""

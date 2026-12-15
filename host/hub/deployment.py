@@ -633,8 +633,14 @@ def service_probe(
     write_argv(prefix.with_suffix('.volumes'), list(dict.fromkeys(volume_names)))
 
 
+def _launcher_options(launcher_arguments: list) -> list:
+    """Exclude arguments belonging to the scientific child."""
+
+    return launcher_arguments[: launcher_arguments.index('--')] if '--' in launcher_arguments else launcher_arguments
+
+
 def _launcher_option(*, launcher_arguments: object, option: str) -> str:
-    """Read a launcher option without mistaking scientific child arguments for it."""
+    """Read a single required option from the rendered launcher."""
 
     if not isinstance(launcher_arguments, list):
         raise ValueError(f'Cannot read {option=} for capacity preflight: {type(launcher_arguments)=} must be a literal Compose argument list')
@@ -646,9 +652,7 @@ def _launcher_option(*, launcher_arguments: object, option: str) -> str:
                 f'launcher arguments must be literal strings.'
             )
 
-    launcher = (
-        launcher_arguments[: launcher_arguments.index('--')] if '--' in launcher_arguments else launcher_arguments
-    )
+    launcher = _launcher_options(launcher_arguments)
 
     option_positions = [
         argument_index
@@ -665,6 +669,32 @@ def _launcher_option(*, launcher_arguments: object, option: str) -> str:
         )
 
     return launcher[option_positions[0] + 1]
+
+
+def provider_config_warning(rendered_deployment: dict, status_config: str) -> str | None:
+    """Check declared paths without reading files or exposing launcher arguments."""
+    provider_command = rendered_deployment['services']['provider'].get('command')
+
+    match provider_command:
+        case ['run', str() as startup_config] | ['run', '--', str() as startup_config]:
+            pass
+        case list() if '--config' in _launcher_options(provider_command):
+            try:
+                startup_config = _launcher_option(launcher_arguments=provider_command, option='--config')
+            except ValueError:
+                return f'Cannot compare {status_config=} with --config. Supply one provider configuration path.'
+        case _:
+            startup_config = None
+
+    if (startup_config is not None) and (startup_config != status_config):
+        return f'Provider {status_config=} differs from startup. Align the status label with the command.'
+
+    try:
+        resolve_service_file(rendered_deployment, 'provider', status_config)
+    except ValueError:
+        return f'Provider {status_config=} needs one read-only configuration grant. Check the status label and mounts.'
+
+    return None
 
 
 def capacity_projection_request(

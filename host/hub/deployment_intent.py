@@ -8,9 +8,18 @@ this does not infer their contents or promise a model reload from Compose up.
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 
-from hub.deployment import inspected_containers, observed_service_images, service_labels, service_probe, write_argv
+from hub.deployment import (
+    inspected_containers,
+    observed_service_images,
+    provider_config_warning,
+    service_labels,
+    service_probe,
+    write_argv,
+)
+
 from hub.deployment_status import STATUS_LABEL, status_request
 from hub.work import read_record, run_snapshot, write_record
 
@@ -47,6 +56,9 @@ def startup_requests(operation_run: Path) -> None:
 
         descriptor = status_request(service_labels(service).get(STATUS_LABEL))
         config_source = descriptor.get('provider', {}).get('config')
+
+        if (role == 'provider') and config_source and (warning := provider_config_warning(rendered, config_source)):
+            sys.stderr.write(f'Warning: {warning}\n')
 
         file_identity_required = bool(paths)
 
