@@ -1,0 +1,166 @@
+Deployment configuration ownership
+==================================
+
+Decision, 2026-12-15
+--------------------
+
+Keep one complete provider.toml per deployment. Each deployment owns
+its settings, including values that currently match another deployment
+or an SDK default. Change both files when both deployments need a change.
+Each can be edited, qualified and rolled back independently.
+
+Keep the existing SDK acquisition and typed settings shared. At startup,
+ConfigurationSnapshot captures the selected document and its revision.
+ReportingSettings.load reads current reporting settings per operation.
+Neither path needs a new configuration mechanism.
+
+No migration is planned. Leave the deployment files, SDK defaults and
+Compose grants as they are.
+
+Where the repetition comes from
+-------------------------------
+
+Compared the seven ordinary localhost and production pairs. Count each
+assignment once, including fields in arrays of tables. Common counts matching
+root scalars and assignments in entirely equal top-level tables. The last
+column counts the service assignments included in Common.
+
+    Provider        Local   Common   Service
+    ChefNMR2           90       78        22
+    MolDeTr           120      106        22
+    Magnet             37       26        20
+    NMRPeak            53       45         9
+    NMRNet++           71       51        20
+    SECS               61       28        14
+    Simply2D           93       85        22
+    Total             525      419       129
+
+Simply2D differs only in [api] today. Its two CPU deployments have the
+same limits. A change in device could change the worker, memory and
+admission budgets together. SECS already illustrates why independent
+changes matter. Its interpreter migration set the transport retirement
+allowance to 10 seconds locally and 5 in production.
+
+All seven [service] pairs match. In first-parent history at the current
+paths, eight changes affected existing service tables on both sides.
+Six came from one SDK policy migration and two from earlier admission
+work. No one-sided service edit appeared where both tables existed before
+and after. This short history excludes older paths and edits outside Git.
+It gives us a reason to simplify SDK upgrades and little evidence of drift.
+
+Alternatives considered
+-----------------------
+
+Shared CPU policy
+
+    A temporary split moved 59 Simply2D assignments from [model],
+    [execution] and [service] into a shared file. Both reconstructed
+    documents matched the original values. Only the intended mounts
+    changed in the Compose renders. The split would also require two
+    sources to be selected and tracked through qualification, startup
+    and recovery. Rechecking file generations caught a concurrent edit
+    but could not identify a writer paused between two replacements.
+
+SDK defaults
+
+    Of 258 service assignments, 54 match four optional defaults at the
+    pinned provider-core tags v0.17.26 and v0.17.33. Equality today says
+    nothing about who should control a future change. Omitting a value
+    can hand that decision to a wheel upgrade. Keep explicit settings.
+
+One file per provider with named deployments
+
+    Built seven in-memory TOML documents with a shared [service] and two
+    named deployments. All 14 selections reproduced the original parsed
+    documents. Changing only the production origin left each local result
+    identical but changed every whole-file digest. A syntax error confined
+    to production prevented local parsing in each pair.
+
+    The SDK observes the full revision and file generation at startup.
+    After updating a checkout, an unrelated edit could invalidate the
+    next local up. Hashing only selected values would still leave the
+    syntax failure. Reporting, capacity checks and direct model tests
+    would also need to select the right deployment. One atomic write
+    across deployments does not justify coupling their failure modes.
+
+Concatenating TOML fragments
+
+    Local bytes followed by shared service bytes preserved the 14 parsed
+    documents. Reversing the order silently moved Magnet product_id and
+    SECS schema_id under another table. TOML also admits some split
+    subtrees, so successful parsing alone would miss conflicting ownership.
+
+Publishing a complete file before startup
+
+    A selected Git revision could supply coherent inputs. Operators would
+    then need a rule for uncommitted edits, stable mounts, live reporting,
+    failed starts, rollback and cleanup. Offline results explain the cost.
+
+    * Overlapping a new file with a directory bind failed SDK resolution
+      in all 12 directory mounts. Replacing the existing grant worked in
+      14 Compose renders and four capacity requests. Magnet also needs
+      five companion implementation files across its two deployments.
+    * A frozen copy missed a reporting edit. A separate live directory at
+      /provider-reporting worked in host projections. A path under /run
+      conflicted with the NMRNet++ tmpfs.
+    * Reusing a published directory preserved file generation. A new bind
+      path changed deployment intent. Operation completion renamed a run
+      directory and retention removed superseded inputs by simulated day
+      eight and the record by day 31. Durable mounts would need a separate
+      lifetime, including recovery after an interrupted activation.
+
+SECS path mismatch resolved in source
+-------------------------------------
+
+SECS localhost, localhost-hello, localhost-mock-index and localhost-mock-runner
+started with /config/provider.toml. The inherited status label selected
+/run/config/provider/provider.toml. The SDK found zero grants for that
+labelled path in the rendered local services. Production matched.
+
+SECS c6c4c68 aligned the command and status label. Only the four local
+labels changed in the rendered projects. Production rendered identically.
+SDK 6a9cc8de added an advisory for command disagreement or an unresolved
+read-only grant. All 17 rendered deployments passed the check and each
+deliberately stale path triggered a warning. Deployment was outside scope.
+
+Evidence limits
+---------------
+
+Offline file comparisons, SDK source inspection, disposable operation
+experiments and Compose rendering with an unreachable engine socket.
+Probe arguments used placeholder image facts. No service restart, live
+readiness, model run, API request or remote operation was exercised.
+
+Sources checked
+---------------
+
+Committed provider.toml pairs, with paired [service] changes in parentheses
+    ChefNMR2   05e60cd    (523ed3ab)
+    MolDeTr    409838b    (d0521d9c)
+    Magnet     78190158   (970f83e3, 00b1bca8)
+    NMRPeak    131d702    (50b477bc)
+    NMRNet++   3171f31    (7ca709fa, 79cd6999)
+    SECS       2215c9a    (3ced749e)
+    Simply2D   35f78e1    (new pair)
+
+SDK 4eb47446, note 171 and these SDK paths
+    packages/provider-core/src/provider_core/configuration.py
+    packages/provider-core/src/provider_core/defaults.toml
+    packages/provider-core/src/provider_core/job_service.py
+    packages/provider-core/src/provider_core/service_admission.py
+    packages/provider-core/src/provider_core/startup_file.py
+    packages/provider-core/src/provider_core/startup_identity.py
+    packages/provider-core/src/provider_core/diagnostic_reporting.py
+    packages/provider-core/src/provider_core/operational_status.py
+    host/hub/deployment.py
+    host/hub/deployment_intent.py
+    host/tools/container_operation.sh
+    host/tools/deployment.sh
+    host/hub/work.py
+    hub/bootstrap/acquisition_tool/context.py
+
+The first panel reviewed the earlier two-file runtime proposal. It scored
+single authority and maintainability 7/10, simplicity and operator effort
+5/10, revision coherence 8/10 and diagnostics and recovery 8/10. Repeated
+identity checks, local edits and unproved rollback were the main concerns.
+Those scores apply only to that proposal.
