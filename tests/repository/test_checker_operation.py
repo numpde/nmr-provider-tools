@@ -37,6 +37,7 @@ from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -
 class CheckerOperationTests(unittest.TestCase):
     def test_image_declarations_support_direct_snapshot_and_retrying_callers(self) -> None:
         """Reuse one complete declaration without mixing live and captured recipes."""
+        release_root = issued_hub(self, self.directory)['HUB_RELEASE_ROOT']
         engine_script = self.directory / 'declaration-engine.py'
 
         engine_script.write_text(r'''
@@ -59,7 +60,7 @@ else:
 ''')
 
         program = r'''set -euo pipefail
-source "$1/host/tools/image_build.sh"
+source "$1/tools/image_build.sh"
 operation_project_root=$2 operation_record_run=$3
 engine=("$4" "$5")
 operation_call() { shift 3; "$@"; }
@@ -110,7 +111,7 @@ done
                         '-c',
                         program,
                         'declaration-capture',
-                        str(ROOT),
+                        release_root,
                         str(live),
                         str(run),
                         sys.executable,
@@ -718,11 +719,17 @@ exit 23
         pool = self.directory / "transaction-pool"
         bundle = self.directory / "installed-host"
 
-        for directory in (project, pool, bundle):
-            directory.mkdir()
+        project.mkdir()
+        pool.mkdir()
+        hub_environment = issued_hub(self, project)
 
-        for owner in ('tools', 'hub', 'images'):
-            shutil.copytree(ROOT / 'host' / owner, bundle / owner)
+        # Inject faults into a private copy. Capture still verifies the
+        # untouched issued release against the checkout pin.
+        shutil.copytree(
+            hub_environment['HUB_RELEASE_ROOT'],
+            bundle,
+            ignore=shutil.ignore_patterns('acquisition-manifest.json')
+        )
 
         # This engine models build publication. Automatic retirement has its
         # own transaction tests and must not infer absence from this inventory.
@@ -730,8 +737,6 @@ exit 23
             'exit 0\n')
 
         acquisition = bundle / "acquisition_tool"
-
-        shutil.copytree(ROOT / 'packages/acquisition/acquisition_tool', acquisition)
 
         with (acquisition / "context.py").open("a") as adapter:
             adapter.write(r"""
@@ -757,8 +762,6 @@ def source_git(root, *arguments):
             }
         )
 
-        hub_environment = issued_hub(self, project)
-
         committed_sources = {
             "hub/release.json": (project / "hub/release.json").read_text(),
             "compose/images.yaml": f"""x-build-targets: &build-targets
@@ -783,7 +786,7 @@ services: *build-targets
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_text(contents)
 
-        client_source = (ROOT / "host/tools/docker_client.sh").read_text()
+        client_source = (bundle / "tools/docker_client.sh").read_text()
 
         self.assertEqual(1, client_source.count("docker_client_prepare() {"))
         client_source = client_source.replace("docker_client_prepare() {", "fixture_client_prepare() {", 1)
@@ -812,8 +815,6 @@ docker_client_prepare() {
                 }
             )
         )
-
-        shutil.copyfile(ROOT / "packages/type-requirements/src/type_requirements.py", bundle / "type_requirements.py")
 
         # Identity projection is an already qualified external port. The real
         # source verifier still admits the complete captured fixture inventory.
@@ -853,29 +854,6 @@ def publish_images(*arguments, **keywords):
 
         self.assertEqual(1, work_source.count(entrypoint))
         work_path.write_text(work_source.replace(entrypoint, publication + entrypoint))
-
-        payload_files = {}
-
-        for captured in sorted(bundle.rglob("*")):
-            if captured.is_file():
-                captured.chmod(0o644)
-
-                payload_files[captured.relative_to(bundle).as_posix()] = {
-                    "mode": 0o644,
-                    "size": captured.stat().st_size,
-                    "sha256": hashlib.sha256(captured.read_bytes()).hexdigest(),
-                }
-
-        (bundle / "acquisition-manifest.json").write_text(
-            json.dumps(
-                {
-                    "release_version": "1.2.3",
-                    "source_revision": "a" * 40,
-                    "payload_files": payload_files,
-                    "dependency_inputs": {},
-                }
-            )
-        )
 
         self.engine.write_text(r'''import hashlib, json, os, pathlib, sys, time
 if sys.argv[1:2] == ['--git']:
@@ -1040,7 +1018,6 @@ else: raise SystemExit('unsupported fake engine call '+repr(a))
                 "PROOF_ENGINE": str(self.engine),
                 "PROOF_PROJECT": str(project),
                 "PROOF_COMMITTED_SOURCE": json.dumps(committed_sources),
-                "BUILD_SOURCE_TOOLS": str(bundle / "tools"),
             }
         )
 
