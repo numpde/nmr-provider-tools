@@ -12,7 +12,7 @@ from provider_core.hello_publisher import HelloPublisher, fixed_hello_retry_poli
 from provider_core.transport import ExchangeFailed
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.api import Transport, api, reply, response_headers
-from tests.fakes.hello import receipt
+from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION, receipt
 
 
 class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
@@ -36,7 +36,7 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
 
                 permission.assert_called_once_with(failure)
 
-    def publisher(self, transport, offerings, stopping, *, description="See https://example.org/guide", **policy):
+    def publisher(self, transport, offerings, stopping, *, description=EXAMPLE_PROVIDER_DESCRIPTION, **policy):
         return HelloPublisher(
             api(transport, "https://api.example"),
             provider_ref="provider:example",

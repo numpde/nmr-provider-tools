@@ -32,6 +32,7 @@ from provider_core.scientific import Contribution, operation
 from provider_core.scientific_call import ErrorPolicy, ScientificCall
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.checkpoint_execution import RecordingDelivery
+from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION
 from tests.fakes.job_service import JobApi, no_hello_retries
 from tests.fakes.runner import RunningSupervisor
 from tests.fakes.scientific_process import Number
@@ -210,7 +211,7 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
         service = JobService(
             provider_ref="provider:example",
             display_name="Fixture",
-            description="Native host composition",
+            description=EXAMPLE_PROVIDER_DESCRIPTION,
             offerings=(
                 self.offering("runtime", shared, shared_science, Science.runtime),
                 self.offering("calculate", shared, shared_science, Science.calculate, preceding_results=preceding_results),
@@ -320,7 +321,7 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
         service = JobService(
             provider_ref="provider:example",
             display_name="Fixture",
-            description="Shared API recovery",
+            description=EXAMPLE_PROVIDER_DESCRIPTION,
             offerings=(
                 self.offering("runtime", host, science, Science.runtime),
                 self.offering("calculate", host, science, Science.calculate),

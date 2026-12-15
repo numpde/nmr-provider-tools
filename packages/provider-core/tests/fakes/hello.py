@@ -4,6 +4,8 @@ import json
 
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 
+EXAMPLE_PROVIDER_DESCRIPTION = "Local test service. See https://example.org/guide"
+
 
 def receipt(**changes):
     return (
@@ -24,7 +26,7 @@ def announcement(**changes):
     return {
         "provider_ref": "provider:example",
         "display_name": "Example provider",
-        "description": "Local test service",
+        "description": EXAMPLE_PROVIDER_DESCRIPTION,
         "analysis_offerings": (AnalysisOffering("nmr_predict", "Test analysis"),),
         **changes,
     }

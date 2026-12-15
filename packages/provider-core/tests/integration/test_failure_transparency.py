@@ -41,6 +41,7 @@ from provider_core.scientific import Contribution, operation
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.checkpoint_execution import RecordingDelivery
 from tests.fakes.conversation import endpoint, interpreter_test_limits
+from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION
 from tests.fakes.job_service import JobApi, no_hello_retries
 from tests.fakes.runner import RunningSupervisor
 
@@ -279,7 +280,7 @@ class FailureTransparencyTests(unittest.IsolatedAsyncioTestCase):
             host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 262144, 131072),
             display_name="SDK failure fixture",
-            description="No scientific provider dependency",
+            description=EXAMPLE_PROVIDER_DESCRIPTION,
             policy=JobServicePolicy(0.01, 10, 0.05, 0.01, 1),
             allowed_job_states=frozenset({'open'}),
             delivery_retry_initial_seconds=0.01,

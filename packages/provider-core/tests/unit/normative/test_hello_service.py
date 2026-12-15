@@ -1,4 +1,5 @@
 """Standalone publication withdraws actual availability before relinquishing custody."""
+
 import asyncio
 from contextlib import asynccontextmanager
 import json
@@ -13,16 +14,19 @@ from provider_core.lifetime import ProviderLifetime
 from provider_core.transport import ExchangeFailed
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.api import Transport, api, reply
-from tests.fakes.hello import receipt
+from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION, receipt
 
 
 class HelloServiceTests(unittest.IsolatedAsyncioTestCase):
     def publisher(self, transport, stopping, **callbacks):
         return HelloPublisher(
-            api(transport, 'https://api.example'), provider_ref='provider:example',
-            display_name='Publication only', description='A catalog without scientific execution',
+            api(transport, 'https://api.example'),
+            provider_ref='provider:example',
+            display_name='Publication only',
+            description=EXAMPLE_PROVIDER_DESCRIPTION,
             offerings=lambda: (AnalysisOffering('spectrum', 'Spectrum analysis'),),
-            stopping=stopping, **callbacks,
+            stopping=stopping,
+            **callbacks,
         )
 
     def offerings(self, transport):

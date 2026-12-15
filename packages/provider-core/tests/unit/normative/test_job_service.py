@@ -25,7 +25,7 @@ from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.api import Transport, api, reply as api_reply
 from tests.fakes.checkpoint_execution import RecordingDelivery, CausalDelivery
 from tests.fakes.controller import lifecycle_replies
-from tests.fakes.hello import receipt
+from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION, receipt
 from tests.fakes.job_feed import page
 from tests.fakes.job_service import JobApi, no_hello_retries
 from tests.fakes.live_analysis import LiveSession
@@ -70,7 +70,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                 host_failure_policy=HostFailurePolicy.STOP,
                 limits=LiveAttemptLimits(8, 131072, 200000, 65536),
                 display_name="Test provider",
-                description="Every offering must fit when admitted alone",
+                description=EXAMPLE_PROVIDER_DESCRIPTION,
                 policy=JobServicePolicy(0.01, 10, 1, 0.02, 1),
                 new_api=new_api,
                 new_delivery=lambda: None,
@@ -112,7 +112,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 262144, 262144, 65536),
             display_name="Test provider",
-            description="Configured admission, START and discovery policy",
+            description=EXAMPLE_PROVIDER_DESCRIPTION,
             policy=JobServicePolicy(
                 0.01,
                 10,
@@ -243,7 +243,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 262144, 131072),
             display_name="Test provider",
-            description="A serial preparation refusal and following success",
+            description=EXAMPLE_PROVIDER_DESCRIPTION,
             policy=JobServicePolicy(0.01, 10, 1, 0.02, 1),
             new_api=fixture.new_api,
             new_delivery=lambda: delivery,
@@ -546,7 +546,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 131072, 131072),
             display_name="Test provider",
-            description="A serial service with a shared consumer cooldown",
+            description=EXAMPLE_PROVIDER_DESCRIPTION,
             policy=JobServicePolicy(0.01, 10, 0.01, 0.02, 1),
             new_api=fixture.new_api,
             new_delivery=lambda: delivery,
@@ -640,7 +640,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 262144, 131072),
             display_name='Test provider',
-            description='A synthetic API provider',
+            description=EXAMPLE_PROVIDER_DESCRIPTION,
             policy=JobServicePolicy(
                 feed_seconds=0.01,
                 hello_seconds=10,
@@ -1146,7 +1146,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             limits=limits,
             maximum_preparations=preparations,
             display_name="Test",
-            description="Concurrent service fixture",
+            description=EXAMPLE_PROVIDER_DESCRIPTION,
             policy=JobServicePolicy(0.01, 10, 1, 0.02, 1),
             execution_stopping=asyncio.Event(),
             allowed_job_states=frozenset({'open'}),

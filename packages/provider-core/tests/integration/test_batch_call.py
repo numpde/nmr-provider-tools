@@ -22,6 +22,7 @@ from provider_core.payload import JsonDataclassCodec
 from provider_core.execution_setup import ExecutionSettings
 from provider_core.scientific import Contribution, operation
 from tests.fakes.checkpoint_execution import CausalDelivery
+from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION
 from tests.fakes.job_service import JobApi, no_hello_retries
 from tests.fakes.runner import RunningSupervisor
 from tests.fakes.scientific_process import Number
@@ -204,7 +205,7 @@ class NativeBatchTests(unittest.IsolatedAsyncioTestCase):
             limits=LiveAttemptLimits(3, 393216, 393216, 32768),
             maximum_preparations=2,
             display_name="Batch fixture",
-            description="Three independent jobs",
+            description=EXAMPLE_PROVIDER_DESCRIPTION,
             policy=JobServicePolicy(0.01, 10, 0.02, 0.02, 1),
             allowed_job_states=frozenset({'open'}),
             delivery_retry_initial_seconds=0.01,
