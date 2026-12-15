@@ -1,6 +1,5 @@
-"""Project checked container membership and retirement into deployment decisions."""
+"""Project Compose grants and bind container inspections to selected identities."""
 
-import argparse
 from collections.abc import Iterable, Sequence
 from contextlib import ExitStack
 import json
@@ -52,36 +51,27 @@ def service_labels(service: dict) -> dict[str, str]:
     raise ValueError(f'{type(labels)=} must describe a Compose label mapping or list of literal strings')
 
 
-def inventory(root, project, inspect_path, output):
-    root = str(Path(root).resolve(strict=True))
+def inspected_containers(*, inventory: str, observations: str, id_field: str) -> list[dict[str, Any]]:
+    """Bind one inspection to every listed container, independent of response order."""
+    container_ids = inventory.splitlines()
 
-    # Docker emits one narrowly formatted JSON object per container. This file
-    # intentionally excludes Config.Env and all other application secrets.
-    containers = [json.loads(line) for line in Path(inspect_path).read_text().splitlines() if line]
+    if not all(re.fullmatch(r'[0-9a-f]{64}', container_id) for container_id in container_ids):
+        raise ValueError('Cannot inspect containers: the engine container inventory contains an incomplete ID')
 
-    providers = []
+    observed_containers = [json.loads(observed_line) for observed_line in observations.splitlines()]
+    observed_ids = [container[id_field] for container in observed_containers]
 
-    for container in containers:
-        if (container["working_dir"] != root) or (container["project"] != project):
-            raise ValueError(f"Cannot change deployment: container {container['id']} belongs to another checkout or project")
+    listed_count = len(container_ids)
+    inspected_count = len(observed_ids)
+    unique_ids = set(container_ids)
 
-        if container["service"] == "provider":
-            providers.append(container["id"])
+    if not ((listed_count == len(unique_ids) == inspected_count) and (unique_ids == set(observed_ids))):
+        raise ValueError(
+            f'Container inspection does not cover the complete engine inventory. '
+            f'Expected one row per distinct ID, received {listed_count=} and {inspected_count=}.'
+        )
 
-    if len(providers) > 1:
-        raise ValueError("Cannot change deployment: more than one provider is present")
-
-    if containers and (not providers):
-        raise RuntimeError("Cannot change deployment: workers remain but the provider is absent, so SDK retirement is unconfirmed; inspect the retained services")
-
-    write_argv(output, providers)
-
-
-def require_stopped(path):
-    state = json.loads(Path(path).read_text())
-
-    if (state["Running"] is not False) or (state["ExitCode"] != 0):
-        raise RuntimeError(f"Provider retirement is unconfirmed: {state['Running']=}, {state['ExitCode']=}")
+    return observed_containers
 
 
 def _service_file_binding(rendered, role, container_path):
@@ -879,36 +869,3 @@ def _probe_mount(mount_kind: str, source: str, target: str, *, readonly: bool = 
         options += ',volume-nocopy'
 
     return ['--mount', options]
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="action", required=True)
-    members = commands.add_parser("inventory")
-
-    members.add_argument("root")
-    members.add_argument("rendered")
-    members.add_argument("inspect")
-    members.add_argument("output")
-    stopped = commands.add_parser("require-stopped")
-
-    stopped.add_argument("state")
-    current = commands.add_parser("is-stopped")
-
-    current.add_argument("snapshot")
-    current.add_argument("provider")
-    args = parser.parse_args()
-
-    if args.action == "inventory":
-        inventory(args.root, json.loads(Path(args.rendered).read_text())["name"], args.inspect, args.output)
-    elif args.action == "is-stopped":
-        states = [json.loads(line) for line in Path(args.snapshot).read_text().splitlines()]
-        selected = [state for state in states if state['id'] == args.provider]
-
-        raise SystemExit(0 if (len(selected) == 1) and (selected[0]['running'] is False) else 1)
-    else:
-        require_stopped(args.state)
-
-
-if __name__ == "__main__":
-    main()

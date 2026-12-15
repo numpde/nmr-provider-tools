@@ -22,6 +22,13 @@ from hub.work import allocate_run, publish_images, read_record, write_record
 from tests.repository.fixtures.hub import issued_hub
 
 ROOT = Path(__file__).resolve().parents[2]
+PROVIDER_ID = '1' * 64
+WORKER_ID = '2' * 64
+
+DEPLOYED_IDS = (
+    f'{PROVIDER_ID}\n'
+    f'{WORKER_ID}\n'
+)
 
 
 class DeploymentTests(unittest.TestCase):
@@ -97,6 +104,7 @@ printf 'unreachable\n' > "$root/after-owner"
         self.environment = dict(
             os.environ | self.hub_environment,
             TEST_ROOT=str(self.root),
+            TEST_ROLES=json.dumps({PROVIDER_ID: 'provider', WORKER_ID: 'worker'}),
             PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'],
         )
 
@@ -196,11 +204,10 @@ printf 'unreachable\n' > "$root/after-owner"
         }
 
         write_record(self.root / 'rendered.json', model)
-        (provider, worker) = ('1' * 64, '2' * 64)
 
         self.environment.update(
-            TEST_CONTAINERS=provider + '\n' + worker + '\n',
-            TEST_ROLES=json.dumps({provider: 'provider', worker: 'input-worker'}),
+            TEST_CONTAINERS=DEPLOYED_IDS,
+            TEST_ROLES=json.dumps({PROVIDER_ID: 'provider', WORKER_ID: 'input-worker'}),
         )
 
     def test_repeat_up_and_atomic_startup_change_use_current_evidence(self):
@@ -292,13 +299,13 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertTrue(any(('up' in command) for command in self.commands()))
 
     def test_up_preserves_exact_start_options_and_terminal_receipt(self) -> None:
-        result = self.execute(TEST_CONTAINERS='provider\n', TEST_MOVE_ALIAS='1')
+        result = self.execute(TEST_CONTAINERS=f'{PROVIDER_ID}\n', TEST_MOVE_ALIAS='1')
 
         self.assertEqual(0, result.returncode, result.stderr)
         commands = self.commands()
         stop = next(command for command in commands if 'stop' in command)
 
-        self.assertEqual(['--signal', 'SIGTERM', '--timeout', '-1', 'provider'], stop[stop.index('stop') + 1 :])
+        self.assertEqual(['--signal', 'SIGTERM', '--timeout', '-1', PROVIDER_ID], stop[stop.index('stop') + 1 :])
 
         self.assertEqual(
             ['-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '150'],
@@ -338,9 +345,7 @@ printf 'unreachable\n' > "$root/after-owner"
         """Both observations use one public schema, including absent health."""
         secret_canary = 'private-fixture-environment-value'
 
-        result = self.execute(TEST_CONTAINERS='provider\n'
-            'worker\n',
-            TEST_CANARY=secret_canary)
+        result = self.execute(TEST_CONTAINERS=DEPLOYED_IDS, TEST_CANARY=secret_canary)
 
         self.assertEqual(0, result.returncode, result.stderr)
         before_snapshot = self.container_snapshot('before')
@@ -363,8 +368,8 @@ printf 'unreachable\n' > "$root/after-owner"
             'intent',
         }
 
-        self.assertEqual(['provider', 'worker'], [container_state['id'] for container_state in before_snapshot])
-        self.assertEqual(['provider', 'worker'], [container_state['id'] for container_state in after_snapshot])
+        self.assertEqual([PROVIDER_ID, WORKER_ID], [container_state['id'] for container_state in before_snapshot])
+        self.assertEqual([PROVIDER_ID, WORKER_ID], [container_state['id'] for container_state in after_snapshot])
 
         for phase_snapshot in (before_snapshot, after_snapshot):
             self.assertEqual([None, 'healthy'], [container_state['health'] for container_state in phase_snapshot])
@@ -447,7 +452,7 @@ printf 'unreachable\n' > "$root/after-owner"
         (self.root / 'Makefile').write_text('REPOSITORY_ROOT := $(CURDIR)\n'
             'include hub/bootstrap/tools/hub.mk\n')
 
-        qualification = self.execute(TEST_CONTAINERS='provider\n', TEST_MOVE_ALIAS='1')
+        qualification = self.execute(TEST_CONTAINERS=f'{PROVIDER_ID}\n', TEST_MOVE_ALIAS='1')
 
         self.assertEqual(0, qualification.returncode, msg=qualification.stderr)
         self.assertEqual(['projection', 'native', 'config'], (self.root / 'probes').read_text().splitlines())
@@ -527,17 +532,41 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertFalse((unfinished_run / 'logs/containers.after.jsonl').exists())
 
     def test_worker_without_provider_and_multiple_providers_are_refused(self):
-        for containers in (
-            'worker\n',
-            'first\n'
-            'second\n'
-        ):
+        for containers in (f'{WORKER_ID}\n', f'{PROVIDER_ID}\n' + '3' * 64 + '\n'):
             with self.subTest(containers=containers):
                 self.reset_commands()
                 result = self.execute(TEST_CONTAINERS=containers)
 
                 self.assertNotEqual(0, result.returncode)
                 self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
+
+    def test_failed_planning_cannot_authorize_service_changes(self) -> None:
+        """A failed comparison, incomplete inventory or unknown state cannot justify a restart."""
+        self.enable_declared_recovery()
+
+        for (operation, failure, diagnostic) in (
+            ('up', 'lost-intent', 'desired-deployment.json'),
+            ('down', 'missing-container', 'complete engine inventory'),
+            ('down', 'unknown-state', 'boolean running state'),
+        ):
+            with self.subTest(operation=operation, failure=failure):
+                self.command[2] = operation
+
+                self.reset_commands()
+                result = self.execute(TEST_FAILURE=failure)
+
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(diagnostic, result.stderr)
+
+                self.assertFalse(
+                    any(
+                        (word in command)
+                        for command in self.commands()
+                        for word in ('stop', 'up', 'down')
+                    )
+                )
+
+                self.assertEqual('failure', read_record(self.run_directory() / 'deployment.json')['outcome'])
 
     def test_failed_retirement_or_mutation_is_not_declared_settled(self) -> None:
         self.enable_declared_recovery()
@@ -561,11 +590,12 @@ printf 'unreachable\n' > "$root/after-owner"
             {'TEST_FAILURE': 'state-inspect'},
             {'TEST_STATE': json.dumps({'Running': True, 'ExitCode': 0})},
             {'TEST_STATE': json.dumps({'Running': False, 'ExitCode': 137})},
+            {'TEST_STATE': json.dumps({'Running': False, 'ExitCode': False})},
         ):
             with self.subTest(refusal_inputs=refusal_inputs):
                 self.reset_commands()
                 (self.root / 'provider.stopped').unlink(missing_ok=True)
-                command_result = self.execute(TEST_CONTAINERS='provider\n', **refusal_inputs)
+                command_result = self.execute(TEST_CONTAINERS=f'{PROVIDER_ID}\n', **refusal_inputs)
 
                 self.assertNotEqual(0, command_result.returncode)
                 self.assertTrue(any(('stop' in command) for command in self.commands()))
@@ -635,7 +665,7 @@ printf 'unreachable\n' > "$root/after-owner"
 
     def test_down_confirms_provider_exit_and_preserves_volumes(self) -> None:
         self.command[2] = 'down'
-        result = self.execute(TEST_CONTAINERS='provider\n')
+        result = self.execute(TEST_CONTAINERS=f'{PROVIDER_ID}\n')
 
         self.assertEqual(0, result.returncode, result.stderr)
         commands = self.commands()
@@ -657,14 +687,14 @@ printf 'unreachable\n' > "$root/after-owner"
             ),
         )
 
-        self.assertEqual(['provider'], [item['id'] for item in self.container_snapshot('before')])
+        self.assertEqual([PROVIDER_ID], [item['id'] for item in self.container_snapshot('before')])
         self.assertEqual([], self.container_snapshot('after'))
         self.assertEqual('success', json.loads((self.run_directory() / 'deployment.json').read_text())['outcome'])
         self.assertFalse((self.root / 'after-owner').exists())
 
     def test_after_snapshot_failure_preserves_successful_compose_and_partial_evidence(self) -> None:
         """Readback failure keeps its partial log and the already-settled mutation."""
-        result = self.execute(TEST_FAILURE='after-inspect', TEST_CONTAINERS='provider\n')
+        result = self.execute(TEST_FAILURE='after-inspect', TEST_CONTAINERS=f'{PROVIDER_ID}\n')
 
         self.assertEqual(7, result.returncode, result.stderr)
         self.assertIn('Compose up completed.', result.stderr)
@@ -674,17 +704,30 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertEqual('0\n', (run / 'logs/up.exit-status').read_text())
         self.assertEqual(7, json.loads((run / 'deployment.json').read_text())['exit_status'])
         self.assertEqual(1, sum(('up' in command) for command in self.commands()))
-        self.assertEqual(['provider'], [item['id'] for item in self.container_snapshot('before')])
+        self.assertEqual([PROVIDER_ID], [item['id'] for item in self.container_snapshot('before')])
         self.assertFalse((run / 'logs/containers.after.jsonl').exists())
-        self.assertIn('provider', (run / 'logs/containers.after.jsonl.partial').read_text())
+        self.assertIn(PROVIDER_ID, (run / 'logs/containers.after.jsonl.partial').read_text())
         self.assertIn('cannot finish', (run / 'logs/containers.after.inspect.log').read_text())
+
+    def test_incomplete_readback_keeps_compose_success_and_partial_snapshot(self) -> None:
+        """A successful inspect exit alone cannot prove post-apply membership."""
+        result = self.execute(TEST_FAILURE='after-incomplete', TEST_CONTAINERS=DEPLOYED_IDS)
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('complete engine inventory', result.stderr)
+        self.assertIn('Compose up completed.', result.stderr)
+        run = self.run_directory()
+
+        self.assertTrue(read_record(run / 'deployment.json')['compose_completed'])
+        self.assertFalse((run / 'logs/containers.after.jsonl').exists())
+        self.assertTrue((run / 'logs/containers.after.jsonl.partial').exists())
 
     def test_down_refuses_missing_provider_and_unconfirmed_exit(self):
         self.command[2] = 'down'
 
         for values in (
-            {'TEST_CONTAINERS': 'worker\n'},
-            {'TEST_CONTAINERS': 'provider\n', 'TEST_STATE': '{"Running":false,"ExitCode":1}'},
+            {'TEST_CONTAINERS': f'{WORKER_ID}\n'},
+            {'TEST_CONTAINERS': f'{PROVIDER_ID}\n', 'TEST_STATE': '{"Running":false,"ExitCode":1}'},
         ):
             with self.subTest(values=values):
                 self.reset_commands()
@@ -694,7 +737,7 @@ printf 'unreachable\n' > "$root/after-owner"
                 self.assertFalse(any(('down' in command) for command in self.commands()))
 
     def test_foreign_project_is_refused_before_stop(self):
-        result = self.execute(TEST_CONTAINERS='provider\n', TEST_PROJECT='other')
+        result = self.execute(TEST_CONTAINERS=f'{PROVIDER_ID}\n', TEST_PROJECT='other')
 
         self.assertNotEqual(0, result.returncode)
         self.assertFalse(any(('stop' in command) for command in self.commands()))

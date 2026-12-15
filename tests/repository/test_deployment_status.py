@@ -212,9 +212,7 @@ class StructuredStatusTests(unittest.TestCase):
         path.write_text(json.dumps(rendered))
 
     def execute(self, **changes: str) -> subprocess.CompletedProcess[str]:
-        return self.fixture.execute(TEST_CONTAINERS='provider\n'
-            'worker\n',
-            **changes)
+        return self.fixture.execute(TEST_CONTAINERS=test_deployment.DEPLOYED_IDS, **changes)
 
     def test_fixed_probe_and_literal_data_cover_provider_and_worker_without_mutation(self) -> None:
         completed = self.execute(TEST_STATUS_VERSION='1!0.17.23.dev1+local')
@@ -246,6 +244,14 @@ class StructuredStatusTests(unittest.TestCase):
                 for word in ('create', 'start', 'stop', 'up', 'down')
             )
         )
+
+    def test_incomplete_inspection_never_executes_a_status_probe(self) -> None:
+        """Do not probe a subset when the engine omitted a selected container."""
+        inspection = self.execute(TEST_FAILURE='missing-container')
+
+        self.assertNotEqual(0, inspection.returncode)
+        self.assertIn('complete engine inventory', inspection.stderr)
+        self.assertFalse(any(('exec' in command) for command in self.fixture.commands()))
 
     def test_malformed_or_arbitrary_container_output_is_private_failed_evidence(self) -> None:
         secret = 'private-status-output-canary'
@@ -282,11 +288,12 @@ class StructuredStatusTests(unittest.TestCase):
         self.assertNotIn('probe', worker)
 
     def test_extra_or_foreign_containers_cannot_appear_as_a_complete_observation(self) -> None:
+        retired_id = '3' * 64
+        roles = json.loads(self.fixture.environment['TEST_ROLES']) | {retired_id: 'retired-worker'}
+
         extra = self.fixture.execute(
-            TEST_CONTAINERS='provider\n'
-                'worker\n'
-                'old-worker\n',
-            TEST_ROLES=json.dumps({'old-worker': 'retired-worker'})
+            TEST_CONTAINERS=test_deployment.DEPLOYED_IDS + retired_id + '\n',
+            TEST_ROLES=json.dumps(roles),
         )
 
         self.assertNotEqual(0, extra.returncode)

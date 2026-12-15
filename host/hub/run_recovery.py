@@ -5,33 +5,18 @@ native retirement. Complete engine borrower evidence supplements that authority;
 unrelated process names establish neither ownership nor a reason to block.
 """
 
-import json
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from hub.deployment import inspected_containers
 from hub.work import RUN_NAME, abandon_run, write_record
 
 
 def require_no_input_borrowers(*, run_directory: Path, inventory: str, observations: str) -> None:
     """Require complete selected-engine metadata and no old input mount."""
-    container_ids = inventory.splitlines()
-
-    if not all(re.fullmatch(r'[0-9a-f]{64}', container_id) for container_id in container_ids):
-        raise ValueError('Cannot reconcile a wrapper: the engine container inventory contains an incomplete ID')
-
-    observed_containers = [json.loads(observed_line) for observed_line in observations.splitlines()]
-    observed_ids = [container['Id'] for container in observed_containers]
-
-    if not (
-        (len(container_ids) == len(set(container_ids))) and
-        (len(observed_ids) == len(set(observed_ids))) and
-        (set(observed_ids) == set(container_ids))
-    ):
-        raise ValueError('Cannot reconcile a wrapper: container inspection does not cover the complete engine inventory')
-
+    observed_containers = inspected_containers(inventory=inventory, observations=observations, id_field='Id')
     retained_inputs = (run_directory / 'inputs').resolve(strict=True)
 
     for container in observed_containers:

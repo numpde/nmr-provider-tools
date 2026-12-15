@@ -718,44 +718,46 @@ operation_run untimed --network none fixture-image
             self.assertFalse((extracted / "tmp").exists())
             self.assertFalse((source / "tmp").exists())
             self.assertFalse((root / "worker-state").exists())
-            rendered = consumer / "rendered.json"
+            provider_id = "a" * 64
+            deployment = consumer / "deployment"
 
-            rendered.write_text(json.dumps({"name": "selected-project"}))
-            inspected = consumer / "containers.jsonl"
+            (deployment / "inputs").mkdir(parents=True)
+            (deployment / "logs").mkdir()
+            (deployment / "inputs/rendered.json").write_text(json.dumps({"name": "selected-project"}))
+            (deployment / "logs/containers.before.ids").write_text(provider_id + "\n")
 
-            inspected.write_text(
+            (deployment / "logs/containers.before.jsonl.partial").write_text(
                 json.dumps(
                     {
-                        "id": "selected-provider",
+                        "id": provider_id,
                         "project": "selected-project",
                         "working_dir": str(consumer),
                         "service": "provider",
+                        "running": True,
                     }
                 )
                 + "\n"
             )
 
-            providers = consumer / "providers.argv"
-
             subprocess.run(
                 [
                     sys.executable,
-                    "-I",
+                    "-E",
                     "-S",
                     "-B",
-                    str(extracted / "hub/deployment.py"),
-                    "inventory",
+                    "-m",
+                    "hub.deployment_intent",
+                    "down",
+                    str(deployment),
+                    "--root",
                     str(consumer),
-                    str(rendered),
-                    str(inspected),
-                    str(providers),
                 ],
                 cwd=extracted,
                 check=True,
                 timeout=3,
             )
 
-            self.assertEqual(b"selected-provider\0", providers.read_bytes())
+            self.assertEqual(f"stop\0{provider_id}\0".encode(), (deployment / "inputs/retirement.argv").read_bytes())
             command = [sys.executable, "-I", "-S", "-B", str(extracted / "hub/work.py"), "--root", str(consumer)]
 
             result = subprocess.run(

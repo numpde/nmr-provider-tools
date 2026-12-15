@@ -12,7 +12,7 @@ import os
 from copy import deepcopy
 from pathlib import Path
 
-from hub.deployment import service_labels, service_probe, write_argv
+from hub.deployment import inspected_containers, service_labels, service_probe, write_argv
 from hub.deployment_status import STATUS_LABEL, status_request
 from hub.work import read_record, run_snapshot, write_record
 
@@ -269,6 +269,72 @@ def converged(desired: dict, observations: list[dict]) -> bool:
     return True
 
 
+def publish_snapshot(operation_run: Path, phase: str) -> list[dict]:
+    """Keep incomplete observations partial, including after a successful mutation."""
+    snapshot = operation_run / 'logs' / f'containers.{phase}.jsonl'
+    partial = snapshot.with_suffix('.jsonl.partial')
+
+    containers = inspected_containers(
+        inventory=snapshot.with_suffix('.ids').read_text(),
+        observations=partial.read_text(),
+        id_field='id',
+    )
+
+    for container in containers:
+        if not isinstance(container['running'], bool):
+            container_id = container['id']
+
+            raise TypeError(f'Cannot admit {phase=} snapshot: {container_id=} must report a boolean running state')
+
+    partial.replace(snapshot)
+
+    return containers
+
+
+def retirement_plan(*, operation_run: Path, checkout_root: Path, starting: bool) -> list[str]:
+    """Choose the next effect only after admitting one complete Compose snapshot."""
+    inputs = operation_run / 'inputs'
+    containers = publish_snapshot(operation_run, 'before')
+    project = read_record(inputs / 'rendered.json')['name']
+    working_dir = str(checkout_root.resolve(strict=True))
+
+    for container in containers:
+        container_id = container['id']
+
+        if not ((container['working_dir'] == working_dir) and (container['project'] == project)):
+            raise ValueError(f'Cannot change deployment: {container_id=} belongs to another checkout or project')
+
+    providers = [container for container in containers if container['service'] == 'provider']
+
+    if containers and (not providers):
+        raise RuntimeError('Cannot change deployment: workers remain without a provider. Inspect the retained services before retrying.')
+
+    if len(providers) > 1:
+        provider_count = len(providers)
+
+        raise ValueError(f'Cannot change deployment: {provider_count=} exceeds one provider per project')
+
+    if starting and converged(read_record(inputs / 'desired-deployment.json'), containers):
+        return ['converged']
+
+    if not providers:
+        return ['empty']
+
+    (provider,) = providers
+
+    return ['stop' if provider['running'] else 'verify', provider['id']]
+
+
+def require_stopped(operation_run: Path) -> None:
+    """Check a fresh state observation even when the provider had already exited."""
+    state = read_record(operation_run / 'inputs/provider-state.json')
+    running = state['Running']
+    exit_code = state['ExitCode']
+
+    if not ((running is False) and (type(exit_code) is int) and (exit_code == 0)):
+        raise RuntimeError(f'Provider retirement is unconfirmed: {running=}, {exit_code=}')
+
+
 def pending(*, checkout_root: Path, operation_run: Path) -> list[str]:
     """Select only earlier unfinished deployments of this exact profile and engine."""
     current = read_record(operation_run / 'inputs/request.json')
@@ -301,10 +367,23 @@ def main() -> None:
     """Run one native planning phase without generating executable source."""
     parser = argparse.ArgumentParser(description=__doc__)
 
-    parser.add_argument('action', choices=('startup-requests', 'startup-probes', 'prepare', 'converged', 'pending'))
+    parser.add_argument(
+        'action',
+        choices=(
+            'startup-requests',
+            'startup-probes',
+            'prepare',
+            'up',
+            'down',
+            'status',
+            'after',
+            'require-stopped',
+            'pending',
+        ),
+    )
+
     parser.add_argument('run', type=Path)
     parser.add_argument('--root', type=Path)
-    parser.add_argument('--snapshot', type=Path)
     arguments = parser.parse_args()
 
     match arguments.action:
@@ -317,10 +396,18 @@ def main() -> None:
         case 'pending':
             for name in pending(checkout_root=arguments.root, operation_run=arguments.run):
                 print(name)
-        case 'converged':
-            observations = [json.loads(line) for line in arguments.snapshot.read_text().splitlines()]
+        case 'up' | 'down':
+            plan = retirement_plan(
+                operation_run=arguments.run,
+                checkout_root=arguments.root,
+                starting=(arguments.action == 'up')
+            )
 
-            raise SystemExit(0 if converged(read_record(arguments.run / 'inputs/desired-deployment.json'), observations) else 1)
+            write_argv(arguments.run / 'inputs/retirement.argv', plan)
+        case 'status' | 'after':
+            publish_snapshot(arguments.run, arguments.action)
+        case 'require-stopped':
+            require_stopped(arguments.run)
 
 
 if __name__ == '__main__':

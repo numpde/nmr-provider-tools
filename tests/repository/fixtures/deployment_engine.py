@@ -215,6 +215,11 @@ if args[0] == 'compose':
 
         print((declarations if str(declarations) in args else root / 'rendered.json').read_text())
     elif 'ps' in args:
+        if failure == 'lost-intent':
+            override_path = pathlib.Path(args[args.index('-f') + 1])
+
+            (override_path.parent / 'desired-deployment.json').unlink()
+
         if (root / 'compose.completed').exists():
             if (root / 'compose.completed').read_text() != 'down':
                 print(os.environ.get('TEST_AFTER_CONTAINERS', os.environ.get('TEST_CONTAINERS', '')), end='')
@@ -316,15 +321,7 @@ elif args[:2] == ['container', 'inspect']:
         print(json.dumps(json.loads(os.environ.get('TEST_STATE', '{"Running":false,"ExitCode":0}'))))
     else:
         for identifier in args[4:]:
-            service = (
-                json
-                .loads(os.environ.get('TEST_ROLES', '{}'))
-                .get(
-                    identifier,
-                    'worker' if identifier == 'worker' else 'provider'
-                )
-            )
-
+            service = json.loads(os.environ['TEST_ROLES']).get(identifier, 'provider')
             model = root / 'project.applied.json'
 
             declaration = json.loads((model if model.exists() else root / 'rendered.json').read_text())['services'].get(
@@ -353,6 +350,14 @@ elif args[:2] == ['container', 'inspect']:
                 print(json.dumps({'Id': identifier, 'Labels': labels, 'Mounts': mounts}))
                 continue
 
+            if (failure == 'missing-container') and (service != 'provider'):
+                continue
+
+            if (failure == 'after-incomplete') and (root / 'compose.completed').exists():
+                continue
+
+            running = not ((service == 'provider') and (root / 'provider.stopped').exists())
+
             print(
                 json.dumps(
                     {
@@ -362,16 +367,14 @@ elif args[:2] == ['container', 'inspect']:
                         'service': service,
                         'name': '/' + identifier,
                         'image': declaration.get('image') if model.exists() else 'sha256:' + 'a' * 64,
-                        'status': 'exited'
-                        if (service == 'provider') and (root / 'provider.stopped').exists()
-                        else 'running',
-                        'running': not ((service == 'provider') and (root / 'provider.stopped').exists()),
+                        'status': 'running' if running else 'exited',
+                        'running': None if failure == 'unknown-state' else running,
                         'exit_code': 0,
                         'restarts': 0,
                         'started_at': '2026-12-04T00:01:00Z'
                         if (root / 'compose.completed').exists()
                         else '2026-12-04T00:00:00Z',
-                        'health': 'healthy' if identifier == 'worker' else None,
+                        'health': 'healthy' if service == 'worker' else None,
                         'status_descriptor': declaration.get('labels', {}).get('io.nmr-provider-tools.status'),
                         'intent': declaration.get('labels', {}).get('io.nmr-provider-tools.deployment-intent'),
                     }

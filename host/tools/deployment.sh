@@ -69,13 +69,13 @@ _deployment_client() {
     if [[ ${1-} == --effect ]]; then effect_options=(--effect); shift; fi
     operation_call --controller "${effect_options[@]}" 'deployment client' untimed stdio "${engine[@]}" "$@"
 }
-_deployment_facts() { deployment_plan python3 -B "$deployment_tools/../hub/deployment.py" "$@"; }
+_deployment_intent() { deployment_plan python3 -B -m hub.deployment_intent "$1" "$run" "${@:2}"; }
 
 _deployment_snapshot() {
     local phase=$1
     local prefix="$run/logs/containers.$phase"
     local -a selected
-    _deployment_client "${compose[@]}" ps --all --quiet > "$prefix.ids" 2> "$prefix.ps.log"
+    _deployment_client "${compose[@]}" ps --all --quiet --no-trunc > "$prefix.ids" 2> "$prefix.ps.log"
     mapfile -t selected < "$prefix.ids"
     if [[ ${#selected[@]} != 0 ]]; then
         _deployment_client container inspect --format \
@@ -84,8 +84,13 @@ _deployment_snapshot() {
     else
         : > "$prefix.jsonl.partial"
     fi
-    # An interrupted observation stays partial, even if Compose already succeeded.
-    mv -- "$prefix.jsonl.partial" "$prefix.jsonl"
+    # Admit inspection coverage before publication. The pre-mutation planner
+    # uses the same rows, and must succeed before any service changes.
+    if [[ $phase == before ]]; then
+        _deployment_intent "$operation" --root "$root"
+    else
+        _deployment_intent "$phase"
+    fi
 }
 
 _deployment_status() {
@@ -120,8 +125,8 @@ _deployment_status() {
 deployment_run() {
     set -euo pipefail
     umask 077
-    local root operation endpoint deployment bundle run revision provider
-    local -a compose=() providers=() startup_images=() startup_probes=() pending_runs=()
+    local root operation endpoint deployment bundle run revision
+    local -a compose=() retirement=() startup_images=() startup_probes=() pending_runs=()
     local probe pending_run evidence_directory
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
@@ -165,7 +170,7 @@ deployment_run() {
         # these IDs, and the derived override gives Compose the same images.
         source "$deployment_tools/image_build.sh"
         image_select_deployment
-        deployment_plan python3 -B -m hub.deployment_intent startup-requests "$run"
+        _deployment_intent startup-requests
         mapfile -d '' -t startup_images < "$run/inputs/startup-images.argv"
         if [[ ${#startup_images[@]} != 0 ]]; then
             deployment_images "$run/inputs/startup-images.json" "${startup_images[@]}"
@@ -173,7 +178,7 @@ deployment_run() {
             printf '{}\n' > "$run/inputs/startup-images.json"
         fi
         deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
-        deployment_plan python3 -B -m hub.deployment_intent startup-probes "$run"
+        _deployment_intent startup-probes
         mapfile -d '' -t startup_probes < "$run/inputs/startup-probes.argv"
         for probe in "${startup_probes[@]}"; do deployment_probe "$probe"; done
         if [[ $operation == qualify ]]; then
@@ -181,15 +186,14 @@ deployment_run() {
             operation_success='Offline deployment admission passed; no deployed services were changed.'
             exit 0
         fi
-        deployment_plan python3 -B -m hub.deployment_intent prepare "$run"
+        _deployment_intent prepare
         compose+=(-f "$run/inputs/images.override.json" -f "$run/inputs/intent.override.json")
     fi
 
     _deployment_snapshot before
-    _deployment_facts inventory "$root" "$run/inputs/rendered.json" "$run/logs/containers.before.jsonl" "$run/inputs/provider.argv"
-    mapfile -d '' -t providers < "$run/inputs/provider.argv"
+    mapfile -d '' -t retirement < "$run/inputs/retirement.argv"
     if [[ $operation == up ]]; then
-        deployment_plan python3 -B -m hub.deployment_intent pending "$run" --root "$root" > "$run/inputs/pending-deployments"
+        _deployment_intent pending --root "$root" > "$run/inputs/pending-deployments"
         mapfile -t pending_runs < "$run/inputs/pending-deployments"
         source "$deployment_tools/run_recovery.sh"
         if [[ ${#pending_runs[@]} != 0 ]]; then mkdir -m 700 -- "$run/inputs/recovery"; fi
@@ -199,27 +203,24 @@ deployment_run() {
             mkdir -m 700 -- "$evidence_directory"
             recovery_abandon_wrapper "$root" "$endpoint" "$pending_run" "$evidence_directory"
         done
-        if deployment_plan python3 -B -m hub.deployment_intent converged "$run" --snapshot "$run/logs/containers.before.jsonl"; then
+    fi
+    case ${retirement[0]} in
+        converged)
             printf '%s\n' '{"operation":"up","converged":true,"mutation_attempted":false}' > "$run/deployment.json"
             operation_success='Deployment already matches its declared images and startup inputs; no stop or Compose up was repeated.'
-            exit 0
-        fi
-    fi
-    for provider in "${providers[@]}"; do
-        if _deployment_facts is-stopped "$run/logs/containers.before.jsonl" "$provider"; then
+            exit 0 ;;
+        empty) ;;
+        stop|verify)
+            if [[ ${retirement[0]} == stop ]]; then
+                _deployment_client --effect stop --signal SIGTERM --timeout -1 "${retirement[1]}" > "$run/logs/stop.log" 2>&1
+                # Docker acknowledged the stop. An unclean exit is a separate failure.
+                operation_effect_pending=false
+            fi
             _deployment_client container inspect --format '{"Running":{{json .State.Running}},"ExitCode":{{json .State.ExitCode}}}' \
-                "$provider" > "$run/inputs/provider-state.json" 2> "$run/logs/state.log"
-            _deployment_facts require-stopped "$run/inputs/provider-state.json"
-            continue
-        fi
-        _deployment_client --effect stop --signal SIGTERM --timeout -1 "$provider" > "$run/logs/stop.log" 2>&1
-        # Docker acknowledged the stop. Admitting a clean SDK exit below is a
-        # separate decision; its refusal must not make this mutation uncertain.
-        operation_effect_pending=false
-        _deployment_client container inspect --format '{"Running":{{json .State.Running}},"ExitCode":{{json .State.ExitCode}}}' \
-            "$provider" > "$run/inputs/provider-state.json" 2> "$run/logs/state.log"
-        _deployment_facts require-stopped "$run/inputs/provider-state.json"
-    done
+                "${retirement[1]}" > "$run/inputs/provider-state.json" 2> "$run/logs/state.log"
+            _deployment_intent require-stopped ;;
+        *) printf 'Unexpected retirement action: %s\n' "${retirement[0]}" >&2; exit 2 ;;
+    esac
     if [[ $operation == up ]]; then
         _deployment_client --effect "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 150 > "$run/logs/up.log" 2>&1
     else
