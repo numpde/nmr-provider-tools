@@ -1,0 +1,187 @@
+Interpreter qualification with recorded replies
+================================================
+
+Goal
+----
+
+When a model returns an unexpected message, inspect the first bad reply and
+reproduce the failure offline. No second paid call should be necessary.
+
+The motivating failure was a list where the SDK expected text or null.
+A synthetic reply can reproduce the rejection. It cannot recover the lost
+proposals or establish whether the model should be supported.
+
+One interface for every provider
+--------------------------------
+
+All seven repositories already include hub.mk and use InterpreterSettings.
+Put these proposed commands in host/tools/hub.mk and distribute them through
+the existing SDK bootstrap. Use the same commands from any provider checkout.
+
+    make interpreter/list
+    make interpreter/replay CASE=<case>
+    make interpreter/replay TRANSCRIPT=<path>
+    make interpreter/model-behavior CASE=<case> ENDPOINT=<id> MAX_REQUESTS=1
+
+[ ] List local case IDs and offerings without loading credentials. Reuse
+    the same provider cases for replay and live runs. Select by stable ID
+    within the checkout, including the offering for ambiguous names.
+    For replay, CASE selects reviewed examples and TRANSCRIPT selects one
+    saved recording under the allowed evidence roots. Both are offline.
+[ ] Only model-behavior may send requests. Require all three arguments.
+    Reserve CASE=all for an explicit corpus run. Missing input must never
+    turn a one-case experiment into a corpus run. No live calls in CI.
+[ ] Use one installed SDK runner, one transcript format and the same result
+    reporting in every provider. Report case, offering, outcome, send count
+    and evidence location. Distinguish a scientific mismatch, a stale
+    recording and an endpoint failure. A failed qualification exits nonzero.
+    Keep the scientific verdict with the provider.
+
+First proof, before building a runner
+-------------------------------------
+
+[ ] In provider-core, script a successful HTTP response with a list in
+    message.content and an otherwise valid tool call. Use the real interpreter.
+    Assert that the response survives capture, the cause identifies content,
+    no provider tool runs and a second queued case makes no request.
+[ ] Replay the saved exchange through the same path with network access
+    disabled. Require the same cause and absence of tool effects. Pair it
+    with a valid reply that reaches the intended tool. A generic failure
+    on both runs proves too little.
+
+Ownership
+---------
+
+[ ] Use InterpreterSettings endpoint factories and ChatEndpoint(transport=...).
+    In qualification only, wrap exchange_decoded for capture or supply an
+    offline transport for replay. Keep the normal factory responsible for
+    limits, request construction and transport retirement. Share its existing
+    construction path if needed. Avoid class patches and production switches.
+    See provider_core/chat.py and interpreter_settings.py.
+[ ] The normal read_completion and ToolConversation code must still see
+    the response. The content failure happens in assistant_text_fields,
+    after read_completion. Returning a scripted tool decision skips the bug.
+[ ] Providers supply synthetic cases, the real prompt and tool definitions,
+    safe stand-ins for external effects and the expected scientific outcome.
+    The SDK owns recording, matching and the send limit. Reuse the existing
+    test worker, operation record and run timestamp. Replace the existing
+    Simply2D and SECS Make recipes when adopting the shared targets.
+    Reuse existing provider fixtures without imposing a common science schema.
+
+Capture and retention
+---------------------
+
+[ ] Accept only named cases from the reviewed synthetic corpus. Use no
+    real Jobs, uploads or free-form operator input. Prove an unknown case
+    or a path outside the corpus fails before any request or file creation.
+[ ] Use one private output directory under the existing test operation.
+    Give the worker write access only there for evidence. Keep the checkout
+    read-only. The existing host/tools/test.sh lane captures logs, which
+    can be truncated. Never send transcripts through stdout or diagnostics.
+[ ] Before sending, save the synthetic request body, case and the existing
+    ChatEndpoint.identity (configuration ID, model and configuration hash).
+    Use the hash for provenance. Replay requires no live URL or key. Save
+    the HTTP status and bounded decoded body before parsing the reply.
+    Keep the original body spelling, including broken JSON and duplicate
+    keys. Do not parse and re-encode replies. Omit URLs, keys and headers.
+[ ] Use SDK secret redaction before writing. If a body cannot safely be
+    preserved unchanged, retain only safe failure facts and identify the
+    exchange as unavailable for replay. Never pass altered bytes as original.
+    Treat model text as untrusted even after redaction. Log only a safe case
+    ID, turn, outcome and evidence location.
+[ ] Atomically update one case file after each step. A pending request
+    without a complete response means the remote outcome is unknown.
+    A failed initial write prevents dispatch. A later write failure stops
+    further sends and preserves the primary failure and cleanup evidence.
+    Never automatically resend an uncertain request.
+[ ] Verify that only the intended worker and operator can access the files
+    and that normal operation cleanup removes them. Promote only
+    reviewed, reusable synthetic fixtures into the provider repository.
+    Prefer a small constructed example if it reproduces the same failure.
+    For selected recordings use the existing UTC run ID and the public,
+    filename-safe endpoint configuration ID. Never build paths from replies.
+    tests/model_behavior/transcripts/YYYYMMDD-HHMMSS-ffffff_<configuration-id>/<case>.json
+
+Replay
+------
+
+[ ] Load one selected fixture with no credential files, proxy mount or
+    network. Use current provider code and local policy. Supply replies in
+    order only when endpoint ID, model and full request agree, including
+    tools, instructions, arguments, history and generation options.
+[ ] Compare requests structurally. Ignore only model_seconds_remaining
+    in budget on the final SDK state message and in interpreter_budget
+    on SDK tool replies. Use the message owners to identify these locations.
+    Never strip a whole message or recursively drop matching keys. Preserve
+    turns, correction counts, history and user data.
+    Exercise two turns with different clocks. Reject a changed tool schema
+    or prompt, a missing or extra reply, an oversized body or an incomplete
+    exchange. Diagnose the case, turn and differing field without dumping text.
+[ ] Report the current outcome through existing diagnostics and provider
+    assertions. A saved error is evidence, never a precomputed verdict.
+    Replay concerns interpretation of decoded replies. Transport timing,
+    retry scheduling and model quality require separate evidence.
+
+Live controls, exercised offline first
+-------------------------------------
+
+[ ] Require an explicit case or corpus selection, one endpoint and a positive
+    request cap. Use one HTTP attempt per turn and no endpoint fallback.
+    One serial qualification run owns one counter shared across all cases.
+    The recording transport spends one unit just before each delegated
+    exchange_decoded call. Never refund a cancelled or uncertain send.
+    Reject the next send at zero. Retain existing turn, time and size limits.
+    A request cap does not guarantee a monetary ceiling.
+[ ] Stop the run on transport or HTTP failure, unsupported message shape,
+    missing evidence or exhausted allowance. Keep valid correction turns
+    within the cap. Only an explicit model problem report can satisfy a
+    refusal case. Report a wrong scientific answer separately.
+[ ] With scripted exchanges, prove a 429, connection loss and malformed
+    reply cannot trigger a retry, another endpoint or the next case. Prove
+    a correction succeeds with two sends and stops before send two with
+    one allowed. Verify that starting another case cannot reset the counter.
+    Check cancellation, failed writes and secret canaries in output files
+    and logs. Keep production retry and fallback tests intact.
+
+Adoption across seven providers and ten offerings
+-------------------------------------------------
+
+Prove the interface first with Simply2D and SECS, then exercise every
+remaining offering. Use at least one meaningful offline replay per offering.
+Do not repeat the SDK failure matrix in each repository.
+
+[ ] Simply2D — preserve the 13 cases, typed INPUT_TOOL comparisons and
+    explicit problem reports. Check order, nuclei and solvent.
+[ ] SECS — reuse the fixed inspector and reader rejection in
+    tests/model_behavior/test_interpreter_live.py. Verify the rejection
+    reaches the model before its problem report. A generic failure could
+    also mean that the endpoint went offline.
+[ ] ChefNMR2 — compare the decoded formula and peak lists with the case.
+[ ] MolDeTr — exercise upload inspection and spectrum selection. Check the
+    chosen source and region before dispatch.
+[ ] NMRNet++ — reuse the scripted archive selection. Check the selected
+    member and preparation inputs with no prediction.
+[ ] NMRPeak — exercise both HF and CHF. Preserve their different input
+    requirements, refusal cases and any required human review. Retire only
+    the overlapping endpoint and recording machinery in the local harness.
+[ ] Magnet — exercise E01, E02 and G01 separately with their real tools.
+    Check the typed proposals and requested result detail. Substitute the
+    scientific call. The public API Job experiment remains separate.
+
+Completion
+----------
+
+[ ] Review Ruffer findings and run focused installed-package checks against
+    a candidate before release. Verify host test tools and the runtime wheel
+    separately. Qualify and publish once, then adopt the selected pins.
+[ ] Run the same list and replay commands in all seven checkouts. Exercise
+    the live command with a fake endpoint and a one-send cap in each.
+    Use a scripted first reply, even when the full case needs more turns.
+    Verify that the cap stops any second send. Record which offerings
+    passed against which installed SDK. Verify no
+    provider needs a transport patch, local recorder or transcript parser.
+    Two pilots alone do not establish uniformity. No paid call is required.
+[ ] If separately authorised, start with one case and one send. Inspect the
+    recorded reply before authorising a larger run with an explicit budget.
+    Keep corpus runs opt-in. Leave model comparisons, automatic archiving,
+    changes to accepted response shapes and scientific execution out of scope.
