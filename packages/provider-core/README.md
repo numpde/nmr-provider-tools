@@ -1527,6 +1527,11 @@ retirement; fail-fast callbacks raise the received failure. A factory returning
 same caller-owned policy, for example to reset its retry delay; pass `None` when
 no acceptance callback is needed.
 
+After an accepted Hello, the publisher warns about newly advertised offerings
+when neither the provider nor the offering description contains a recognizable
+web link or licensing language. It does not fetch links, verify terms or change
+the announcement. Unchanged heartbeats and withdrawals emit no reminder.
+
 The packaged SDK default profile supplies defaults for direct SDK constructors.
 Provider deployment TOML can override these service choices through the same
 typed owners. Set optional `service.maximum_terminal_bytes` to choose the

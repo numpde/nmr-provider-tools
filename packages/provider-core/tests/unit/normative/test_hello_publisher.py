@@ -36,12 +36,12 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
 
                 permission.assert_called_once_with(failure)
 
-    def publisher(self, transport, offerings, stopping, **policy):
+    def publisher(self, transport, offerings, stopping, *, description="See https://example.org/guide", **policy):
         return HelloPublisher(
             api(transport, "https://api.example"),
             provider_ref="provider:example",
             display_name="Test provider",
-            description="Independent scientific offerings",
+            description=description,
             offerings=offerings,
             stopping=stopping,
             **policy,
@@ -55,6 +55,45 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
             ]
             for (request, _maximum_bytes) in transport.calls
         ]
+
+    async def test_licensing_advisory_follows_newly_accepted_offerings(self) -> None:
+        """Only uncovered offerings warrant a reminder, even across heartbeats."""
+
+        advertised = (
+            AnalysisOffering("linked", "See [the guide](https://example.org/guide)."),
+            AnalysisOffering("weights", "Weights under CC BY 4.0."),
+            AnalysisOffering("source", "Apache-2.0"),
+            AnalysisOffering("restricted", "For non-commercial research."),
+            AnalysisOffering("licensed", "Licensed under custom terms."),
+            AnalysisOffering("permissive", "MIT"),
+            AnalysisOffering("uncovered", "Submit PRIVATE_SAMPLE using http://"),
+        )
+
+        transport = Transport(reply(receipt()), reply(receipt()), reply(receipt()), reply(receipt()))
+        publisher = self.publisher(transport, lambda: advertised, asyncio.Event(), description="Independent methods")
+
+        with self.assertLogs("provider_core.hello_publisher", level="WARNING") as licensing_warnings:
+            await publisher.refresh()
+            await publisher.refresh()
+            advertised = (*advertised, AnalysisOffering("additional", "Further analysis"))
+
+            await publisher.refresh()
+            await publisher.withdraw()
+
+        self.assertEqual(4, len(transport.calls))
+        self.assertEqual(2, len(licensing_warnings.records))
+        self.assertIn("uncovered", licensing_warnings.output[0])
+        self.assertIn("additional", licensing_warnings.output[1])
+        self.assertNotIn("PRIVATE_SAMPLE", "".join(licensing_warnings.output))
+
+    async def test_provider_documentation_covers_all_offerings(self) -> None:
+        """A general provider link suffices without a heading or dedicated licence page."""
+        advertised = (AnalysisOffering("first", "One method"), AnalysisOffering("second", "Another method"))
+        transport = Transport(reply(receipt()))
+        publisher = self.publisher(transport, lambda: advertised, asyncio.Event())
+
+        with self.assertNoLogs("provider_core.hello_publisher", level="WARNING"):
+            await publisher.refresh()
 
     async def test_worker_changes_during_send_replace_the_whole_snapshot_before_heartbeat(self) -> None:
         sent = asyncio.Event()
@@ -113,10 +152,12 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
 
             return 0.001
 
-        publisher = self.publisher(transport, lambda: offerings, stopping, retry_policy=retry)
+        publisher = self.publisher(transport, lambda: offerings, stopping, description="Example", retry_policy=retry)
 
         try:
-            await publisher.refresh()
+            with self.assertNoLogs("provider_core.hello_publisher", level="WARNING"):
+                await publisher.refresh()
+
             self.assertEqual(self.kinds(transport), [["first"], []])
             self.assertFalse(publisher.withdrawal_required)
         finally:

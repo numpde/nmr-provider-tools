@@ -12,6 +12,8 @@ from provider_core.container_guard import require_container
 require_container()
 
 import asyncio
+import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from time import monotonic
@@ -21,10 +23,26 @@ from provider_core.api_errors import ApiFailure
 from provider_core.failure_collection import FailureCollector
 from provider_core.time_limits import require_positive_seconds
 
-
 if TYPE_CHECKING:
     from provider_core.api import ProviderAPI
     from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering, HelloAccepted
+
+
+log = logging.getLogger(__name__)
+
+
+def _has_licensing_hint(hello_text: str) -> bool:
+    """Look for a web reference or familiar licensing language without following links."""
+
+    return bool(
+        re.search(
+            r'\bhttps?://(?:\w|\[[\da-f:]+\])'
+            r'|\b(?:MIT|Apache[- ]2(?:\.0)?|CC[-\s]BY|CC0|[AL]?GPL(?:v\d)?|BSD|MPL|'
+            r'licen[sc]ed\s+under|non[-\s]?commercial|public domain|all rights reserved)\b',
+            hello_text,
+            re.IGNORECASE,
+        )
+    )
 
 
 def fixed_hello_retry_policy(api: ProviderAPI, *, retry_seconds: float) -> Callable[[ApiFailure], float]:
@@ -98,11 +116,21 @@ class HelloPublisher:
             owner=self.owner,
         )
 
+        previous_offerings = self._announced or ()
         self._announced = offerings
         self.withdrawal_required = bool(offerings)
 
         if self.on_accepted is not None:
             self.on_accepted(accepted)
+
+        if offerings and (offerings != previous_offerings) and not _has_licensing_hint(self.description):
+            for offering in offerings:
+                if (offering not in previous_offerings) and not _has_licensing_hint(offering.description):
+                    log.warning(
+                        "Hello accepted for analysis_kind_ref=%r. No web link or licensing language detected. "
+                        "Consider adding either to the provider or offering description.",
+                        offering.analysis_kind_ref,
+                    )
 
         return accepted
 
