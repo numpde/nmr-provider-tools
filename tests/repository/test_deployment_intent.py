@@ -193,6 +193,24 @@ class DeploymentIntentTests(unittest.TestCase):
 
         self.assertFalse(deployment_intent.converged(current, observed))
 
+    def test_live_supervision_must_still_match_the_admitted_restart_limit(self) -> None:
+        """Docker update leaves image, intent and project labels unchanged."""
+        self.model['services']['provider']['restart'] = 'on-failure:3'
+        write_record(self.run / 'inputs/rendered.json', self.model)
+        desired = deployment_intent.prepare(self.run)
+        observed = self.observations(desired)
+        provider = observed[0]
+        policy = {'Name': 'on-failure', 'MaximumRetryCount': 3}
+        provider['restart_policy'] = policy
+
+        self.assertTrue(deployment_intent.converged(desired, observed))
+
+        for drift in ({'Name': 'no', 'MaximumRetryCount': 0}, {'Name': 'on-failure', 'MaximumRetryCount': 0}):
+            provider['restart_policy'] = drift
+
+            with self.assertRaisesRegex(RuntimeError, 'supervision'):
+                deployment_intent.converged(desired, observed)
+
     def test_unavailable_sdk_identity_disables_shortcut(self) -> None:
         """Bounded or unsupported bootstrap namespaces retain ordinary up behavior."""
         write_record(self.run / 'logs/startup-0.stdout', {'startup': {'status': 'unavailable'}})

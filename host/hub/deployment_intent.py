@@ -207,6 +207,7 @@ def prepare(operation_run: Path) -> dict:
         services[role] = {
             'image': model['image'],
             'intent': token,
+            'restart': model.get('restart'),
             'health_required': bool(model.get('healthcheck')) and not model['healthcheck'].get('disable', False),
         }
 
@@ -255,6 +256,21 @@ def converged(desired: dict, observations: list[dict], *, resume_provider: bool 
             (current.get('intent') == expected['intent'])
         ):
             return False
+
+        # Docker can change supervision in place without changing Compose labels.
+        if expected['restart'] is not None:
+            policy = current['restart_policy']
+            retries = policy['MaximumRetryCount']
+            restart = policy['Name'] or 'no'
+
+            if retries:
+                restart += f':{retries}'
+
+            if restart != expected['restart']:
+                raise RuntimeError(
+                    f"Cannot confirm {role} supervision. Docker reports {restart!r}, "
+                    f"expected {expected['restart']!r}. Restore the declared restart policy before retrying."
+                )
 
         if resume_provider and (role == 'provider'):
             if not (
@@ -327,6 +343,13 @@ def retirement_plan(*, operation_run: Path, checkout_root: Path, starting: bool)
         raise ValueError(f'Cannot change deployment: {provider_count=} exceeds one provider per project')
 
     if starting:
+        for container in containers:
+            if container['status'] in ('restarting', 'paused'):
+                raise RuntimeError(
+                    f"Cannot apply deployment while {container['service']} is {container['status']}. "
+                    "Check make status and retry once the service has resumed."
+                )
+
         desired = read_record(inputs / 'desired-deployment.json')
         if converged(desired, containers):
             return ['converged']
@@ -348,9 +371,10 @@ def require_stopped(operation_run: Path) -> None:
     state = read_record(operation_run / 'inputs/provider-state.json')
     running = state['Running']
     exit_code = state['ExitCode']
+    oom_killed = state['OOMKilled']
 
-    if not ((running is False) and (type(exit_code) is int) and (exit_code == 0)):
-        raise RuntimeError(f'Provider retirement is unconfirmed: {running=}, {exit_code=}')
+    if not ((running is False) and (oom_killed is False) and (type(exit_code) is int) and (exit_code == 0)):
+        raise RuntimeError(f'Provider retirement is unconfirmed: {running=}, {exit_code=}, {oom_killed=}')
 
 
 def pending(*, checkout_root: Path, operation_run: Path) -> list[str]:

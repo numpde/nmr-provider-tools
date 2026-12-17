@@ -79,7 +79,7 @@ _deployment_snapshot() {
     mapfile -t selected < "$prefix.ids"
     if [[ ${#selected[@]} != 0 ]]; then
         _deployment_client container inspect --format \
-            '{"id":{{json .Id}},"working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Image}},"status":{{json .State.Status}},"running":{{json .State.Running}},"oom_killed":{{json .State.OOMKilled}},"exit_code":{{json .State.ExitCode}},"restarts":{{json .RestartCount}},"started_at":{{json .State.StartedAt}},"health":{{with (index .State "Health")}}{{json .Status}}{{else}}null{{end}},"intent":{{json (index .Config.Labels "io.nmr-provider-tools.deployment-intent")}},"status_descriptor":{{json (index .Config.Labels "io.nmr-provider-tools.status")}}}' \
+            '{"id":{{json .Id}},"working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Image}},"status":{{json .State.Status}},"running":{{json .State.Running}},"oom_killed":{{json .State.OOMKilled}},"exit_code":{{json .State.ExitCode}},"restart_policy":{{json .HostConfig.RestartPolicy}},"restarts":{{json .RestartCount}},"started_at":{{json .State.StartedAt}},"health":{{with (index .State "Health")}}{{json .Status}}{{else}}null{{end}},"intent":{{json (index .Config.Labels "io.nmr-provider-tools.deployment-intent")}},"status_descriptor":{{json (index .Config.Labels "io.nmr-provider-tools.status")}}}' \
             "${selected[@]}" > "$prefix.jsonl.partial" 2> "$prefix.inspect.log"
     else
         : > "$prefix.jsonl.partial"
@@ -224,7 +224,7 @@ deployment_run() {
                 # Docker acknowledged the stop. An unclean exit is a separate failure.
                 operation_effect_pending=false
             fi
-            _deployment_client container inspect --format '{"Running":{{json .State.Running}},"ExitCode":{{json .State.ExitCode}}}' \
+            _deployment_client container inspect --format '{"Running":{{json .State.Running}},"OOMKilled":{{json .State.OOMKilled}},"ExitCode":{{json .State.ExitCode}}}' \
                 "${retirement[1]}" > "$run/inputs/provider-state.json" 2> "$run/logs/state.log"
             _deployment_intent require-stopped ;;
         *) printf 'Unexpected retirement action: %s\n' "${retirement[0]}" >&2; exit 2 ;;

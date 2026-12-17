@@ -410,6 +410,14 @@ preserves its original exit status and effect outcome as unknown; observed
 current convergence never fabricates an earlier acknowledgement. A cleanly
 stopped provider resumes without a second stop command.
 
+If the provider exited with code 1 and Docker reports no OOM kill, an
+explicit `make up` can restart that exact container when all deployment
+inputs still match and its dependencies are ready. The command verifies
+the same container and checks the declared restart policy against Docker.
+A changed policy on an otherwise matching service requires reconciliation.
+An active Docker restart or pause blocks `up` before any service is stopped.
+Use `make status` to inspect the result and `make logs` for failure details.
+
 Host commands require Bash, Python, GNU coreutils and util-linux `flock`.
 Minimal checker images need those utilities too: BusyBox `timeout` lacks the
 foreground deadline policy, and BusyBox `flock` lacks the shared lease's wait

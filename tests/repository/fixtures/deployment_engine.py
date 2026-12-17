@@ -328,11 +328,12 @@ elif args[:2] == ['container', 'inspect']:
     if failure == 'inspect':
         sys.exit(7)
 
-    if args[3] == '{"Running":{{json .State.Running}},"ExitCode":{{json .State.ExitCode}}}':
+    if args[3] == '{"Running":{{json .State.Running}},"OOMKilled":{{json .State.OOMKilled}},"ExitCode":{{json .State.ExitCode}}}':
         if failure == 'state-inspect':
             sys.exit(7)
 
-        print(json.dumps(json.loads(os.environ.get('TEST_STATE', '{"Running":false,"ExitCode":0}'))))
+        state = json.loads(os.environ.get('TEST_STATE', '{"Running":false,"ExitCode":0}'))
+        print(json.dumps({'OOMKilled': failure == 'oom', **state}))
     else:
         for identifier in args[4:]:
             service = json.loads(os.environ['TEST_ROLES']).get(identifier, 'provider')
@@ -381,10 +382,11 @@ elif args[:2] == ['container', 'inspect']:
                         'service': service,
                         'name': '/' + identifier,
                         'image': declaration.get('image') if model.exists() else 'sha256:' + 'a' * 64,
-                        'status': 'running' if running else 'exited',
+                        'status': failure if failure in ('restarting', 'paused') else 'running' if running else 'exited',
                         'running': None if failure == 'unknown-state' else running,
                         'exit_code': 0 if running else json.loads(os.environ.get('TEST_STATE', '{"ExitCode":0}'))['ExitCode'],
                         'oom_killed': failure == 'oom',
+                        'restart_policy': {'Name': 'no', 'MaximumRetryCount': 0},
                         'restarts': 0,
                         'started_at': '2026-12-04T00:01:00Z'
                         if (root / 'compose.completed').exists()

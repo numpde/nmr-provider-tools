@@ -285,7 +285,19 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertTrue(old.exists())
         self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
 
+    def test_up_leaves_restarting_and_paused_services_under_their_existing_owner(self):
+        for state in ('restarting', 'paused'):
+            with self.subTest(state=state):
+                self.reset_commands()
+                result = self.execute(TEST_CONTAINERS=f'{PROVIDER_ID}\n', TEST_FAILURE=state)
+
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(state, result.stderr)
+                self.assertFalse(any(word in command for command in self.commands() for word in ('stop', 'up', 'down')))
+                self.assertFalse(any(command[-2] == 'start' for command in self.commands()))
+
     def test_up_resumes_only_the_matching_failed_provider_without_replacing_workers(self):
+        """An explicit up may start the admitted provider without replacing a worker."""
         self.enable_declared_recovery()
         first = self.execute()
         self.assertEqual(0, first.returncode, first.stderr)
@@ -395,6 +407,7 @@ printf 'unreachable\n' > "$root/after-owner"
             'running',
             'oom_killed',
             'exit_code',
+            'restart_policy',
             'restarts',
             'started_at',
             'health',
@@ -661,6 +674,7 @@ printf 'unreachable\n' > "$root/after-owner"
             {'TEST_FAILURE': 'state-inspect'},
             {'TEST_STATE': json.dumps({'Running': True, 'ExitCode': 0})},
             {'TEST_STATE': json.dumps({'Running': False, 'ExitCode': 137})},
+            {'TEST_STATE': json.dumps({'Running': False, 'OOMKilled': True, 'ExitCode': 0})},
             {'TEST_STATE': json.dumps({'Running': False, 'ExitCode': False})},
         ):
             with self.subTest(refusal_inputs=refusal_inputs):
