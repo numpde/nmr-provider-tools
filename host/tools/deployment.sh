@@ -79,7 +79,7 @@ _deployment_snapshot() {
     mapfile -t selected < "$prefix.ids"
     if [[ ${#selected[@]} != 0 ]]; then
         _deployment_client container inspect --format \
-            '{"id":{{json .Id}},"working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Image}},"status":{{json .State.Status}},"running":{{json .State.Running}},"exit_code":{{json .State.ExitCode}},"restarts":{{json .RestartCount}},"started_at":{{json .State.StartedAt}},"health":{{with (index .State "Health")}}{{json .Status}}{{else}}null{{end}},"intent":{{json (index .Config.Labels "io.nmr-provider-tools.deployment-intent")}},"status_descriptor":{{json (index .Config.Labels "io.nmr-provider-tools.status")}}}' \
+            '{"id":{{json .Id}},"working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Image}},"status":{{json .State.Status}},"running":{{json .State.Running}},"oom_killed":{{json .State.OOMKilled}},"exit_code":{{json .State.ExitCode}},"restarts":{{json .RestartCount}},"started_at":{{json .State.StartedAt}},"health":{{with (index .State "Health")}}{{json .Status}}{{else}}null{{end}},"intent":{{json (index .Config.Labels "io.nmr-provider-tools.deployment-intent")}},"status_descriptor":{{json (index .Config.Labels "io.nmr-provider-tools.status")}}}' \
             "${selected[@]}" > "$prefix.jsonl.partial" 2> "$prefix.inspect.log"
     else
         : > "$prefix.jsonl.partial"
@@ -89,7 +89,7 @@ _deployment_snapshot() {
     if [[ $phase == before ]]; then
         _deployment_intent "$operation" --root "$root"
     else
-        _deployment_intent "$phase"
+        _deployment_intent "$phase" "${@:2}"
     fi
 }
 
@@ -208,6 +208,14 @@ deployment_run() {
         converged)
             printf '%s\n' '{"operation":"up","converged":true,"mutation_attempted":false}' > "$run/deployment.json"
             operation_success='Deployment already matches its declared images and startup inputs; no stop or Compose up was repeated.'
+            exit 0 ;;
+        resume)
+            _deployment_client --effect start "${retirement[1]}" > "$run/logs/start.log" 2>&1
+            operation_effect_pending=false
+            operation_diagnostic+=$'Docker acknowledged provider start.\n'
+            _deployment_snapshot after --resumed-provider "${retirement[1]}"
+            printf '%s\n' '{"operation":"up","provider_resumed":true,"mutation_attempted":true}' > "$run/deployment.json"
+            operation_success='Restarted the exited provider without replacing any service. Check make status for readiness.'
             exit 0 ;;
         empty) ;;
         stop|verify)

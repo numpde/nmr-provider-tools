@@ -285,6 +285,39 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertTrue(old.exists())
         self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
 
+    def test_up_resumes_only_the_matching_failed_provider_without_replacing_workers(self):
+        self.enable_declared_recovery()
+        first = self.execute()
+        self.assertEqual(0, first.returncode, first.stderr)
+        (self.root / 'provider.stopped').touch()
+        failed = json.dumps({'Running': False, 'ExitCode': 1})
+
+        self.reset_commands()
+        blocked = self.execute(TEST_STATE=failed, TEST_FAILURE='oom')
+        self.assertNotEqual(0, blocked.returncode)
+        self.assertFalse(any((command[-2] == 'start') or ('up' in command) for command in self.commands()))
+
+        for fault in ('exited-again', ''):
+            self.reset_commands()
+            result = self.execute(TEST_STATE=failed, TEST_FAILURE=fault)
+            self.assertEqual(not fault, result.returncode == 0, result.stderr)
+            self.assertFalse(any(word in command for command in self.commands() for word in ('stop', 'up', 'down')))
+            starts = [command[-1] for command in self.commands() if command[-2] == 'start']
+            self.assertEqual([PROVIDER_ID], starts)
+
+        self.assertTrue(read_record(self.run_directory() / 'deployment.json')['provider_resumed'])
+        self.reset_commands()
+        converged = self.execute()
+        self.assertEqual(0, converged.returncode, converged.stderr)
+        self.assertFalse(any((command[-2] == 'start') or ('up' in command) for command in self.commands()))
+
+        (self.root / 'provider.stopped').touch()
+        (self.root / 'provider.toml').write_text('[provider]\nrevision = 2\n')
+        self.reset_commands()
+        changed = self.execute(TEST_STATE=failed)
+        self.assertNotEqual(0, changed.returncode)
+        self.assertFalse(any((command[-2] == 'start') or ('up' in command) for command in self.commands()))
+
     def test_lost_stop_ack_skips_confirmed_stopped_provider_on_retry(self):
         """An already cleanly stopped provider needs no second stop command."""
         self.enable_declared_recovery()
@@ -360,6 +393,7 @@ printf 'unreachable\n' > "$root/after-owner"
             'image',
             'status',
             'running',
+            'oom_killed',
             'exit_code',
             'restarts',
             'started_at',

@@ -234,7 +234,7 @@ def prepare(operation_run: Path) -> dict:
     return desired
 
 
-def converged(desired: dict, observations: list[dict]) -> bool:
+def converged(desired: dict, observations: list[dict], *, resume_provider: bool = False) -> bool:
     """Require complete per-service live evidence; one provider token is insufficient."""
     services = desired['services']
 
@@ -252,7 +252,22 @@ def converged(desired: dict, observations: list[dict]) -> bool:
         if not (
             (current['project'] == desired['project']) and
             (current['image'] == expected['image']) and
-            (current.get('intent') == expected['intent']) and
+            (current.get('intent') == expected['intent'])
+        ):
+            return False
+
+        if resume_provider and (role == 'provider'):
+            if not (
+                (current['running'] is False) and
+                (current['status'] == 'exited') and
+                (current['oom_killed'] is False) and
+                (type(current['exit_code']) is int) and
+                (current['exit_code'] == 1)
+            ):
+                return False
+            continue
+
+        if not (
             (current['running'] is True) and
             (current['status'] == 'running') and
             (
@@ -311,8 +326,14 @@ def retirement_plan(*, operation_run: Path, checkout_root: Path, starting: bool)
 
         raise ValueError(f'Cannot change deployment: {provider_count=} exceeds one provider per project')
 
-    if starting and converged(read_record(inputs / 'desired-deployment.json'), containers):
-        return ['converged']
+    if starting:
+        desired = read_record(inputs / 'desired-deployment.json')
+        if converged(desired, containers):
+            return ['converged']
+        # An application exit is not a clean stop. Only resume the exact
+        # incumbent with unchanged startup inputs and live dependencies.
+        if providers and converged(desired, containers, resume_provider=True):
+            return ['resume', providers[0]['id']]
 
     if not providers:
         return ['empty']
@@ -381,6 +402,7 @@ def main() -> None:
 
     parser.add_argument('run', type=Path)
     parser.add_argument('--root', type=Path)
+    parser.add_argument('--resumed-provider')
     arguments = parser.parse_args()
 
     match arguments.action:
@@ -402,7 +424,12 @@ def main() -> None:
 
             write_argv(arguments.run / 'inputs/retirement.argv', plan)
         case 'status' | 'after':
-            publish_snapshot(arguments.run, arguments.action)
+            observed = publish_snapshot(arguments.run, arguments.action)
+            if arguments.resumed_provider is not None:
+                provider_ids = [item['id'] for item in observed if item['service'] == 'provider']
+                desired = read_record(arguments.run / 'inputs/desired-deployment.json')
+                if (provider_ids != [arguments.resumed_provider]) or (not converged(desired, observed)):
+                    raise RuntimeError('Provider restart did not restore the admitted deployment. Inspect make status and make logs.')
         case 'require-stopped':
             require_stopped(arguments.run)
 

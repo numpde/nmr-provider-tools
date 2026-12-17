@@ -117,6 +117,10 @@ if args[0] == 'create':
     cid.write_text(identifier if failure != 'malformed' else 'unadmitted-id')
     print(identifier)
     sys.exit(23 if failure == 'create' else 0)
+elif (args[0] == 'start') and (len(args) == 2):
+    if failure != 'exited-again':
+        (root / 'provider.stopped').unlink()
+    sys.exit(0)
 elif args[0] == 'start':
     path = workers / (args[-1] + '.json')
     record = json.loads(path.read_text())
@@ -379,7 +383,8 @@ elif args[:2] == ['container', 'inspect']:
                         'image': declaration.get('image') if model.exists() else 'sha256:' + 'a' * 64,
                         'status': 'running' if running else 'exited',
                         'running': None if failure == 'unknown-state' else running,
-                        'exit_code': 0,
+                        'exit_code': 0 if running else json.loads(os.environ.get('TEST_STATE', '{"ExitCode":0}'))['ExitCode'],
+                        'oom_killed': failure == 'oom',
                         'restarts': 0,
                         'started_at': '2026-12-04T00:01:00Z'
                         if (root / 'compose.completed').exists()
