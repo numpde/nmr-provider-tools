@@ -19,7 +19,7 @@ override export HUB_REMOVE_INPUT := $(if $(filter command line,$(origin RELEASE_
 override export HUB_VERSION_INPUT := $(if $(filter command line,$(origin VERSION)),$(value VERSION))
 override export REPRO_EXPLICIT_INPUTS := $(foreach name,PROFILE WHEELHOUSE DEPLOYMENT STAGE UPGRADE_PACKAGE TEST_SUITE,$(if $(filter command line,$(origin $(name))),$(name)))
 override export REPRO_PROFILE := $(value PROFILE)
-override export REPRO_WHEELHOUSE := $(value WHEELHOUSE)
+override export REPRO_WHEELHOUSE := $(if $(filter command line,$(origin WHEELHOUSE)),$(value WHEELHOUSE))
 override export REPRO_DEPLOYMENT := $(value DEPLOYMENT)
 override export REPRO_STAGE := $(value STAGE)
 override export REPRO_UPGRADE_PACKAGE := $(value UPGRADE_PACKAGE)
@@ -102,7 +102,7 @@ images/acquire: ## Acquire all declared immutable base/context images through th
 
 test: ## Run TEST_SUITE from compose/test.yml against PROFILE's built image; TEST_WORKERS defaults to 4.
 	@$(provider_inputs); profiles=$$($(provider_profiles)); profile=$$(choose PROFILE "$$profiles"); suite=$$(choose TEST_SUITE); \
-	if $$($(provider_declaration) | python3 -I -S -B "$(hub_python)/image_build.py" test-pool-required "$$profile"); then export REPRO_WHEELHOUSE=$$(choose WHEELHOUSE); fi; \
+	if $$($(provider_declaration) | python3 -I -S -B "$(hub_python)/image_build.py" test-pool-required "$$profile"); then REPRO_WHEELHOUSE=$$(choose WHEELHOUSE); fi; \
 	exec bash "$(provider_tools)/test.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$profile" "$$suite" "$$REPRO_TEST_PATTERN" "$$REPRO_TEST_WORKERS"
 
 images/retire: ## Remove obsolete owned image IDs after checking active runs, aliases and container borrowers.

@@ -30,6 +30,25 @@ test_capture() {
         "$test_tools/../hub/image_build.py" test-image "$test_run"
 }
 
+test_render() {
+    local suite=$1 declaration=$2 log=$3 run=$operation_record_run output=$operation_record_run/inputs/$4 status
+    shift 4
+    operation_call 'render test declaration' 30 stdio "${engine[@]}" compose --env-file /dev/null \
+        --project-directory "$TEST_CHECKOUT" -f "$declaration" config --format json "$@" \
+        > "$output.partial" 2> "$run/logs/$log" || {
+            status=$?
+            printf -v operation_diagnostic '%sCannot render TEST_SUITE=%q. Check the required inputs in compose/test.yml and see logs/%s (status %s).\n' \
+                "$operation_diagnostic" "$suite" "$log" "$status"
+            # Only translate this known public Make input. Raw Compose errors
+            # may include expanded host values and stay in the private log.
+            if [[ -z ${REPRO_WHEELHOUSE-} ]] && grep -Fq 'required variable REPRO_WHEELHOUSE' "$run/logs/$log"; then
+                operation_diagnostic+=$'Supply WHEELHOUSE=/absolute/cache/path on the make command line for this suite.\n'
+            fi
+            return "$status"
+        }
+    mv -- "$output.partial" "$output"
+}
+
 test_worker() {
     [[ $# == 4 ]] || { printf '%s\n' 'Supply PROFILE SUITE PATTERN WORKERS to the shared test phase.' >&2; return 2; }
     local image_profile=$1 suite=$2 pattern=$3 workers=$4
@@ -40,20 +59,19 @@ test_worker() {
     read -r test_image < "$test_run/inputs/test-image.id"
     export TEST_CHECKOUT=$test_run/inputs/repository TEST_HUB=$test_run/inputs/hub TEST_IMAGE=$test_image
     export TEST_UID=0 TEST_GID=0 TEST_PATTERN=$pattern TEST_WORKERS=$workers
-    # Rendering has no Engine effects. The first view selects identity facts;
-    # the final view binds grants to the actual mapped host caller.
-    operation_call 'render test identity declaration' 30 stdio "${engine[@]}" compose --env-file /dev/null \
-        --project-directory "$TEST_CHECKOUT" -f "$TEST_CHECKOUT/compose/test.yml" config --format json \
-        > "$test_run/inputs/test-compose.json" 2> "$test_run/logs/identity-compose.log"
+    local -a unexpanded=(--no-interpolate --no-path-resolution --no-normalize --no-env-resolution)
+    test_render "$suite" "$TEST_CHECKOUT/compose/test.yml" suites.log test-declarations.json "${unexpanded[@]}"
+    operation_call 'select test suite' 30 stdio python3 -I -S -B \
+        "$test_tools/../hub/image_build.py" test-suite "$test_run" "$suite"
+    test_render "$suite" "$test_run/inputs/test-suite.json" selected.log test-selected.json "${unexpanded[@]}"
+    test_render "$suite" "$test_run/inputs/test-suite.json" identity-compose.log test-compose.json
     operation_call 'select test identity bootstrap' 30 stdio python3 -I -S -B \
         "$test_tools/../hub/image_build.py" test-identity "$test_run" "$suite"
     mapfile -d '' -t identity < "$test_run/inputs/test.identity"
     [[ ${#identity[@]} == 2 ]] || return 2
     operation_host_identity "$test_run/inputs/hub" "${identity[0]}" "${identity[1]}" "$(id -u)" "$(id -g)"
     export TEST_UID=$operation_host_uid TEST_GID=$operation_host_gid
-    operation_call 'render test service' 30 stdio "${engine[@]}" compose --env-file /dev/null \
-        --project-directory "$TEST_CHECKOUT" -f "$TEST_CHECKOUT/compose/test.yml" config --format json \
-        > "$test_run/inputs/test-compose.json" 2> "$test_run/logs/compose.log"
+    test_render "$suite" "$test_run/inputs/test-suite.json" compose.log test-compose.json
     operation_call 'project test grants' 30 stdio python3 -I -S -B \
         "$test_tools/../hub/image_build.py" test-arguments "$test_run" "$suite"
     mapfile -d '' -t options < "$test_run/inputs/test.options"

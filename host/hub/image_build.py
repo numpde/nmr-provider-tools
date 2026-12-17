@@ -1648,13 +1648,11 @@ def test_arguments(operation_run: Path, suite_name: str) -> None:
     )
 
 
-def test_identity(operation_run: Path, suite_name: str) -> None:
-    """Use an explicit Python bootstrap when the selected test image is not Python."""
+def select_test_suite(operation_run: Path, suite_name: str) -> None:
+    """Scope the authored suite map before Compose expands required variables."""
     captured_inputs = operation_run / 'inputs'
-
-    # Runtime grants use normalized services; the retained authored map supplies
-    # the optional bootstrap identity for non-Python test images.
-    declared_suites = read_record(captured_inputs / 'test-compose.json')['x-test-suites']
+    declaration = read_record(captured_inputs / 'test-declarations.json')
+    declared_suites = declaration['x-test-suites']
 
     if not (suite_name in declared_suites):
         raise ValueError(
@@ -1662,9 +1660,35 @@ def test_identity(operation_run: Path, suite_name: str) -> None:
             f'choose from {", ".join(sorted(declared_suites))} in compose/test.yml'
         )
 
-    selected_service = declared_suites[suite_name]
+    if suite_name not in declaration['services']:
+        raise ValueError(f'Cannot select {suite_name!r}: services must reference x-test-suites in compose/test.yml')
 
-    identity_declaration = selected_service.get('x-identity')
+    # Compose has resolved YAML aliases, but short bind mounts in the typed
+    # services are ambiguous until their host paths have been interpolated.
+    # Render the selected authored service through Compose for both views.
+    selected = {suite_name: declared_suites[suite_name]}
+    model = {key: value for key, value in declaration.items() if not key.startswith('x-')}
+    model['services'] = model['x-test-suites'] = selected
+
+    write_record(captured_inputs / 'test-suite.json', model)
+
+
+def test_identity(operation_run: Path, suite_name: str) -> None:
+    """Use an explicit Python bootstrap when the selected test image is not Python."""
+    captured_inputs = operation_run / 'inputs'
+    # Compare like-for-like Compose projections before granting any worker
+    # access. The metadata map may not override a different runtime service.
+    declared = read_record(captured_inputs / 'test-declarations.json')['services'][suite_name]
+    selected = read_record(captured_inputs / 'test-selected.json')['services'][suite_name]
+
+    if declared != selected:
+        raise ValueError(
+            f'Cannot run TEST_SUITE={suite_name!r}: services and x-test-suites differ. '
+            'Use the same YAML alias for both in compose/test.yml.'
+        )
+
+    suite = read_record(captured_inputs / 'test-compose.json')['x-test-suites'][suite_name]
+    identity_declaration = suite.get('x-identity')
 
     if identity_declaration is None:
         probe_image = (captured_inputs / 'test-image.id').read_text().strip()
@@ -1704,6 +1728,8 @@ def main(phase_arguments: list[str]) -> None:
             )
         case ['test-image', operation_directory]:
             record_test_image(Path(operation_directory))
+        case ['test-suite', operation_directory, suite_name]:
+            select_test_suite(Path(operation_directory), suite_name)
         case ['test-identity', operation_directory, suite_name]:
             test_identity(Path(operation_directory), suite_name)
         case ['test-arguments', operation_directory, suite_name]:

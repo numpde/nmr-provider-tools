@@ -219,10 +219,10 @@ operation_call 'parent dispatch' untimed stdio bash -c 'printf parent > "$1"' ba
         operation_run = self.directory / 'unknown-suite'
 
         (operation_run / 'inputs').mkdir(parents=True)
-        write_record(operation_run / 'inputs/test-compose.json', {'x-test-suites': {'provider': {}}})
+        write_record(operation_run / 'inputs/test-declarations.json', {'x-test-suites': {'provider': {}}})
 
         suite_rejection = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed CLI and synthetic suite.
-            [sys.executable, '-B', str(ROOT / 'host/hub/image_build.py'), 'test-identity', str(operation_run), 'unit'],
+            [sys.executable, '-B', str(ROOT / 'host/hub/image_build.py'), 'test-suite', str(operation_run), 'unit'],
             capture_output=True,
             text=True,
             check=False,
@@ -235,6 +235,41 @@ operation_call 'parent dispatch' untimed stdio bash -c 'printf parent > "$1"' ba
             self.assertIn(diagnostic_fact, suite_rejection.stderr)
 
         self.assertFalse((operation_run / 'inputs/test.identity').exists())
+
+    def test_suite_selection_preserves_authored_grants_without_expanding_unrelated_inputs(self) -> None:
+        """Keep required variables and bootstrap metadata local to the selected suite."""
+        inputs = self.directory / 'inputs'
+
+        inputs.mkdir()
+        selected = {'volumes': ['${TEST_CHECKOUT:?}:/workspace:ro'], 'x-identity': {'interpreter': '/python'}}
+        other = {'volumes': ['${REPRO_WHEELHOUSE:?}:/wheelhouse:ro']}
+        volumes = {'checkpoints': {'external': True}}
+        declaration = {
+            'volumes': volumes,
+            'services': {'unit': {}, 'protocol': {}},
+            'x-test-suites': {'unit': selected, 'protocol': other},
+            'x-protocol': other,
+        }
+
+        write_record(inputs / 'test-declarations.json', declaration)
+        image_build.select_test_suite(self.directory, 'unit')
+        self.assertEqual(
+            {'volumes': volumes, 'services': {'unit': selected}, 'x-test-suites': {'unit': selected}},
+            read_record(inputs / 'test-suite.json'),
+        )
+
+    def test_suite_metadata_cannot_replace_declared_worker_grants(self) -> None:
+        """A divergent service map must stop before the identity probe."""
+        inputs = self.directory / 'inputs'
+
+        inputs.mkdir()
+        write_record(inputs / 'test-declarations.json', {'services': {'unit': {'read_only': True}}})
+        write_record(inputs / 'test-selected.json', {'services': {'unit': {'read_only': False}}})
+
+        with self.assertRaisesRegex(ValueError, 'services and x-test-suites differ'):
+            image_build.test_identity(self.directory, 'unit')
+
+        self.assertFalse((inputs / 'test.identity').exists())
 
     def test_retired_operation_shortcut_explains_explicit_recorded_form(self) -> None:
         """Retired implicit test calls fail before opening an operation scope."""
