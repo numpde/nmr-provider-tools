@@ -48,6 +48,44 @@ class PackageApplicationTests(unittest.TestCase):
 
         (self.checkout_root / 'wheelhouse.lock').write_bytes(b'previous reviewed bytes')
 
+    def test_failed_offline_check_explains_recovery_without_publishing_worker_text(self) -> None:
+        """Build and direct checks must stop before any offline installation."""
+
+        program = r"""set -euo pipefail
+source "$1/package.sh"
+package_run=$PWD package_stage=$PWD/inputs package_base=fixture package_user=1:1 package_pool=/pool
+operation_diagnostic="Earlier evidence. "
+trap 'printf "%s" "$operation_diagnostic"' EXIT
+operation_run() {
+    echo PRIVATE-WORKER-DETAIL >&2
+    return 17
+}
+package_project() { exit 99; }
+"$2"
+"""
+        tools = Path(__file__).resolve().parents[2] / 'host/tools'
+
+        (self.checkout_root / 'logs').mkdir()
+        (self.checkout_root / 'inputs').mkdir()
+
+        for command in ('package_check', 'package_install'):
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    ['/bin/bash', '-c', program, 'bash', str(tools), command],
+                    cwd=self.checkout_root,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+                self.assertEqual(17, result.returncode, result.stderr)
+                self.assertIn('Earlier evidence.', result.stdout)
+                self.assertIn('logs/check.log', result.stdout)
+                self.assertIn('make packages/acquire', result.stdout)
+                self.assertNotIn('PRIVATE-WORKER-DETAIL', result.stdout + result.stderr)
+                self.assertIn('PRIVATE-WORKER-DETAIL', (self.checkout_root / 'logs/check.log').read_text())
+                self.assertFalse((self.checkout_root / 'inputs/checked.json').exists())
+
     def test_capture_preserves_caller_directory_after_captured_source_is_removed(self) -> None:
         captured_source = self.checkout_root / 'captured-source'
 

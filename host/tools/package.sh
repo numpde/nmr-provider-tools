@@ -94,8 +94,15 @@ package_worker() {
 
 package_check() {
     # Resolution, this check, and installation all use the captured Python base.
+    local check_status
     package_worker offline "$package_base" false check -B /stage/wheelhouse.pyz check \
-        --lock /stage/wheelhouse.lock --pool /pool
+        --lock /stage/wheelhouse.lock --pool /pool || {
+        check_status=$?
+        # Wheelhouse owns the diagnosis. Its traceback can include private paths.
+        operation_diagnostic+=$'Offline wheel verification failed. See logs/check.log in the operation record.\n'
+        operation_diagnostic+=$'If locked wheels are missing, run make packages/acquire with the same profile and WHEELHOUSE, select NETWORK_INTERFACE, then retry.\n'
+        return "$check_status"
+    }
     cp -- "$package_run/logs/check.json" "$package_stage/checked.json"
 }
 
