@@ -23,7 +23,8 @@ from provider_core.chat_wire import (
 )
 
 from provider_core.decoded_body import DecodedBodyRejected
-from provider_core.interpreter import _retryable
+from provider_core.conversation_errors import ConversationFailed
+from provider_core.interpreter import InterpretationFailed, _retryable
 from provider_core.network import NetworkIOObservation
 from provider_core.response_json import ResponseRejected
 from provider_core.transport import HttpResponse
@@ -145,6 +146,20 @@ class ChatWireAvailabilityTests(unittest.TestCase):
 
                 self.assertIs(received.primary, received.network_failure)
                 self.assertEqual(expected, retry_allowed(received))
+
+    def test_proxy_refusal_advice_matches_the_retry_decision_after_transfer(self):
+        for status in (407, 503):
+            original = observed_failure(httpcore.ConnectError("PRIVATE_PROXY"), proxy_connect_status=status)
+
+            for exchange in (original, transferred(original)):
+                failure = ChatFailed("exchange_failed", "PRIVATE_RESPONSE", cause=exchange)
+                refusal = ConversationFailed("No successor", cause=failure)
+                advice = InterpretationFailed(((1, refusal),), ()).job_advice
+
+                self.assertEqual(status == 503, retry_allowed(exchange))
+                self.assertEqual(status == 503, "Try again later" in advice)
+                self.assertEqual(status == 407, "Contact the provider" in advice)
+                self.assertNotIn("PRIVATE", advice)
 
     def test_unix_refusal_remains_bound_to_its_original_configured_path(self):
         for observed_unix_path in ("/private/model.sock", "/private/other.sock"):

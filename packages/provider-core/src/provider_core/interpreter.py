@@ -202,7 +202,18 @@ class InterpretationFailed(ConversationFailed):
 
         if (type(failure) is ConversationFailed) and (type(failure.cause) is ChatFailed):
             reason = failure.cause.reason
+            proxy_status = _proxy_refusal(failure.cause)
+            if proxy_status is not None:
+                if proxy_status in _RETRYABLE_STATUSES:
+                    return "The connection to the interpretation service was temporarily unavailable. Try again later."
+
+                return (
+                    "The provider’s proxy refused the connection to the interpretation service. "
+                    "Contact the provider with the Attempt reference."
+                )
+
             response = _model_response(failure.cause)
+
             if (reason == "exchange_failed") and (response is not None) and (response.status >= 400):
                 reason = "http_status"
 
@@ -966,6 +977,15 @@ class _Tools:
         return await self.provider.dispatch(name, arguments, not_after=not_after)
 
 
+def _proxy_refusal(failure: ChatFailed) -> int | None:
+    """A refused tunnel precedes any reply from the interpretation service."""
+    if (failure.reason != "exchange_failed") or (type(failure.cause) is not ExchangeFailed):
+        return None
+
+    status = failure.cause.proxy_connect_status
+    return status if (status is not None) and (not successful_connect_status(status)) else None
+
+
 def _retryable(failure: ChatFailed) -> bool:
     if (failure.reason == "http_status") and (failure.response is not None):
         return (failure.response.status in _RETRYABLE_STATUSES)
@@ -978,9 +998,9 @@ def _retryable(failure: ChatFailed) -> bool:
     if (exchange.cleanup_failures) or (exchange.caller_interruption is not None):
         return False
 
-    status = exchange.proxy_connect_status
+    status = _proxy_refusal(failure)
 
-    if (status is not None) and (not successful_connect_status(status)):
+    if status is not None:
         return (status in _RETRYABLE_STATUSES)
 
     # HTTP evidence survives a reset during TLS shutdown. A completed

@@ -867,10 +867,15 @@ class DiagnosticReportingTests(unittest.TestCase):
                     code=FailureCode.INTERPRETER_FAILED,
                     message="Check the input.",
                     error=failure_report,
+                    reporting=ReportingSettings.from_config(
+                        {"logging": {"level": "INFO"}, "diagnostics": {"job": ["public", "input", "external"]}}
+                    ),
                 )
                 bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=outcome.reporting)
                 message = bound.job_text(acknowledged, outcome_summary=outcome.message)
                 self.assertIn("Check the input." if recovered else explanation, message.splitlines()[0])
+                if recovered:
+                    self.assertNotIn(explanation, message)
                 self.assertNotIn("PRIVATE-RESPONSE", message)
                 self.assertNotIn("PRIVATE-RESPONSE", json.dumps(bound.job_diagnostic(acknowledged)))
 
