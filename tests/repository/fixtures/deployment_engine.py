@@ -120,6 +120,8 @@ if args[0] == 'create':
 elif (args[0] == 'start') and (len(args) == 2):
     if failure != 'exited-again':
         (root / 'provider.stopped').unlink()
+        if failure == 'warming':
+            (root / 'warming').touch()
     sys.exit(0)
 elif args[0] == 'start':
     path = workers / (args[-1] + '.json')
@@ -325,6 +327,14 @@ elif args[0] == 'exec':
 
     print(json.dumps(observed))
 elif args[:2] == ['container', 'inspect']:
+    if 'State.Health' in args[3] and not args[3].startswith('{"id"'):
+        if (root / 'warming').exists():
+            (root / 'warming').unlink()
+            print('starting')
+        else:
+            print('healthy')
+        sys.exit(0)
+
     if failure == 'inspect':
         sys.exit(7)
 
@@ -375,6 +385,12 @@ elif args[:2] == ['container', 'inspect']:
             if (failure == 'after-exit') and (service == 'provider') and (root / 'compose.completed').exists():
                 running = False
 
+            health = 'healthy' if service == 'input-worker' or declaration.get('healthcheck') else None
+            if (root / 'warming').exists() or (failure == 'starting'):
+                health = 'starting'
+            elif failure == 'unhealthy':
+                health = 'unhealthy'
+
             print(
                 json.dumps(
                     {
@@ -388,12 +404,12 @@ elif args[:2] == ['container', 'inspect']:
                         'running': None if failure == 'unknown-state' else running,
                         'exit_code': 0 if running else json.loads(os.environ.get('TEST_STATE', '{"ExitCode":0}'))['ExitCode'],
                         'oom_killed': failure == 'oom',
-                        'restart_policy': {'Name': 'no', 'MaximumRetryCount': 0},
+                        'restart_policy': {'Name': 'always' if failure == 'drift' else 'no', 'MaximumRetryCount': 0},
                         'restarts': 0,
                         'started_at': '2026-12-04T00:01:00Z'
                         if (root / 'compose.completed').exists()
                         else '2026-12-04T00:00:00Z',
-                        'health': 'healthy' if service == 'input-worker' else None,
+                        'health': health,
                         'status_descriptor': declaration.get('labels', {}).get('io.nmr-provider-tools.status'),
                         'intent': declaration.get('labels', {}).get('io.nmr-provider-tools.deployment-intent'),
                     }

@@ -127,7 +127,7 @@ deployment_run() {
     umask 077
     local root operation endpoint deployment bundle run revision
     local -a compose=() retirement=() startup_images=() startup_probes=() pending_runs=()
-    local probe pending_run evidence_directory
+    local probe pending_run evidence_directory wait_seconds=150 deadline
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
     case "$operation" in up|down|qualify|config|status|logs) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
@@ -213,6 +213,15 @@ deployment_run() {
             _deployment_client --effect start "${retirement[1]}" > "$run/logs/start.log" 2>&1
             operation_effect_pending=false
             operation_diagnostic+=$'Docker acknowledged provider start.\n'
+            if [[ ${retirement[2]-} == health ]]; then
+                deadline=$((SECONDS + wait_seconds))
+                while (( SECONDS < deadline )); do
+                    _deployment_client container inspect --format '{{if .State.Running}}{{with .State.Health}}{{.Status}}{{end}}{{end}}' \
+                        "${retirement[1]}" > "$run/logs/resume-health" 2>> "$run/logs/resume-health.stderr"
+                    [[ $(< "$run/logs/resume-health") == starting ]] || break
+                    sleep 1
+                done
+            fi
             _deployment_snapshot after --resumed-provider "${retirement[1]}"
             printf '%s\n' '{"operation":"up","provider_resumed":true,"mutation_attempted":true}' > "$run/deployment.json"
             operation_success='Restarted the exited provider without replacing any service. Check make status for readiness.'
@@ -230,7 +239,7 @@ deployment_run() {
         *) printf 'Unexpected retirement action: %s\n' "${retirement[0]}" >&2; exit 2 ;;
     esac
     if [[ $operation == up ]]; then
-        _deployment_client --effect "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 150 > "$run/logs/up.log" 2>&1
+        _deployment_client --effect "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout "$wait_seconds" > "$run/logs/up.log" 2>&1
     else
         _deployment_client --effect "${compose[@]}" down > "$run/logs/down.log" 2>&1
     fi

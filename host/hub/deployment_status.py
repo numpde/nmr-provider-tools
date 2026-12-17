@@ -78,6 +78,45 @@ def status_request(value: str | None) -> dict:
     return request
 
 
+def declared_restart(service: dict) -> str | None:
+    """Compose owns deploy.restart_policy translation to Engine options."""
+    return None if 'restart_policy' in service.get('deploy', {}) else (service.get('restart') or 'no')
+
+
+def supervision_failure(current: dict, expected: str | None) -> str | None:
+    """Docker can change supervision without updating Compose identity labels."""
+    if expected is None:
+        return None
+
+    policy = current['restart_policy']
+    retries = policy['MaximumRetryCount']
+    restart = policy['Name'] or 'no'
+
+    if retries:
+        restart += f':{retries}'
+
+    if restart != expected:
+        return (
+            f"Cannot confirm {current['service']} supervision. Docker reports {restart!r}, "
+            f"expected {expected!r}. Restore the declared restart policy before retrying."
+        )
+
+    return None
+
+
+def service_ready(current: dict, *, health_required: bool) -> bool:
+    """Running alone cannot satisfy a declared health check."""
+    return (
+        (current['running'] is True) and (current['status'] == 'running') and
+        (current['health'] == 'healthy' if health_required else current['health'] in (None, 'healthy'))
+    )
+
+
+def requires_health(service: dict) -> bool:
+    check = service.get('healthcheck')
+    return bool(check) and not check.get('disable', False) and (check.get('test') != ['NONE'])
+
+
 def prepare(rendered: dict, observations: list[dict], directory: Path, *, checkout_root: Path) -> None:
     """Use selected Compose services; no checkout, hostname or process-argv roster."""
     requests = {}
@@ -115,6 +154,15 @@ def prepare(rendered: dict, observations: list[dict], directory: Path, *, checko
             planned['readiness_detail'] = 'Cannot read the status declaration as a valid JSON object'
 
             continue
+
+        if (len(members) == 1) and members[0]['running']:
+            member = members[0]
+            failure = supervision_failure(member, declared_restart(declaration))
+            if not service_ready(member, health_required=requires_health(declaration)):
+                failure = f"Docker has not confirmed {service} is running and healthy. Inspect make logs."
+
+            if failure:
+                planned['engine_failure'] = failure
 
         planned['request'] = request
         planned['readiness'] = 'declared' if request else 'unsupported'
@@ -287,6 +335,11 @@ def report(rendered: dict, directory: Path) -> dict:
                 observation['failure_detail'] = (
                     f'Cannot read the probe {probe_stage} record: it is unavailable or malformed'
                 )
+
+        if 'engine_failure' in planned:
+            observation['status'] = 'failed'
+            observation.setdefault('failure', 'engine-state')
+            observation.setdefault('failure_detail', planned['engine_failure'])
 
         services[service] = observation
 

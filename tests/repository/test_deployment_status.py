@@ -217,6 +217,18 @@ class StructuredStatusTests(unittest.TestCase):
     def execute(self, **changes: str) -> subprocess.CompletedProcess[str]:
         return self.fixture.execute(TEST_CONTAINERS=test_deployment.DEPLOYED_IDS, **changes)
 
+    def test_good_probe_cannot_hide_policy_drift_or_unhealthy_container(self):
+        for fault in ('drift', 'unhealthy'):
+            with self.subTest(fault=fault):
+                result = self.execute(TEST_FAILURE=fault)
+                self.assertNotEqual(0, result.returncode)
+                report = json.loads(result.stdout)
+                self.assertEqual('degraded', report['status'])
+                provider = report['services']['provider']
+                self.assertEqual('failed', provider['status'])
+                self.assertEqual('connected', provider['probe']['provider']['status'])
+                self.assertIn('failure_detail', provider)
+
     def test_fixed_probe_and_literal_data_cover_provider_and_worker_without_mutation(self) -> None:
         completed = self.execute(TEST_STATUS_VERSION='1!0.17.23.dev1+local')
 

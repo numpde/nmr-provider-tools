@@ -20,7 +20,9 @@ from hub.deployment import (
     write_argv,
 )
 
-from hub.deployment_status import STATUS_LABEL, status_request
+from hub.deployment_status import (
+    STATUS_LABEL, declared_restart, requires_health, service_ready, status_request, supervision_failure,
+)
 from hub.work import read_record, run_snapshot, write_record
 
 INTENT_LABEL = 'io.nmr-provider-tools.deployment-intent'
@@ -183,9 +185,10 @@ def prepare(operation_run: Path) -> dict:
         }
 
         token = None
+        restart = declared_restart(model)
 
         if (
-            ('restart_policy' not in model.get('deploy', {})) and
+            (restart is not None) and
             (not ((role == 'provider') and (startup_plan['config_source'] is None))) and
             (startup.get('status') == 'observed') and
             isinstance(startup.get('sha256'), str) and
@@ -208,8 +211,8 @@ def prepare(operation_run: Path) -> dict:
         services[role] = {
             'image': model['image'],
             'intent': token,
-            'restart': None if 'restart_policy' in model.get('deploy', {}) else (model.get('restart') or 'no'),
-            'health_required': bool(model.get('healthcheck')) and not model['healthcheck'].get('disable', False),
+            'restart': restart,
+            'health_required': requires_health(model),
         }
 
     if 'provider' in services:
@@ -248,19 +251,9 @@ def require_supervision(desired: dict, observations: list[dict], *, applied: boo
         if not applied and ((expected['intent'] is None) or (current.get('intent') != expected['intent'])):
             continue
 
-        # Docker can change supervision in place without changing Compose labels.
-        policy = current['restart_policy']
-        retries = policy['MaximumRetryCount']
-        restart = policy['Name'] or 'no'
-
-        if retries:
-            restart += f':{retries}'
-
-        if restart != expected['restart']:
-            raise RuntimeError(
-                f"Cannot confirm {role} supervision. Docker reports {restart!r}, "
-                f"expected {expected['restart']!r}. Restore the declared restart policy before retrying."
-            )
+        failure = supervision_failure(current, expected['restart'])
+        if failure:
+            raise RuntimeError(failure)
 
 
 def converged(
@@ -299,15 +292,7 @@ def converged(
                 return False
             continue
 
-        if not (
-            (current['running'] is True) and
-            (current['status'] == 'running') and
-            (
-                current['health'] == 'healthy'
-                if expected['health_required']
-                else current['health'] in (None, 'healthy')
-            )
-        ):
+        if not service_ready(current, health_required=expected['health_required']):
             return False
 
     return True
@@ -345,6 +330,7 @@ def require_ownership(containers: list[dict], checkout_root: Path, project: str)
         if not ((container['working_dir'] == working_dir) and (container['project'] == project)):
             raise ValueError(f'Cannot change deployment: {container_id=} belongs to another checkout or project')
 
+
 def retirement_plan(*, operation_run: Path, checkout_root: Path, starting: bool) -> list[str]:
     """Choose the next effect only after admitting one complete Compose snapshot."""
     inputs = operation_run / 'inputs'
@@ -364,6 +350,9 @@ def retirement_plan(*, operation_run: Path, checkout_root: Path, starting: bool)
 
     if starting:
         for container in containers:
+            if container['running'] and (container['health'] == 'starting'):
+                raise RuntimeError(f"Cannot apply deployment while {container['service']} is starting. Retry after its health check.")
+
             if container['status'] in ('restarting', 'paused'):
                 raise RuntimeError(
                     f"Cannot apply deployment while {container['service']} is {container['status']}. "
@@ -376,7 +365,8 @@ def retirement_plan(*, operation_run: Path, checkout_root: Path, starting: bool)
         # An application exit is not a clean stop. Only resume the exact
         # incumbent with unchanged startup inputs and live dependencies.
         if providers and converged(desired, containers, resume_provider=True):
-            return ['resume', providers[0]['id']]
+            wait = ['health'] if desired['services']['provider']['health_required'] else []
+            return ['resume', providers[0]['id'], *wait]
 
     if not providers:
         return ['empty']

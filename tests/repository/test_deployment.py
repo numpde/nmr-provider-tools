@@ -284,7 +284,7 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
 
     def test_up_leaves_restarting_and_paused_services_under_their_existing_owner(self):
-        for state in ('restarting', 'paused'):
+        for state in ('restarting', 'paused', 'starting'):
             with self.subTest(state=state):
                 self.reset_commands()
                 result = self.execute(TEST_CONTAINERS=f'{PROVIDER_ID}\n', TEST_FAILURE=state)
@@ -293,6 +293,20 @@ printf 'unreachable\n' > "$root/after-owner"
                 self.assertIn(state, result.stderr)
                 self.assertFalse(any(word in command for command in self.commands() for word in ('stop', 'up', 'down')))
                 self.assertFalse(any(command[-2] == 'start' for command in self.commands()))
+
+    def test_resume_waits_for_declared_health_before_verifying_the_same_provider(self):
+        self.enable_declared_recovery()
+        model = read_record(self.root / 'rendered.json')
+        model['services']['provider']['healthcheck'] = {'test': ['CMD', 'ready']}
+        write_record(self.root / 'rendered.json', model)
+        first = self.execute()
+        self.assertEqual(0, first.returncode, first.stderr)
+        (self.root / 'provider.stopped').touch()
+        self.reset_commands()
+        result = self.execute(TEST_STATE='{"Running":false,"ExitCode":1}', TEST_FAILURE='warming')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertFalse((self.root / 'warming').exists())
+        self.assertFalse(any(('up' in command) or ('stop' in command) for command in self.commands()))
 
     def test_up_resumes_only_the_matching_failed_provider_without_replacing_workers(self):
         """An explicit up may start the admitted provider without replacing a worker."""
