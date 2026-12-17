@@ -1518,7 +1518,16 @@ entrypoint, `termination_signals(stopping.set)` installs and restores handlers.
 Supply `allowed_job_states`, delivery retry initial/max delays, and the existing
 `ObservationRecovery` and `ConditionRecovery` objects separately to `JobService`.
 The service forwards those objects and their callbacks unchanged; explicitly
-supply `None` to disable either recovery policy. `new_hello_retry_policy(api)`
+supply `None` to disable either recovery policy.
+
+When an Attempt reads its input after START, the initial active check and
+input GET share one `ObservationRecovery.gap_seconds` deadline. An eligible
+read failure retires its exchange before retry. Each retry checks the same
+Attempt again before fetching input. Cancellation stops preparation. A
+server delay cannot extend the deadline, and no retry repeats START.
+Preverified input still requires an active check and skips the input GET.
+
+`new_hello_retry_policy(api)`
 returns the existing HelloPublisher retry callback bound to its actual API.
 Authorize refresh with that API's `can_refresh_hello(failure)` after transport
 retirement; fail-fast callbacks raise the received failure. A factory returning

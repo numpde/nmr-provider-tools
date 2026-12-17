@@ -111,7 +111,7 @@ class _SettlementPending(TimeoutError):
 
 @dataclass(frozen=True, slots=True)
 class ObservationRecovery:
-    """Bound one fresh-observation wait and report its protected outage context.
+    """Bound one active check, including any initial Job input it guards.
 
     Observers are bounded synchronous callbacks. The executor supplies its current
     acknowledgement, not a constructed or inferred Job/Attempt identity.
@@ -176,7 +176,7 @@ class ObservationGapExpired(TimeoutError):
     """The observation waiter expired; original API/work ownership is unchanged."""
 
     def __init__(self, gap_seconds, *, executor):
-        super().__init__(f"No fresh Attempt observation within {gap_seconds=}; {executor._observation_read_started=}")
+        super().__init__(f"Attempt read did not finish within {gap_seconds=}; {executor._observation_read_started=}")
 
         (self.gap_seconds, self._executor) = (gap_seconds, executor)
 
@@ -662,15 +662,12 @@ class AttemptExecutor:
             self._finish_if_settled()
 
     async def _run_effects(self, acknowledged):
-        await self._observe_active()
         instructions = self._preverified_input
 
         if instructions is None:
-            instructions = await self._api(
-                self.api.job_input,
-                acknowledged.start.input,
-                analysis_kind_ref=acknowledged.start.analysis_kind_ref
-            )
+            instructions = await self._observe_active(read_input=True)
+        else:
+            await self._observe_active()
 
         await self._progress("preparing")
         prepared = await self._monitor("preparing", self._prepare_session, acknowledged, instructions)
@@ -1090,17 +1087,32 @@ class AttemptExecutor:
 
             raise
 
-    async def _observe_active(self):
+    async def _read_active(self, *, read_input, deadline):
+        """Read under the exchange lock. A retry must check permission again."""
+        start = self._record.start
+        observed = await self._exchange_api(
+            self.api.read_attempt,
+            self._record.admission.execution_attempt_ref,
+            job_ref=start.input.job_ref,
+        )
+
+        # A received stop still applies at the deadline or after a crash.
+        self._require_observed_active(observed)
+
+        if not read_input:
+            return observed
+
+        if (deadline is not None) and (asyncio.get_running_loop().time() >= deadline):
+            raise ObservationGapExpired(self._observation_recovery.gap_seconds, executor=self) from None
+
+        return await self._exchange_api(self.api.job_input, start.input, analysis_kind_ref=start.analysis_kind_ref)
+
+    async def _observe_active(self, *, read_input=False):
         recovery = self._observation_recovery
 
         if recovery is None:
-            observed = await self._api(
-                self.api.read_attempt,
-                self._record.admission.execution_attempt_ref,
-                job_ref=self._record.start.input.job_ref,
-            )
-
-            self._require_observed_active(observed)
+            async with self._api_lock:
+                return await self._read_active(read_input=read_input, deadline=None)
         else:
             self._observation_failure = None
             self._observation_read_started = False
@@ -1109,7 +1121,7 @@ class AttemptExecutor:
             self._observation_deadline = deadline
 
             self._observation_wait = asyncio.create_task(
-                contain_task_exit(self._observe_with_interruption_evidence, deadline)
+                contain_task_exit(self._observe_with_interruption_evidence, deadline, read_input=read_input)
             )
 
             self._observation_wait.add_done_callback(_observe_task_failure)
@@ -1130,10 +1142,12 @@ class AttemptExecutor:
                 task = self._observation_wait
                 self._observation_wait = None
 
-                observed = task.result()
+                result = task.result()
 
                 if asyncio.get_running_loop().time() >= deadline:
                     raise ObservationGapExpired(recovery.gap_seconds, executor=self) from None
+
+                return result
             except asyncio.CancelledError:
                 self._cancel_observation_wait()
                 raise
@@ -1158,9 +1172,9 @@ class AttemptExecutor:
 
             raise stop
 
-    async def _observe_with_interruption_evidence(self, deadline):
+    async def _observe_with_interruption_evidence(self, deadline, *, read_input):
         try:
-            return await self._observe_until_available(deadline)
+            return await self._observe_until_available(deadline, read_input=read_input)
         except asyncio.CancelledError as interruption:
             # The task's cancelled state alone cannot retain its original nested
             # cleanup cause. Keep that independent evidence with this executor.
@@ -1169,7 +1183,7 @@ class AttemptExecutor:
 
             raise
 
-    async def _observe_until_available(self, deadline):
+    async def _observe_until_available(self, deadline, *, read_input=False):
         """Keep the same exchange lock through retirement, pacing and fresh reads.
 
         Queued progress must not overtake unresolved observation I/O. Science may
@@ -1191,11 +1205,7 @@ class AttemptExecutor:
                 try:
                     self._observation_read_started = True
 
-                    observed = await self._exchange_api(
-                        self.api.read_attempt,
-                        self._record.admission.execution_attempt_ref,
-                        job_ref=self._record.start.input.job_ref,
-                    )
+                    result = await self._read_active(read_input=read_input, deadline=deadline)
                 except asyncio.CancelledError:
                     self._observation_failure = self.api.last_failure
 
@@ -1246,11 +1256,8 @@ class AttemptExecutor:
 
                     raise self._observed_crash
                 else:
-                    # A received stop still applies at the deadline or after a crash.
-                    self._require_observed_active(observed)
-
                     if self._observed_crash is not None:
-                        return observed
+                        return result
 
                     self._observation_failure = None
 
@@ -1263,7 +1270,7 @@ class AttemptExecutor:
                         if self._api_failure is outage:
                             self._api_failure = None
 
-                    return observed
+                    return result
 
     def _cancel_observation_wait(self) -> None:
         task = self._observation_wait

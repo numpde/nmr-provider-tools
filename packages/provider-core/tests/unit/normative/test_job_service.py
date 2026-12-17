@@ -1307,6 +1307,61 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                     await service.api.retire(owner=service)
                     await service.publisher.retire()
 
+    async def test_input_outage_after_start_rechecks_permission_before_retrying_the_read(self) -> None:
+        """Cancellation during backoff revokes the Attempt before the next input GET."""
+        for cancel in (False, True):
+            with self.subTest(cancel=cancel):
+                (service, fixture, sessions, deliveries, entered, gates) = self.service(
+                    limits=LiveAttemptLimits(3, 393216, 393216, 100),
+                    preparations=1,
+                    kinds=("first",),
+                )
+                fixture.next_input_reply["job:0"] = api_reply(b"PRIVATE", status=503)
+                retries = []
+                recovered = []
+                retry_started = asyncio.Event()
+
+                def retry(attempt, failure, seconds):
+                    self.assertGreater(seconds, 0)
+                    self.assertEqual("read Job input", failure.operation)
+                    retries.append((attempt, failure))
+
+                    if cancel:
+                        fixture.cancelled_jobs.add("job:0")
+
+                    retry_started.set()
+
+                service.observation_recovery = replace(
+                    service.observation_recovery,
+                    on_retry=retry,
+                    on_recovered=lambda attempt, failure: recovered.append((attempt, failure)),
+                )
+                for prepare, execute in gates:
+                    prepare.set()
+                    execute.set()
+
+                task = asyncio.create_task(service.serve())
+                try:
+                    async with asyncio.timeout(2):
+                        await retry_started.wait()
+                        await sessions[0].retiring.wait()
+
+                        if not cancel:
+                            await deliveries[0].wait_for_offers(1)
+                            deliveries[0].answer("accepted")
+                finally:
+                    service.stopping.set()
+                    await asyncio.wait_for(task, 3)
+
+                self.assertEqual(["job:0"], fixture.started)
+                self.assertEqual(1, len(retries))
+                self.assertEqual([] if cancel else retries, recovered)
+                self.assertEqual([("job:0", True)] * (1 if cancel else 2), fixture.input_reads)
+                self.assertEqual(["retire"] if cancel else ["prepare", "execute", "retire"], sessions[0].events)
+                self.assertEqual(0 if cancel else 1, len(deliveries[0].offers))
+                self.assertFalse(service.claims.live_owners())
+                self.assertTrue(service.shutdown_ready)
+
     async def test_deferred_input_respects_retry_after_and_allows_the_page_tail_to_start(self) -> None:
         """Rediscover the deferred Job without holding a claim or rereading verified input."""
         (service, fixture, sessions, deliveries, entered, gates) = self.service(

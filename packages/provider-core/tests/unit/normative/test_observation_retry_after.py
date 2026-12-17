@@ -93,6 +93,23 @@ class ObservationRetryAfterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(caught.exception.cause, executor.api.last_failure)
         self.assertEqual(caught.exception.cause.retry_after_seconds, 1.0)
 
+    async def test_input_retry_cannot_extend_the_initial_observation_gap(self) -> None:
+        """Even a successful active check leaves only the original budget for input."""
+        (executor, clock, reads, waits, notices) = await self.fixture(gap=.5)
+        transport = executor.api._transport
+        transport.replies = iter((reply(observation()), *transport.replies))
+
+        with self.clock(clock, waits):
+            with self.assertRaises(ObservationGapExpired) as caught:
+                await executor._observe_until_available(clock.now + .5, read_input=True)
+
+        self.assertEqual([100.0, 100.0], reads)
+        self.assertEqual([.5], waits)
+        self.assertEqual([], notices)
+        self.assertEqual("read Job input", caught.exception.cause.operation)
+        self.assertIs(caught.exception.cause, executor.api.last_failure)
+        self.assertTrue(executor.api.retirement_confirmed)
+
     async def test_protected_observer_cannot_renew_gap_or_retry_after_its_expiry(self):
         def consume_gap(clock):
             clock.now += 3
