@@ -234,22 +234,30 @@ def _capture_gitlinks(
     *,
     repository_root: Path,
     source_directory: Path,
-    gitlink_revisions: dict[str, str],
+    inventory: list[dict[str, str]],
+    context_paths: set[str],
 ) -> list[dict[str, str]]:
     """Replace admitted parent Gitlink placeholders with their pinned source trees."""
     submodule_files = []
 
-    for (relative_path, submodule_revision) in gitlink_revisions.items():
+    for entry in inventory:
+        relative_path = entry['path']
+
+        if (entry['mode'] != '160000') or (relative_path not in context_paths):
+            continue
+
         captured_submodule = source_directory / relative_path
 
-        if captured_submodule.exists():
-            captured_submodule.rmdir()  # Parent snapshot Gitlink is an empty directory.
-
-        submodule_inventory = materialize_gitlink(
-            repository_root=repository_root / relative_path,
-            source_revision=submodule_revision,
-            capture_directory=captured_submodule,
-        )
+        try:
+            captured_submodule.rmdir()  # Only the empty placeholder belongs to this capture.
+            submodule_inventory = materialize_gitlink(
+                repository_root=repository_root / relative_path,
+                source_revision=entry['revision'],
+                capture_directory=captured_submodule,
+            )
+        except OSError as failure:
+            failure.add_note(f'Cannot capture pinned Gitlink {relative_path!r}. Check the checkout and retry in a fresh run.')
+            raise
 
         submodule_files.extend(
             dict(source_entry, path=relative_path + '/' + source_entry['path'])
@@ -257,6 +265,56 @@ def _capture_gitlinks(
         )
 
     return submodule_files
+
+
+def _root_context_sources(repository_root: Path, *, source_revision: str, ignore_path: str) -> list[str]:
+    """Bound a deny-all root by whole top-level trees. BuildKit still selects their contents."""
+    rules = source_git(repository_root, 'show', f'{source_revision}:{ignore_path}').split(b'\n')
+    patterns = [line.strip() for line in rules if line.strip() and not line.startswith(b'#')]
+
+    if not (patterns and (patterns[0] in (b'*', b'**'))):
+        return ['.']
+
+    roots = set()
+
+    for pattern in patterns[1:]:
+        # Exclusions can only shrink the input. Any possible re-inclusion
+        # must be anchored to a literal name without escapes or traversal.
+        if b'!' not in pattern:
+            continue
+
+        inclusion = re.fullmatch(rb'!([A-Za-z0-9_.-]+)(?:/[A-Za-z0-9_./*=+-]*)?', pattern)
+
+        if (inclusion is None) or (b'..' in pattern.split(b'/')) or (inclusion[1] in (b'.', b'..')):
+            return ['.']
+
+        roots.add(inclusion[1])
+
+    # Optional paths may be absent in this revision. Never select a missing
+    # directory or recurse a Gitlink merely because an ignore file names it.
+    listing = source_git(repository_root, 'ls-tree', '-z', source_revision, '--', '.')
+
+    names = {entry.partition(b'\t')[2] for entry in listing.split(b'\0') if entry}
+
+    return sorted(root.decode('ascii') for root in roots.intersection(names))
+
+
+def _recipe_sources(repository_root: Path, *, source_revision: str, context: str, dockerfile: str) -> list[str]:
+    """Prefer the recipe-specific ignore file over the root file."""
+    ignore_path = dockerfile + '.dockerignore'
+
+    if not source_git(repository_root, 'ls-tree', source_revision, '--', ignore_path):
+        if (context != '.') or not source_git(repository_root, 'ls-tree', source_revision, '--', '.dockerignore'):
+            return [dockerfile, context]
+
+        ignore_path = '.dockerignore'
+
+    sources = (
+        _root_context_sources(repository_root, source_revision=source_revision, ignore_path=ignore_path)
+        if context == '.' else [context]
+    )
+
+    return [dockerfile, ignore_path, *sources]
 
 
 def capture_target(
@@ -270,7 +328,7 @@ def capture_target(
 ) -> tuple[dict[str, Any], list[dict[str, str]]]:
     """Preserve committed source, explicit Gitlinks and BuildKit ignore ownership."""
     (repository_root, capture_directory) = (Path(repository_root).resolve(strict=True), Path(capture_directory))
-    (source_selectors, gitlink_revisions) = ([], {})
+    source_selectors = []
     declared_contexts = {'context': bake_target.get('context', '.')}
 
     declared_contexts.update(
@@ -322,26 +380,10 @@ def capture_target(
 
         relative_path = resolve_context_path(repository_root, context_value)
 
-        if (context_name == 'context') and runner_uses_named_contexts:
-            # The shared runner reads model/upstream, never its primary context.
-            context_paths[context_name] = relative_path
-
-            continue
-
-        git_entry = (
-            source_git(repository_root, 'ls-tree', source_revision, '--', relative_path).split(b'\t', 1)[0].split()
-        )
-
-        match git_entry:
-            case [b'160000', _, revision_bytes]:
-                # Only an explicitly authored context crosses this parent Gitlink.
-                submodule_revision = revision_bytes.decode('ascii')
-
-                gitlink_revisions[relative_path] = submodule_revision
-            case _:
-                source_selectors.append(relative_path)
-
         context_paths[context_name] = relative_path
+
+        if context_name != 'context':
+            source_selectors.append(relative_path)
 
     primary_context = context_paths['context']
 
@@ -349,15 +391,23 @@ def capture_target(
         if hub_inputs is None:
             raise ValueError('Cannot capture the shared Python recipe without the operation\'s retained hub inputs.')
 
+        if runner_uses_named_contexts:
+            del context_paths['context']  # The shared runner has an empty primary context.
+        else:
+            source_selectors.append(primary_context)
+
         captured_dockerfile = hub_inputs / 'images/python.Dockerfile'
     else:
         dockerfile_path = resolve_context_path(repository_root, str(Path(primary_context) / dockerfile_relative_path))
 
-        source_selectors.append(dockerfile_path)
-        dockerfile_ignore_path = dockerfile_path + '.dockerignore'
-
-        if source_git(repository_root, 'ls-tree', source_revision, '--', dockerfile_ignore_path):
-            source_selectors.append(dockerfile_ignore_path)
+        source_selectors.extend(
+            _recipe_sources(
+                repository_root,
+                source_revision=source_revision,
+                context=primary_context,
+                dockerfile=dockerfile_path,
+            )
+        )
 
         captured_dockerfile = source_directory / dockerfile_path
 
@@ -374,7 +424,8 @@ def capture_target(
         _capture_gitlinks(
             repository_root=repository_root,
             source_directory=source_directory,
-            gitlink_revisions=gitlink_revisions,
+            inventory=source_inventory,
+            context_paths=set(context_paths.values()),
         )
     )
 

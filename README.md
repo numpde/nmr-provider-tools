@@ -218,6 +218,16 @@ release their private copy of the host bundle. The request keeps the release
 pin alongside the operation's observations and logs. Failed or unfinished
 operations keep their copies for diagnosis and recovery.
 
+For builds using the repository root, the SDK records the Dockerfile and
+its active ignore file. A Dockerfile-specific ignore file takes precedence.
+If the first rule excludes everything (`*` or `**`) and every exception
+has a simple literal top-level name, the snapshot includes those whole
+top-level trees. BuildKit applies the remaining rules. Other patterns keep
+the full snapshot. Named contexts, pinned Gitlinks and package inputs remain
+independent. An ignored host release pin can then change without invalidating
+the image. Run `make build PROFILE=<profile>` once if the previous record
+used a different inventory.
+
 Each build keeps one stable retention tag per checkout and profile alongside
 its declared Compose tags. Repeated cache hits reuse that name. Distinct
 checkouts retain separate claims even when Docker deduplicates their image IDs.

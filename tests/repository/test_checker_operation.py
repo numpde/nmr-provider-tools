@@ -1156,7 +1156,10 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
     def test_parent_gitlink_exports_pinned_bytes_without_changing_child_checkout(self):
         (project, release_root, target) = self.context_capture_fixture()
-        child = project / 'upstream'
+        child = project / 'vendor/upstream'
+        child.parent.mkdir()
+        (project / 'upstream').rename(child)
+        target['contexts']['upstream'] = 'vendor/upstream'
         current_file = child / 'model.py'
         current_bytes = current_file.read_bytes()
         head = child / '.git/HEAD'
@@ -1167,11 +1170,14 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         pinned_bytes = b'PINNED_MODEL = True\n'
         pinned_blob = hashlib.sha1(b'blob ' + str(len(pinned_bytes)).encode() + b'\0' + pinned_bytes).hexdigest()
         parent_git = image_build.source_git
-        initialized = True
+        initialized = False
 
         def source_git(repository_root, *arguments):
-            if (repository_root == project) and (arguments == ('ls-tree', 'a' * 40, '--', 'upstream')):
-                return f'160000 commit {pinned_revision}\tupstream\n'.encode()
+            if (repository_root == project) and ('-r' in arguments) and ('vendor/upstream' in arguments):
+                return parent_git(repository_root, *arguments) + (
+                    f'160000 commit {pinned_revision}\tmodel/unrequested\0'
+                    f'160000 commit {pinned_revision}\tvendor/upstream\0'
+                ).encode()
 
             if repository_root == child:
                 if arguments == ('rev-parse', '--show-toplevel'):
@@ -1191,6 +1197,17 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             return parent_git(repository_root, *arguments)
 
         with patch.object(image_build, 'source_git', source_git), patch.object(context, 'source_git', source_git):
+            with self.assertRaisesRegex(ValueError, 'Git selected checkout'):
+                image_build.capture_target(
+                    repository_root=project,
+                    source_revision='a' * 40,
+                    bake_target=target,
+                    capture_directory=self.directory / 'uninitialized-capture',
+                    release_root=release_root,
+                    hub_inputs=release_root,
+                )
+
+            initialized = True
             (captured, inventory) = image_build.capture_target(
                 repository_root=project,
                 source_revision='a' * 40,
@@ -1203,26 +1220,24 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             self.assertEqual(pinned_bytes, (pathlib.Path(captured['contexts']['upstream']) / 'model.py').read_bytes())
 
             self.assertIn(
-                {'path': 'upstream/model.py', 'mode': '100644', 'sha256': hashlib.sha256(pinned_bytes).hexdigest()},
+                {'path': 'vendor/upstream/model.py', 'mode': '100644', 'sha256': hashlib.sha256(pinned_bytes).hexdigest()},
                 inventory,
             )
 
+            self.assertIn({'path': 'vendor/upstream', 'mode': '160000', 'revision': pinned_revision}, inventory)
+            unopened = pathlib.Path(captured['contexts']['model']) / 'unrequested'
+
+            self.assertEqual([], list(unopened.iterdir()))
+            self.assertEqual(0o755, unopened.stat().st_mode & 0o777)
             self.assertEqual(current_bytes, current_file.read_bytes())
             self.assertEqual('e' * 40 + '\n', head.read_text())
-            initialized = False
 
-            with self.assertRaisesRegex(ValueError, 'Git selected checkout'):
-                image_build.capture_target(
-                    repository_root=project,
-                    source_revision='a' * 40,
-                    bake_target=target,
-                    capture_directory=self.directory / 'uninitialized-capture',
-                    release_root=release_root,
-                    hub_inputs=release_root,
-                )
-
-    def current_image_fixture(self, *, sdk_context=None):
+    def current_image_fixture(self, *, sdk_context=None, root_ignore=None):
         (project, release_root, bake_target) = self.context_capture_fixture()
+
+        if root_ignore is not None:
+            bake_target = {'context': '.', 'dockerfile': 'Dockerfile', 'contexts': {'model': 'model'}}
+            self.commit_fixture_source(project, filename='.dockerignore', contents=root_ignore)
 
         if sdk_context is not None:
             bake_target['contexts']['hub'] = str(release_root / sdk_context)
@@ -1237,7 +1252,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         service = {
             'image': 'fixture:worker',
-            'build': {'context': 'containers/worker'},
+            'build': {'context': bake_target['context']},
             'x-package': {'project': '../pyproject.toml', 'lock': '../pylock.toml', 'base': 'sha256:' + 'c' * 64},
         }
 
@@ -1309,7 +1324,8 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
             inputs.mkdir(parents=True)
             selected_target = json.loads(json.dumps(bake_target))
-            selected_target['dockerfile'] = str(current_release / 'images/python.Dockerfile')
+            if root_ignore is None:
+                selected_target['dockerfile'] = str(current_release / 'images/python.Dockerfile')
 
             if sdk_context is not None:
                 selected_target['contexts']['hub'] = str(current_release / sdk_context)
@@ -1320,6 +1336,68 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             return selection_run
 
         return (project, engine, published_id, published_run, selection)
+
+    def commit_fixture_source(self, project: pathlib.Path, *, filename: str, contents: str) -> None:
+        """Keep fixture Git objects and working bytes in agreement."""
+        (project / filename).write_text(contents)
+        committed_sources = json.loads(self.capture_source_environment['PROOF_COMMITTED_SOURCE'])
+        committed_sources[filename] = contents
+        self.capture_source_environment['PROOF_COMMITTED_SOURCE'] = json.dumps(committed_sources)
+
+    def test_root_context_reuses_image_across_host_pins_but_checks_actual_sources(self) -> None:
+        """A deny-all context still binds its recipe, allowlist and independent named inputs."""
+        (project, engine, expected, published, selection) = self.current_image_fixture(root_ignore='**\n!payload.py\n')
+        inventory = read_record(published / 'inputs/sources.json')['contexts']
+
+        self.assertEqual(
+            {'.dockerignore', 'Dockerfile', 'payload.py', 'model/binding.py'},
+            {member['path'] for member in inventory},
+        )
+        pin = read_record(project / 'hub/release.json') | {'version': '1.2.4', 'archive_sha256': 'd' * 64}
+
+        self.commit_fixture_source(project, filename='hub/release.json', contents=json.dumps(pin))
+        self.assertEqual(expected, image_build.current_build_image(project, 'worker', engine, selection_run=selection()))
+
+        for filename in ('payload.py', 'model/binding.py', 'Dockerfile', '.dockerignore'):
+            with self.subTest(filename=filename):
+                original = (project / filename).read_text()
+
+                self.commit_fixture_source(project, filename=filename, contents=original + '# changed\n')
+
+                with self.assertRaisesRegex(ValueError, 'source contexts'):
+                    image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+                self.commit_fixture_source(project, filename=filename, contents=original)
+
+    def test_root_context_obeys_recipe_precedence_and_keeps_ambiguous_inputs(self) -> None:
+        """Only literal bounds can reduce a root. Named contexts remain independent."""
+        (project, _, _) = self.context_capture_fixture()
+
+        self.commit_fixture_source(project, filename='.dockerignore', contents='*\n!hub/\n')
+        self.commit_fixture_source(project, filename='é.py', contents='unrelated')
+
+        for (scenario, rules, includes_pin) in (
+            ('literal', '# comment\n*\n!model/\n!model/**/*.py\n!absent/\n', False),
+            ('explicit', '**\n!hub/\n!model/\n', True),
+            ('unicode', '**\n!é.py\n', True),
+            ('wildcard', '**\n!*/release.json\n', True),
+            ('traversal', '**\n!model/../hub/\n', True),
+            ('ordinary', 'model/\n', True),
+        ):
+            with self.subTest(scenario=scenario):
+                self.commit_fixture_source(project, filename='Dockerfile.dockerignore', contents=rules)
+                (captured, _) = image_build.capture_target(
+                    repository_root=project,
+                    source_revision='a' * 40,
+                    bake_target={'context': '.', 'contexts': {'upstream': 'upstream'}},
+                    capture_directory=self.directory / scenario,
+                )
+                captured_root = pathlib.Path(captured['context'])
+
+                self.assertEqual(includes_pin, (captured_root / 'hub/release.json').exists())
+                self.assertTrue((captured_root / 'model/binding.py').is_file())
+                self.assertTrue((captured_root / 'upstream/model.py').is_file())
+                self.assertEqual(rules, (captured_root / 'Dockerfile.dockerignore').read_text())
 
     def test_current_image_reuses_unchanged_inputs_across_host_releases_and_paths(self):
         (project, engine, expected, published_run, selection) = self.current_image_fixture()
@@ -1485,10 +1563,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
     def test_current_image_survives_unrelated_changes_and_later_failed_attempt(self):
         (project, engine, expected, published_run, selection) = self.current_image_fixture()
 
-        (project / 'unrelated.md').write_text('This does not enter either named context.\n')
-        committed_sources = json.loads(self.capture_source_environment['PROOF_COMMITTED_SOURCE'])
-        committed_sources['unrelated.md'] = (project / 'unrelated.md').read_text()
-        self.capture_source_environment['PROOF_COMMITTED_SOURCE'] = json.dumps(committed_sources)
+        self.commit_fixture_source(project, filename='unrelated.md', contents='Unrelated to either named context.\n')
         self.capture_source_environment['PROOF_SOURCE_REVISION'] = 'e' * 40
 
         failed_run = allocate_run(
@@ -1693,12 +1768,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
     def test_current_image_reports_changed_committed_source_contexts(self):
         (project, engine, _expected, _published_run, selection) = self.current_image_fixture()
-        source = project / 'model/binding.py'
-
-        source.write_text('MODEL = "changed committed source"\n')
-        committed_sources = json.loads(self.capture_source_environment['PROOF_COMMITTED_SOURCE'])
-        committed_sources['model/binding.py'] = source.read_text()
-        self.capture_source_environment['PROOF_COMMITTED_SOURCE'] = json.dumps(committed_sources)
+        self.commit_fixture_source(project, filename='model/binding.py', contents='MODEL = "changed committed source"\n')
 
         with self.assertRaisesRegex(ValueError, 'source contexts'):
             image_build.current_build_image(project, 'worker', engine, selection_run=selection())
