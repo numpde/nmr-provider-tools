@@ -111,7 +111,10 @@ Queue inspection and explicit discard remain available without DNS capture.
 
 The proxy's Docker healthcheck checks every configured destination through its
 actual Unix socket and verifies destination TLS within the single aggregate
-`proxy.health_timeout_seconds` budget (ten seconds by default, at most thirty).
+`proxy.health_timeout_seconds` budget (ten seconds by default).
+After verifying the peer, the probe allows up to `proxy.health_close_seconds`
+(0.25 by default) for TLS shutdown, capped at half the remaining budget.
+The peer can omit its shutdown acknowledgement without failing the check.
 `proxy.health_interval_seconds` sets its schedule (thirty seconds by default).
 Changing the health budget or schedule requires a managed proxy restart so the
 Docker healthcheck matches the selected settings. A ready status requires all

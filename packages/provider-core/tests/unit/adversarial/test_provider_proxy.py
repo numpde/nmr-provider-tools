@@ -269,6 +269,7 @@ class ServiceProxyRefusalTests(unittest.TestCase):
             "zero health budget": valid_proxy_table + 'health_timeout_seconds=0\n' + destination_table,
             "boolean health budget": valid_proxy_table + 'health_timeout_seconds=true\n' + destination_table,
             "nonfinite health budget": valid_proxy_table + 'health_timeout_seconds=inf\n' + destination_table,
+            "zero TLS shutdown budget": valid_proxy_table + 'health_close_seconds=0\n' + destination_table,
             "zero health interval": valid_proxy_table + 'health_interval_seconds=0\n' + destination_table,
         }
 
@@ -294,6 +295,7 @@ class ServiceProxyRefusalTests(unittest.TestCase):
                 'connect_seconds=5\n'
                 'dns_query_seconds=40\n'
                 'health_timeout_seconds=35\n'
+                'health_close_seconds=0.125\n'
                 'health_interval_seconds=3601\n'
                 '[proxy.destinations."api.example:443"]\n'
             )
@@ -301,6 +303,7 @@ class ServiceProxyRefusalTests(unittest.TestCase):
             settings = provider_proxy.LiveProxyConfiguration(config_path).read()
 
             self.assertEqual(35, settings.health_timeout_seconds)
+            self.assertEqual(0.125, settings.transport_policy.health_close_seconds)
             self.assertEqual(3601, settings.health_interval_seconds)
             self.assertEqual(40, settings.transport_policy.dns_query_seconds)
 

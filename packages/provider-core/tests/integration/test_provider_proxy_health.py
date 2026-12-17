@@ -282,12 +282,16 @@ class SharedProxyHealthTests(unittest.IsolatedAsyncioTestCase):
 
                     original_socket_option(outbound_socket, socket_level, socket_option, interface_name)
 
-                with patch.object(socket.socket, "setsockopt", observe_interface_binding):
+                with (
+                    patch.object(socket.socket, "setsockopt", observe_interface_binding),
+                    patch.object(bound_http_proxy.ProxyHandler, "report_failure") as relay_failure,
+                ):
                     async with self.proxy(probe_directory, config_path):
                         (health_exit_code, health_report) = await self.health(probe_directory, config_path)
 
                 self.assertEqual(0, health_exit_code)
                 self.assertTrue(health_report["ready"])
+                relay_failure.assert_not_called()
 
                 self.assertEqual(
                     [
@@ -323,6 +327,44 @@ class SharedProxyHealthTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(["localhost"], model_peer.server_names)
                 self.assertEqual([], api_peer.requests)
                 self.assertEqual([], model_peer.requests)
+
+    async def test_silent_tls_close_keeps_verified_identity_and_leaves_time_for_the_next_probe(self) -> None:
+        """A peer can complete its handshake and never acknowledge close_notify."""
+
+        async with TlsPeer("success") as tls_peer:
+            with socket.socket() as listener, tempfile.TemporaryDirectory() as directory:
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+                listener.settimeout(3)
+                release = threading.Event()
+
+                def silent_peer() -> None:
+                    (connection, _) = listener.accept()
+
+                    with connection:
+                        connection.settimeout(3)
+                        with tls_peer.server_trust.wrap_socket(connection, server_side=True):
+                            release.wait(3)
+
+                probe_directory = pathlib.Path(directory)
+                destination = self.destination(tls_peer, mapped=True)
+                stalled = (f"localhost:{listener.getsockname()[1]}", *destination[1:])
+                # The configured close allowance exceeds this entire health budget.
+                config_path = self.configuration(probe_directory, [stalled, destination], health_timeout=0.2)
+
+                async with self.proxy(probe_directory, config_path):
+                    server = asyncio.create_task(asyncio.to_thread(silent_peer))
+
+                    try:
+                        (exit_code, report) = await self.health(probe_directory, config_path)
+                    finally:
+                        release.set()
+                        await server
+
+                self.assertEqual(0, exit_code)
+                self.assertEqual(["ready", "ready"], [entry["status"] for entry in report["destinations"]])
+                self.assertEqual(["localhost", "localhost"], tls_peer.server_names)
+                self.assertEqual([], tls_peer.requests)
 
     async def test_wrong_certificate_keeps_original_hostname_and_never_sends_http(self):
         async with TlsPeer("success") as tls_peer:

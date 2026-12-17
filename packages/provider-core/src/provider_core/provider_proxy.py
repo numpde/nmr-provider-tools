@@ -36,7 +36,7 @@ import tomllib
 import pathlib
 from collections import deque
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Literal, NotRequired, Self, TypedDict
@@ -1129,8 +1129,17 @@ def _health_destination(
 
             channel.settimeout(bound_http_proxy._remaining(deadline, "health TLS handshake"))
 
-            with context.wrap_socket(channel, server_hostname=destination.authority[0]):
-                bound_http_proxy._remaining(deadline, "health TLS verification")
+            with context.wrap_socket(channel, server_hostname=destination.authority[0]) as verified:
+                remaining = bound_http_proxy._remaining(deadline, "health TLS verification")
+
+                # Let the relay deliver post-handshake tickets and close_notify.
+                # A silent peer cannot spend the entire remaining probe budget.
+                verified.settimeout(min(transport_policy.health_close_seconds, remaining / 2))
+
+                # Readiness measures the verified handshake. A missing shutdown
+                # acknowledgement does not revoke it. The context closes either way.
+                with suppress(TimeoutError, ConnectionError, ssl.SSLError):
+                    verified.unwrap()
 
         destination_health["status"] = "ready"
     except (OSError, ValueError, UnicodeError) as error:
