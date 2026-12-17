@@ -1089,7 +1089,6 @@ class DiagnosticReportingTests(unittest.TestCase):
     def test_service_correction_reports_follow_configured_operator_categories(self):
         from provider_core.conversation_errors import ToolRejected
         from provider_core.diagnostics import failure_evidence
-        import json
 
         with sensitivity(Sensitivity.INPUT, independent=True):
             got_points = 127
@@ -1108,14 +1107,15 @@ class DiagnosticReportingTests(unittest.TestCase):
                     }
                 )
 
-                report = json.dumps(failure_evidence(failure, secrets=(), reporting=reporting))
+                report = failure_evidence(failure, secrets=(), reporting=reporting)
+                correction = report["relationships"][0]["failure"]
 
-                self.assertIn(rejection.error.occurrence, report)
+                self.assertEqual(rejection.error.occurrence, correction["diagnostic_ref"])
+                # The random diagnostic reference may itself contain the digits 127.
+                self.assertEqual(include_input, "127" in correction["message"])
 
-                if include_input:
-                    self.assertIn("127", report)
-                else:
-                    self.assertNotIn("127", report)
+                if not include_input:
+                    self.assertIn("[withheld]", correction["message"])
 
     def test_forwarded_native_rejection_is_not_captured_again_from_its_chain(self):
         from provider_core.conversation_errors import ToolRejected
