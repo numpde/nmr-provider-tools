@@ -1360,13 +1360,9 @@ class AttemptExecutor:
                     if self._delivery_diagnostic_failure is None:
                         self._delivery_diagnostic_failure = diagnostic_error
 
-            # ASCII JSON can expand one Unicode scalar to twelve bytes. Reserve
-            # room for the complete 4 KiB graph and request identities under
-            # the API's unchanged 16 KiB body limit.
             message = self._terminal_diagnostic.job_text(
                 self._record,
                 outcome_summary=self._outcome.message,
-                maximum_characters=768
             )
 
             try:

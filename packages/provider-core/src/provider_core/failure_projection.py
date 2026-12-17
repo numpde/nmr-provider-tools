@@ -46,6 +46,20 @@ def _owner(value):
     return module_name + "." + class_name
 
 
+def job_summary(error, provider_summary: str) -> str:
+    """Use the SDK interpreter's advice for a direct or explicitly wrapped failure."""
+    interpreter = "provider_core.interpreter.InterpretationFailed"
+    if _owner(error) == interpreter:
+        return error.job_advice or provider_summary
+
+    if isinstance(error, BaseException):
+        cause = BaseException.__cause__.__get__(error)
+        if _owner(cause) == interpreter:
+            return cause.job_advice or provider_summary
+
+    return provider_summary
+
+
 def _diagnostic_request_id(headers):
     """Apply the local display cap without admitting a service reply or effect."""
 

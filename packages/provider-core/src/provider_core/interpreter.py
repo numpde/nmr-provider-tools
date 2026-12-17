@@ -182,9 +182,45 @@ class InterpretationFailed(ConversationFailed):
     """All usable model allocations exhausted; the provider may fail this Job."""
 
     def __init__(self, failures, correction_failures):
-        super().__init__("Cannot interpret this Job: every usable model allocation was exhausted.")
         self.failures = tuple(failures)
-        self.correction_failures = tuple(correction_failures)
+        # Some providers freeze a diagnostic before handing it to AnalysisFailure.
+        # Keep the same reviewed explanation through that boundary.
+        self.job_advice = self._job_advice()
+        super().__init__(
+            self.job_advice or "Cannot interpret this Job: every usable model allocation was exhausted.",
+            correction_failures=correction_failures,
+        )
+
+    def _job_advice(self) -> str | None:
+        """An earlier HTTP error may have recovered. Use the final visit's outcome."""
+        if not self.failures:
+            return None
+
+        final_visit = self.failures[-1][0]
+        failure = next(error for (visit, error) in self.failures if visit == final_visit)
+
+        if (type(failure) is ConversationFailed) and (type(failure.cause) is ChatFailed):
+            match failure.cause.reason:
+                case "request_limit":
+                    return "The interpreter request was too large to send. Shorten the specification or split the Job."
+                case "http_status":
+                    return (
+                        "The interpretation service rejected the provider’s request. "
+                        "Contact the provider with the Attempt reference."
+                    )
+                case "exchange_failed":
+                    return "The HTTPS exchange with the interpretation service failed. Try again later."
+                case "model_deadline":
+                    return "The interpreter ran out of time before its next request. Try a shorter specification."
+                case "service_wait_deadline":
+                    return "The interpretation service was still unavailable when time ran out. Try again later."
+                case "invalid_response" | "completion_limit":
+                    return (
+                        "The interpretation service returned an incomplete or unsupported reply. "
+                        "Try again or contact the provider with the Attempt reference."
+                    )
+
+        return None
 
 
 class InterpretationInputRejected(ConversationFailed):

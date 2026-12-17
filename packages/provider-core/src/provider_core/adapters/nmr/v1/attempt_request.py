@@ -140,6 +140,9 @@ def fail_body(execution_attempt_ref, failure_code, failure_message, *, failure_d
                 "failure_message": failure_message,
                 **diagnostic_fields,
             },
+            # UTF-8 needs at most four bytes per scalar, JSON control escapes
+            # at most six. The full message and diagnostic fit in one request.
+            ensure_ascii=False,
             separators=(",", ":"),
         )
         .encode("utf-8")

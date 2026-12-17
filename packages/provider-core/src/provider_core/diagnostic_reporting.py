@@ -577,6 +577,19 @@ class AttemptDiagnostic:
         self._require_owner(acknowledged_attempt)
         redacted_diagnostic = self.failure_snapshot.redacted(self._redact)
 
+        # Keep the final interpreter explanation ahead of earlier failed
+        # exchanges. This changes only display order, never disclosure or evidence.
+        if redacted_diagnostic.error_type == "InterpretationFailed":
+            causes = redacted_diagnostic.children
+
+            for index in reversed(range(len(causes))):
+                if causes[index].error_type == "ModelReportedInterpretationProblem":
+                    redacted_diagnostic = replace(
+                        redacted_diagnostic,
+                        children=(causes[index], *causes[:index], *causes[index + 1:]),
+                    )
+                    break
+
         diagnostic_details = render(
             redacted_diagnostic,
             allowed=self.disclosure_settings.job_categories,
@@ -585,7 +598,8 @@ class AttemptDiagnostic:
 
         diagnostic_ref = self.failure_snapshot.occurrence
         identity_suffix = "\n" + f"{diagnostic_ref=}"
-        diagnostic_text = self._redact(outcome_summary) + "\n" + diagnostic_details
+        maximum_characters = min(maximum_characters, MAX_OUTCOME_TEXT_CHARACTERS)
+        summary = self._redact(outcome_summary)
 
         if self.input_diagnostics:
             source_details = []
@@ -602,7 +616,17 @@ class AttemptDiagnostic:
                 if sum(map(len, source_details)) >= maximum_characters:
                     break
 
-            diagnostic_text = "\n".join((*source_details, diagnostic_text))
+            diagnostic_details = "\n".join((*source_details, diagnostic_details))
+
+        # Keep the provider's explanation first. A long summary must leave
+        # room for the actual input measurement or other admitted cause.
+        available = maximum_characters - len(identity_suffix) - 1
+        if (len(summary) + len(diagnostic_details)) > available:
+            summary_budget = max(available // 2, available - len(diagnostic_details))
+            if len(summary) > summary_budget:
+                summary = summary[:summary_budget - 1] + "…"
+
+        diagnostic_text = summary + "\n" + diagnostic_details
 
         # v1 admits Unicode scalars without NUL. Preserve readable escapes
         # rather than letting malformed authored prose prevent terminalization.
@@ -618,7 +642,7 @@ class AttemptDiagnostic:
         return _bounded_text(
             diagnostic_text=diagnostic_text,
             identity_suffix=identity_suffix,
-            max_characters=min(maximum_characters, MAX_OUTCOME_TEXT_CHARACTERS),
+            max_characters=maximum_characters,
         )
 
     def job_diagnostic(self, acknowledged_attempt: AcknowledgedAttempt) -> dict:

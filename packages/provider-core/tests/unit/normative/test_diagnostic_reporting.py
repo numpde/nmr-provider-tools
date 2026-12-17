@@ -838,6 +838,100 @@ class DiagnosticReportingTests(unittest.TestCase):
         self.assertNotIn("OTHER-SOURCE-CANARY", view)
         self.assertIn("withheld: source", view)
 
+    def test_last_model_outcome_distinguishes_service_failure_from_input_and_recovered_http_errors(self):
+        from provider_core.chat_errors import ChatFailed
+        from provider_core.conversation_errors import ConversationFailed
+
+        acknowledged = acknowledge_start(record(), admission())
+        for reason, explanation in (
+            ("http_status", "interpretation service rejected"),
+            ("exchange_failed", "HTTPS exchange"),
+            ("service_wait_deadline", "time ran out"),
+            ("model_deadline", "ran out of time"),
+            ("invalid_response", "unsupported reply"),
+            ("completion_limit", "incomplete"),
+            ("request_limit", "too large to send"),
+        ):
+            failure = ChatFailed(reason, "PRIVATE-RESPONSE")
+            failed_visit = (1, ConversationFailed("No successor", cause=failure))
+            history = (failed_visit, (1, failure))
+            for recovered in (False, True):
+                visits = history + ((2, ConversationFailed("Correction limit")),) if recovered else history
+                failure_report = InterpretationFailed(visits, ())
+                if reason == "exchange_failed":
+                    wrapper = DiagnosticError("Could not select an input representation.")
+                    wrapper.__cause__ = failure_report
+                    failure_report = wrapper
+
+                outcome = AnalysisFailure(
+                    code=FailureCode.INTERPRETER_FAILED,
+                    message="Check the input.",
+                    error=failure_report,
+                )
+                bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=outcome.reporting)
+                message = bound.job_text(acknowledged, outcome_summary=outcome.message)
+                self.assertIn("Check the input." if recovered else explanation, message.splitlines()[0])
+                self.assertNotIn("PRIVATE-RESPONSE", message)
+                self.assertNotIn("PRIVATE-RESPONSE", json.dumps(bound.job_diagnostic(acknowledged)))
+
+    def test_service_advice_survives_pre_captured_and_nested_provider_causes(self):
+        from provider_core.chat_errors import ChatFailed
+        from provider_core.conversation_errors import ConversationFailed
+        from provider_core.interpreter import ModelReportedInterpretationProblem
+
+        acknowledged = acknowledge_start(record(), admission())
+        reporting = ReportingSettings.from_config({
+            "logging": {"level": "INFO"},
+            "diagnostics": {"operator": ["public"], "job": ["public", "input", "external"], "model": ["public"]},
+        })
+        refusal = ModelReportedInterpretationProblem(model_summary="Earlier model report")
+        failure = ConversationFailed("No successor", cause=ChatFailed("exchange_failed", "HTTPS failed"))
+        exhausted = InterpretationFailed(((1, refusal), (2, failure)), ())
+        unavailable = DiagnosticError("No interpreter available.")
+        unavailable.__cause__ = exhausted
+        wrapper = DiagnosticError("Preparation stopped.")
+        wrapper.__cause__ = unavailable
+
+        for error in (snapshot(unavailable), wrapper):
+            outcome = AnalysisFailure(
+                code=FailureCode.INTERPRETER_FAILED, message="Prediction did not start.", error=error, reporting=reporting,
+            )
+            bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting)
+            text = bound.job_text(acknowledged, outcome_summary=outcome.message)
+            self.assertIn("HTTPS exchange", text)
+            self.assertIn("Prediction did not start.", text)
+
+    def test_job_explanation_precedes_old_failures_only_with_external_permission(self):
+        from provider_core.interpreter import ModelReportedInterpretationProblem
+
+        acknowledged = acknowledge_start(record(), admission())
+        secret = "CREDENTIAL-PRIVATE-52abab"
+        claim = "Specify the nucleus for each spectrum."
+        report = ModelReportedInterpretationProblem(model_summary=claim + " " + secret)
+        failure = InterpretationFailed(((1, ValueError("earlier " * 200)), (2, report)), ())
+
+        for allow in (False, True):
+            reporting = ReportingSettings.from_config({
+                "logging": {"level": "INFO"},
+                "diagnostics": {
+                    "operator": ["public"], "job": ["public", "external"] if allow else ["public"], "model": ["public"],
+                },
+            })
+            outcome = AnalysisFailure(
+                code=FailureCode.INTERPRETER_FAILED,
+                message="Check the request.",
+                error=failure,
+                reporting=reporting,
+                diagnostic_secrets=(secret,),
+            )
+            bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting)
+            message = bound.job_text(acknowledged, outcome_summary=outcome.message)
+            self.assertEqual(allow, claim in message)
+            self.assertNotIn(secret, message)
+            structured = json.dumps(bound.job_diagnostic(acknowledged))
+            self.assertNotIn(claim, structured)
+            self.assertNotIn(secret, structured)
+
     def test_interpreter_owned_collections_survive_without_native_frames(self):
         error = InterpretationFailed(((1, ValueError("opaque native cause")),), ())
         outcome = AnalysisFailure(code=FailureCode.INTERPRETER_FAILED, message="Cannot interpret input.", error=error)
@@ -1063,7 +1157,9 @@ class DiagnosticReportingTests(unittest.TestCase):
 
         self.assertEqual(1024, len(view))
         self.assertIn(outcome.error.occurrence, view)
-        self.assertIn("details omitted", view)
+        self.assertIn("…", view)
+        self.assertIn("expected_points=128", view)
+        self.assertIn("got_points=127", view)
 
 
 class InputDiagnosticCompositionTests(unittest.IsolatedAsyncioTestCase):

@@ -41,7 +41,7 @@ from tests.fakes.outcomes import FailureCode
 
 
 class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
-    async def _deliver(self, projection_failure=None, *, with_input_source=False):
+    async def _deliver(self, projection_failure=None, *, with_input_source=False, summary="Cannot read the selected spectrum."):
         # These facts are explicitly authorized for both destinations in this
         # fixture. The adjacent private canary is authorized for neither.
         self.scientific_facts = {
@@ -50,7 +50,7 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
             "intensity_count": 127,
         }
         self.private_canary = "PRIVATE_DIAGNOSTIC_FIXTURE_NEVER_PUBLISH"
-        failure_message = "Cannot read the selected spectrum."
+        failure_message = summary
         with sensitivity(Sensitivity.INPUT, independent=True):
             cause_kind = "FixtureCoordinateIntensityMismatch"
             coordinate_count = 128
@@ -175,6 +175,15 @@ class TerminalDiagnosticDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
         self.log_documents = [json.loads(line) for line in log_stream.getvalue().splitlines()]
         self.assertTrue(self.log_documents, "The log witness must include actual delivery notices")
+
+    async def test_long_summary_leaves_room_for_corrective_facts_in_signed_failure(self):
+        await self._deliver(summary="Check the spectrum. " + "🔬" * 1000)
+        message = self.api_documents[-1]["failure_message"]
+        self.assertTrue(message.startswith("Check the spectrum."))
+        self.assertIn("coordinate_count=128", message)
+        self.assertIn("intensity_count=127", message)
+        self.assertGreater(len(message), 768)
+        self.assertLessEqual(len(message), 1024)
 
     async def test_authorized_scientific_facts_reach_api_publication(self):
         await self._deliver()

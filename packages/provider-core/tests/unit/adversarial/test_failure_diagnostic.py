@@ -88,10 +88,15 @@ class FailureDiagnosticAdmissionTests(unittest.TestCase):
                 require_failure_diagnostic(document)
 
     def test_worst_unicode_message_plus_full_graph_fits_actual_request_limit(self):
-        message = self.bound.job_text(self.acknowledged, outcome_summary="\U0001f600" * 1024, maximum_characters=768)
         document = deepcopy(self.document)
-        while len(json.dumps(document, separators=(",", ":")).encode()) < 3500:
-            document["nodes"][0]["message"].append("x" * 400)
-        body = fail_body(self.acknowledged.admission.execution_attempt_ref, "x" * 128, message, failure_diagnostic=document)
-        self.assertLessEqual(len(body), 16384)
-        self.assertEqual(document, read_fail_body(body, execution_attempt_ref=self.acknowledged.admission.execution_attempt_ref)[2])
+        parts = document["nodes"][0]["message"]
+        while len(canonical_diagnostic(document)) < 3584:
+            parts.append("x" * 400)
+        parts.append("x" * (4096 - len(canonical_diagnostic(document)) - 3))
+        self.assertEqual(4096, len(canonical_diagnostic(document)))
+        reference = self.acknowledged.admission.execution_attempt_ref
+        for character in ("\U0001f600", "\x01"):
+            message = character * 1024
+            body = fail_body(reference, "x" * 128, message, failure_diagnostic=document)
+            self.assertLessEqual(len(body), 16384)
+            self.assertEqual(("x" * 128, message, document), read_fail_body(body, execution_attempt_ref=reference))
