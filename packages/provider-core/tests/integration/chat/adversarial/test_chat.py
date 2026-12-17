@@ -3,26 +3,105 @@
 import asyncio
 import gzip
 import json
-import ssl
-import unittest
 import os
+import ssl
+import tempfile
+import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, patch
 
 from provider_core.analysis import AnalysisFailure
 from provider_core.chat import ChatEndpoint, ChatEndpointSpec, ChatFailed
 from provider_core.conversation import ToolFinished
-from provider_core.interpreter import Interpreter, InterpretationFailed
+from provider_core.diagnostics import operator_redactor
+from provider_core.interpreter import InterpretationFailed
+from provider_core.interpreter_settings import InterpreterSettings
 from provider_core.transport import ExchangeFailed, HttpResponse, HttpTransport
 from tests.fakes.conversation import call, interpreter_test_limits
 from tests.fakes.outcomes import FailureCode
 from tests.fakes.tls_peer import TlsPeer
 
 
+PREPARE_TOOLS = [{"type": "function", "function": {"name": "prepare", "parameters": {"type": "object"}}}]
+
+
 class ChatCarrierRejectionTests(unittest.IsolatedAsyncioTestCase):
+    def scripted_settings(self, exchange: AsyncMock) -> InterpreterSettings:
+        """Use the actual request and reply owners with one synthetic endpoint."""
+        transport = SimpleNamespace(exchange_decoded=exchange, retire=AsyncMock(), retirement_confirmed=True)
+        spec = self.spec("https://example.invalid/chat")
+
+        def endpoint(**_limits) -> ChatEndpoint:
+            return ChatEndpoint(spec, transport=transport, request_bytes=32768, response_bytes=8192)
+
+        policy = interpreter_test_limits() | {
+            "interpretation_budget_seconds": 10,
+            "reject_combined_messages_and_tools_over_bytes": 16384,
+            "total_http_attempts_per_turn": 1,
+        }
+
+        return InterpreterSettings((endpoint,), policy=policy, secrets=(spec.api_key,))
+
+    async def test_capture_and_replay_reject_list_content_before_any_tool_or_second_case(self) -> None:
+        """Replay original decoded bytes through the parser, including whitespace."""
+        message = call("chosen", "prepare", {}) | {"content": ["synthetic"]}
+        raw = json.dumps({"choices": [{"message": message, "finish_reason": "tool_calls"}]}, indent=2).encode()
+        headers = ((b"content-type", b"application/json"),)
+        send = AsyncMock(return_value=HttpResponse(200, headers, raw))
+        dispatch = AsyncMock(return_value=ToolFinished("prepared"))
+        causes = []
+
+        # This single-turn proof freezes only the budget clock so the entire
+        # request can be compared byte for byte, including the SDK state.
+        with tempfile.TemporaryFile() as evidence, patch("provider_core.interpreter._now", return_value=100.0):
+            async def capture(request, **limits) -> HttpResponse:
+                response = await send(request, **limits)
+                record = {
+                    "identity": json.loads(limits["owner"].identity),
+                    "request": request.content.decode(),
+                    "status": response.status,
+                    "reply": response.body.decode(),
+                }
+                encoded = json.dumps(record)
+                self.assertTrue(encoded == redact(encoded), "Credential in synthetic capture")
+                self.assertFalse("example.invalid" in encoded, "Endpoint URL in synthetic capture")
+                evidence.write(encoded.encode())
+                evidence.flush()
+
+                return response
+
+            async def replay(request, **limits) -> HttpResponse:
+                evidence.seek(0)
+                record = json.load(evidence)
+                self.assertEqual(record["identity"], json.loads(limits["owner"].identity))
+                self.assertTrue(record["request"].encode() == request.content, "Replay request changed")
+                body = record["reply"].encode()
+                self.assertTrue(raw == body, "Decoded response bytes changed")
+                self.assertLessEqual(len(body), limits["maximum_bytes"])
+
+                return HttpResponse(record["status"], headers, body)
+
+            for handler in (capture, replay):
+                exchange = AsyncMock(side_effect=handler)
+                settings = self.scripted_settings(exchange)
+                redact = operator_redactor(secrets=settings.diagnostic_secrets)
+                with self.assertRaises(InterpretationFailed) as rejected:
+                    for case in ("first", "queued"):
+                        interpreter = settings.new_interpreter()
+                        await interpreter.run([{"role": "user", "content": case}], PREPARE_TOOLS, dispatch)
+
+                cause = rejected.exception.final_failure.cause.cause
+                self.assertIn("content", str(cause))
+                causes.append((type(cause), str(cause)))
+                self.assertTrue(interpreter.retirement_confirmed)
+                exchange.assert_awaited_once()
+                send.assert_awaited_once()
+                dispatch.assert_not_awaited()
+
+        self.assertEqual(causes[0], causes[1])
+
     async def test_unsupported_assistant_fields_report_the_reply_before_any_tool_effect(self) -> None:
         """An unusable service reply cannot justify blaming input or disclosing a credential."""
-        tools = [{"type": "function", "function": {"name": "prepare", "parameters": {"type": "object"}}}]
         for field in ("content", "reasoning_content", "tool_calls", "echo", None):
             with self.subTest(field=field):
                 message = call("chosen", "prepare", {}) | {"content": None}
@@ -34,26 +113,16 @@ class ChatCarrierRejectionTests(unittest.IsolatedAsyncioTestCase):
                 body = json.dumps({"choices": [{"message": message, "finish_reason": "tool_calls"}]}).encode()
                 response = HttpResponse(200, ((b"content-type", b"application/json"),), body)
                 exchange = AsyncMock(return_value=response)
-                transport = SimpleNamespace(exchange_decoded=exchange, retire=AsyncMock(), retirement_confirmed=True)
-                endpoint = ChatEndpoint(
-                    self.spec("https://example.invalid/chat"), transport=transport, request_bytes=32768, response_bytes=8192,
-                )
-                interpreter = Interpreter(
-                    (Mock(return_value=endpoint),),
-                    interpretation_budget_seconds=10,
-                    reject_combined_messages_and_tools_over_bytes=16384,
-                    **interpreter_test_limits(),
-                    secrets=("PRIVATE_KEY",),
-                )
+                interpreter = self.scripted_settings(exchange).new_interpreter()
                 dispatch = AsyncMock(return_value=ToolFinished("prepared"))
 
                 if field is None:
-                    selected = await interpreter.run([], tools, dispatch)
+                    selected = await interpreter.run([], PREPARE_TOOLS, dispatch)
                     self.assertEqual("prepared", selected.value)
-                    dispatch.assert_awaited_once()
+                    dispatch.assert_awaited_once_with("prepare", {}, not_after=ANY)
                 else:
                     with self.assertRaises(InterpretationFailed) as caught:
-                        await interpreter.run([], tools, dispatch)
+                        await interpreter.run([], PREPARE_TOOLS, dispatch)
 
                     dispatch.assert_not_awaited()
                     outcome = AnalysisFailure(
