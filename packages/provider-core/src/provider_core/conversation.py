@@ -340,7 +340,16 @@ class ToolConversation:
 
             try:
                 message = await endpoint.complete(self._messages, self._tools)
-                (message, calls) = self._admit_carrier(message)
+                try:
+                    (message, calls) = self._admit_carrier(message)
+                except ConversationFailed as rejection:
+                    # Only admission of a received reply establishes this cause.
+                    # A stop before the exchange can also raise ConversationFailed.
+                    raise ChatFailed(
+                        "invalid_tool_carrier",
+                        "The interpretation service returned an unsupported reply. No tool call from this reply was accepted.",
+                        cause=rejection,
+                    ) from None
             except (ChatFailed, ConversationFailed) as failure:
                 self.last_failure = failure
 
@@ -360,7 +369,7 @@ class ToolConversation:
 
                 if not ((index + 1) < len(self._endpoints)):
                     raise ConversationFailed(
-                        f"{index + 1=} should be below {len(self._endpoints)=} to select a successor endpoint",
+                        "Cannot continue this conversation: the last configured endpoint failed.",
                         cause=failure,
                     ) from None
 

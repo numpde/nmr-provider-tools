@@ -7,14 +7,72 @@ import ssl
 import unittest
 import os
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
+from provider_core.analysis import AnalysisFailure
 from provider_core.chat import ChatEndpoint, ChatEndpointSpec, ChatFailed
+from provider_core.conversation import ToolFinished
+from provider_core.interpreter import Interpreter, InterpretationFailed
 from provider_core.transport import ExchangeFailed, HttpResponse, HttpTransport
+from tests.fakes.conversation import call, interpreter_test_limits
+from tests.fakes.outcomes import FailureCode
 from tests.fakes.tls_peer import TlsPeer
 
 
 class ChatCarrierRejectionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unsupported_assistant_fields_report_the_reply_before_any_tool_effect(self) -> None:
+        """An unusable service reply cannot justify blaming input or disclosing a credential."""
+        tools = [{"type": "function", "function": {"name": "prepare", "parameters": {"type": "object"}}}]
+        for field in ("content", "reasoning_content", "tool_calls", "echo", None):
+            with self.subTest(field=field):
+                message = call("chosen", "prepare", {}) | {"content": None}
+                if field == "echo":
+                    message["content"] = "PRIVATE_KEY"
+                elif field is not None:
+                    message[field] = ["PRIVATE_MODEL_TEXT"]
+
+                body = json.dumps({"choices": [{"message": message, "finish_reason": "tool_calls"}]}).encode()
+                response = HttpResponse(200, ((b"content-type", b"application/json"),), body)
+                exchange = AsyncMock(return_value=response)
+                transport = SimpleNamespace(exchange_decoded=exchange, retire=AsyncMock(), retirement_confirmed=True)
+                endpoint = ChatEndpoint(
+                    self.spec("https://example.invalid/chat"), transport=transport, request_bytes=32768, response_bytes=8192,
+                )
+                interpreter = Interpreter(
+                    (Mock(return_value=endpoint),),
+                    interpretation_budget_seconds=10,
+                    reject_combined_messages_and_tools_over_bytes=16384,
+                    **interpreter_test_limits(),
+                    secrets=("PRIVATE_KEY",),
+                )
+                dispatch = AsyncMock(return_value=ToolFinished("prepared"))
+
+                if field is None:
+                    selected = await interpreter.run([], tools, dispatch)
+                    self.assertEqual("prepared", selected.value)
+                    dispatch.assert_awaited_once()
+                else:
+                    with self.assertRaises(InterpretationFailed) as caught:
+                        await interpreter.run([], tools, dispatch)
+
+                    dispatch.assert_not_awaited()
+                    outcome = AnalysisFailure(
+                        code=FailureCode.INTERPRETER_FAILED,
+                        message="Check your input.",
+                        error=caught.exception,
+                        reporting=interpreter.reporting,
+                    )
+                    self.assertIn("unsupported reply", outcome.message)
+                    self.assertNotIn("Check your input", outcome.message)
+                    self.assertNotIn("PRIVATE", outcome.message)
+                    if field in ("content", "reasoning_content"):
+                        self.assertIn(field, str(caught.exception.final_failure.cause.cause))
+                    if field == "echo":
+                        self.assertIn("credential", str(caught.exception.final_failure.cause.cause))
+
+                exchange.assert_awaited_once()
+                self.assertTrue(interpreter.retirement_confirmed)
+
     async def _oversized_error_failure(self):
         async with TlsPeer(
             "success",

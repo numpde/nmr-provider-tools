@@ -246,7 +246,7 @@ class InterpretationFailed(ConversationFailed):
                     return "The interpreter ran out of time before its next request. Try a shorter specification."
                 case "service_wait_deadline":
                     return "The interpretation service was still unavailable when time ran out. Try again later."
-                case "invalid_response" | "completion_limit":
+                case "invalid_response" | "invalid_tool_carrier" | "completion_limit":
                     return (
                         "The interpretation service returned an incomplete or unsupported reply. "
                         "Try again or contact the provider with the Attempt reference."
