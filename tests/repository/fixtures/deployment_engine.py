@@ -372,6 +372,8 @@ elif args[:2] == ['container', 'inspect']:
                 continue
 
             running = not ((service == 'provider') and (root / 'provider.stopped').exists())
+            if (failure == 'after-exit') and (service == 'provider') and (root / 'compose.completed').exists():
+                running = False
 
             print(
                 json.dumps(
@@ -391,7 +393,7 @@ elif args[:2] == ['container', 'inspect']:
                         'started_at': '2026-12-04T00:01:00Z'
                         if (root / 'compose.completed').exists()
                         else '2026-12-04T00:00:00Z',
-                        'health': 'healthy' if service == 'worker' else None,
+                        'health': 'healthy' if service == 'input-worker' else None,
                         'status_descriptor': declaration.get('labels', {}).get('io.nmr-provider-tools.status'),
                         'intent': declaration.get('labels', {}).get('io.nmr-provider-tools.deployment-intent'),
                     }

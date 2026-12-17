@@ -104,7 +104,8 @@ printf 'unreachable\n' > "$root/after-owner"
         self.environment = dict(
             os.environ | self.hub_environment,
             TEST_ROOT=str(self.root),
-            TEST_ROLES=json.dumps({PROVIDER_ID: 'provider', WORKER_ID: 'worker'}),
+            TEST_ROLES=json.dumps({PROVIDER_ID: 'provider', WORKER_ID: 'input-worker'}),
+            TEST_AFTER_CONTAINERS=DEPLOYED_IDS,
             PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'],
         )
 
@@ -205,10 +206,7 @@ printf 'unreachable\n' > "$root/after-owner"
 
         write_record(self.root / 'rendered.json', model)
 
-        self.environment.update(
-            TEST_CONTAINERS=DEPLOYED_IDS,
-            TEST_ROLES=json.dumps({PROVIDER_ID: 'provider', WORKER_ID: 'input-worker'}),
-        )
+        self.environment.update(TEST_CONTAINERS=DEPLOYED_IDS)
 
     def test_repeat_up_and_atomic_startup_change_use_current_evidence(self):
         """Identical up is read-only; replaced credentials force owned convergence."""
@@ -793,6 +791,20 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertFalse((run / 'logs/containers.after.jsonl').exists())
         self.assertIn(PROVIDER_ID, (run / 'logs/containers.after.jsonl.partial').read_text())
         self.assertIn('cannot finish', (run / 'logs/containers.after.inspect.log').read_text())
+
+    def test_up_reports_lost_or_exited_services_after_compose_acknowledgement(self) -> None:
+        """Complete Docker observations may still describe a failed deployment."""
+        for inventory, fault in (('', ''), (WORKER_ID + '\n', ''), (DEPLOYED_IDS, 'after-exit')):
+            with self.subTest(inventory=inventory, fault=fault):
+                self.reset_commands()
+                (self.root / 'compose.completed').unlink(missing_ok=True)
+                result = self.execute(TEST_AFTER_CONTAINERS=inventory, TEST_FAILURE=fault)
+
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn('Compose up completed.', result.stderr)
+                self.assertIn('admitted deployment', result.stderr)
+                self.assertTrue(read_record(self.run_directory() / 'deployment.json')['compose_completed'])
+                self.assertEqual(inventory.splitlines(), [item['id'] for item in self.container_snapshot('after')])
 
     def test_incomplete_readback_keeps_compose_success_and_partial_snapshot(self) -> None:
         """A successful inspect exit alone cannot prove post-apply membership."""

@@ -240,6 +240,6 @@ deployment_run() {
     # This phase already succeeded even if observation or private cleanup fails.
     # Report that fact once; the shared owner retains the later failure cause.
     printf -v operation_diagnostic '%sCompose %s completed.\n' "$operation_diagnostic" "$operation"
-    _deployment_snapshot after
+    _deployment_snapshot after --completed "$operation"
     exit 0
 }

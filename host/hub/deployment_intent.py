@@ -263,10 +263,12 @@ def require_supervision(desired: dict, observations: list[dict], *, applied: boo
             )
 
 
-def converged(desired: dict, observations: list[dict], *, resume_provider: bool = False) -> bool:
+def converged(
+    desired: dict, observations: list[dict], *, resume_provider: bool = False, applied: bool = False
+) -> bool:
     """Require complete per-service live evidence; one provider token is insufficient."""
     services = desired['services']
-    require_supervision(desired, observations, applied=False)
+    require_supervision(desired, observations, applied=applied)
 
     if len(observations) != len(services):
         return False
@@ -274,7 +276,7 @@ def converged(desired: dict, observations: list[dict], *, resume_provider: bool 
     for (role, expected) in services.items():
         members = [container for container in observations if container['service'] == role]
 
-        if (len(members) != 1) or (expected['intent'] is None):
+        if (len(members) != 1) or ((expected['intent'] is None) and not applied):
             return False
 
         current = members[0]
@@ -441,6 +443,7 @@ def main() -> None:
     parser.add_argument('run', type=Path)
     parser.add_argument('--root', type=Path)
     parser.add_argument('--resumed-provider')
+    parser.add_argument('--completed', choices=('up', 'down'))
     arguments = parser.parse_args()
 
     match arguments.action:
@@ -463,15 +466,14 @@ def main() -> None:
             write_argv(arguments.run / 'inputs/retirement.argv', plan)
         case 'status' | 'after':
             observed = publish_snapshot(arguments.run, arguments.action)
-            desired_path = arguments.run / 'inputs/desired-deployment.json'
-            if (arguments.action == 'after') and desired_path.exists():
-                require_supervision(read_record(desired_path), observed, applied=True)
-
-            if arguments.resumed_provider is not None:
-                provider_ids = [item['id'] for item in observed if item['service'] == 'provider']
+            if (arguments.completed == 'up') or (arguments.resumed_provider is not None):
                 desired = read_record(arguments.run / 'inputs/desired-deployment.json')
-                if (provider_ids != [arguments.resumed_provider]) or (not converged(desired, observed)):
-                    raise RuntimeError('Provider restart did not restore the admitted deployment. Inspect make status and make logs.')
+                provider_ids = [item['id'] for item in observed if item['service'] == 'provider']
+                if (arguments.resumed_provider is not None) and (provider_ids != [arguments.resumed_provider]):
+                    raise RuntimeError('Provider identity changed during restart. Inspect make status and make logs.')
+
+                if not converged(desired, observed, applied=(arguments.completed == 'up')):
+                    raise RuntimeError('Cannot confirm the admitted deployment after startup. Inspect make status and make logs.')
         case 'require-stopped':
             require_stopped(arguments.run)
 

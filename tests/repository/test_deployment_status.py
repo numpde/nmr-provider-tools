@@ -200,6 +200,9 @@ class StructuredStatusTests(unittest.TestCase):
         path = self.fixture.root / 'rendered.json'
         rendered = json.loads(path.read_text())
         rendered['services']['worker'] = rendered['services'].pop('input-worker')
+        roles = json.loads(self.fixture.environment['TEST_ROLES'])
+        roles[test_deployment.WORKER_ID] = 'worker'
+        self.fixture.environment['TEST_ROLES'] = json.dumps(roles)
 
         declarations = {
             'provider': {'provider': {'config': '/config.toml'}},
