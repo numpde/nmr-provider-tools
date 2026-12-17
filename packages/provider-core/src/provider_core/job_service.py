@@ -694,7 +694,7 @@ class JobService:
 
         if kind in outages:
             # The successful read may belong to a different Job.
-            outages.pop(kind).recovered("Job input reads resumed", ordinal)
+            outages.pop(kind).recovered("One Job input read succeeded", ordinal)
 
         return (verified, None)
 

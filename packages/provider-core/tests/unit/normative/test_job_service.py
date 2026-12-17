@@ -1387,6 +1387,56 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(service.claims.live_owners())
                 self.assertTrue(service.shutdown_ready)
 
+    async def test_input_and_feed_outages_keep_independent_evidence_through_shutdown(self) -> None:
+        """A feed recovery says nothing about a deferred input or a future START."""
+        (service, fixture, sessions, _, _, _) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 100),
+            preparations=1,
+            kinds=("nmr_predict",),
+            input_delays={"nmr_predict": lambda _payload: 0.0},
+        )
+        selected = api_reply(json.dumps(page() | {"next_cursor": None}).encode())
+        busy = api_reply(b"PRIVATE", status=503)
+        limited = api_reply(b"PRIVATE", status=429, headers=((b"retry-after", b"3600"),))
+        replies = Transport(selected, busy, busy, selected, limited)
+        service.api = api(replies, "https://api.example")
+        waits = []
+        blocked = asyncio.Event()
+        original_pause = service.pause
+
+        async def pause(seconds: float) -> bool:
+            self.assertTrue(service.api.retirement_confirmed)
+            waits.append(seconds)
+
+            if seconds > service.policy.feed_seconds:
+                blocked.set()
+
+                return await original_pause(seconds)
+
+            return False
+
+        service.pause = pause
+
+        with self.assertLogs("provider_core.job_service.recovery", level="INFO") as reported:
+            task = asyncio.create_task(service.serve())
+            try:
+                await asyncio.wait_for(blocked.wait(), 2)
+            finally:
+                service.stopping.set()
+                await asyncio.wait_for(task, 2)
+
+        self.assertEqual([service.policy.feed_seconds] * 2 + [3600], waits)
+        self.assertEqual(5, len(replies.calls))
+        self.assertEqual(["WARNING", "WARNING", "INFO", "WARNING"], [r.levelname for r in reported.records])
+        self.assertIn("Job discovery recovered", reported.output[2])
+        self.assertIn(json.loads(reported.output[1].split("diagnostic=", 1)[1])["diagnostic_ref"], reported.output[2])
+        self.assertIn("consecutive failures 2", reported.output[3])
+        self.assertNotIn("PRIVATE", "".join(reported.output))
+        self.assertFalse(fixture.started)
+        self.assertFalse(sessions)
+        self.assertFalse(service.claims.live_owners())
+        self.assertTrue(service.shutdown_ready)
+
     async def test_deferred_input_respects_retry_after_and_allows_the_page_tail_to_start(self) -> None:
         """Rediscover the deferred Job without holding a claim or rereading verified input."""
         (service, fixture, sessions, deliveries, entered, gates) = self.service(
@@ -1427,6 +1477,8 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                 await self.cleanup(service, task, deliveries, gates)
 
         self.assertIn("Job input", reported.output[0])
+        self.assertIn("One Job input read succeeded", reported.output[1])
+        self.assertNotIn("job:0", reported.output[1])
         self.assertNotIn("PRIVATE", "".join(reported.output))
         self.assertFalse(service.claims.live_owners())
         self.assertTrue(service.shutdown_ready)
