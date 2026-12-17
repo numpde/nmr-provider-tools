@@ -228,9 +228,12 @@ independent. An ignored host release pin can then change without invalidating
 the image. Run `make build PROFILE=<profile>` once if the previous record
 used a different inventory.
 
-Each build keeps one stable retention tag per checkout and profile alongside
-its declared Compose tags. Repeated cache hits reuse that name. Distinct
-checkouts retain separate claims even when Docker deduplicates their image IDs.
+Each checkout and profile retains a private tag for each distinct build
+image alongside its declared Compose tags. Bake never needs to move the last
+private tag off an older image. Cache hits can reuse a redundant tag once
+published ownership and the current Docker bindings agree. Unrecorded names
+remain untouched. Distinct checkouts retain separate claims even when Docker
+deduplicates their image IDs.
 Builds record declared-output digest aliases observed after the build that were
 absent from its pre-build inventory, alongside their exact image IDs and declared
 tags. Cache hits preserve earlier ownership without claiming preexisting aliases.

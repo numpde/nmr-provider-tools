@@ -35,6 +35,44 @@ from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -
 
 
 class CheckerOperationTests(unittest.TestCase):
+    def test_test_environment_build_requires_exclusive_checkout(self) -> None:
+        """A package-only test is a writer even when invoked directly by a consumer."""
+        release = pathlib.Path(issued_hub(self, self.directory)['HUB_RELEASE_ROOT'])
+        # Replace only Compose discovery in a private copy. The checker mounts
+        # its temporary directory noexec and the issued owner stays untouched.
+        bundle = self.directory / 'test-host'
+        shutil.copytree(release, bundle)
+        with (bundle / 'tools/operator.sh').open('a') as adapter:
+            adapter.write("""\nprovider_declaration() { echo '{"x-build-targets":{"contracts":{"x-package":{}}}}'; }\n""")
+
+        with directory_lease(self.directory, exclusive=False):
+            result = subprocess.run(
+                ['bash', str(bundle / 'tools/test.sh'), str(self.directory),
+                 'unix:///fixture.sock', 'contracts', 'operator', 'test*.py', '1'],
+                env=self.environment | {'REPRO_WHEELHOUSE': str(self.directory)},
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+
+        self.assertEqual(75, result.returncode, result.stderr)
+        self.assertIn('exclusive checkout lease', result.stderr)
+        self.assertFalse(list((self.directory / 'tmp').glob('*_test*')))
+
+    def test_shared_reader_cannot_build_after_declaration_changes(self) -> None:
+        """Even a stale preflight cannot reach Docker with a shared lease."""
+        result = subprocess.run(
+            ['bash', '-euc', '''
+source "$1/image_lifecycle.sh"
+source "$1/image_build.sh"
+image_lifecycle_lock shared "$2"
+operation_record_run=$2
+image_build_run provider
+''', 'bash', str(ROOT / 'host/tools'), str(self.directory)],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn('exclusive checkout lease', result.stderr)
+        self.assertFalse((self.directory / 'inputs').exists())
+
     def test_image_declarations_support_direct_snapshot_and_retrying_callers(self) -> None:
         """Reuse one complete declaration without mixing live and captured recipes."""
         release_root = issued_hub(self, self.directory)['HUB_RELEASE_ROOT']

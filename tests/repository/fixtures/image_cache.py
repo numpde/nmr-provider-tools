@@ -155,7 +155,9 @@ def check_shared_owner(repository_root: Path, run: Path, shared_image: str) -> N
     from hub.image_identity import build_output_tag
 
     shared_owner = run / 'inputs/shared-owner'
-    own_tag = build_output_tag(repository_root, 'identity')
+    own_repository = build_output_tag(repository_root, 'identity').rsplit(':', 1)[0]
+    tags = json.loads((run / 'inputs/image-tags.json').read_text())
+    (own_tag,) = (tag for tag in tags if tag.startswith(own_repository + ':'))
     other_tag = build_output_tag(shared_owner, 'identity')
     observed = json.loads((run / 'outputs/shared-owner/image.json').read_text())
     public_tags = json.loads((run / 'inputs/cache-platform.json').read_text())['target']['identity']['tags']

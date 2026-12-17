@@ -43,11 +43,19 @@ image_select_deployment() {
 }
 
 image_build_run() {
+    [[ ${image_lifecycle_mode-} == exclusive ]] || {
+        printf '%s\n' 'Building an image requires an exclusive checkout lease. Retry through make with the current image declaration.' >&2
+        return 2
+    }
     local image_profile=$1 plan_filename=${2-bake.json} borrowed_context build_stage=$operation_record_run/inputs built_image_id
     local image_identifier image_alias alias_index
     local build_status=0 native_group_path native_group_ref native_ref history_observations engine_index
     local -a image_aliases=() borrowed_contexts=() context_grants=() prior_native_groups=() native_group_arguments=()
     mkdir -p -- "$build_stage/scratch"
+    # A cache hit may reuse a pulled image. Only newly created digest aliases
+    # can become this build's ownership facts, never every alias seen afterward.
+    operation_read 'observe pre-build image references' "${engine[@]}" image ls --all --digests --no-trunc --format \
+        '{"Repository":{{json .Repository}},"Digest":{{json .Digest}},"Tag":{{json .Tag}},"ID":{{json .ID}}}' > "$build_stage/image-digests.before.jsonl"
     package_project build-aliases "$operation_record_run" "$plan_filename" "$image_profile"
     mapfile -d '' -t image_aliases < "$build_stage/build-aliases.argv"
     for ((alias_index=0; alias_index<${#image_aliases[@]}; alias_index+=2)); do
@@ -75,10 +83,6 @@ image_build_run() {
         [[ -f $native_group_path ]] || continue
         prior_native_groups+=("${native_group_path##*/}")
     done
-    # A cache hit may reuse a pulled image. Only newly created digest aliases
-    # can become this build's ownership facts, never every alias seen afterward.
-    operation_read 'observe pre-build image digests' "${engine[@]}" image ls --all --digests --no-trunc --format \
-        '{"Repository":{{json .Repository}},"Digest":{{json .Digest}}}' > "$build_stage/image-digests.before.jsonl"
     # Local image identity describes runnable bytes. Per-build attestations vary
     # even on cache hits; retain provenance in this operation's metadata instead.
     local -x BUILDX_METADATA_PROVENANCE=min

@@ -20,7 +20,7 @@ from typing import Any
 # Direct isolated scripts and package imports use the same dependency root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hub import artifacts, complete_environment, image_identity
+from hub import artifacts, complete_environment, image_identity, image_retirement
 
 # Provider preparation recipes use this import surface across SDK updates.
 from hub.artifacts import copy_input as copy_input, digest as digest
@@ -688,6 +688,57 @@ def environment_plan(
     write_record(captured_inputs / plan_filename, {'target': targets})
 
 
+def _retention_tag(operation_run: Path, profile_name: str) -> str:
+    """Never rebind the only private reference to an earlier build during Bake."""
+    checkout_root = operation_run.parent.parent
+    captured_inputs = operation_run / 'inputs'
+    base_tag = image_identity.build_output_tag(checkout_root, profile_name)
+    private_repository = base_tag.rsplit(':', 1)[0]
+    tag_bindings = {}
+
+    for inventory_line in (captured_inputs / 'image-digests.before.jsonl').read_text().splitlines():
+        inventory_entry = json.loads(inventory_line)
+
+        if (inventory_entry['Repository'] != private_repository) or (inventory_entry['Tag'] == '<none>'):
+            continue
+
+        private_tag = private_repository + ':' + inventory_entry['Tag']
+        observed_id = image_identity.image_id(inventory_entry['ID'])
+
+        if tag_bindings.setdefault(private_tag, observed_id) != observed_id:
+            raise ValueError(f'Cannot retain {profile_name}: conflicting Docker image IDs for {private_tag}. Retry the build.')
+
+    # Only a redundant, previously published claim may be reused. A name in
+    # our namespace alone proves neither ownership nor the current binding.
+    if len(tag_bindings) > len(set(tag_bindings.values())):
+        ownership = image_retirement.owned_outputs(
+            repository_root=checkout_root,
+            engine_endpoint=read_record(captured_inputs / 'request.json')['engine'],
+            retirement_run=operation_run,
+            declared_profiles=set(),
+        )
+
+        retained_ids = set()
+
+        for (private_tag, image_id) in sorted(tag_bindings.items()):
+            if private_tag not in ownership['owned'].get(image_id, []):
+                continue
+
+            if image_id in retained_ids:
+                return private_tag
+
+            retained_ids.add(image_id)
+
+    suffix = 0
+    available_tag = base_tag
+
+    while available_tag in tag_bindings:
+        suffix += 1
+        available_tag = f'{base_tag}-{suffix}'
+
+    return available_tag
+
+
 def prepare_build_aliases(operation_run: Path, plan_filename: str, profile_name: str) -> None:
     """Bind captured image IDs to temporary local references BuildKit can resolve.
 
@@ -699,7 +750,7 @@ def prepare_build_aliases(operation_run: Path, plan_filename: str, profile_name:
     image_aliases: dict[str, str] = {}
 
     output_target = build_plan['target'][profile_name]
-    retention_tag = image_identity.build_output_tag(operation_run.parent.parent, profile_name)
+    retention_tag = _retention_tag(operation_run, profile_name)
     output_target['tags'] = list(dict.fromkeys([*output_target.get('tags', []), retention_tag]))
 
     for target_plan in build_plan['target'].values():
@@ -906,12 +957,20 @@ def capture_tests(*, repository_root: Path, operation_run: Path) -> None:
     write_record(operation_run / 'tests.json', {'source_sha256': source_digest})
 
 
+def _builds_test_environment(service: dict[str, Any]) -> bool:
+    """Identify library tests that need a wheel pool and a writer lease."""
+
+    return ('x-package' in service) and ('build' not in service)
+
+
 def select_test_image(*, repository_root: Path, operation_run: Path, profile_name: str, engine_endpoint: str) -> None:
-    """A built application uses its published output; a library uses its declared environment."""
+    """Use the published application image or build the declared library environment."""
     captured_inputs = operation_run / 'inputs'
     selected_service = read_record(captured_inputs / 'images.json')['x-build-targets'][profile_name]
 
-    if 'build' in selected_service:
+    if _builds_test_environment(selected_service):
+        (captured_inputs / 'test-environment.profile').write_text(profile_name + '\n')
+    elif 'build' in selected_service:
         (captured_inputs / 'test-image.id').write_text(
             current_build_image(
                 repository_root,
@@ -922,9 +981,6 @@ def select_test_image(*, repository_root: Path, operation_run: Path, profile_nam
             )
             + '\n'
         )
-    elif 'x-package' in selected_service:
-        # The shell prepares this complete environment under the same lease.
-        (captured_inputs / 'test-environment.profile').write_text(profile_name + '\n')
     else:
         (captured_inputs / 'test-image.id').write_text(
             image_identity.acquired_image(repository_root, engine_endpoint, selected_service['image']) + '\n'
@@ -1817,7 +1873,7 @@ def main(phase_arguments: list[str]) -> None:
         case ['test-pool-required', profile_name]:
             selected_service = json.load(sys.stdin)['x-build-targets'][profile_name]
 
-            print('true' if ('x-package' in selected_service) and ('build' not in selected_service) else 'false')
+            print('true' if _builds_test_environment(selected_service) else 'false')
         case ['image-sources', declaration_filename]:
             # The native owner disconnects stdin; read the exact retained
             # declaration instead of relying on an inherited input stream.

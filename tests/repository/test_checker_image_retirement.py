@@ -46,27 +46,63 @@ class ImageRetirementTests(unittest.TestCase):
 
         self.assertEqual([self.image_id], image_retirement.select_images(inspected_images, self.ownership))
 
-    def test_build_retention_names_are_stable_per_checkout_and_profile(self) -> None:
-        """Cache hits reuse one name while distinct producers keep separate claims."""
-
+    def test_build_keeps_one_reference_per_id_and_reuses_redundant_cache_hits(self) -> None:
+        """A changed build cannot erase the old selection before retirement."""
         with tempfile.TemporaryDirectory() as directory_name:
-            checkout_root = pathlib.Path(directory_name)
-            observed_tags = []
+            root = pathlib.Path(directory_name)
+            request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
+            base_tag = image_identity.build_output_tag(root, 'provider')
+            repository = base_tag.split(':')[0]
+            bindings = {}
+            changed_id = 'sha256:' + 'e' * 64
 
-            for run_name in ('first', 'second'):
-                operation_run = checkout_root / 'tmp' / run_name
-                inputs = operation_run / 'inputs'
-
-                inputs.mkdir(parents=True)
+            for output_id in [self.image_id] * 10 + [changed_id] * 10:
+                run = work.allocate_run(root, 'build', request, 'images.json')
+                inputs = run / 'inputs'
+                inventory = [
+                    json.dumps({'Repository': repository, 'Tag': tag.split(':')[1], 'ID': identity, 'Digest': '<none>'})
+                    for tag, identity in bindings.items()
+                ]
+                (inputs / 'image-digests.before.jsonl').write_text('\n'.join(inventory))
                 work.write_record(inputs / 'bake.json', {'target': {'provider': {'tags': [self.owned_tag]}}})
-                image_build.prepare_build_aliases(operation_run, 'bake.json', 'provider')
-                observed_tags.append(work.read_record(inputs / 'build-execution.json')['target']['provider']['tags'])
+                image_build.prepare_build_aliases(run, 'bake.json', 'provider')
+                tags = work.read_record(inputs / 'build-execution.json')['target']['provider']['tags']
+                self.assertEqual(self.owned_tag, tags[0])
+                previous = set(bindings.values())
+                bindings[tags[1]] = output_id
+                self.assertTrue(previous.issubset(bindings.values()))
+                receipt = inputs / 'image.id'
 
-            retention_tag = image_identity.build_output_tag(checkout_root, 'provider')
+                receipt.write_text(output_id + '\n')
+                work.publish_images(root, run, receipt, tags)
 
-            self.assertEqual([[self.owned_tag, retention_tag]] * 2, observed_tags)
-            self.assertNotEqual(retention_tag, image_identity.build_output_tag(checkout_root, 'worker'))
-            self.assertNotEqual(retention_tag, image_identity.build_output_tag(checkout_root / 'clone', 'provider'))
+            self.assertIn(base_tag, bindings)
+            self.assertLessEqual(len(bindings), 3)
+            self.assertNotIn(image_identity.build_output_tag(root, 'worker'), bindings)
+            self.assertNotIn(image_identity.build_output_tag(root / 'clone', 'provider'), bindings)
+
+    def test_unowned_or_conflicting_private_tags_are_not_rebound(self) -> None:
+        """A tag spelling does not grant ownership, even with an identical ID."""
+        with tempfile.TemporaryDirectory() as directory_name:
+            root = pathlib.Path(directory_name)
+            request = {'profile': 'provider', 'engine': 'unix:///fixture.sock', 'dependencies': []}
+            run = work.allocate_run(root, 'build', request, 'images.json')
+            inputs = run / 'inputs'
+            base = image_identity.build_output_tag(root, 'provider')
+            row = {'Repository': base.split(':')[0], 'Tag': 'local', 'ID': self.image_id, 'Digest': '<none>'}
+            inventory = inputs / 'image-digests.before.jsonl'
+            observed = [json.dumps(row), json.dumps(row | {'Tag': 'local-1'})]
+
+            inventory.write_text('\n'.join(observed))
+            work.write_record(inputs / 'bake.json', {'target': {'provider': {}}})
+            image_build.prepare_build_aliases(run, 'bake.json', 'provider')
+            self.assertEqual([base + '-2'], work.read_record(inputs / 'build-execution.json')['target']['provider']['tags'])
+
+            observed.append(json.dumps(row | {'ID': 'sha256:' + 'a' * 64}))
+            inventory.write_text('\n'.join(observed))
+
+            with self.assertRaisesRegex(ValueError, 'conflicting Docker image IDs'):
+                image_build.prepare_build_aliases(run, 'bake.json', 'provider')
 
     def test_shared_image_releases_only_owned_private_repository_groups(self) -> None:
         """An external claim preserves bytes and public names without pinning our claim."""

@@ -60,7 +60,7 @@ hub/tmp/clean: ## Clean expired host setup records with the existing retention p
 	@exec bash "$(hub_bootstrap)/acquisition_tool/maintain_source.sh" clean
 
 override provider_inputs := source "$(provider_tools)/operator.sh" "$(REPOSITORY_ROOT)"; source "$(provider_tools)/docker_context.sh"; select_docker_context
-override provider_declaration := env -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_ENV_FILES docker --host "$$NMR_SELECTED_DOCKER_ENDPOINT" compose --project-directory "$(REPOSITORY_ROOT)" --env-file /dev/null -f "$(REPOSITORY_ROOT)/compose/images.yaml" config --no-path-resolution --format json
+override provider_declaration := provider_declaration
 override provider_profiles := $(provider_declaration) | python3 -I -S -B "$(hub_python)/image_build.py" profiles
 
 # Ordinary operator commands:
@@ -102,7 +102,6 @@ images/acquire: ## Acquire all declared immutable base/context images through th
 
 test: ## Run TEST_SUITE from compose/test.yml against PROFILE's built image; TEST_WORKERS defaults to 4.
 	@$(provider_inputs); profiles=$$($(provider_profiles)); profile=$$(choose PROFILE "$$profiles"); suite=$$(choose TEST_SUITE); \
-	if $$($(provider_declaration) | python3 -I -S -B "$(hub_python)/image_build.py" test-pool-required "$$profile"); then REPRO_WHEELHOUSE=$$(choose WHEELHOUSE); fi; \
 	exec bash "$(provider_tools)/test.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$profile" "$$suite" "$$REPRO_TEST_PATTERN" "$$REPRO_TEST_WORKERS"
 
 images/retire: ## Remove obsolete owned image IDs after checking active runs, aliases and container borrowers.

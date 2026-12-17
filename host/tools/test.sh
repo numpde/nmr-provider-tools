@@ -114,7 +114,16 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     fi
     [[ $# == 6 ]] || { printf '%s\n' 'Usage: test.sh ROOT ENDPOINT PROFILE SUITE PATTERN WORKERS' >&2; exit 2; }
     export NMR_SELECTED_DOCKER_ENDPOINT=$2
+    source "$test_tools/operator.sh" "$1"
+    # Package-only tests publish an environment image. Direct consumers and
+    # make test must acquire the same writer lease before capture.
+    lease=()
+    builds_environment=$(provider_declaration | python3 -I -S -B "$test_tools/../hub/image_build.py" test-pool-required "$3")
+    if [[ $builds_environment == true ]]; then
+        lease=(--exclusive)
+        if [[ -z ${REPRO_WHEELHOUSE-} ]]; then REPRO_WHEELHOUSE=$(choose WHEELHOUSE); fi
+    fi
     source "$test_tools/container_operation.sh"
-    operation_begin "$1" test "$3/$4" tests.json
+    operation_begin "${lease[@]}" "$1" test "$3/$4" tests.json
     test_worker "$3" "$4" "$5" "$6"
 fi

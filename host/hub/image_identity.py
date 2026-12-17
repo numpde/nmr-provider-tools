@@ -14,7 +14,7 @@ BUILD_REPOSITORY_PREFIX = 'nmr-provider-tools/build/'
 
 
 def build_output_tag(repository_root: Path, profile_name: str) -> str:
-    """Keep one durable retention reference per checkout and build profile."""
+    """Name the first private retention tag for a checkout and build profile."""
     scope = os.fsencode(repository_root.resolve()) + b'\0' + profile_name.encode()
 
     return BUILD_REPOSITORY_PREFIX + hashlib.sha256(scope).hexdigest() + ':local'

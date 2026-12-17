@@ -15,9 +15,10 @@ image_lifecycle_lock() {
             "$mode" "$project_root" "$lock_status" >&2
         return 75
     fi
+    image_lifecycle_mode=$mode
 }
 
 image_lifecycle_unlock() {
     exec {image_lifecycle_fd}<&-
-    unset image_lifecycle_fd
+    unset image_lifecycle_fd image_lifecycle_mode
 }

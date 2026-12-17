@@ -111,13 +111,11 @@ PY
 
 build_and_retain() {
     local plan_name=$1 result_group=${2-identity}
-    local output_alias="nmr-provider-tools/identity:${run##*/}-$plan_name"
     image_build_run identity "$plan_name.json"
-    # image.id is written only after the exact loaded candidate is inspected and
-    # admitted. Bind it immediately so operation_finish owns its removal.
+    # Exercise normal retention. A test-only tag would mask a Buildx load
+    # discarding the previous image before retirement can check its borrowers.
     local admitted_image
     read -r admitted_image < "$run/inputs/image.id"
-    if [[ $result_group == identity ]]; then operation_bind_image "$admitted_image" "$output_alias"; fi
     cp -- "$run/inputs/scratch/build-result.json" \
         "$run/outputs/$result_group/$plan_name.metadata.json"
     printf '%s\n' "$admitted_image" > "$run/outputs/$result_group/$plan_name.image-id"
