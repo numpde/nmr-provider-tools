@@ -504,11 +504,11 @@ class HttpTransport:
                     if (
                         (network is not None) and
                         network.retirement_confirmed and
-                        (failure is network.peer_shutdown_failure) and
-                        (outcome.primary is None)
+                        ((failure is network.peer_shutdown_failure) or isinstance(failure, asyncio.CancelledError))
                     ):
-                        outcome.primary = failure
-                        outcome.network_failure = failure
+                        if outcome.primary is None:
+                            outcome.primary = failure
+                            outcome.network_failure = failure
                     else:
                         outcome.cleanup_failures.append(failure)
 
