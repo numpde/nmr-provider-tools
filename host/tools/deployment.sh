@@ -89,7 +89,7 @@ _deployment_snapshot() {
     if [[ $phase == before ]]; then
         _deployment_intent "$operation" --root "$root"
     else
-        _deployment_intent "$phase" "${@:2}"
+        _deployment_intent "$phase" --root "$root" "${@:2}"
     fi
 }
 

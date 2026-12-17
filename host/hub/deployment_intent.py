@@ -335,11 +335,8 @@ def publish_snapshot(operation_run: Path, phase: str) -> list[dict]:
     return containers
 
 
-def retirement_plan(*, operation_run: Path, checkout_root: Path, starting: bool) -> list[str]:
-    """Choose the next effect only after admitting one complete Compose snapshot."""
-    inputs = operation_run / 'inputs'
-    containers = publish_snapshot(operation_run, 'before')
-    project = read_record(inputs / 'rendered.json')['name']
+def require_ownership(containers: list[dict], checkout_root: Path, project: str) -> None:
+    """Apply the same checkout and project boundary to both observations."""
     working_dir = str(checkout_root.resolve(strict=True))
 
     for container in containers:
@@ -347,6 +344,13 @@ def retirement_plan(*, operation_run: Path, checkout_root: Path, starting: bool)
 
         if not ((container['working_dir'] == working_dir) and (container['project'] == project)):
             raise ValueError(f'Cannot change deployment: {container_id=} belongs to another checkout or project')
+
+def retirement_plan(*, operation_run: Path, checkout_root: Path, starting: bool) -> list[str]:
+    """Choose the next effect only after admitting one complete Compose snapshot."""
+    inputs = operation_run / 'inputs'
+    containers = publish_snapshot(operation_run, 'before')
+    project = read_record(inputs / 'rendered.json')['name']
+    require_ownership(containers, checkout_root, project)
 
     providers = [container for container in containers if container['service'] == 'provider']
 
@@ -466,6 +470,15 @@ def main() -> None:
             write_argv(arguments.run / 'inputs/retirement.argv', plan)
         case 'status' | 'after':
             observed = publish_snapshot(arguments.run, arguments.action)
+            if arguments.action == 'after':
+                rendered = read_record(arguments.run / 'inputs/rendered.json')
+                require_ownership(observed, arguments.root, rendered['name'])
+
+                if arguments.completed == 'down':
+                    retained = sorted({item['service'] for item in observed}.intersection(rendered['services']))
+                    if retained:
+                        raise RuntimeError(f'Declared services still present after Compose down: {retained}. Inspect make status.')
+
             if (arguments.completed == 'up') or (arguments.resumed_provider is not None):
                 desired = read_record(arguments.run / 'inputs/desired-deployment.json')
                 provider_ids = [item['id'] for item in observed if item['service'] == 'provider']

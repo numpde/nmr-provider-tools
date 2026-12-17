@@ -225,7 +225,7 @@ if args[0] == 'compose':
             (override_path.parent / 'desired-deployment.json').unlink()
 
         if (root / 'compose.completed').exists():
-            if (root / 'compose.completed').read_text() != 'down':
+            if ((root / 'compose.completed').read_text() != 'down') or (failure == 'down-retained'):
                 print(os.environ.get('TEST_AFTER_CONTAINERS', os.environ.get('TEST_CONTAINERS', '')), end='')
         else:
             print(os.environ.get('TEST_CONTAINERS', ''), end='')
@@ -379,7 +379,7 @@ elif args[:2] == ['container', 'inspect']:
                 json.dumps(
                     {
                         'id': identifier,
-                        'working_dir': str(root),
+                        'working_dir': '/other' if (failure == 'after-foreign') and (root / 'compose.completed').exists() else str(root),
                         'project': os.environ.get('TEST_PROJECT', 'fixture'),
                         'service': service,
                         'name': '/' + identifier,

@@ -806,6 +806,24 @@ printf 'unreachable\n' > "$root/after-owner"
                 self.assertTrue(read_record(self.run_directory() / 'deployment.json')['compose_completed'])
                 self.assertEqual(inventory.splitlines(), [item['id'] for item in self.container_snapshot('after')])
 
+    def test_after_refuses_another_checkout_and_retained_declared_services(self) -> None:
+        """A complete inventory must establish the intended effect in this checkout."""
+        for operation, fault, explanation in (
+            ('up', 'after-foreign', 'another checkout'),
+            ('down', 'down-retained', 'still present'),
+        ):
+            with self.subTest(operation=operation):
+                self.reset_commands()
+                (self.root / 'compose.completed').unlink(missing_ok=True)
+                self.command[2] = operation
+                result = self.execute(TEST_FAILURE=fault, TEST_CONTAINERS=DEPLOYED_IDS)
+
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(explanation, result.stderr)
+                self.assertIn(f'Compose {operation} completed.', result.stderr)
+                self.assertTrue(read_record(self.run_directory() / 'deployment.json')['compose_completed'])
+                self.assertEqual(2, len(self.container_snapshot('after')))
+
     def test_incomplete_readback_keeps_compose_success_and_partial_snapshot(self) -> None:
         """A successful inspect exit alone cannot prove post-apply membership."""
         result = self.execute(TEST_FAILURE='after-incomplete', TEST_CONTAINERS=DEPLOYED_IDS)
