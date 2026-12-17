@@ -701,7 +701,9 @@ return 2
 
                         try:
                             children = pathlib.Path(f'/proc/{parent}/task/{parent}/children').read_text().split()
-                        except FileNotFoundError:
+                        except (FileNotFoundError, ProcessLookupError):
+                            # A transient child can exit between listing its PID
+                            # and reading its own children. Keep looking for the reporter.
                             continue
 
                         for child in children:
