@@ -6,6 +6,11 @@ import json
 import unittest
 from unittest.mock import Mock
 
+from nmr_diagnostics import DiagnosticSnapshot
+from provider_core.chat_errors import ChatFailed
+from provider_core.conversation_errors import ConversationFailed
+from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
+from provider_core.interpreter import InterpretationFailed
 from provider_core.analysis import AnalysisFailure
 from provider_core.attempt_record import TerminalOperation
 from provider_core.delivery_store import DeliveryFull
@@ -66,6 +71,38 @@ class FullUntilReleased(RecordingDelivery):
 
 
 class DeliveryExecutionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_service_advice_is_delivered_once_with_source_and_diagnostic_identity(self) -> None:
+        """Preserve the operator evidence and separate input detail when advice stands alone."""
+        for with_source in (False, True):
+            (store, acknowledged, claim) = await live_attempt()
+            (session, delivery) = (CheckpointSession(store), RecordingDelivery())
+            reporting = ReportingSettings.from_config({
+                "diagnostics": {"job": ["public", "input", "external"]}, "logging": {"level": "INFO"},
+            })
+            source = AttemptDiagnostic(acknowledged, DiagnosticSnapshot.from_message("One spectrum."), reporting=reporting)
+            rejected = ChatFailed("invalid_tool_carrier", "PRIVATE-REPLY")
+            failed = InterpretationFailed(((1, ConversationFailed("No successor", cause=rejected)),), ())
+            session.preparation = AnalysisFailure(
+                code=FailureCode.INTERPRETER_FAILED,
+                message="Check your input.",
+                error=failed,
+                reporting=reporting,
+                input_diagnostics=(source,) if with_source else (),
+            )
+            await executor_at(store, acknowledged, claim, session, delivery).run(acknowledged)
+            claim.release(owner=claim.lifecycle_owner)
+
+            (delivered,) = delivery.delivery_outcomes
+            body = json.loads(delivered.body)
+            diagnostic_ref = session.preparation.error.occurrence
+            expected = [failed.job_advice]
+            if with_source:
+                expected.append("One spectrum.")
+            self.assertEqual([*expected, f"{diagnostic_ref=}"], body["failure_message"].splitlines())
+            self.assertIn("ChatFailed", {node["error_type"] for node in body["failure_diagnostic"]["nodes"]})
+            self.assertNotIn(b"PRIVATE-REPLY", delivered.body)
+            self.assertIn(b"failed_model_visits", session.preparation.evidence.content)
+
     async def test_success_transfers_exact_result_and_retains_only_compact_acceptance(self):
         (store, acknowledged, claim) = await live_attempt()
         (session, delivery) = (CheckpointSession(store), RecordingDelivery())

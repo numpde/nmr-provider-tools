@@ -636,35 +636,34 @@ class AttemptDiagnostic:
         acknowledged_attempt: AcknowledgedAttempt,
         *,
         outcome_summary: str,
+        primary_failure_explained: bool = False,
         maximum_characters: int = MAX_OUTCOME_TEXT_CHARACTERS,
     ) -> str:
         """Render retained evidence using the Job categories and source checks."""
         self._require_owner(acknowledged_attempt)
-        redacted_diagnostic = self.failure_snapshot.redacted(self._redact)
-
-        diagnostic_details = _job_details(redacted_diagnostic, self.disclosure_settings.job_categories, self._origins())
-
         diagnostic_ref = self.failure_snapshot.occurrence
         identity_suffix = "\n" + f"{diagnostic_ref=}"
         maximum_characters = min(maximum_characters, MAX_OUTCOME_TEXT_CHARACTERS)
         summary = self._redact(outcome_summary)
 
-        if self.input_diagnostics:
-            source_details = []
+        # A direct service explanation can stand alone. Keep independently
+        # admitted input facts and the original occurrence in either case.
+        sources = self.input_diagnostics if primary_failure_explained else (*self.input_diagnostics, self)
+        details = []
 
-            for source in self.input_diagnostics:
-                source_details.append(
-                    _job_details(
-                        source.failure_snapshot.redacted(self._redact),
-                        self.disclosure_settings.job_categories,
-                        source._origins(),
-                    )
+        for source in sources:
+            details.append(
+                _job_details(
+                    source.failure_snapshot.redacted(self._redact),
+                    self.disclosure_settings.job_categories,
+                    source._origins(),
                 )
+            )
 
-                if sum(map(len, source_details)) >= maximum_characters:
-                    break
+            if sum(map(len, details)) >= maximum_characters:
+                break
 
-            diagnostic_details = "\n".join((*source_details, diagnostic_details))
+        diagnostic_details = "\n".join(details)
 
         # Keep the provider's explanation first. A long summary must leave
         # room for the actual input measurement or other admitted cause.
@@ -674,7 +673,7 @@ class AttemptDiagnostic:
             if len(summary) > summary_budget:
                 summary = summary[:summary_budget - 1] + "…"
 
-        diagnostic_text = summary + "\n" + diagnostic_details
+        diagnostic_text = summary + "\n" + diagnostic_details if details else summary
 
         # v1 admits Unicode scalars without NUL. Preserve readable escapes
         # rather than letting malformed authored prose prevent terminalization.

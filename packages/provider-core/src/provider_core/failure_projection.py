@@ -57,22 +57,30 @@ def current_model_report(error):
     return None
 
 
-def job_summary(error, provider_summary: str) -> str:
-    """Use the SDK interpreter's advice for a direct or explicitly wrapped failure."""
+def job_summary(error: object, provider_summary: str) -> str:
+    """Return text for providers that freeze their own failure evidence."""
+    return select_job_summary(error, provider_summary)[0]
+
+
+def select_job_summary(error: object, provider_summary: str) -> tuple[str, bool]:
+    """Select the summary and whether it already explains the primary failure."""
     current = error
     seen = set()
 
     while isinstance(current, BaseException) and (id(current) not in seen):
         if _owner(current) == "provider_core.interpreter.InterpretationFailed":
             if not current.job_advice:
-                return provider_summary
+                break
 
-            return current.job_advice if current is error else f"{current.job_advice} {provider_summary}"
+            if current is error:
+                return (current.job_advice, True)
+
+            return (f"{current.job_advice} {provider_summary}", False)
 
         seen.add(id(current))
         current = BaseException.__cause__.__get__(current)
 
-    return provider_summary
+    return (provider_summary, False)
 
 
 def _diagnostic_request_id(headers):

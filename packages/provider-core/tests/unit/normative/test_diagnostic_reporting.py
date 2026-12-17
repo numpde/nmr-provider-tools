@@ -894,6 +894,7 @@ class DiagnosticReportingTests(unittest.TestCase):
     def test_last_model_outcome_distinguishes_service_failure_from_input_and_recovered_http_errors(self):
         from provider_core.chat_errors import ChatFailed
         from provider_core.conversation_errors import ConversationFailed
+        from provider_core.failure_projection import job_summary
 
         acknowledged = acknowledge_start(record(), admission())
         for reason, explanation in (
@@ -924,6 +925,8 @@ class DiagnosticReportingTests(unittest.TestCase):
                         {"logging": {"level": "INFO"}, "diagnostics": {"job": ["public", "input", "external"]}}
                     ),
                 )
+                # NMRNet and NMRPeak select text before freezing provider-owned evidence.
+                self.assertEqual(outcome.message, job_summary(failure_report, "Check the input."))
                 bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=outcome.reporting)
                 message = bound.job_text(acknowledged, outcome_summary=outcome.message)
                 self.assertIn("Check the input." if recovered else explanation, message.splitlines()[0])

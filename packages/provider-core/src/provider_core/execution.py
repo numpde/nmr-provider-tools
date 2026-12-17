@@ -1363,6 +1363,7 @@ class AttemptExecutor:
             message = self._terminal_diagnostic.job_text(
                 self._record,
                 outcome_summary=self._outcome.message,
+                primary_failure_explained=self._outcome.primary_failure_explained,
             )
 
             try:

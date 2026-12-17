@@ -78,6 +78,7 @@ class AnalysisFailure:
 
     code: ErrorCode
     message: str = field(repr=False)
+    primary_failure_explained: bool = field(repr=False)
     error: DiagnosticSnapshot = field(repr=False)
     evidence: ProtectedEvidence = field(repr=False)
 
@@ -95,7 +96,7 @@ class AnalysisFailure:
         evidence: ProtectedEvidence | None = None,
         input_diagnostics: tuple[AttemptDiagnostic, ...] = (),
     ) -> None:
-        from provider_core.failure_projection import job_summary
+        from provider_core.failure_projection import select_job_summary
 
         require_instance(code, ErrorCode)
         require_failure_code(code.value)
@@ -120,8 +121,10 @@ class AnalysisFailure:
             error, reporting=reporting, diagnostic_secrets=(*diagnostic_secrets, *source_secrets),
         )
 
+        (summary, primary_failure_explained) = select_job_summary(error, message)
         object.__setattr__(self, "code", code)
-        object.__setattr__(self, "message", job_summary(error, message))
+        object.__setattr__(self, "message", summary)
+        object.__setattr__(self, "primary_failure_explained", primary_failure_explained)
         object.__setattr__(self, "error", captured)
         object.__setattr__(self, "evidence", diagnostic_evidence if evidence is None else evidence)
         object.__setattr__(self, "reporting", reporting)
