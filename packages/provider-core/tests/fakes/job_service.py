@@ -25,6 +25,8 @@ class JobApi:
         self.attempts = {}
         self.input_reads = []
         self.next_input_reply = {}
+        self.phase_updates = []
+        self.next_phase_reply = {}
         self.started = []
         self.announcements = []
         self.unavailable = False
@@ -106,6 +108,13 @@ class JobApi:
                 if path.endswith("/progress"):
                     reference = path.split("/")[-2]
                     progress = json.loads(request.content)
+
+                    if progress["condition_code"] is None:
+                        phase = progress["phase"]
+                        fixture.phase_updates.append(phase)
+
+                        if phase in fixture.next_phase_reply:
+                            return fixture.next_phase_reply.pop(phase)
 
                     return reply(
                         progress_response(

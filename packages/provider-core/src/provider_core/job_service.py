@@ -739,6 +739,9 @@ class JobService:
             task_settle_seconds=self.policy.settle_seconds,
             observation_recovery=self.observation_recovery,
             condition_recovery=self.condition_recovery,
+            on_unconfirmed_phase_progress=(
+                self.unconfirmed_phase_notice if self.observation_recovery is not None else None
+            ),
         )
 
         log.info(f"Selected {job_input.job_ref=}")
@@ -847,6 +850,16 @@ class JobService:
             return False
 
         return True
+
+    @staticmethod
+    def unconfirmed_phase_notice(_attempt, phase: str, failure: ApiFailure) -> None:
+        """The executor still needs a fresh allowed observation before effects."""
+        status = failure.status
+        recovery_log.warning(
+            "The API did not confirm the %s phase (HTTP status %s). Checking the Attempt before continuing.",
+            phase,
+            status if status is not None else "unavailable",
+        )
 
     @staticmethod
     def retry_notice(*details):

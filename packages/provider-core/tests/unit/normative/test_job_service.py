@@ -1332,6 +1332,44 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                     await service.api.retire(owner=service)
                     await service.publisher.retire()
 
+    async def test_unconfirmed_phase_updates_do_not_restart_the_service_or_repeat_science(self) -> None:
+        """A failed phase notice requires a new active check, never another PUT."""
+        (service, fixture, sessions, deliveries, entered, gates) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 100),
+            preparations=1,
+            kinds=("first",),
+        )
+        fixture.next_phase_reply = {
+            "preparing": api_reply(b"PRIVATE preparing receipt", status=503),
+            "running": api_reply(b"PRIVATE running receipt", status=503),
+        }
+        (prepare, execute) = gates[0]
+        prepare.set()
+        execute.set()
+
+        with self.assertLogs("provider_core.job_service.recovery", level="WARNING") as reported:
+            task = asyncio.create_task(service.serve())
+            try:
+                async with asyncio.timeout(2):
+                    await entered.get()
+                    await deliveries[0].wait_for_offers(1)
+                    deliveries[0].answer("accepted")
+                    await deliveries[0].accepted.wait()
+            finally:
+                await self.cleanup(service, task, deliveries, gates)
+
+        self.assertEqual(["job:0"], fixture.started)
+        self.assertEqual(["preparing", "running"], fixture.phase_updates)
+        self.assertEqual(["prepare", "execute", "retire"], sessions[0].events)
+        self.assertEqual(1, len(deliveries[0].offers))
+        self.assertFalse(service.claims.live_owners())
+        self.assertTrue(service.shutdown_ready)
+
+        for phase, notice in zip(fixture.phase_updates, reported.output, strict=True):
+            self.assertIn(phase, notice)
+            self.assertIn("503", notice)
+            self.assertNotIn("PRIVATE", notice)
+
     async def test_input_outage_after_start_rechecks_permission_before_retrying_the_read(self) -> None:
         """Cancellation during backoff revokes the Attempt before the next input GET."""
         for cancel in (False, True):

@@ -1527,6 +1527,11 @@ Attempt again before fetching input. Cancellation stops preparation. A
 server delay cannot extend the deadline, and no retry repeats START.
 Preverified input still requires an active check and skips the input GET.
 
+With observation recovery enabled, `JobService` also reports unconfirmed
+`preparing` and `running` updates. After an eligible failure it checks the
+Attempt again before proceeding. The phase PUT is never replayed. This
+does not change condition updates, which still require an acknowledgement.
+
 `new_hello_retry_policy(api)`
 returns the existing HelloPublisher retry callback bound to its actual API.
 Authorize refresh with that API's `can_refresh_hello(failure)` after transport
