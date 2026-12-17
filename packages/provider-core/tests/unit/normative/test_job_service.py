@@ -1442,6 +1442,105 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], sessions)
         self.assertTrue(service.shutdown_ready)
 
+    async def test_discovery_backoff_paces_all_offerings_without_starving_later_reads(self) -> None:
+        """Each failed request defers the next GET, even across cursor wrap."""
+        (service, _, sessions, _, _, _) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30),
+            preparations=1,
+            kinds=("first", "second", "third"),
+        )
+
+        def empty(kind: str) -> HttpResponse:
+            feed = page() | {"analysis_kind_ref": kind, "jobs": [], "next_cursor": None}
+
+            return api_reply(json.dumps(feed).encode())
+
+        busy = api_reply(b"{}", status=503, headers=((b"retry-after", b"7"),))
+        limited = api_reply(b"{}", status=429, headers=((b"retry-after", b"11"),))
+        replies = Transport(
+            busy, limited, empty("third"),
+            empty("first"), api_reply(b"{}", status=503), empty("third"),
+            empty("first"), empty("second"), empty("third"),
+        )
+        service.api = api(replies, "https://api.example")
+        waits = []
+
+        async def pause(seconds: float) -> bool:
+            self.assertTrue(service.api.retirement_confirmed)
+            waits.append((len(replies.calls), seconds))
+
+            if len(replies.calls) == 9:
+                service.stopping.set()
+
+            return service.stopping.is_set()
+
+        service.pause = pause
+
+        with self.assertLogs("provider_core.job_service", level="INFO") as reported:
+            await asyncio.wait_for(service.serve(), 2)
+
+        interval = service.policy.feed_seconds
+
+        self.assertEqual([(1, 7), (2, 11), (5, interval), (9, interval)], waits)
+        warnings = [line for line in reported.output if "Job discovery will retry" in line]
+        recovered = [line for line in reported.output if "Job discovery recovered" in line]
+
+        self.assertEqual(3, len(warnings))
+        self.assertEqual(2, len(recovered))
+
+        for ordinal, warning, recovery in zip((1, 2), (warnings[0], warnings[2]), recovered, strict=True):
+            diagnostic = json.loads(warning.split("diagnostic=", 1)[1])
+
+            self.assertIn(f"offering {ordinal}", warning)
+            self.assertIn(f"offering {ordinal}", recovery)
+            self.assertIn(diagnostic["diagnostic_ref"], recovery)
+
+        self.assertFalse(sessions)
+        self.assertTrue(service.shutdown_ready)
+
+    async def test_failed_page_keeps_cursor_while_another_offering_runs_once(self) -> None:
+        """Stop during backoff must still drain the independently admitted Attempt."""
+        (service, fixture, sessions, deliveries, entered, gates) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30),
+            preparations=1,
+            kinds=("failed", "ready"),
+        )
+        service.cursors["failed"] = "YQ"
+        poll = service.api.jobs
+        failed_reads = []
+        waiting = asyncio.Event()
+        clock = asyncio.get_running_loop()
+
+        async def intermittent(**request):
+            fixture.unavailable = request["analysis_kind_ref"] == "failed"
+
+            if fixture.unavailable:
+                self.assertEqual("YQ", request["cursor"])
+                failed_reads.append(clock.time())
+
+                if len(failed_reads) == 3:
+                    waiting.set()
+
+            return await poll(**request)
+
+        service.api.jobs = intermittent
+
+        with self.assertLogs("provider_core.job_service", level="INFO") as reported:
+            task = asyncio.create_task(service.serve())
+
+            try:
+                await asyncio.wait_for(waiting.wait(), 2)
+                self.assertEqual(("prepare", 0), await asyncio.wait_for(entered.get(), 2))
+                self.assertEqual(["job:1"], fixture.started)
+                self.assertGreaterEqual(failed_reads[2] - failed_reads[0], 2 * service.policy.feed_seconds)
+            finally:
+                await self.cleanup(service, task, deliveries, gates)
+
+        self.assertFalse(any("Job discovery recovered" in line for line in reported.output))
+        self.assertEqual(1, len(sessions))
+        self.assertEqual((), service.claims.live_owners())
+        self.assertTrue(service.shutdown_ready)
+
     async def test_stop_during_empty_page_prevents_polling_another_offering(self):
         (service, fixture, sessions, _, _, _) = self.service(
             limits=LiveAttemptLimits(3, 393216, 393216, 30),

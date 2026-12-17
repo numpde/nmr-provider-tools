@@ -452,16 +452,42 @@ class JobService:
         async with asyncio.TaskGroup() as attempts:
             await self._discover(attempts)
 
+    def _discovery_backoff(self, failure: ApiFailure, *, ordinal: int) -> tuple[float, str]:
+        """Report only admitted evidence and respect the shared API retry floor."""
+        reporting = self.reporting
+        (captured, _) = admit_diagnostic(failure, reporting=reporting, diagnostic_secrets=self.diagnostic_secrets)
+        diagnostic = failure_evidence(captured, secrets=self.diagnostic_secrets, reporting=reporting)
+        seconds = self.policy.feed_seconds
+
+        if failure.retry_after_seconds is not None:
+            seconds = max(seconds, failure.retry_after_seconds)
+
+        # diagnostic-flow: allow-eager-diagnostic-log-serialization -- Project once at the operator sink after removing foreign prose and configured secrets; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo
+        log.warning(
+            "Job discovery will retry for offering %d. All feeds pause for at least %s seconds. diagnostic=%s",
+            ordinal,
+            seconds,
+            json.dumps(diagnostic, ensure_ascii=True),
+        )
+
+        return (seconds, captured.occurrence)
+
     async def _discover(self, attempts):
         """Poll each available offering; a shared API backoff pauses all discovery."""
+
+        # Correlate each feed with its latest warning, without retaining any
+        # exception, remote text or cursor in the log. Declaration order is
+        # stable even when a scientific host withdraws.
+        pending_recovery = {}
 
         while not self.stopping.is_set():
             if not await self._wait_for_pre_start_admission():
                 return
 
             readiness_blocked = False
+            waited_for_retry = False
 
-            for offering in self.available_offerings:
+            for ordinal, offering in enumerate(self.offerings, start=1):
                 if self.stopping.is_set():
                     return
 
@@ -490,26 +516,23 @@ class JobService:
                     if not self.api.can_retry_job_discovery(error):
                         raise
 
-                    reporting = self.reporting
+                    (seconds, pending_recovery[kind]) = self._discovery_backoff(error, ordinal=ordinal)
 
-                    (captured, _) = admit_diagnostic(
-                        error,
-                        reporting=reporting,
-                        diagnostic_secrets=self.diagnostic_secrets
+                    if (await self.pause(seconds)) or (not await self._wait_for_pre_start_admission()):
+                        return
+
+                    # The shared delay has elapsed. Leave this cursor intact
+                    # and let the next offering use the next available read.
+                    waited_for_retry = True
+
+                    continue
+
+                if kind in pending_recovery:
+                    log.info(
+                        "Job discovery recovered for offering %d after diagnostic_ref=%s",
+                        ordinal,
+                        pending_recovery.pop(kind),
                     )
-
-                    diagnostic = failure_evidence(captured, secrets=self.diagnostic_secrets, reporting=reporting)
-
-                    # diagnostic-flow: allow-eager-diagnostic-log-serialization -- Project once at the operator sink after removing foreign prose and configured secrets; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo
-                    log.warning("Job discovery will retry; diagnostic=%s", json.dumps(diagnostic, ensure_ascii=True))
-
-                    seconds = self.policy.feed_seconds
-
-                    if error.retry_after_seconds is not None:
-                        seconds = max(seconds, error.retry_after_seconds)
-
-                    await self.pause(seconds)
-                    break
 
                 if offering.host in self.unavailable_hosts:
                     continue
@@ -592,7 +615,7 @@ class JobService:
 
             # Deferred Jobs stay unattempted in the feed. Finish scanning later
             # pages, then the normal cursor wrap revisits them without a cache.
-            if readiness_blocked or not any(self.cursors.values()):
+            if not waited_for_retry and (readiness_blocked or not any(self.cursors.values())):
                 await self.pause(self.policy.feed_seconds)
 
     async def _wait_for_pre_start_admission(self):

@@ -352,10 +352,10 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(service.serve())
 
         try:
-            for _ in range(12):
-                self.assertEqual("runtime", await asyncio.wait_for(jobs.feed_requests.get(), 5))
+            outage_reads = [await asyncio.wait_for(jobs.feed_requests.get(), 5) for _ in range(12)]
 
             await asyncio.wait_for(independent, 10)
+            self.assertEqual(["runtime", "calculate"] * 6, outage_reads)
             self.assertEqual(["job:runtime", "job:calculate"], completed)
             self.assertEqual(completed, available.started)
             self.assertEqual((), other.claims.live_owners())
@@ -373,9 +373,11 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
             jobs.unavailable = False
 
             await asyncio.wait_for(task, 10)
-            self.assertEqual(["job:runtime", "job:calculate"], delivered)
+            # Recovery can land on either feed while the other host finishes.
+            calls = {"job:runtime": "runtime", "job:calculate": "calculate:2"}
+            self.assertCountEqual(calls, delivered)
             self.assertEqual(delivered, jobs.started)
-            self.assertEqual(["runtime", "calculate:2"], (root / "science/calls").read_text().splitlines())
+            self.assertEqual([calls[job] for job in delivered], (root / "science/calls").read_text().splitlines())
             self.assertEqual((), service.claims.live_owners())
             self.assertTrue(service.shutdown_ready)
             self.assertEqual([], jobs.announcements[-1])
