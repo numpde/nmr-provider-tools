@@ -122,6 +122,24 @@ class ChatWireAvailabilityTests(unittest.TestCase):
                 self.assertFalse(retry_allowed(original))
                 self.assertFalse(retry_allowed(transferred(original)))
 
+    def test_https_advice_follows_observed_availability_not_the_exception_message(self):
+        for primary, temporary in (
+            (ssl.SSLCertVerificationError(1, "PRIVATE TRUST"), False),
+            (PermissionError(errno.EACCES, "PRIVATE PATH"), False),
+            (ConnectionResetError("PRIVATE RESET"), True),
+        ):
+            original = observed_failure(primary)
+
+            for exchange in (original, transferred(original)):
+                failure = ChatFailed("exchange_failed", "PRIVATE RESPONSE", cause=exchange)
+                refusal = ConversationFailed("No successor", cause=failure)
+                advice = InterpretationFailed(((1, refusal),), ()).job_advice
+
+                self.assertEqual(temporary, retry_allowed(exchange))
+                self.assertEqual(temporary, "Try again later" in advice)
+                self.assertEqual(not temporary, "Contact the provider" in advice)
+                self.assertNotIn("PRIVATE", advice)
+
     def test_actual_eof_and_proxy_status_preserve_existing_classification(self):
         primary = httpcore.RemoteProtocolError("peer disconnected without response headers")
 

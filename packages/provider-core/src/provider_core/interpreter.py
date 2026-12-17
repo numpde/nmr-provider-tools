@@ -229,6 +229,12 @@ class InterpretationFailed(ConversationFailed):
                         "Contact the provider with the Attempt reference."
                     )
                 case "exchange_failed":
+                    if not _retryable(failure.cause):
+                        return (
+                            "The HTTPS exchange with the interpretation service failed. "
+                            "Contact the provider with the Attempt reference."
+                        )
+
                     return "The HTTPS exchange with the interpretation service failed. Try again later."
                 case "model_deadline":
                     return "The interpreter ran out of time before its next request. Try a shorter specification."
