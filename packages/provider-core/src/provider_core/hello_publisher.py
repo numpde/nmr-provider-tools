@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from time import monotonic
 from typing import TYPE_CHECKING
 
-from provider_core.api_errors import ApiFailure
+from provider_core.api_errors import ApiFailure, ApiRetryWarnings
 from provider_core.failure_collection import FailureCollector
 from provider_core.time_limits import require_positive_seconds
 
@@ -146,7 +146,7 @@ class HelloPublisher:
         """
 
         async with self._publication:
-            failures = 0
+            warnings = ApiRetryWarnings()
 
             while not self.stopping.is_set():
                 try:
@@ -161,29 +161,27 @@ class HelloPublisher:
 
                     require_positive_seconds(seconds)
 
-                    # Report the outage immediately and at doubling intervals.
-                    # A successful refresh ends this streak. Never log response text.
-                    failures += 1
+                    minimum = failure.retry_after_seconds
 
-                    if failures.bit_count() == 1:
+                    if warnings.record(failure, retry_after_seconds=minimum):
                         status = failure.status
 
                         log.warning(
                             "Hello publication failed (consecutive failures %d, HTTP status %s). "
                             "The publisher retries automatically unless stopped.",
-                            failures,
+                            warnings.failures,
                             status if status is not None else "unavailable",
                         )
 
                     if retry_wait is None:
-                        if failure.retry_after_seconds is not None:
-                            seconds = max(seconds, failure.retry_after_seconds)
+                        if minimum is not None:
+                            seconds = max(seconds, minimum)
 
                         interrupted = await self.pause(seconds)
                     else:
                         interrupted = await retry_wait(
                             seconds,
-                            minimum_delay_seconds=failure.retry_after_seconds,
+                            minimum_delay_seconds=minimum,
                         )
 
                     if interrupted:

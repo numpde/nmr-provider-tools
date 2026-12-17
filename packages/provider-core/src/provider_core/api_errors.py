@@ -65,3 +65,30 @@ class ApiFailure(RuntimeError):
             return None
 
         return read_retry_after(head.headers, wall_clock=time.time)
+
+
+class ApiRetryWarnings:
+    """Report changes and doubling counts within one uninterrupted outage.
+
+    Call only after the operation owner authorizes a retry. Keep no exception,
+    response, request identifier or remote prose between failures.
+    """
+
+    def __init__(self) -> None:
+        """Start a new streak for one operation."""
+        self.failures = 0
+        self._previous = None
+
+    def record(self, failure: ApiFailure, *, retry_after_seconds: float | None) -> bool:
+        """Count one failure and indicate whether it warrants a warning."""
+        cause = failure.cause
+        category = (failure.status, failure.problem_code, retry_after_seconds, type(cause))
+
+        if isinstance(cause, ExchangeFailed):
+            category += (cause.proxy_connect_status, type(cause.primary))
+
+        self.failures += 1
+        changed = (category != self._previous)
+        self._previous = category
+
+        return changed or (self.failures.bit_count() == 1)

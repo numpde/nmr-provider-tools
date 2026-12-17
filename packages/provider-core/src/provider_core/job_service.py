@@ -10,8 +10,9 @@ from provider_core.container_guard import require_container
 require_container()
 
 import asyncio
+from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 import logging
 import json
@@ -20,7 +21,7 @@ import secrets
 from provider_core.adapters.nmr.v1.attempt_request import start_body
 from provider_core.analysis import AnalysisOutcomeUnresolved, AnalysisSession
 from provider_core.api import ProviderAPI
-from provider_core.api_errors import ApiFailure
+from provider_core.api_errors import ApiFailure, ApiRetryWarnings
 from provider_core.attempt_record import MAX_EVIDENCE_BYTES, RecoveryScope, StartPending
 from provider_core.attempt_shutdown import drain_attempts
 from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy, require_start_replays
@@ -53,6 +54,7 @@ from provider_core.validation.upstream.nmr.v1.paging import require_page_inputs
 
 
 log = logging.getLogger(__name__)
+discovery_log = log.getChild("discovery")
 
 
 def _operation_reporting(reporting, *, load_reporting, diagnostic_secrets, operation):
@@ -238,6 +240,12 @@ class JobOffering:
                 require_nonnegative_seconds(self.pre_start_delay_seconds()) == 0
             )
         )
+
+
+@dataclass(slots=True)
+class _DiscoveryOutage:
+    warnings: ApiRetryWarnings = field(default_factory=ApiRetryWarnings)
+    diagnostic_ref: str | None = None
 
 
 class JobService:
@@ -452,25 +460,34 @@ class JobService:
         async with asyncio.TaskGroup() as attempts:
             await self._discover(attempts)
 
-    def _discovery_backoff(self, failure: ApiFailure, *, ordinal: int) -> tuple[float, str]:
+    def _discovery_backoff(self, failure: ApiFailure, outage: _DiscoveryOutage, *, ordinal: int) -> float:
         """Report only admitted evidence and respect the shared API retry floor."""
+        seconds = self.policy.feed_seconds
+        minimum = failure.retry_after_seconds
+
+        if minimum is not None:
+            seconds = max(seconds, minimum)
+
+        if not outage.warnings.record(failure, retry_after_seconds=minimum):
+            return seconds
+
         reporting = self.reporting
         (captured, _) = admit_diagnostic(failure, reporting=reporting, diagnostic_secrets=self.diagnostic_secrets)
         diagnostic = failure_evidence(captured, secrets=self.diagnostic_secrets, reporting=reporting)
-        seconds = self.policy.feed_seconds
-
-        if failure.retry_after_seconds is not None:
-            seconds = max(seconds, failure.retry_after_seconds)
 
         # diagnostic-flow: allow-eager-diagnostic-log-serialization -- Project once at the operator sink after removing foreign prose and configured secrets; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo
-        log.warning(
-            "Job discovery will retry for offering %d. All feeds pause for at least %s seconds. diagnostic=%s",
+        discovery_log.warning(
+            "Job discovery will retry for offering %d (consecutive failures %d). "
+            "All feeds pause for at least %s seconds. diagnostic=%s",
             ordinal,
+            outage.warnings.failures,
             seconds,
             json.dumps(diagnostic, ensure_ascii=True),
         )
 
-        return (seconds, captured.occurrence)
+        outage.diagnostic_ref = captured.occurrence
+
+        return seconds
 
     async def _discover(self, attempts):
         """Poll each available offering; a shared API backoff pauses all discovery."""
@@ -478,7 +495,7 @@ class JobService:
         # Correlate each feed with its latest warning, without retaining any
         # exception, remote text or cursor in the log. Declaration order is
         # stable even when a scientific host withdraws.
-        pending_recovery = {}
+        pending_recovery = defaultdict(_DiscoveryOutage)
 
         while not self.stopping.is_set():
             if not await self._wait_for_pre_start_admission():
@@ -516,7 +533,7 @@ class JobService:
                     if not self.api.can_retry_job_discovery(error):
                         raise
 
-                    (seconds, pending_recovery[kind]) = self._discovery_backoff(error, ordinal=ordinal)
+                    seconds = self._discovery_backoff(error, pending_recovery[kind], ordinal=ordinal)
 
                     if (await self.pause(seconds)) or (not await self._wait_for_pre_start_admission()):
                         return
@@ -528,10 +545,12 @@ class JobService:
                     continue
 
                 if kind in pending_recovery:
-                    log.info(
-                        "Job discovery recovered for offering %d after diagnostic_ref=%s",
+                    outage = pending_recovery.pop(kind)
+                    discovery_log.info(
+                        "Job discovery recovered for offering %d (consecutive failures %d) after diagnostic_ref=%s",
                         ordinal,
-                        pending_recovery.pop(kind),
+                        outage.warnings.failures,
+                        outage.diagnostic_ref,
                     )
 
                 if offering.host in self.unavailable_hosts:

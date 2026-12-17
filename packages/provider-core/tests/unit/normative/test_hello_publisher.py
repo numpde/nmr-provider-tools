@@ -115,7 +115,9 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
         """Callbacks can reset policy state without hiding the server receipt."""
         advertised = (AnalysisOffering("first", "PRIVATE_DESCRIPTION"),)
         unavailable = reply(b"PRIVATE_RESPONSE", status=503)
-        transport = Transport(*([unavailable] * 10), reply(receipt()))
+        limited = reply(b"PRIVATE_RESPONSE", status=429)
+        unavailable_count = 5
+        transport = Transport(*([unavailable] * unavailable_count), *([limited] * 5), reply(receipt()))
         receipts = []
         publisher = self.publisher(transport, lambda: advertised, asyncio.Event(), on_accepted=receipts.append)
         publisher.retry_policy = fixed_hello_retry_policy(publisher.api, retry_seconds=2)
@@ -127,11 +129,11 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([accepted], receipts)
         self.assertEqual(10, publisher.pause.await_count)
         self.assertEqual(11, len(transport.calls))
-        self.assertEqual(["WARNING"] * 4 + ["INFO"], [record.levelname for record in messages.records])
+        self.assertEqual(["WARNING"] * 5 + ["INFO"], [record.levelname for record in messages.records])
 
-        for (failures, warning) in zip((1, 2, 4, 8), messages.output[:-1], strict=True):
+        for (failures, warning) in zip((1, 2, 4, 6, 8), messages.output[:-1], strict=True):
             self.assertIn(f"consecutive failures {failures}", warning)
-            self.assertIn("503", warning)
+            self.assertIn("503" if failures <= unavailable_count else "429", warning)
 
         self.assertIn(str(accepted.accepted_at), messages.output[-1])
         self.assertNotIn("PRIVATE", "".join(messages.output))

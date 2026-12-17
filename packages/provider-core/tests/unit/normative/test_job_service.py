@@ -1498,6 +1498,50 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(sessions)
         self.assertTrue(service.shutdown_ready)
 
+    async def test_discovery_reports_changed_refusals_and_links_the_last_visible_warning(self) -> None:
+        """Count every retry, but keep long identical outages quiet between reminders."""
+        (service, _, sessions, _, _, _) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30),
+            preparations=1,
+            kinds=("first",),
+        )
+        busy = api_reply(b"PRIVATE", status=503)
+        limited = api_reply(b"PRIVATE", status=429, headers=((b"retry-after", b"11"),))
+        empty = api_reply(json.dumps(page() | {"analysis_kind_ref": "first", "jobs": [], "next_cursor": None}).encode())
+        script = [busy] * 5 + [limited] * 4 + [empty, busy, empty]
+        replies = Transport(*script)
+        service.api = api(replies, "https://api.example")
+        waits = []
+
+        async def pause(seconds: float) -> bool:
+            waits.append(seconds)
+
+            if len(replies.calls) == len(script):
+                service.stopping.set()
+
+            return service.stopping.is_set()
+
+        service.pause = pause
+
+        with self.assertLogs("provider_core.job_service.discovery", level="INFO") as reported:
+            await asyncio.wait_for(service.serve(), 2)
+
+        interval = service.policy.feed_seconds
+        self.assertEqual([interval] * 5 + [11] * 4 + [interval] * 3, waits)
+        self.assertEqual(["WARNING"] * 5 + ["INFO", "WARNING", "INFO"], [r.levelname for r in reported.records])
+
+        for count, warning in zip((1, 2, 4, 6, 8, 1), (*reported.output[:5], reported.output[6]), strict=True):
+            self.assertIn(f"consecutive failures {count}", warning)
+
+        for index, count in ((5, 9), (7, 1)):
+            diagnostic = json.loads(reported.output[index - 1].split("diagnostic=", 1)[1])
+            self.assertIn(diagnostic["diagnostic_ref"], reported.output[index])
+            self.assertIn(f"consecutive failures {count}", reported.output[index])
+
+        self.assertNotIn("PRIVATE", "".join(reported.output))
+        self.assertFalse(sessions)
+        self.assertTrue(service.shutdown_ready)
+
     async def test_failed_page_keeps_cursor_while_another_offering_runs_once(self) -> None:
         """Stop during backoff must still drain the independently admitted Attempt."""
         (service, fixture, sessions, deliveries, entered, gates) = self.service(
