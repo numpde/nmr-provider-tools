@@ -68,8 +68,19 @@ package_project() { exit 99; }
         (self.checkout_root / 'logs').mkdir()
         (self.checkout_root / 'inputs').mkdir()
 
-        for command in ('package_check', 'package_install'):
-            with self.subTest(command=command):
+        for command, selector in (
+            ('package_check', 'profile'),
+            ('package_install', 'test-environment.profile'),
+            ('package_check', 'standalone'),
+        ):
+            with self.subTest(command=command, selector=selector):
+                declaration = self.checkout_root / 'inputs/compose.json'
+                test_profile = self.checkout_root / 'inputs/test-environment.profile'
+                if selector != 'standalone':
+                    declaration.touch()
+                if selector == 'test-environment.profile':
+                    test_profile.touch()
+
                 result = subprocess.run(
                     ['/bin/bash', '-c', program, 'bash', str(tools), command],
                     cwd=self.checkout_root,
@@ -81,7 +92,18 @@ package_project() { exit 99; }
                 self.assertEqual(17, result.returncode, result.stderr)
                 self.assertIn('Earlier evidence.', result.stdout)
                 self.assertIn('logs/check.log', result.stdout)
-                self.assertIn('make packages/acquire', result.stdout)
+                self.assertIn('inputs/request.json', result.stdout)
+                self.assertIn('WHEELHOUSE', result.stdout)
+                self.assertIn('NETWORK_INTERFACE', result.stdout)
+                if selector == 'standalone':
+                    self.assertNotIn('make packages/acquire', result.stdout)
+                    self.assertIn('make help', result.stdout)
+                    self.assertIn('recipe', result.stdout)
+                else:
+                    self.assertIn('make packages/acquire', result.stdout)
+                    self.assertIn(selector, result.stdout)
+                declaration.unlink(missing_ok=True)
+                test_profile.unlink(missing_ok=True)
                 self.assertNotIn('PRIVATE-WORKER-DETAIL', result.stdout + result.stderr)
                 self.assertIn('PRIVATE-WORKER-DETAIL', (self.checkout_root / 'logs/check.log').read_text())
                 self.assertFalse((self.checkout_root / 'inputs/checked.json').exists())

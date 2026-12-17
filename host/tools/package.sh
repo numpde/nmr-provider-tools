@@ -100,7 +100,17 @@ package_check() {
         check_status=$?
         # Wheelhouse owns the diagnosis. Its traceback can include private paths.
         operation_diagnostic+=$'Offline wheel verification failed. See logs/check.log in the operation record.\n'
-        operation_diagnostic+=$'If locked wheels are missing, run make packages/acquire with the same profile and WHEELHOUSE, select NETWORK_INTERFACE, then retry.\n'
+        if [[ -f $package_stage/compose.json ]]; then
+            operation_diagnostic+='If locked wheels are missing, run make packages/acquire. '
+            if [[ -f $package_stage/test-environment.profile ]]; then
+                operation_diagnostic+=$'Set PROFILE from inputs/test-environment.profile.\n'
+            else
+                operation_diagnostic+=$'Set PROFILE from the profile field in inputs/request.json.\n'
+            fi
+        else
+            operation_diagnostic+=$'If locked wheels are missing, run make help to find the acquisition target for this standalone recipe.\n'
+        fi
+        operation_diagnostic+=$'For acquisition, use the wheelhouse field in inputs/request.json for WHEELHOUSE. Select NETWORK_INTERFACE at the prompt or on the make command line, then retry.\n'
         return "$check_status"
     }
     cp -- "$package_run/logs/check.json" "$package_stage/checked.json"
