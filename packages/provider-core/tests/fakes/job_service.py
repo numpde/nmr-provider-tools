@@ -23,6 +23,8 @@ class JobApi:
         }
 
         self.attempts = {}
+        self.input_reads = []
+        self.next_input_reply = {}
         self.started = []
         self.announcements = []
         self.unavailable = False
@@ -79,6 +81,10 @@ class JobApi:
 
                 if path.endswith("/input"):
                     job = path.split("/")[-2]
+                    fixture.input_reads.append((job, job in fixture.started))
+
+                    if job in fixture.next_input_reply:
+                        return fixture.next_input_reply.pop(job)
 
                     return reply(response(fixture.jobs[job][1], job_ref=job))
 

@@ -61,6 +61,27 @@ def body_timeout_problem(**changes):
 
 
 class ApiAvailabilityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_input_retry_requires_the_selected_settled_get(self) -> None:
+        api, transport, failure = await self.failed_read(reply(b"PRIVATE", status=503))
+        feed = facts()
+        retry = partial(api.can_retry_job_input, failure, feed=feed, analysis_kind_ref="nmr_prediction")
+
+        self.assertTrue(retry())
+        self.assertFalse(retry(feed=replace(feed, job_ref="job:other")))
+        self.assertFalse(retry(analysis_kind_ref="other_kind"))
+        transport.retirement_confirmed = False
+        self.assertFalse(retry())
+        await api.retire()
+        self.assertTrue(retry())
+        transport.replies = iter((reply(b"PRIVATE", status=503),))
+
+        with self.assertRaises(ApiFailure) as caught:
+            await api.jobs(analysis_kind_ref="nmr_prediction", has_provider_execution_attempt=False, limit=1, cursor=None)
+
+        self.assertFalse(retry())
+        self.assertTrue(api.can_retry_read(caught.exception))
+        self.assertFalse(api.can_retry_job_input(caught.exception, feed=feed, analysis_kind_ref="nmr_prediction"))
+
     async def test_input_unavailability_requires_exact_current_read_and_retirement(self):
         refused = reply(unavailable_problem(type='urn:nmr-api:problem:not-found', status=404, code='resource_not_found'), status=404)
         api, transport, failure = await self.failed_read(refused)

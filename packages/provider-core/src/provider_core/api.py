@@ -151,14 +151,24 @@ class ProviderAPI:
         require_analysis_kind(analysis_kind_ref)
         if not self._settled_status_failure(failure, 404):
             return False
-        method, path = job_input_route(feed.job_ref)
-        target = path.encode('ascii') + b'?' + job_input_query(analysis_kind_ref)
         return (
             (failure.response is not None) and
             (failure.problem_code == 'resource_not_found') and
-            (failure.request_method == method) and
-            (failure.request_target == target)
+            self._matches_job_input(failure, feed, analysis_kind_ref)
         )
+
+    def can_retry_job_input(self, failure, *, feed, analysis_kind_ref):
+        """Permit only a settled, retryable GET of the selected Job input."""
+        require_type(feed, FeedInputFacts)
+        require_analysis_kind(analysis_kind_ref)
+        return self.can_retry_read(failure) and self._matches_job_input(failure, feed, analysis_kind_ref)
+
+    @staticmethod
+    def _matches_job_input(failure, feed, analysis_kind_ref):
+        method, path = job_input_route(feed.job_ref)
+        target = path.encode('ascii') + b'?' + job_input_query(analysis_kind_ref)
+
+        return (failure.request_method == method) and (failure.request_target == target)
 
     def can_retry_read(self, failure):
         """Permit another safe GET after reviewed failure and confirmed retirement.

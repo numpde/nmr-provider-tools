@@ -22,7 +22,7 @@ from tests.fakes.job_input import response
 from provider_core.job_service import JobOffering, JobService, JobServicePolicy, HostFailurePolicy
 from provider_core.ownership import LiveAttemptLimits, LiveCapacityFull
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
-from tests.fakes.api import Transport, api, reply as api_reply
+from tests.fakes.api import Transport, api, reply as api_reply, response_headers
 from tests.fakes.checkpoint_execution import RecordingDelivery, CausalDelivery
 from tests.fakes.controller import lifecycle_replies
 from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION, receipt
@@ -1306,6 +1306,50 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     await service.api.retire(owner=service)
                     await service.publisher.retire()
+
+    async def test_deferred_input_respects_retry_after_and_allows_the_page_tail_to_start(self) -> None:
+        """Rediscover the deferred Job without holding a claim or rereading verified input."""
+        (service, fixture, sessions, deliveries, entered, gates) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 100),
+            preparations=2,
+            kinds=("first", "first"),
+            input_delays={"first": lambda _payload: 0.0},
+        )
+        headers = (*response_headers(status=503, request_id=b"request:test"), (b"retry-after", b"17"))
+        fixture.next_input_reply["job:0"] = api_reply(b"PRIVATE", status=503, headers=headers)
+        pause = service.pause
+        waits = []
+
+        async def interruptible_pause(seconds: float) -> bool:
+            if waits:
+                return await pause(seconds)
+
+            self.assertTrue(service.api.retirement_confirmed)
+            self.assertFalse(fixture.started)
+            self.assertFalse(service.claims.live_owners())
+            waits.append(seconds)
+
+            return False
+
+        service.pause = interruptible_pause
+
+        with self.assertLogs("provider_core.job_service.discovery", level="INFO") as reported:
+            task = asyncio.create_task(service.serve())
+            try:
+                for _ in gates:
+                    await asyncio.wait_for(entered.get(), 2)
+
+                self.assertEqual([17], waits)
+                self.assertEqual(["job:1", "job:0"], fixture.started)
+                self.assertEqual([("job:0", False), ("job:1", False), ("job:0", False)], fixture.input_reads)
+                self.assertEqual(2, len(sessions))
+            finally:
+                await self.cleanup(service, task, deliveries, gates)
+
+        self.assertIn("Job input", reported.output[0])
+        self.assertNotIn("PRIVATE", "".join(reported.output))
+        self.assertFalse(service.claims.live_owners())
+        self.assertTrue(service.shutdown_ready)
 
     async def test_input_admission_skips_only_the_exact_public_not_found_refusal(self):
         for code in ('resource_not_found', 'provider_job_not_found'):

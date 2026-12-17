@@ -1605,9 +1605,18 @@ ownership and capacity before START. It transfers that same verified input to
 the Attempt without a second GET. Deferred inputs are discarded, not cached;
 later pages still progress and normal cursor traversal revisits deferred Jobs.
 A fully admitted, retired not-found response for that exact input request skips
-the stale feed entry. Other failures retain their original causes and stop the
-service through its existing cleanup owner. With no input callback, the
-AttemptController keeps its ordinary input-read responsibility.
+the stale feed entry. A retryable input GET pauses discovery across offerings
+for at least the feed interval and any longer server delay. The rest of the
+page can then proceed. The deferred Job remains eligible on the next feed scan
+without an Attempt or a retained input. Other failures still stop the service
+through its cleanup owner. With no input callback, the AttemptController keeps
+its ordinary input-read responsibility.
+
+The `provider_core.job_service.discovery` logger reports successful reads after
+an outage at INFO without enabling routine Job logs. Recovery of input reads
+means the offering read an input successfully. The deferred Job may still be
+waiting. Repeated failures warn at doubling counts and when the cause category,
+status, verified problem code or server delay changes.
 
 `stopping` closes service admission; `execution_stopping` controls scientific
 permission for already admitted Attempts. Pass the same event for cooperative

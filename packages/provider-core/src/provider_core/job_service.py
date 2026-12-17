@@ -247,6 +247,16 @@ class _DiscoveryOutage:
     warnings: ApiRetryWarnings = field(default_factory=ApiRetryWarnings)
     diagnostic_ref: str | None = None
 
+    def recovered(self, notice: str, ordinal: int) -> None:
+        """Link the latest reported failure for this offering and read operation."""
+        discovery_log.info(
+            "%s for offering %d (consecutive failures %d) after diagnostic_ref=%s",
+            notice,
+            ordinal,
+            self.warnings.failures,
+            self.diagnostic_ref,
+        )
+
 
 class JobService:
     """Admit jobs within shared capacity while retaining every original Attempt.
@@ -460,7 +470,7 @@ class JobService:
         async with asyncio.TaskGroup() as attempts:
             await self._discover(attempts)
 
-    def _discovery_backoff(self, failure: ApiFailure, outage: _DiscoveryOutage, *, ordinal: int) -> float:
+    def _discovery_backoff(self, failure: ApiFailure, outage: _DiscoveryOutage, *, ordinal: int, notice: str) -> float:
         """Report only admitted evidence and respect the shared API retry floor."""
         seconds = self.policy.feed_seconds
         minimum = failure.retry_after_seconds
@@ -477,8 +487,9 @@ class JobService:
 
         # diagnostic-flow: allow-eager-diagnostic-log-serialization -- Project once at the operator sink after removing foreign prose and configured secrets; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo
         discovery_log.warning(
-            "Job discovery will retry for offering %d (consecutive failures %d). "
+            "%s for offering %d (consecutive failures %d). "
             "All feeds pause for at least %s seconds. diagnostic=%s",
+            notice,
             ordinal,
             outage.warnings.failures,
             seconds,
@@ -496,6 +507,7 @@ class JobService:
         # exception, remote text or cursor in the log. Declaration order is
         # stable even when a scientific host withdraws.
         pending_recovery = defaultdict(_DiscoveryOutage)
+        input_outages = defaultdict(_DiscoveryOutage)
 
         while not self.stopping.is_set():
             if not await self._wait_for_pre_start_admission():
@@ -533,7 +545,9 @@ class JobService:
                     if not self.api.can_retry_job_discovery(error):
                         raise
 
-                    seconds = self._discovery_backoff(error, pending_recovery[kind], ordinal=ordinal)
+                    seconds = self._discovery_backoff(
+                        error, pending_recovery[kind], ordinal=ordinal, notice="Job discovery will retry",
+                    )
 
                     if (await self.pause(seconds)) or (not await self._wait_for_pre_start_admission()):
                         return
@@ -545,13 +559,7 @@ class JobService:
                     continue
 
                 if kind in pending_recovery:
-                    outage = pending_recovery.pop(kind)
-                    discovery_log.info(
-                        "Job discovery recovered for offering %d (consecutive failures %d) after diagnostic_ref=%s",
-                        ordinal,
-                        outage.warnings.failures,
-                        outage.diagnostic_ref,
-                    )
+                    pending_recovery.pop(kind).recovered("Job discovery recovered", ordinal)
 
                 if offering.host in self.unavailable_hosts:
                     continue
@@ -606,7 +614,15 @@ class JobService:
                         else:
                             if offering.input_pre_start_delay_seconds is not None:
                                 if verified_input is None:
-                                    verified_input = await self._read_selected_input(offering, job.input)
+                                    (verified_input, seconds) = await self._read_selected_input(
+                                        job.input, kind=kind, ordinal=ordinal, outages=input_outages,
+                                    )
+
+                                    if seconds is not None:
+                                        if await self.pause(seconds):
+                                            return
+
+                                        waited_for_retry = True
 
                                     if verified_input is None:
                                         break
@@ -656,20 +672,31 @@ class JobService:
 
         return False
 
-    async def _read_selected_input(self, offering, feed):
-        """Keep the bounded pre-admission read under the service's API owner."""
-
-        kind = offering.announcement.analysis_kind_ref
+    async def _read_selected_input(self, feed, *, kind, ordinal, outages):
+        """Return verified input or a deferral with any required shared pause."""
 
         try:
-            return await self.api.job_input(feed, analysis_kind_ref=kind, owner=self)
+            verified = await self.api.job_input(feed, analysis_kind_ref=kind, owner=self)
         except ApiFailure as failure:
             await self.api.retire(owner=self)
 
             if self.api.job_input_is_unavailable(failure, feed=feed, analysis_kind_ref=kind):
-                return None
+                return (None, None)
 
-            raise
+            if not self.api.can_retry_job_input(failure, feed=feed, analysis_kind_ref=kind):
+                raise
+
+            seconds = self._discovery_backoff(
+                failure, outages[kind], ordinal=ordinal, notice="Job input deferred until the next feed scan",
+            )
+
+            return (None, seconds)
+
+        if kind in outages:
+            # The successful read may belong to a different Job.
+            outages.pop(kind).recovered("Job input reads resumed", ordinal)
+
+        return (verified, None)
 
     # silent-defaults: allow-contract -- Only input-specific readiness supplies an already verified read; ordinary Attempts read their own input.
     async def start_job(self, offering, job_input, attempts, *, preverified_input=None):
