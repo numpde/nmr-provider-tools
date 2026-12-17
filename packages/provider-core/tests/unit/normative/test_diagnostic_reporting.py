@@ -874,6 +874,20 @@ class DiagnosticReportingTests(unittest.TestCase):
                 self.assertNotIn("PRIVATE-RESPONSE", message)
                 self.assertNotIn("PRIVATE-RESPONSE", json.dumps(bound.job_diagnostic(acknowledged)))
 
+    def test_interpreter_http_advice_distinguishes_temporary_unavailability_from_refusal(self):
+        from types import SimpleNamespace
+        from provider_core.chat_errors import ChatFailed
+        from provider_core.conversation_errors import ConversationFailed
+
+        for status in (403, 429, 503):
+            response = SimpleNamespace(status=status, headers=(), body=b"PRIVATE-RESPONSE")
+            failure = ChatFailed("http_status", "Request failed", response=response)
+            error = InterpretationFailed(((1, ConversationFailed("No successor", cause=failure)),), ())
+
+            self.assertEqual(status != 403, "Try again later" in error.job_advice)
+            self.assertEqual(status == 403, "Contact the provider" in error.job_advice)
+            self.assertNotIn("PRIVATE-RESPONSE", error.job_advice)
+
     def test_service_advice_survives_pre_captured_and_nested_provider_causes(self):
         from provider_core.chat_errors import ChatFailed
         from provider_core.conversation_errors import ConversationFailed
@@ -900,6 +914,7 @@ class DiagnosticReportingTests(unittest.TestCase):
             text = bound.job_text(acknowledged, outcome_summary=outcome.message)
             self.assertIn("HTTPS exchange", text)
             self.assertIn("Prediction did not start.", text)
+            self.assertNotIn("Earlier model report", text)
 
     def test_job_explanation_precedes_old_failures_only_with_external_permission(self):
         from provider_core.interpreter import ModelReportedInterpretationProblem
@@ -910,11 +925,11 @@ class DiagnosticReportingTests(unittest.TestCase):
         report = ModelReportedInterpretationProblem(model_summary=claim + " " + secret)
         failure = InterpretationFailed(((1, ValueError("earlier " * 200)), (2, report)), ())
 
-        for allow in (False, True):
+        for categories in (["public"], ["public", "input"], ["public", "external"], ["public", "input", "external"]):
             reporting = ReportingSettings.from_config({
                 "logging": {"level": "INFO"},
                 "diagnostics": {
-                    "operator": ["public"], "job": ["public", "external"] if allow else ["public"], "model": ["public"],
+                    "operator": ["public"], "job": categories, "model": ["public"],
                 },
             })
             outcome = AnalysisFailure(
@@ -926,7 +941,7 @@ class DiagnosticReportingTests(unittest.TestCase):
             )
             bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting)
             message = bound.job_text(acknowledged, outcome_summary=outcome.message)
-            self.assertEqual(allow, claim in message)
+            self.assertEqual(("external" in categories) and ("input" in categories), claim in message)
             self.assertNotIn(secret, message)
             structured = json.dumps(bound.job_diagnostic(acknowledged))
             self.assertNotIn(claim, structured)

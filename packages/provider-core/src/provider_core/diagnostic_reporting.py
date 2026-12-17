@@ -377,6 +377,28 @@ def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_catego
     return (captured_diagnostic, protected_diagnostic)
 
 
+def _job_details(diagnostic: DiagnosticSnapshot, allowed, origins) -> str:
+    """Model reports may quote input. Only the final visit can advise a Job reader."""
+    def visible(node, *, earlier_visit=False):
+        if node is None:
+            return None
+
+        if (node.error_type == "ModelReportedInterpretationProblem") and (earlier_visit or (Sensitivity.INPUT not in allowed)):
+            return node.redacted(lambda text: text, drop_external_text=True)
+
+        return replace(
+            node,
+            cause=visible(node.cause),
+            context=visible(node.context),
+            children=tuple(
+                visible(child, earlier_visit=(node.error_type == "InterpretationFailed") and (index > 0))
+                for (index, child) in enumerate(node.children)
+            ),
+        )
+
+    return render(visible(diagnostic), allowed=allowed, origins=origins)
+
+
 def _bounded_text(*, diagnostic_text: str, identity_suffix: str, max_characters: int) -> str:
     # Bound only an already-admitted view. The suffix preserves identity and
     # makes output reduction explicit without changing science completeness.
@@ -577,24 +599,7 @@ class AttemptDiagnostic:
         self._require_owner(acknowledged_attempt)
         redacted_diagnostic = self.failure_snapshot.redacted(self._redact)
 
-        # Keep the final interpreter explanation ahead of earlier failed
-        # exchanges. This changes only display order, never disclosure or evidence.
-        if redacted_diagnostic.error_type == "InterpretationFailed":
-            causes = redacted_diagnostic.children
-
-            for index in reversed(range(len(causes))):
-                if causes[index].error_type == "ModelReportedInterpretationProblem":
-                    redacted_diagnostic = replace(
-                        redacted_diagnostic,
-                        children=(causes[index], *causes[:index], *causes[index + 1:]),
-                    )
-                    break
-
-        diagnostic_details = render(
-            redacted_diagnostic,
-            allowed=self.disclosure_settings.job_categories,
-            origins=self._origins()
-        )
+        diagnostic_details = _job_details(redacted_diagnostic, self.disclosure_settings.job_categories, self._origins())
 
         diagnostic_ref = self.failure_snapshot.occurrence
         identity_suffix = "\n" + f"{diagnostic_ref=}"
@@ -606,10 +611,10 @@ class AttemptDiagnostic:
 
             for source in self.input_diagnostics:
                 source_details.append(
-                    render(
+                    _job_details(
                         source.failure_snapshot.redacted(self._redact),
-                        allowed=self.disclosure_settings.job_categories,
-                        origins=source._origins(),
+                        self.disclosure_settings.job_categories,
+                        source._origins(),
                     )
                 )
 

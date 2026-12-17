@@ -92,7 +92,9 @@ def owned_relationships(error):
         yield ("retained rejection diagnostic", error._diagnostic if retained is None else retained)
 
     if kind == "provider_core.interpreter.InterpretationFailed":
-        for (visit, cause) in error.failures:
+        # Capture the final visit first so earlier retry history cannot crowd
+        # its outcome out of a bounded diagnostic. Keep every original edge.
+        for (visit, cause) in sorted(error.failures, key=lambda pair: pair[1] is not error.final_failure):
             yield (f"interpreter model {visit = } failure", cause)
 
         for (visit, turn, cause) in error.correction_failures:

@@ -185,6 +185,11 @@ class InterpretationFailed(ConversationFailed):
         self.failures = tuple(failures)
         # Some providers freeze a diagnostic before handing it to AnalysisFailure.
         # Keep the same reviewed explanation through that boundary.
+        # A visit records its primary outcome before its HTTP retry history.
+        self.final_failure = next(
+            (error for (visit, error) in self.failures if visit == self.failures[-1][0]),
+            None,
+        )
         self.job_advice = self._job_advice()
         super().__init__(
             self.job_advice or "Cannot interpret this Job: every usable model allocation was exhausted.",
@@ -193,17 +198,16 @@ class InterpretationFailed(ConversationFailed):
 
     def _job_advice(self) -> str | None:
         """An earlier HTTP error may have recovered. Use the final visit's outcome."""
-        if not self.failures:
-            return None
-
-        final_visit = self.failures[-1][0]
-        failure = next(error for (visit, error) in self.failures if visit == final_visit)
+        failure = self.final_failure
 
         if (type(failure) is ConversationFailed) and (type(failure.cause) is ChatFailed):
             match failure.cause.reason:
                 case "request_limit":
                     return "The interpreter request was too large to send. Shorten the specification or split the Job."
                 case "http_status":
+                    if _retryable(failure.cause):
+                        return "The interpretation service was temporarily unavailable. Try again later."
+
                     return (
                         "The interpretation service rejected the provider’s request. "
                         "Contact the provider with the Attempt reference."
