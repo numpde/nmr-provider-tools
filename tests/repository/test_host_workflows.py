@@ -383,6 +383,78 @@ class RunLifecycleTests(unittest.TestCase):
 
                 self.assertEqual({('unix:///fixture.sock', image_id, None)}, work.unretired_image_facts(retained))
 
+    def test_maintenance_releases_only_the_settled_tool_copy(self) -> None:
+        """Keep the authenticated pin and inspection facts without a tool tree per status call."""
+        pin = {'version': '1.2.3', 'archive_sha256': 'a' * 64, 'manifest_sha256': 'b' * 64}
+
+        for (operation_name, profile, output_name, outcome, compact) in (
+            ('inspection', 'production/status', 'deployment.json', 'success', True),
+            ('inspection', 'production/qualify', 'deployment.json', 'success', True),
+            ('retire', 'images', 'retirement.json', 'success', True),
+            ('cache-gc', 'engine', 'result.json', 'success', True),
+            ('retire', 'delivery', 'result.json', 'success', False),
+            ('inspection', 'production/status', 'deployment.json', 'failure', False),
+            ('cache-gc', 'engine', 'result.json', None, False),
+        ):
+            with self.subTest(operation_name=operation_name, profile=profile, outcome=outcome):
+                self.now += timedelta(seconds=1)
+                request = {'profile': profile, 'engine': 'unix:///fixture.sock', 'dependencies': [], 'hub': pin}
+                run = work.allocate_run(self.root, operation_name, request, output_name)
+
+                (run / 'inputs/hub').mkdir()
+                (run / 'inputs/hub/tool').write_text('runtime copy')
+                (run / 'inputs/observation').write_text('engine evidence')
+                (run / 'logs/operation.log').write_text('diagnostics')
+                retained = run if outcome is None else work.complete_run(self.root, run, {}, outcome)
+
+                work.clean_runs(self.root)
+                self.assertEqual(not compact, (retained / 'inputs/hub').exists())
+                self.assertEqual(pin, work.read_record(retained / 'inputs/request.json')['hub'])
+                self.assertEqual('engine evidence', (retained / 'inputs/observation').read_text())
+                self.assertEqual('diagnostics', (retained / 'logs/operation.log').read_text())
+
+    def test_interrupted_inspection_cleanup_respects_a_new_borrower_on_retry(self) -> None:
+        """Publication survives a partial removal and every sweep rechecks dependencies."""
+
+        inspection = work.allocate_run(
+            self.root,
+            'inspection',
+            {
+                'profile': 'production/status',
+                'engine': 'unix:///fixture.sock',
+                'dependencies': [],
+                'hub': {'version': '1.2.3', 'archive_sha256': 'a' * 64, 'manifest_sha256': 'b' * 64},
+            },
+            'deployment.json',
+        )
+
+        (inspection / 'inputs/hub').mkdir()
+        (inspection / 'inputs/hub/first').touch()
+        (inspection / 'inputs/hub/last').touch()
+
+        def interrupt_cleanup(capture_directory: Path) -> None:
+            (capture_directory / 'first').unlink()
+            raise OSError('interrupted compaction')
+
+        with (
+            patch('hub.work.shutil.rmtree', side_effect=interrupt_cleanup),
+            self.assertRaisesRegex(OSError, 'interrupted compaction'),
+        ):
+            work.complete_run(self.root, inspection, {}, 'success')
+
+        published = inspection.with_name(inspection.name.removesuffix('.in-progress'))
+
+        self.assertEqual('success', work.read_record(published / 'deployment.json')['outcome'])
+        borrower = work.allocate_run(self.root, 'prepare', {'dependencies': [published.name]}, 'result.json')
+
+        work.clean_runs(self.root)
+        self.assertTrue((published / 'inputs/hub/last').is_file())
+        borrower_request = borrower / 'inputs/request.json'
+
+        work.write_record(borrower_request, work.read_record(borrower_request) | {'dependencies': []})
+        work.clean_runs(self.root)
+        self.assertFalse((published / 'inputs/hub').exists())
+
     def test_sdk_compaction_preserves_unsettled_and_non_test_captures(self) -> None:
         """A legacy-looking name alone grants no permission to drop captured inputs."""
 

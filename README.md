@@ -213,6 +213,11 @@ dependency borrows them. Builds with incomplete selection evidence keep their
 captures. Build selection facts remain, including the snapshot metadata needed
 by SDK commands for prepared environments.
 
+Successful deployment inspections, image retirement and engine cache maintenance
+release their private copy of the host bundle. The request keeps the release
+pin alongside the operation's observations and logs. Failed or unfinished
+operations keep their copies for diagnosis and recovery.
+
 Each build keeps one stable retention tag per checkout and profile alongside
 its declared Compose tags. Repeated cache hits reuse that name. Distinct
 checkouts retain separate claims even when Docker deduplicates their image IDs.

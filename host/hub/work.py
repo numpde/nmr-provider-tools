@@ -837,11 +837,68 @@ def _image_owner_runs(
     return owner_runs
 
 
+def _build_selection_inputs(captured_inputs: Path) -> set[str] | None:
+    """Only a complete build record can release its source and installation copies."""
+    selector_names = {'compose.json', 'sources.json', 'target.json', 'bake.json', 'package.json'}
+    environment_marker = captured_inputs / 'environment-only'
+
+    if environment_marker.is_file() and (not environment_marker.is_symlink()):
+        selector_names.remove('target.json')
+        selector_names.update(('environment-only', 'checked.json', 'wheelhouse.lock'))
+
+    if not all(
+        ((captured_inputs / selector_name).is_file() and (not (captured_inputs / selector_name).is_symlink()))
+        for selector_name in selector_names
+    ):
+        return None
+
+    package_inputs = read_record(captured_inputs / 'package.json')
+
+    if package_inputs is not None:
+        base_observation = captured_inputs / 'base-observed'
+
+        if not (base_observation.is_file() and not base_observation.is_symlink()):
+            return None
+
+        selector_names.add('base-observed')
+
+    if (package_inputs is not None) and ('os-packages' in package_inputs):
+        os_lock = captured_inputs / 'os-packages.lock'
+
+        if not (os_lock.is_file() and (not os_lock.is_symlink())):
+            return None
+
+    return selector_names | {'os-packages.lock', 'image.id', 'image-tags.json'}
+
+
 def _compact_success_inputs(retained_run: RetainedRun, *, inputs_borrowed: bool) -> None:
-    """Keep selection facts after a successful build or test retires its workers."""
+    """Release disposable inputs only after successful publication and borrower retirement."""
     run_directory = retained_run.run_directory
     output_facts = retained_run.output_facts
     operation_name = retained_run.request_facts['operation']
+
+    if inputs_borrowed or run_directory.name.endswith('.in-progress'):
+        return
+
+    if (output_facts is None) or (output_facts['outcome'] != 'success'):
+        return
+
+    captured_inputs = run_directory / 'inputs'
+
+    # These operations use the host bundle only during execution. Keep the
+    # pinned request, engine observations and logs intact for later diagnosis.
+    match retained_run.request_facts:
+        case (
+            {'operation': 'inspection', 'output': 'deployment.json'} |
+            {'operation': 'retire', 'profile': 'images', 'output': 'retirement.json'} |
+            {'operation': 'cache-gc', 'profile': 'engine', 'output': 'result.json'}
+        ) if retained_run.request_facts.get('hub'):
+            captured_hub = captured_inputs / 'hub'
+
+            if captured_hub.is_dir() and not captured_hub.is_symlink():
+                shutil.rmtree(captured_hub)
+
+            return
 
     # Older SDK test records predate the common test operation; their published
     # vocabulary is fixed. Artifact/release operations must retain their inputs.
@@ -853,16 +910,9 @@ def _compact_success_inputs(retained_run: RetainedRun, *, inputs_borrowed: bool)
         )
     )
 
-    if not (
-        (not inputs_borrowed) and
-        (not run_directory.name.endswith('.in-progress')) and
-        (output_facts is not None) and
-        (output_facts['outcome'] == 'success') and
-        ((operation_name == 'build') or test_operation)
-    ):
+    if not ((operation_name == 'build') or test_operation):
         return
 
-    captured_inputs = run_directory / 'inputs'
     kept_names = {'request.json'}
 
     if operation_name == 'build':
@@ -871,37 +921,12 @@ def _compact_success_inputs(retained_run: RetainedRun, *, inputs_borrowed: bool)
 
             return
 
-        selector_names = {'compose.json', 'sources.json', 'target.json', 'bake.json', 'package.json'}
-        environment_marker = captured_inputs / 'environment-only'
+        selector_names = _build_selection_inputs(captured_inputs)
 
-        if environment_marker.is_file() and (not environment_marker.is_symlink()):
-            selector_names.remove('target.json')
-            selector_names.update(('environment-only', 'checked.json', 'wheelhouse.lock'))
-
-        if not all(
-            ((captured_inputs / selector_name).is_file() and (not (captured_inputs / selector_name).is_symlink()))
-            for selector_name in selector_names
-        ):
+        if selector_names is None:
             return
 
-        package_inputs = read_record(captured_inputs / 'package.json')
-
-        if package_inputs is not None:
-            base_observation = captured_inputs / 'base-observed'
-
-            if not (base_observation.is_file() and not base_observation.is_symlink()):
-                return
-
-            kept_names.add('base-observed')
-
-        if (package_inputs is not None) and ('os-packages' in package_inputs):
-            os_lock = captured_inputs / 'os-packages.lock'
-
-            if not (os_lock.is_file() and (not os_lock.is_symlink())):
-                return
-
         kept_names.update(selector_names)
-        kept_names.update(('os-packages.lock', 'image.id', 'image-tags.json'))
 
     for input_path in captured_inputs.iterdir():
         if input_path.name in kept_names:
