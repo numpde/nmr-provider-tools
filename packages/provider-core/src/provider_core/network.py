@@ -319,7 +319,12 @@ class _OwnedStream(httpcore.AsyncNetworkStream):
                 await self._close_raw()
             else:
                 try:
-                    await self._stream.aclose()
+                    if self._stream is self._raw_stream:
+                        await self._close_raw()
+                    else:
+                        # TLS unwrap still waits for peer I/O after the HTTP body.
+                        with self._network.io("tls_shutdown"):
+                            await self._stream.aclose()
                 except BaseException as failure:
                     # AnyIO's forceful TCP close can be interrupted after it
                     # closes the descriptor but before it returns. Retry the

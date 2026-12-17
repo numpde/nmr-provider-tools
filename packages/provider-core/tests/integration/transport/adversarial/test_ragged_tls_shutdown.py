@@ -2,6 +2,7 @@
 
 import asyncio
 import gzip
+import json
 import ssl
 import unittest
 
@@ -10,7 +11,10 @@ import httpcore
 import httpx
 
 from provider_core.decoded_body import DecodedBodyRejected
+from provider_core.api_errors import ApiFailure
 from provider_core.transport import ExchangeFailed
+from tests.fakes.api import api, response_headers
+from tests.fakes.job_feed import page
 from tests.fakes.tls_shutdown import ShutdownPeer, fixed_response
 
 
@@ -253,15 +257,34 @@ class RejectedResponseShutdownTests(unittest.IsolatedAsyncioTestCase):
 
         await self.assert_rejected(fixed_response(encoded, headers=b"Content-Encoding: gzip\r\n"), decoded=True, primary=DecodedBodyRejected)
 
-    async def test_peer_that_never_finishes_shutdown_remains_deadline_bounded(self):
+    async def test_discovery_can_retry_after_tls_shutdown_deadline_and_socket_retirement(self):
+        headers = b"".join((name + b": " + value + b"\r\n") for (name, value) in response_headers())
+        response = fixed_response(json.dumps(page()).encode(), headers=headers)
+
         for tunnel in (False, True):
             with self.subTest(tunnel=tunnel):
-                async with ShutdownPeer([fixed_response(b"data")], tunnel=tunnel, hold=True) as peer:
-                    with self.assertRaises(ExchangeFailed) as caught:
-                        await peer.transport.exchange(httpx.Request("GET", peer.origin), maximum_bytes=4)
+                async with ShutdownPeer([response, response], tunnel=tunnel, hold=True) as peer:
+                    client = api(peer.transport, peer.origin)
 
-                    self.assertIsInstance(caught.exception.primary, TimeoutError)
+                    query = dict(analysis_kind_ref="nmr_predict", has_provider_execution_attempt=False, limit=1, cursor=None)
+
+                    with self.assertRaises(ApiFailure) as caught:
+                        await client.jobs(**query)
+
+                    self.assertTrue(peer.shutdown_started.is_set())
+                    self.assertIsInstance(caught.exception.cause.primary, TimeoutError)
                     self.assertTrue(peer.transport.retirement_confirmed)
+                    self.assertEqual("tls_shutdown", caught.exception.cause.network_io.stage)
+                    self.assertTrue(caught.exception.cause.network_io.deadline_cancelled)
+                    self.assertTrue(client.can_retry_job_discovery(caught.exception))
+                    self.assertFalse(client.can_refresh_hello(caught.exception))
+
+                    peer.finish_shutdown.set()
+                    recovered = await client.jobs(**query)
+
+                    self.assertEqual(1, len(recovered.jobs))
+                    self.assertEqual(2, len(peer.requests))
+                    self.assertNotEqual(peer.requests[0], peer.requests[1])
 
     async def test_cancellation_during_shutdown_preserves_caller_cancellation(self):
         for tunnel in (False, True):

@@ -26,6 +26,7 @@ class ShutdownPeer:
         self.fragment_size = fragment_size
         self.hold = hold
         self.release = threading.Event()
+        self.finish_shutdown = threading.Event()
         self.requests = []
         self.connections_closed = 0
         self.raw_close_failure = raw_close_failure
@@ -152,7 +153,7 @@ class ShutdownPeer:
                     for offset in range(0, len(response_bytes), step):
                         connection.sendall(response_bytes[offset:offset + step])
 
-                    if (self.hold) and (not self.release.wait(3)):
+                    if (self.hold) and (not self.finish_shutdown.wait(3)):
                         raise AssertionError("TLS shutdown probe was not released during teardown")
 
                     # SSLSocket.close is deliberately bypassed: no TLS goodbye
@@ -163,6 +164,7 @@ class ShutdownPeer:
 
     async def __aexit__(self, kind, value, traceback):
         self.release.set()
+        self.finish_shutdown.set()
         self.raw_close_release.set()
 
         try:

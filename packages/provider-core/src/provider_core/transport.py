@@ -508,6 +508,7 @@ class HttpTransport:
                     ):
                         if outcome.primary is None:
                             outcome.primary = failure
+                            outcome.network_failure = failure
                     else:
                         outcome.cleanup_failures.append(failure)
 

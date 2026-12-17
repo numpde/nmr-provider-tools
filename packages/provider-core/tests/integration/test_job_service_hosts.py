@@ -299,12 +299,10 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
             if not task.done():
                 await asyncio.wait_for(task, 10)
 
-    async def test_shared_api_outage_pauses_all_offerings_without_failing_science(self):
-        root = Path(self.enterContext(TemporaryDirectory()))
-        (host, science) = await self.host(root / "science")
+    async def two_offering_service(self, directory):
+        (host, science) = await self.host(directory)
         jobs = JobApi()
         jobs.jobs = {job: value for (job, value) in jobs.jobs.items() if job in {"job:runtime", "job:calculate"}}
-        jobs.unavailable = True
         stopping = asyncio.Event()
         delivered = []
 
@@ -343,11 +341,25 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
             execution_stopping=stopping,
         )
 
+        return (service, jobs, delivered, stopping)
+
+    async def test_shared_api_outage_pauses_all_offerings_without_failing_science(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        (service, jobs, delivered, stopping) = await self.two_offering_service(root / "science")
+        (other, available, completed, other_stop) = await self.two_offering_service(root / "independent")
+        jobs.unavailable = True
+        independent = asyncio.create_task(other.serve())
         task = asyncio.create_task(service.serve())
 
         try:
-            for _ in range(2):
+            for _ in range(12):
                 self.assertEqual("runtime", await asyncio.wait_for(jobs.feed_requests.get(), 5))
+
+            await asyncio.wait_for(independent, 10)
+            self.assertEqual(["job:runtime", "job:calculate"], completed)
+            self.assertEqual(completed, available.started)
+            self.assertEqual((), other.claims.live_owners())
+            self.assertTrue(other.shutdown_ready)
 
             self.assertEqual([], jobs.started)
             self.assertEqual([], delivered)
@@ -362,12 +374,12 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
 
             await asyncio.wait_for(task, 10)
             self.assertEqual(["job:runtime", "job:calculate"], delivered)
+            self.assertEqual(delivered, jobs.started)
             self.assertEqual(["runtime", "calculate:2"], (root / "science/calls").read_text().splitlines())
             self.assertEqual((), service.claims.live_owners())
             self.assertTrue(service.shutdown_ready)
             self.assertEqual([], jobs.announcements[-1])
         finally:
             stopping.set()
-
-            if not task.done():
-                await asyncio.wait_for(task, 10)
+            other_stop.set()
+            await asyncio.wait_for(asyncio.gather(task, independent), 10)

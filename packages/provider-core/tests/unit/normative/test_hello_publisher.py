@@ -86,6 +86,22 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("additional", licensing_warnings.output[1])
         self.assertNotIn("PRIVATE_SAMPLE", "".join(licensing_warnings.output))
 
+    async def test_only_a_verified_receipt_announces_acceptance_without_a_callback(self) -> None:
+        advertised = (AnalysisOffering("first", "PRIVATE_DESCRIPTION"),)
+        transport = Transport(reply(receipt(provider_ref="provider:other")), reply(receipt()))
+        publisher = self.publisher(transport, lambda: advertised, asyncio.Event())
+
+        with self.assertNoLogs("provider_core.hello_publisher", level="INFO"):
+            with self.assertRaises(ApiFailure):
+                await publisher.refresh()
+
+        with self.assertLogs("provider_core.hello_publisher", level="INFO") as accepted:
+            receipt_time = (await publisher.refresh()).accepted_at
+
+        self.assertEqual(1, len(accepted.records))
+        self.assertIn(str(receipt_time), accepted.output[0])
+        self.assertNotIn("PRIVATE_DESCRIPTION", accepted.output[0])
+
     async def test_provider_documentation_covers_all_offerings(self) -> None:
         """A general provider link suffices without a heading or dedicated licence page."""
         advertised = (AnalysisOffering("first", "One method"), AnalysisOffering("second", "Another method"))

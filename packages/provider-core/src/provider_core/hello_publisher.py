@@ -122,6 +122,8 @@ class HelloPublisher:
 
         if self.on_accepted is not None:
             self.on_accepted(accepted)
+        else:
+            log.info("API accepted Hello at %s with %d offerings", accepted.accepted_at, len(offerings))
 
         if offerings and (offerings != previous_offerings) and not _has_licensing_hint(self.description):
             for offering in offerings:

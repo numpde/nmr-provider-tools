@@ -701,10 +701,25 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             execution_stopping=execution_stopping
         )
 
+        # The polling endpoint drops out while the accepted Attempt is still
+        # running. A stop must interrupt even a long Retry-After immediately.
+        discovery = service.api._transport
+        unavailable = api_reply(b"{}", status=503, headers=((b"retry-after", b"3600"),))
+        discovery.replies = iter((next(discovery.replies), unavailable))
+        waiting = asyncio.Event()
+        pause = service.pause
+
+        async def observe_pause(seconds):
+            if seconds == 3600:
+                waiting.set()
+            return await pause(seconds)
+
+        service.pause = observe_pause
         task = asyncio.create_task(service.serve())
 
         try:
             await asyncio.wait_for(entered.wait(), 2)
+            await asyncio.wait_for(waiting.wait(), 2)
             stopping.set()
             release.set()
             await asyncio.wait_for(task, 3)
