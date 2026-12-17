@@ -365,7 +365,11 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
                 failure = ChatFailed("exchange_failed", "Service failure.", cause=exchange)
                 refusal = ConversationFailed("No successor", cause=failure)
                 advice = InterpretationFailed(((1, refusal),), ()).job_advice
-                self.assertEqual(status in (401, 403), "Contact the provider" in advice)
+                self.assertEqual(status in (200, 401, 403), "Contact the provider" in advice)
+                if status == 200:
+                    self.assertIn("service replied", advice)
+                    self.assertNotIn("rejected", advice)
+                    self.assertNotIn("Try again", advice)
                 first = endpoint("first", failure, failure)
                 second = endpoint("next", call("ok", "prepare", {}))
                 dispatch = AsyncMock(return_value=ToolFinished("ready"))

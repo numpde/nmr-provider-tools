@@ -229,6 +229,12 @@ class InterpretationFailed(ConversationFailed):
                         "Contact the provider with the Attempt reference."
                     )
                 case "exchange_failed":
+                    if response is not None:
+                        return (
+                            "The interpretation service replied, but the HTTPS exchange did not finish cleanly. "
+                            "Contact the provider with the Attempt reference."
+                        )
+
                     if not _retryable(failure.cause):
                         return (
                             "The HTTPS exchange with the interpretation service failed. "
