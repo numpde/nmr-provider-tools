@@ -47,6 +47,26 @@ def wheel_bytes(*, distribution: str, tag: str, value: str, requires: str | None
     return archive_bytes.getvalue()
 
 
+def prepare_installation(operation_run: Path, artifacts: list[tuple[str, bytes]]) -> None:
+    """Give both installation tests the retained wheel selection consumed by installation_layers."""
+    captured_inputs = operation_run / 'inputs'
+
+    (captured_inputs / 'wheels').mkdir(parents=True)
+    (captured_inputs / 'scratch').mkdir()
+    selected_entries = []
+    requirement_lines = []
+
+    for (wheel_filename, wheel_contents) in artifacts:
+        wheel_hash = hashlib.sha256(wheel_contents).hexdigest()
+
+        selected_entries.append({'filename': wheel_filename, 'sha256': wheel_hash})
+        requirement_lines.append(f'{(Path("/wheels") / wheel_filename).as_uri()} --hash=sha256:{wheel_hash}\n')
+        (captured_inputs / 'wheels' / wheel_filename).write_bytes(wheel_contents)
+
+    (captured_inputs / 'request.json').write_text(json.dumps({'wheels': selected_entries}))
+    (captured_inputs / 'scratch/install.txt').write_text(''.join(requirement_lines))
+
+
 def prepare(run: Path, recipe: Path, base_image: str, native_platform: str) -> None:
     """Produce three fixtures whose only changes are one portable or native wheel."""
 
@@ -60,11 +80,7 @@ def prepare(run: Path, recipe: Path, base_image: str, native_platform: str) -> N
     ):
         fixture_inputs = run / 'inputs' / scenario_name / 'inputs'
 
-        (fixture_inputs / 'wheels').mkdir(parents=True)
-        (fixture_inputs / 'scratch').mkdir()
-        (fixture_inputs / 'empty').mkdir()
-        entries = []
-        requirement_lines = []
+        probe_wheels = []
 
         for (distribution, tag, value, requires) in (
             ('cache-native-probe', 'py3-none-' + native_platform, native_value, None),
@@ -72,14 +88,11 @@ def prepare(run: Path, recipe: Path, base_image: str, native_platform: str) -> N
         ):
             wheel_filename = distribution.replace('-', '_') + '-1.0-' + tag + '.whl'
             contents = wheel_bytes(distribution=distribution, tag=tag, value=run.name + ':' + value, requires=requires)
-            wheel_hash = hashlib.sha256(contents).hexdigest()
 
-            (fixture_inputs / 'wheels' / wheel_filename).write_bytes(contents)
-            entries.append({'filename': wheel_filename, 'sha256': wheel_hash})
-            requirement_lines.append(f'{(Path("/wheels") / wheel_filename).as_uri()} --hash=sha256:{wheel_hash}\n')
+            probe_wheels.append((wheel_filename, contents))
 
-        (fixture_inputs / 'checked.json').write_text(json.dumps({'artifact_entries': entries}))
-        (fixture_inputs / 'scratch/install.txt').write_text(''.join(requirement_lines))
+        prepare_installation(fixture_inputs.parent, probe_wheels)
+        (fixture_inputs / 'empty').mkdir()
 
         plan = {
             'target': {

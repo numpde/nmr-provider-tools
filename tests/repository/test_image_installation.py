@@ -15,6 +15,7 @@ require_container()
 
 from hub import complete_environment, image_build  # ruffer: ignore[ruff-E402] -- Container admission.
 from hub.work import read_record, write_record  # ruffer: ignore[ruff-E402] -- Container admission.
+from tests.repository.fixtures.image_cache import prepare_installation  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
 
@@ -24,22 +25,8 @@ class InstallationLayersTests(unittest.TestCase):
     def prepare_run(self, artifacts: list[tuple[str, bytes]]) -> Path:
         """Materialize the checked selection and its existing offline pip map."""
         operation_run = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        captured_inputs = operation_run / 'inputs'
 
-        (captured_inputs / 'wheels').mkdir(parents=True)
-        (captured_inputs / 'scratch').mkdir()
-        selected_entries = []
-        requirement_lines = []
-
-        for (wheel_filename, wheel_contents) in artifacts:
-            wheel_hash = hashlib.sha256(wheel_contents).hexdigest()
-
-            selected_entries.append({'filename': wheel_filename, 'sha256': wheel_hash})
-            requirement_lines.append(f'{(Path("/wheels") / wheel_filename).as_uri()} --hash=sha256:{wheel_hash}\n')
-            (captured_inputs / 'wheels' / wheel_filename).write_bytes(wheel_contents)
-
-        write_record(captured_inputs / 'request.json', {'wheels': selected_entries})
-        (captured_inputs / 'scratch/install.txt').write_text(''.join(requirement_lines))
+        prepare_installation(operation_run, artifacts)
 
         return operation_run
 
