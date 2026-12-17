@@ -946,7 +946,10 @@ elif a[0]=='logs':
     print(json.dumps({'artifact_entries':[{'filename':wheel.name,'source_path':'/pool/'+wheel.name,'sha256':hashlib.sha256(wheel.read_bytes()).hexdigest()}]}))
 elif a[:2]==['buildx','bake']:
     if '--print' in a:
-        print(json.dumps({'target':{a[-1]:{'args':{'PYTHON_BASE':'sha256:'+'c'*64},'tags':['fixture:original'],'context':'.','dockerfile':'Dockerfile'}}}))
+        target={'args':{'PYTHON_BASE':'sha256:'+'c'*64},'tags':['fixture:original'],'context':'.','dockerfile':'Dockerfile'}
+        if os.environ.get('PROOF_MISSING_CONTEXT'):
+            target['contexts']={'first':'docker-image://sha256:'+'c'*64,'second':'docker-image://sha256:'+'d'*64}
+        print(json.dumps({'target':{a[-1]:target}}))
     else:
         native=pathlib.Path(os.environ['BUILDX_CONFIG'])/'refs'
         group='sgesyv32l92ikfkhjnq4f7n4l'
@@ -981,7 +984,14 @@ elif a[:2]==['image','inspect']:
     aliases=json.loads((p/'image-aliases').read_text()) if (p/'image-aliases').exists() else {}
     if a[a.index('--format')+1]=='{{json .RepoDigests}}': print(os.environ.get('PROOF_NATIVE_DIGESTS','[]'))
     elif a[-1] in aliases: print(aliases[a[-1]])
+    elif a[-1]=='sha256:'+'d'*64 and os.environ.get('PROOF_MISSING_CONTEXT'): sys.exit(1)
+    elif a[-1]=='sha256:'+'c'*64 and a[a.index('--format')+1]=='{{.Id}}':
+        if cause:=os.environ.get('PROOF_INSPECT_FAILURE'):
+            print(cause,file=sys.stderr)
+            sys.exit(1)
+        print(os.environ.get('PROOF_INPUT_ID',a[-1]))
     elif a[-1]=='sha256:'+'c'*64:
+        if os.environ.get('PROOF_BASE_FAILURE'): sys.exit(1)
         print(json.dumps({'id':a[-1],'os':'linux','architecture':'amd64'}))
     else: print(os.environ.get('PROOF_OBSERVED_ID','sha256:'+'b'*64))
 elif a[:2]==['image','ls']:
@@ -990,9 +1000,11 @@ elif a[:2]==['image','ls']:
         for entry in json.loads(os.environ.get('PROOF_PREEXISTING_DIGESTS','[]')): print(json.dumps(entry))
     elif a[-1] in aliases: print(aliases[a[-1]])
 elif a[:2]==['image','tag']:
+    if os.environ.get('PROOF_INSPECT_FAILURE'): sys.exit(1)
     aliases=json.loads((p/'image-aliases').read_text()) if (p/'image-aliases').exists() else {}
     aliases[a[-1]]=a[-2]
     (p/'image-aliases').write_text(json.dumps(aliases))
+    if os.environ.get('PROOF_TAG_FAILURE'): sys.exit(1)
 elif a[:2]==['image','rm']:
     aliases=json.loads((p/'image-aliases').read_text()); del aliases[a[-1]]
     (p/'image-aliases').write_text(json.dumps(aliases))
@@ -1248,7 +1260,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             },
         )
 
-        write_record(build_run / 'inputs/base-observed', {'os': 'linux', 'architecture': 'amd64'})
+        write_record(build_run / 'inputs/base-observed', {'id': 'sha256:' + 'c' * 64, 'os': 'linux', 'architecture': 'amd64'})
         captured_inputs = build_run / 'inputs'
         build_request = read_record(captured_inputs / 'request.json')
         wheel_filename = 'fixture-1.0-py3-none-any.whl'
@@ -2154,6 +2166,75 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                         (project / "pyproject.toml").read_bytes(),
                         (run / "inputs/intent/pyproject.toml").read_bytes(),
                     )
+
+    def test_failed_build_input_inspection_settles_before_tagging(self) -> None:
+        """A stale acquisition or unreachable engine must leave the checkout ready for retry."""
+        build_fixture = self.transaction_fixture()
+        checkout = build_fixture[0]
+
+        for (failure_mode, docker_environment, expected_hint) in (
+            ('base', {'PROOF_BASE_FAILURE': '1'}, 'make images/acquire'),
+            ('missing', {'PROOF_INSPECT_FAILURE': 'No such image'}, 'make images/acquire'),
+            ('offline', {'PROOF_INSPECT_FAILURE': 'Cannot connect to the Docker daemon'}, 'Check Docker access'),
+            ('wrong', {'PROOF_INPUT_ID': 'sha256:' + 'f' * 64}, 'did not confirm'),
+        ):
+            with self.subTest(failure_mode=failure_mode):
+                (exit_status, build_run, docker_calls, proof_directory) = self.transaction_case(
+                    build_fixture,
+                    failure_mode,
+                    **docker_environment,
+                )
+
+                operator_error = (proof_directory / 'stderr').read_text()
+
+                self.assertNotEqual(0, exit_status)
+                self.assertTrue(build_run.name.endswith('.failed'), operator_error)
+                self.assertIn(expected_hint, operator_error)
+                self.assertNotIn(['image', 'tag'], [argv[:2] for argv in docker_calls])
+                self.assertFalse(list((proof_directory / 'containers').iterdir()))
+
+                if private_cause := docker_environment.get('PROOF_INSPECT_FAILURE'):
+                    self.assertEqual(1, exit_status)
+                    self.assertIn('logs/build-input.stderr', operator_error)
+                    self.assertNotIn(private_cause, operator_error)
+                    self.assertEqual(private_cause, (build_run / 'logs/build-input.stderr').read_text().strip())
+
+        with directory_lease(checkout, exclusive=True):
+            self.assertFalse(list((checkout / 'tmp').glob('*.in-progress')))
+
+        (exit_status, _, _, proof_directory) = self.transaction_case(build_fixture, 'retry')
+
+        self.assertEqual(0, exit_status, (proof_directory / 'stderr').read_text())
+        self.assertEqual({}, json.loads((proof_directory / 'image-aliases').read_text()))
+
+    def test_missing_named_context_releases_only_the_earlier_alias(self) -> None:
+        """A missing second image must not strand the first image's temporary tag."""
+
+        (exit_status, build_run, docker_calls, proof_directory) = self.transaction_case(
+            self.transaction_fixture(),
+            'context',
+            PROOF_MISSING_CONTEXT='1',
+        )
+
+        self.assertEqual(1, exit_status, (proof_directory / 'stderr').read_text())
+        self.assertTrue(build_run.name.endswith('.failed'))
+        self.assertIn('sha256:' + 'd' * 64, (proof_directory / 'stderr').read_text())
+        self.assertEqual({}, json.loads((proof_directory / 'image-aliases').read_text()))
+        self.assertEqual(1, [argv[:2] for argv in docker_calls].count(['image', 'tag']))
+
+    def test_lost_tag_acknowledgement_still_protects_build_inputs(self) -> None:
+        """A failed tag command can already have changed engine state."""
+
+        (exit_status, build_run, docker_calls, proof_directory) = self.transaction_case(
+            self.transaction_fixture(),
+            'tag',
+            PROOF_TAG_FAILURE='1',
+        )
+
+        self.assertNotEqual(0, exit_status)
+        self.assertTrue(build_run.name.endswith('.in-progress'), (proof_directory / 'stderr').read_text())
+        self.assertTrue(json.loads((proof_directory / 'image-aliases').read_text()))
+        self.assertNotIn(['image', 'rm'], [argv[:2] for argv in docker_calls])
 
     def test_joined_failed_build_requires_every_exact_native_dependency_to_finish(self):
         fixture = self.transaction_fixture()

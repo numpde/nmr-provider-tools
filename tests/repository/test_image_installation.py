@@ -179,7 +179,7 @@ class InstallationLayersTests(unittest.TestCase):
         captured_inputs = operation_run / 'inputs'
 
         write_record(captured_inputs / 'package.json', {'base-id': 'sha256:' + 'a' * 64})
-        write_record(captured_inputs / 'base-observed', {'os': 'linux', 'architecture': 'amd64'})
+        write_record(captured_inputs / 'base-observed', {'id': 'sha256:' + 'a' * 64, 'os': 'linux', 'architecture': 'amd64'})
         (captured_inputs / 'python.Dockerfile').write_bytes((ROOT / 'host/images/python.Dockerfile').read_bytes())
         image_build.environment_plan(operation_run, 'fixture')
         contexts = read_record(captured_inputs / 'bake.json')['target']['fixture']['contexts']
@@ -188,6 +188,11 @@ class InstallationLayersTests(unittest.TestCase):
         self.assertEqual(str(captured_inputs / 'installation/portable'), contexts['portable_wheels'])
         self.assertNotIn('wheels', contexts)
         self.assertNotIn('installation', contexts)
+
+        write_record(captured_inputs / 'base-observed', {'id': 'sha256:' + 'b' * 64, 'os': 'linux', 'architecture': 'amd64'})
+
+        with self.assertRaisesRegex(ValueError, 'inspected image differs'):
+            image_build.environment_plan(operation_run, 'fixture')
 
 
 class EnvironmentPlanTests(unittest.TestCase):
@@ -204,7 +209,7 @@ class EnvironmentPlanTests(unittest.TestCase):
 
             checked_environment = (
                 {'base-id': 'sha256:' + 'a' * 64, 'resolver': 'declared', 'resolver-id': 'sha256:' + 'b' * 64},
-                {'os': 'linux', 'architecture': 'amd64'},
+                {'id': 'sha256:' + 'a' * 64, 'os': 'linux', 'architecture': 'amd64'},
             )
 
             for (captured_target, environment, resolver, expected_targets) in (
@@ -252,7 +257,10 @@ class EnvironmentPlanTests(unittest.TestCase):
                         self.assertEqual('fixed', targets['fixture']['args']['MODEL'])
 
     def test_application_cannot_replace_the_checked_platform_or_environment(self) -> None:
-        checked_environment = ({'base-id': 'sha256:' + 'a' * 64}, {'os': 'linux', 'architecture': 'amd64'})
+        checked_environment = (
+            {'base-id': 'sha256:' + 'a' * 64},
+            {'id': 'sha256:' + 'a' * 64, 'os': 'linux', 'architecture': 'amd64'},
+        )
 
         for application in (
             {'contexts': {}, 'platforms': ['linux/arm64']},

@@ -538,6 +538,10 @@ def _environment_targets(
         return {profile_name: captured_target}
 
     (environment_inputs, observed_base) = checked_environment
+
+    if not (observed_base.get('id') == environment_inputs['base-id']):
+        raise ValueError('Cannot select the build platform: the inspected image differs from the selected base image.')
+
     recipe_path = captured_inputs / 'python.Dockerfile'
     base_platform = observed_base['os'] + '/' + observed_base['architecture']
     empty_context = captured_inputs / 'empty'

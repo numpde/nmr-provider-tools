@@ -74,6 +74,8 @@ def acquired_image(repository_root: Path, engine_endpoint: str, image_reference:
         ]
 
         if not acquisitions:
-            raise FileNotFoundError(f'Cannot select {image_reference}: this checkout has no completed acquisition into {engine_endpoint}')
+            raise FileNotFoundError(
+                f'Cannot select {image_reference}: this checkout has no completed acquisition into {engine_endpoint}. Run make images/acquire for the selected engine before retrying.'
+            )
 
         return image_id(max(acquisitions)[2])

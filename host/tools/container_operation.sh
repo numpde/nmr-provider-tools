@@ -309,19 +309,49 @@ operation_admit_pending_container() {
     create_pending=false
 }
 
+operation_inspect_build_input() {
+    local receipt=$1 image_identifier=$2 format=$3
+    operation_metadata "$receipt" image inspect --format "$format" "$image_identifier" || {
+        local status=$?
+        printf -v operation_diagnostic '%sCannot inspect build input %s (status %s). Check Docker access on the selected engine. If the declared image is absent, run make images/acquire before retrying.\n' \
+            "$operation_diagnostic" "$image_identifier" "$status"
+        if "$inference_retirement_confirmed" && [[ -n $operation_log_root ]] && operation_private_receipt "$receipt.stderr" \
+            && mv -- "$receipt.stderr" "$operation_log_root/build-input.stderr"; then
+            operation_diagnostic+=$'Docker inspection details are in logs/build-input.stderr.\n'
+        fi
+        return "$status"
+    }
+}
+
 operation_bind_image() {
-    # BuildKit needs a repository reference for a local image ID. This operation
-    # owns that temporary name; cleanup may remove it only while it still names
-    # the same image and no build effect remains unresolved.
+    # An acquisition record can outlive the engine's copy. Fail before the
+    # tag mutation so a missing input cannot strand the run or earlier aliases.
     local image_identifier=$1 image_alias=$2
-    operation_metadata "$operation_directory/alias-before" image ls --quiet --no-trunc "$image_alias" || return "$?"
+    operation_inspect_build_input "$operation_directory/build-input" "$image_identifier" '{{.Id}}' || return "$?"
+    cmp -s "$operation_directory/build-input" <(printf '%s\n' "$image_identifier") || {
+        operation_diagnostic+=$'Docker did not confirm the requested build input identity. Check the selected engine before retrying.\n'
+        return 2
+    }
+    # BuildKit needs a repository reference for a local image ID. This operation
+    # owns that temporary name only while it still names the same image.
+    operation_metadata "$operation_directory/alias-before" image ls --quiet --no-trunc "$image_alias" || {
+        local listing_status=$?
+        operation_diagnostic+=$'Cannot check for an existing temporary image tag. Check access to the selected Docker engine before retrying.\n'
+        return "$listing_status"
+    }
     [[ ! -s $operation_directory/alias-before ]] || {
         printf 'Cannot build: temporary image reference %s already exists.\n' "$image_alias" >&2
         return 2
     }
-    operation_call --effect 'bind build input image' 30 discard "${engine[@]}" image tag "$image_identifier" "$image_alias" || return "$?"
-    operation_metadata "$operation_directory/alias-observed" image inspect --format '{{.Id}}' "$image_alias" || return "$?"
-    cmp -s "$operation_directory/alias-observed" <(printf '%s\n' "$image_identifier") || return 2
+    local bind_status=0
+    operation_call --effect 'bind build input image' 30 discard "${engine[@]}" image tag "$image_identifier" "$image_alias" \
+        && operation_metadata "$operation_directory/alias-observed" image inspect --format '{{.Id}}' "$image_alias" \
+        && cmp -s "$operation_directory/alias-observed" <(printf '%s\n' "$image_identifier") || bind_status=$?
+    if [[ $bind_status != 0 ]]; then
+        printf -v operation_diagnostic '%sCannot confirm temporary tag %s for %s. Inspect that tag on the selected engine before recovery.\n' \
+            "$operation_diagnostic" "$image_alias" "$image_identifier"
+        return "$bind_status"
+    fi
     operation_image_aliases+=("$image_identifier" "$image_alias")
     operation_effect_pending=false
 }

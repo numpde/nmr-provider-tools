@@ -60,8 +60,8 @@ package_capture() {
     # Non-Python targets have no environment worker or Python identity probe.
     if [[ $package_action == build && ! -e $package_stage/base.txt ]]; then return; fi
     read -r package_base < "$package_stage/base.txt"
-    operation_metadata "$package_stage/base-observed" image inspect --format \
-        '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}}}' "$package_base"
+    operation_inspect_build_input "$package_stage/base-observed" "$package_base" \
+        '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}}}'
     # Use the existing identity owner rather than guessing rootless UID 0.
     operation_host_identity "$package_stage/hub" "$package_base" /usr/local/bin/python "$(id -u)" "$(id -g)"
     package_user=$operation_host_uid:$operation_host_gid
