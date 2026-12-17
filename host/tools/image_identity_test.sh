@@ -8,9 +8,10 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 # Qualify one committed candidate owner set. Released tools remain the admitted
 # worker dependency, rather than supplying an older half of the shell/Python API.
 candidate_revision=$(git -C "$root" rev-parse --verify HEAD)
+candidate_packages=(packages/acquisition packages/type-requirements/src packages/provider-core/src)
 require_committed_candidate() {
     local candidate_status observed_revision
-    candidate_status=$(git -C "$root" status --porcelain --untracked-files=all -- host packages/acquisition/acquisition_tool packages/type-requirements/src)
+    candidate_status=$(git -C "$root" status --porcelain --untracked-files=all -- host "${candidate_packages[@]}")
     observed_revision=$(git -C "$root" rev-parse --verify HEAD)
     [[ -z $candidate_status && $observed_revision == "$candidate_revision" ]] || {
         printf '%s\n' 'Cannot qualify image owners: the candidate tools and source dependencies must remain committed and unchanged during this check.' >&2
@@ -21,8 +22,7 @@ require_committed_candidate
 source "$root/host/tools/package.sh"
 source "$root/host/tools/container_operation.sh"
 package_project() {
-    # Isolated Python ignores PYTHONPATH. Supply only the two package roots
-    # that the release assembler places beside this same canonical projection.
+    # Isolated Python must use the same package roots the candidate check admits.
     operation_call 'candidate package/build projection' untimed stdio python3 -I -S -B -c '
 import pathlib
 import runpy
@@ -30,10 +30,11 @@ import sys
 
 root = pathlib.Path(sys.argv[1])
 script = root / "host/hub/image_build.py"
-sys.path[:0] = [str(root / "packages/acquisition"), str(root / "packages/type-requirements/src")]
-sys.argv = [str(script), *sys.argv[2:]]
+separator = sys.argv.index("--", 2)
+sys.path[:0] = [str(root / path) for path in sys.argv[2:separator]]
+sys.argv = [str(script), *sys.argv[separator + 1:]]
 runpy.run_path(str(script), run_name="__main__")
-' "$root" "$@"
+' "$root" "${candidate_packages[@]}" -- "$@"
 }
 source "$root/host/tools/image_build.sh"
 if [[ ${1-} == --shared-owner ]]; then

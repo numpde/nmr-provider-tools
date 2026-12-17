@@ -294,7 +294,9 @@ class ImageQualificationCandidateTests(unittest.TestCase):
                     '-c',
                     r'''git() {
     if [[ $3 == status ]]; then
-        printf '%s\n' ' M host/tools/package.sh'
+        if [[ " $* " == *" packages/provider-core/src "* ]]; then
+            printf '%s\n' ' M packages/provider-core/src/provider_core/defaults.toml'
+        fi
     else
         printf '%s\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     fi
