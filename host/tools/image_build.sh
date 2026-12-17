@@ -51,6 +51,10 @@ image_build_run() {
     local image_identifier image_alias alias_index
     local build_status=0 native_group_path native_group_ref native_ref history_observations engine_index
     local -a image_aliases=() borrowed_contexts=() context_grants=() prior_native_groups=() native_group_arguments=()
+    if [[ $operation_record_run == *_build.in-progress ]]; then
+        source "$build_tools/run_recovery.sh"
+        recovery_retry_wrappers
+    fi
     mkdir -p -- "$build_stage/scratch"
     # A cache hit may reuse a pulled image. Only newly created digest aliases
     # can become this build's ownership facts, never every alias seen afterward.

@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from hub.deployment import inspected_containers
-from hub.work import RUN_NAME, abandon_run, write_record
+from hub.work import RUN_NAME, abandon_run, pending_retries, write_record
 
 
 def require_no_input_borrowers(*, run_directory: Path, inventory: str, observations: str) -> None:
@@ -115,6 +115,12 @@ def reconcile(
 
 
 if __name__ == '__main__':
+    if (len(sys.argv) == 3) and (sys.argv[1] == 'pending'):
+        for name in pending_retries(Path(sys.argv[2])):
+            print(name)
+
+        raise SystemExit(0)
+
     if len(sys.argv) not in (5, 6):
         raise ValueError('Supply RECOVERY_RUN ROOT ENDPOINT RUN to reconcile one wrapper')
 

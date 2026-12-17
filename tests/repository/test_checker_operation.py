@@ -909,6 +909,8 @@ docker_client_prepare() {
 _fixture_publish_images = publish_images
 def publish_images(*arguments, **keywords):
     import time
+    if os.environ.get('PROOF_INTERRUPT_PUBLICATION'):
+        raise InterruptedError('interrupted after image admission')
     if os.environ.get('PROOF_GATE_PUBLISH'):
         evidence = Path(os.environ['PROOF_DIR'])
         (evidence / 'publish.ready').touch()
@@ -1085,6 +1087,11 @@ elif a[0]=='ps':
     selected_id=next((argument.removeprefix('id=') for argument in a if argument.startswith('id=')),None)
     for f in state.iterdir():
         if selected_id is None or f.name==selected_id: print(f.name)
+elif a[:2]==['container','inspect']:
+    for identity in a[4:]:
+        grants=json.loads((state/identity).read_text())
+        mounts=[{'Source':grant.split('src=',1)[1].split(',',1)[0]} for grant in grants if grant.startswith('type=bind,src=')]
+        print(json.dumps({'Id':identity,'Labels':{},'Mounts':mounts}))
 elif a[0]=='rm':
     if os.environ.get('PROOF_HOLD_RM'):
         (p/'rm.ready').touch()
@@ -2133,12 +2140,36 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                 self.addCleanup(shutil.rmtree, owned, ignore_errors=True)
 
         runs = set((project / "tmp").glob("*_build*")) - prior_runs
+        runs.difference_update(
+            prior.with_name(prior.name.removesuffix('.in-progress') + '.failed')
+            for prior in prior_runs
+        )
 
         self.assertEqual(1, len(runs), stderr.read_text())
         run = runs.pop()
         calls = [json.loads(call.read_text()) for call in sorted((evidence / 'calls').glob('*.json'))]
 
         return (status, run, calls, evidence)
+
+    def test_retry_closes_only_the_interrupted_admitted_build(self):
+        """A normal build retry leaves a failed wrapper and a selectable new output."""
+        fixture = self.transaction_fixture()
+        (status, interrupted, _, evidence) = self.transaction_case(
+            fixture, 'lost-publication', PROOF_INTERRUPT_PUBLICATION='1',
+        )
+        self.assertNotEqual(0, status, (evidence / 'stderr').read_text())
+        self.assertTrue(interrupted.name.endswith('.in-progress'))
+        self.assertIn('Retry the same build on this engine', (evidence / 'stderr').read_text())
+        self.assertTrue(read_record(interrupted / 'inputs/request.json')['temporary_images'])
+
+        (status, retry, _, evidence) = self.transaction_case(fixture, 'retry-publication')
+        self.assertEqual(0, status, (evidence / 'stderr').read_text())
+        self.assertEqual('success', read_record(retry / 'images.json')['outcome'])
+        self.assertFalse(interrupted.exists())
+        archived = interrupted.with_name(interrupted.name.removesuffix('.in-progress') + '.failed')
+        abandoned = read_record(archived / 'images.json')
+        self.assertEqual('unknown', abandoned['original_effect_outcome'])
+        self.assertNotIn('images', abandoned)
 
     def test_fixed_build_keeps_inputs_through_publication_then_compacts_their_copies(self):
         fixture = self.transaction_fixture()

@@ -23,7 +23,7 @@ from hub.deployment import (
 from hub.deployment_status import (
     STATUS_LABEL, declared_restart, requires_health, service_ready, status_request, supervision_failure,
 )
-from hub.work import read_record, run_snapshot, write_record
+from hub.work import read_record, write_record
 
 INTENT_LABEL = 'io.nmr-provider-tools.deployment-intent'
 
@@ -387,34 +387,6 @@ def require_stopped(operation_run: Path) -> None:
         raise RuntimeError(f'Provider retirement is unconfirmed: {running=}, {exit_code=}, {oom_killed=}')
 
 
-def pending(*, checkout_root: Path, operation_run: Path) -> list[str]:
-    """Select only earlier unfinished deployments of this exact profile and engine."""
-    current = read_record(operation_run / 'inputs/request.json')
-    selected = []
-
-    (retained, _) = run_snapshot(checkout_root / 'tmp')
-
-    for candidate in sorted(retained.values(), key=lambda item: item.run_directory.name):
-        if (
-            (candidate.run_directory == operation_run) or
-            not candidate.run_directory.name.endswith(
-                '_deployment.in-progress'
-            )
-        ):
-            continue
-
-        request = candidate.request_facts
-
-        if (
-            (request['operation'] == 'deployment') and
-            (request['profile'] == current['profile']) and
-            (request['engine'] == current['engine'])
-        ):
-            selected.append(candidate.run_directory.name)
-
-    return selected
-
-
 def main() -> None:
     """Run one native planning phase without generating executable source."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -430,7 +402,6 @@ def main() -> None:
             'status',
             'after',
             'require-stopped',
-            'pending',
         ),
     )
 
@@ -447,9 +418,6 @@ def main() -> None:
             startup_probes(arguments.run)
         case 'prepare':
             prepare(arguments.run)
-        case 'pending':
-            for name in pending(checkout_root=arguments.root, operation_run=arguments.run):
-                print(name)
         case 'up' | 'down':
             plan = retirement_plan(
                 operation_run=arguments.run,

@@ -126,8 +126,8 @@ deployment_run() {
     set -euo pipefail
     umask 077
     local root operation endpoint deployment bundle run revision
-    local -a compose=() retirement=() startup_images=() startup_probes=() pending_runs=()
-    local probe pending_run evidence_directory wait_seconds=150 deadline
+    local -a compose=() retirement=() startup_images=() startup_probes=()
+    local probe wait_seconds=150 deadline
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
     case "$operation" in up|down|qualify|config|status|logs) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
@@ -193,16 +193,8 @@ deployment_run() {
     _deployment_snapshot before
     mapfile -d '' -t retirement < "$run/inputs/retirement.argv"
     if [[ $operation == up ]]; then
-        _deployment_intent pending --root "$root" > "$run/inputs/pending-deployments"
-        mapfile -t pending_runs < "$run/inputs/pending-deployments"
         source "$deployment_tools/run_recovery.sh"
-        if [[ ${#pending_runs[@]} != 0 ]]; then mkdir -m 700 -- "$run/inputs/recovery"; fi
-        for pending_run in "${pending_runs[@]}"; do
-            # Names come from the native dated-run owner, never operator paths.
-            evidence_directory="$run/inputs/recovery/$pending_run"
-            mkdir -m 700 -- "$evidence_directory"
-            recovery_abandon_wrapper "$root" "$endpoint" "$pending_run" "$evidence_directory"
-        done
+        recovery_retry_wrappers
     fi
     case ${retirement[0]} in
         converged)

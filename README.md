@@ -237,6 +237,12 @@ deduplicates their image IDs.
 Builds record declared-output digest aliases observed after the build that were
 absent from its pre-build inventory, alongside their exact image IDs and declared
 tags. Cache hits preserve earlier ownership without claiming preexisting aliases.
+If publication stops after image admission, retry the same build on the same
+engine. Under the checkout writer lease, the SDK checks for live borrowers
+before closing the old run as failed. Its admitted image remains eligible for
+cleanup. Only a successfully published build can become the current selection.
+If admission itself is uncertain, preserve the run and check the engine before
+using `make operations/reconcile RUN=<dated .in-progress name>`.
 Retirement preserves current selections, container borrowers and unknown
 references, including digest aliases in legacy records. It can release its own
 retention references while another producer keeps the shared image. An unknown

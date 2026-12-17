@@ -2,6 +2,20 @@
 # Reuse the current exclusive owner; never infer the original effect result.
 recovery_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
+recovery_retry_wrappers() {
+    local root=$operation_project_root run=$operation_record_run pending_run evidence_directory
+    local -a pending_runs=()
+    operation_call 'select interrupted operations' 30 stdio python3 -I -S -B \
+        "$recovery_tools/../hub/run_recovery.py" pending "$run" > "$operation_directory/pending-runs"
+    mapfile -t pending_runs < "$operation_directory/pending-runs"
+    if [[ ${#pending_runs[@]} != 0 ]]; then mkdir -m 700 -- "$run/inputs/recovery"; fi
+    for pending_run in "${pending_runs[@]}"; do
+        evidence_directory="$run/inputs/recovery/$pending_run"
+        mkdir -m 700 -- "$evidence_directory"
+        recovery_abandon_wrapper "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$pending_run" "$evidence_directory"
+    done
+}
+
 recovery_abandon_wrapper() {
     local recovery_root=$1 recovery_endpoint=$2 recovery_target=$3 recovery_evidence=$4
     local recovery_run=$operation_record_run

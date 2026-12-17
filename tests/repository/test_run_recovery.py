@@ -99,6 +99,41 @@ class RunRecoveryTests(unittest.TestCase):
 
         self.assertEqual('unknown', work.read_record(closed / 'deployment.json')['original_effect_outcome'])
 
+    def test_build_retry_needs_admission_and_exact_scope(self) -> None:
+        """A candidate ID alone never establishes ownership or a settled load."""
+        retry = self.allocate('build', 'images.json')
+        image_id = 'sha256:' + 'a' * 64
+        (self.original / 'inputs/candidate.id').write_text(image_id + '\n')
+        request_path = self.original / 'inputs/request.json'
+        original = work.read_record(request_path)
+        admitted = original | {'temporary_images': [{'id': image_id, 'tag': 'fixture:local'}]}
+
+        for request in (original, admitted | {'profile': 'other'}, admitted | {'engine': 'unix:///other.sock'}):
+            work.write_record(request_path, request)
+            self.assertEqual([], work.pending_retries(retry))
+            with self.assertRaisesRegex(ValueError, 'exact engine'):
+                work.abandon_run(self.checkout, self.original, engine_endpoint=self.endpoint, recovery_run=retry)
+
+        work.write_record(request_path, admitted)
+        self.assertEqual([self.original.name], work.pending_retries(retry))
+        work.write_record(request_path, original | {'temporary_images': [{'id': 'incomplete'}]})
+
+        with self.assertRaisesRegex(ValueError, 'malformed image ownership'):
+            work.pending_retries(retry)
+
+        with self.assertRaisesRegex(ValueError, 'malformed image ownership'):
+            work.abandon_run(self.checkout, self.original, engine_endpoint=self.endpoint, recovery_run=retry)
+
+        self.assertTrue(self.original.exists())
+
+    def test_retry_requires_an_active_recovery_owner(self) -> None:
+        """A stale retry path cannot authorize borrower probes."""
+        closed = self.abandon()
+
+        for stale in (self.original, closed):
+            with self.assertRaisesRegex(ValueError, 'expected an unfinished run'):
+                work.pending_retries(stale)
+
     def test_recovery_cli_preserves_unknown_result_while_unrelated_client_runs(self) -> None:
         """A partial domain result survives without becoming admitted image output."""
         original_bytes = b'{"images":[{"id":"partial"}],"compose_completed":true}\n'

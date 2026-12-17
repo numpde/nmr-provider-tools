@@ -941,6 +941,9 @@ operation_finish() {
                 operation_log_root=$published/logs
             else
                 printf -v operation_diagnostic '%sCannot publish the operation record: %s\n' "$operation_diagnostic" "$published"
+                if [[ $status == 0 && $operation_record_run == *_build.in-progress && -d $operation_record_run ]]; then
+                    operation_diagnostic+=$'Retry the same build on this engine. The SDK checks for live borrowers before closing the interrupted run.\n'
+                fi
                 if [[ $status == 0 ]]; then status=2; fi
             fi
         fi
