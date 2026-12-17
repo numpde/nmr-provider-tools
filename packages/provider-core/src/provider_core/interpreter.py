@@ -201,11 +201,16 @@ class InterpretationFailed(ConversationFailed):
         failure = self.final_failure
 
         if (type(failure) is ConversationFailed) and (type(failure.cause) is ChatFailed):
-            match failure.cause.reason:
+            reason = failure.cause.reason
+            response = _model_response(failure.cause)
+            if (reason == "exchange_failed") and (response is not None) and (response.status >= 400):
+                reason = "http_status"
+
+            match reason:
                 case "request_limit":
                     return "The interpreter request was too large to send. Shorten the specification or split the Job."
                 case "http_status":
-                    if _retryable(failure.cause):
+                    if (response is not None) and (response.status in _RETRYABLE_STATUSES):
                         return "The interpretation service was temporarily unavailable. Try again later."
 
                     return (
@@ -978,6 +983,11 @@ def _retryable(failure: ChatFailed) -> bool:
     if (status is not None) and (not successful_connect_status(status)):
         return (status in _RETRYABLE_STATUSES)
 
+    # HTTP evidence survives a reset during TLS shutdown. A completed
+    # request or permanent refusal cannot authorize another paid send.
+    if (exchange.response_head is not None) and (exchange.response_head.status not in _RETRYABLE_STATUSES):
+        return False
+
     # Native-only consumers do not import optional HTTP libraries.
     # Availability classification needs them only when an actual HTTP exchange has failed.
     from provider_core.network import network_availability
@@ -985,8 +995,16 @@ def _retryable(failure: ChatFailed) -> bool:
     return network_availability(exchange.primary, exchange.network_io, network_failure=exchange.network_failure)
 
 
+def _model_response(failure: ChatFailed):
+    """A received origin status and delay survive a later transport failure."""
+    if (failure.response is None) and (type(failure.cause) is ExchangeFailed):
+        return failure.cause.response_head
+
+    return failure.response
+
+
 def _retry_after(failure: ChatFailed) -> float:
-    response = failure.response
+    response = _model_response(failure)
 
     if response is None:
         return 0.0

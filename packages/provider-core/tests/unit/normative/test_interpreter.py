@@ -339,6 +339,48 @@ class InterpreterTests(unittest.IsolatedAsyncioTestCase):
         dispatch.assert_awaited_once()
         self.assertIs(interpretation_result.failures[0][1], failure)
 
+    async def test_shutdown_reset_does_not_erase_model_status_or_retry_after(self):
+        """Use the received status even when TLS shutdown interrupts delivery."""
+        from provider_core.http_response import HttpResponseHead
+        from provider_core.network import NetworkIOObservation
+        from provider_core.transport_errors import ExchangeFailed
+
+        for (status, delay, attempts) in (
+            (200, b"0", 1),
+            (401, b"0", 1),
+            (403, b"0", 1),
+            (429, b"3600", 1),
+            (503, b"3600", 1),
+            (503, b"2", 2),
+        ):
+            with self.subTest(status=status, delay=delay):
+                reset = ConnectionResetError("TLS peer reset")
+                exchange = ExchangeFailed(
+                    "Exchange failed.",
+                    primary=reset,
+                    response_head=HttpResponseHead(status, ((b"Retry-After", delay),)),
+                    network_failure=reset,
+                    network_io=NetworkIOObservation(stage="tls_shutdown", error=reset),
+                )
+                failure = ChatFailed("exchange_failed", "Service failure.", cause=exchange)
+                refusal = ConversationFailed("No successor", cause=failure)
+                advice = InterpretationFailed(((1, refusal),), ()).job_advice
+                self.assertEqual(status in (401, 403), "Contact the provider" in advice)
+                first = endpoint("first", failure, failure)
+                second = endpoint("next", call("ok", "prepare", {}))
+                dispatch = AsyncMock(return_value=ToolFinished("ready"))
+
+                with patch("provider_core.interpreter.asyncio.sleep", new=AsyncMock()) as sleep:
+                    await interpreter(first, second, timeout=20).run([], TOOLS, dispatch)
+
+                self.assertEqual(attempts, first.complete.await_count)
+                if attempts == 2:
+                    sleep.assert_awaited_once_with(2.0)
+                else:
+                    sleep.assert_not_awaited()
+
+                dispatch.assert_awaited_once()
+
     async def test_retry_count_and_retry_after_are_bounded_by_original_window(self):
         for (retry_after, attempts) in ((b"0", 2), (b"999", 1)):
             with self.subTest(retry_after=retry_after):
