@@ -241,12 +241,12 @@ class ModelReportedInterpretationProblem(DiagnosticError):
 
     def __init__(self, *, model_summary: str) -> None:
         self.model_summary = model_summary
-        super().__init__(t"{self.claim}")
+        super().__init__(t"{self.classify(model_summary)}")
 
-    @property
-    def claim(self):
+    @staticmethod
+    def classify(text: str) -> Sensitive:
         """The unverified explanation may quote the Job specification."""
-        return Sensitive(Sensitive(self.model_summary, Sensitivity.INPUT), Sensitivity.EXTERNAL)
+        return Sensitive(Sensitive(text, Sensitivity.INPUT), Sensitivity.EXTERNAL)
 
 
 class ModelWindowExpired(Exception):

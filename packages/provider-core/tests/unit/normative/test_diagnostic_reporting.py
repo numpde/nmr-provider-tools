@@ -978,6 +978,31 @@ class DiagnosticReportingTests(unittest.TestCase):
             self.assertNotIn("Specify a proton integral.", structured)
             self.assertNotIn("PRIVATE-", text + structured)
 
+    def test_oversized_report_preserves_the_correction_and_redacts_before_clipping(self):
+        from provider_core.interpreter import ModelReportedInterpretationProblem
+        from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_OUTCOME_TEXT_CHARACTERS
+
+        acknowledged = acknowledge_start(record(), admission())
+        reporting = ReportingSettings.from_config({
+            "logging": {"level": "INFO"},
+            "diagnostics": {"operator": ["public"], "job": ["public", "input", "external"], "model": ["public"]},
+        })
+        hint = "Supply the missing proton integral."
+        credential = "NEVER-EXPOSE-EVEN-THE-FIRST-HALF"
+        claim = hint.ljust(MAX_OUTCOME_TEXT_CHARACTERS - 16, ".") + credential + "x" * 2049
+        error = InterpretationFailed(((1, ModelReportedInterpretationProblem(model_summary=claim)),), ())
+        outcome = AnalysisFailure(
+            code=FailureCode.INTERPRETER_FAILED, message="Check your input.", error=error,
+            reporting=reporting, diagnostic_secrets=(credential,),
+        )
+        bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting)
+        message = bound.job_text(acknowledged, outcome_summary=outcome.message)
+        self.assertIn(hint, message)
+        self.assertNotIn(hint, json.dumps(bound.job_diagnostic(acknowledged)))
+        self.assertNotIn("NEVER-EXPOSE", message)
+        self.assertNotIn(b"NEVER-EXPOSE", outcome.evidence.content)
+        self.assertLessEqual(len(message), MAX_OUTCOME_TEXT_CHARACTERS)
+
     def test_job_explanation_precedes_old_failures_only_with_external_permission(self):
         from provider_core.interpreter import ModelReportedInterpretationProblem
 

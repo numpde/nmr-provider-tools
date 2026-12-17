@@ -295,7 +295,7 @@ def capture_diagnostic(reported_failure, *, diagnostic_secrets=()) -> Diagnostic
     return _capture_diagnostic(reported_failure, diagnostic_secrets=diagnostic_secrets, retained_categories=None)[0]
 
 
-def _snapshot_native_failure(failure: BaseException) -> DiagnosticSnapshot:
+def _snapshot_native_failure(failure: BaseException, *, redact) -> DiagnosticSnapshot:
     """Walk native links once; related owners lend already-frozen diagnostics."""
     from provider_core.failure_projection import current_model_report, owned_relationships
 
@@ -314,9 +314,17 @@ def _snapshot_native_failure(failure: BaseException) -> DiagnosticSnapshot:
     # occurrence and all native links for operator and structured views.
     report = current_model_report(failure)
     if report is not None:
+        # Admission drops oversized scalars entirely. Scrub the whole
+        # explanation before a display cut can split a credential.
+        display = _bounded_text(
+            diagnostic_text=redact(report.model_summary),
+            identity_suffix="",
+            max_characters=MAX_OUTCOME_TEXT_CHARACTERS,
+        )
         with sensitivity(Sensitivity.INPUT, independent=True):
+            claim = report.classify(display)
             explanation = DiagnosticSnapshot.from_message(
-                t"Interpreter reported: {report.claim} " + _owned_native_details(failure)
+                t"Interpreter reported: {claim} " + _owned_native_details(failure)
             )
 
         return replace(
@@ -366,7 +374,7 @@ def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_catego
             if (remote_evidence is not None) and (remote_evidence.diagnostic is not None):
                 captured_diagnostic = remote_evidence.diagnostic
             else:
-                captured_diagnostic = _snapshot_native_failure(reported_failure)
+                captured_diagnostic = _snapshot_native_failure(reported_failure, redact=credential_redactor)
 
         # A tool error can arrive before its conversation supplies the settings.
         # Keep its external text until the conversation decides whether to retain it.

@@ -126,7 +126,10 @@ class UnixTunnelFailureTests(unittest.IsolatedAsyncioTestCase):
                     async with TlsPeer(peer_mode) as peer, UnixProxy(peer.origin, proxy_mode) as proxy:
                         transport = HttpTransport(
                             trust=peer.trust,
-                            exchange_seconds=0.15,
+                            # Separate the aggregate setup deadline from the
+                            # per-read deadline while the tunnel is stalled.
+                            exchange_seconds=2,
+                            connect_seconds=0.15,
                             retirement_seconds=0.3,
                             proxy_socket=proxy.socket_path
                         )

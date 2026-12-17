@@ -69,6 +69,7 @@ class ToolRejected(ValueError):
     def retained_diagnostic(self) -> DiagnosticSnapshot:
         """Freeze native chaining attached by ``raise ... from ...`` at catch."""
         from provider_core.diagnostic_reporting import _snapshot_native_failure, capture_diagnostic
+        from provider_core.diagnostics import operator_redactor
 
         if (
             (self.error.cause is None) and
@@ -76,7 +77,7 @@ class ToolRejected(ValueError):
             (id(self.__cause__) != self._supplied_error_id)
         ):
             cause = capture_diagnostic(
-                _snapshot_native_failure(self.__cause__),
+                _snapshot_native_failure(self.__cause__, redact=operator_redactor(secrets=self.diagnostic_secrets)),
                 diagnostic_secrets=self.diagnostic_secrets,
             )
 
