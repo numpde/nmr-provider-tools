@@ -185,6 +185,7 @@ def prepare(operation_run: Path) -> dict:
         token = None
 
         if (
+            ('restart_policy' not in model.get('deploy', {})) and
             (not ((role == 'provider') and (startup_plan['config_source'] is None))) and
             (startup.get('status') == 'observed') and
             isinstance(startup.get('sha256'), str) and
@@ -207,7 +208,7 @@ def prepare(operation_run: Path) -> dict:
         services[role] = {
             'image': model['image'],
             'intent': token,
-            'restart': model.get('restart'),
+            'restart': model.get('restart') or 'no',
             'health_required': bool(model.get('healthcheck')) and not model['healthcheck'].get('disable', False),
         }
 
@@ -258,19 +259,18 @@ def converged(desired: dict, observations: list[dict], *, resume_provider: bool 
             return False
 
         # Docker can change supervision in place without changing Compose labels.
-        if expected['restart'] is not None:
-            policy = current['restart_policy']
-            retries = policy['MaximumRetryCount']
-            restart = policy['Name'] or 'no'
+        policy = current['restart_policy']
+        retries = policy['MaximumRetryCount']
+        restart = policy['Name'] or 'no'
 
-            if retries:
-                restart += f':{retries}'
+        if retries:
+            restart += f':{retries}'
 
-            if restart != expected['restart']:
-                raise RuntimeError(
-                    f"Cannot confirm {role} supervision. Docker reports {restart!r}, "
-                    f"expected {expected['restart']!r}. Restore the declared restart policy before retrying."
-                )
+        if restart != expected['restart']:
+            raise RuntimeError(
+                f"Cannot confirm {role} supervision. Docker reports {restart!r}, "
+                f"expected {expected['restart']!r}. Restore the declared restart policy before retrying."
+            )
 
         if resume_provider and (role == 'provider'):
             if not (

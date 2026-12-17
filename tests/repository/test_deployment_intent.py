@@ -78,6 +78,7 @@ class DeploymentIntentTests(unittest.TestCase):
                 'running': True,
                 'status': 'running',
                 'health': 'healthy',
+                'restart_policy': {'Name': 'no', 'MaximumRetryCount': 0},
             }
             for (role, facts) in desired['services'].items()
         ]
@@ -192,6 +193,28 @@ class DeploymentIntentTests(unittest.TestCase):
         observed[1]['health'] = None
 
         self.assertFalse(deployment_intent.converged(current, observed))
+
+    def test_omitted_restart_still_requires_docker_default_for_every_service(self) -> None:
+        """An in-place worker policy edit must block both provider shortcuts."""
+        desired = deployment_intent.prepare(self.run)
+        observed = self.observations(desired)
+        observed[1]['restart_policy']['Name'] = 'always'
+
+        with self.assertRaisesRegex(RuntimeError, 'worker supervision'):
+            deployment_intent.converged(desired, observed)
+
+        observed[0].update(running=False, status='exited', oom_killed=False, exit_code=1)
+
+        with self.assertRaisesRegex(RuntimeError, 'worker supervision'):
+            deployment_intent.converged(desired, observed, resume_provider=True)
+
+    def test_deploy_restart_policy_delegates_to_compose(self) -> None:
+        """Do not infer an Engine default when Compose has another policy owner."""
+        self.model['services']['worker']['deploy'] = {'restart_policy': {'condition': 'any'}}
+        write_record(self.run / 'inputs/rendered.json', self.model)
+        desired = deployment_intent.prepare(self.run)
+
+        self.assertFalse(deployment_intent.converged(desired, self.observations(desired)))
 
     def test_live_supervision_must_still_match_the_admitted_restart_limit(self) -> None:
         """Docker update leaves image, intent and project labels unchanged."""
