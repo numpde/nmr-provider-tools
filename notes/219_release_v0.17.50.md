@@ -2,7 +2,9 @@
 
 Job discovery can retry after a peer reset or deadline during TLS shutdown
 once the SDK confirms socket retirement. Existing request, failure and
-ownership checks still apply. Providers without a Hello callback log
+ownership checks still apply. Model requests respect received HTTP refusals
+and retry delays even if TLS shutdown fails.
+Providers without a Hello callback log
 the accepted timestamp and offering count at INFO.
 
 Job failures can use the full 1,024-character message allowance. The

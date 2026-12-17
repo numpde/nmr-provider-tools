@@ -208,6 +208,22 @@ class DeploymentIntentTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'worker supervision'):
             deployment_intent.converged(desired, observed, resume_provider=True)
 
+    def test_provider_rotation_must_not_mask_supervision_drift_in_a_reused_worker(self) -> None:
+        """A changed provider token can leave an unchanged worker in place."""
+        desired = deployment_intent.prepare(self.run)
+        observed = self.observations(desired)
+        observed[0]['intent'] = 'old-provider'
+        observed[1]['restart_policy']['Name'] = 'always'
+
+        with self.assertRaisesRegex(RuntimeError, 'worker supervision'):
+            deployment_intent.converged(desired, observed)
+
+        observed[1]['intent'] = 'old-worker'
+        self.assertFalse(deployment_intent.converged(desired, observed))
+
+        with self.assertRaisesRegex(RuntimeError, 'worker supervision'):
+            deployment_intent.require_supervision(desired, observed, applied=True)
+
     def test_deploy_restart_policy_delegates_to_compose(self) -> None:
         """Do not infer an Engine default when Compose has another policy owner."""
         self.model['services']['worker']['deploy'] = {'restart_policy': {'condition': 'any'}}

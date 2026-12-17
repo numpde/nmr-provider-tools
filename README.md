@@ -412,9 +412,14 @@ stopped provider resumes without a second stop command.
 
 If the provider exited with code 1 and Docker reports no OOM kill, an
 explicit `make up` can restart that exact container when all deployment
-inputs still match and its dependencies are ready. The command verifies
-the same container and checks the declared restart policy against Docker.
-A changed policy on an otherwise matching service requires reconciliation.
+inputs still match and its dependencies are running. Where a health check
+is declared, it must pass. The command verifies the same container after
+startup. Docker may independently restart a process after a nonzero exit,
+including an OOM kill, according to its configured policy.
+
+The SDK checks each reusable service’s restart policy before applying changes
+and reads the policies back after Compose finishes. Restore a changed policy
+on an otherwise matching service before retrying.
 An active Docker restart or pause blocks `up` before any service is stopped.
 Use `make status` to inspect the result and `make logs` for failure details.
 

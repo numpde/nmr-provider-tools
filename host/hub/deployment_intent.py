@@ -208,7 +208,7 @@ def prepare(operation_run: Path) -> dict:
         services[role] = {
             'image': model['image'],
             'intent': token,
-            'restart': model.get('restart') or 'no',
+            'restart': None if 'restart_policy' in model.get('deploy', {}) else (model.get('restart') or 'no'),
             'health_required': bool(model.get('healthcheck')) and not model['healthcheck'].get('disable', False),
         }
 
@@ -236,9 +236,37 @@ def prepare(operation_run: Path) -> dict:
     return desired
 
 
+def require_supervision(desired: dict, observations: list[dict], *, applied: bool) -> None:
+    """Check every reusable container before up and every declared policy afterward."""
+    for current in observations:
+        role = current['service']
+        expected = desired['services'].get(role)
+
+        if (expected is None) or (expected['restart'] is None):
+            continue
+
+        if not applied and ((expected['intent'] is None) or (current.get('intent') != expected['intent'])):
+            continue
+
+        # Docker can change supervision in place without changing Compose labels.
+        policy = current['restart_policy']
+        retries = policy['MaximumRetryCount']
+        restart = policy['Name'] or 'no'
+
+        if retries:
+            restart += f':{retries}'
+
+        if restart != expected['restart']:
+            raise RuntimeError(
+                f"Cannot confirm {role} supervision. Docker reports {restart!r}, "
+                f"expected {expected['restart']!r}. Restore the declared restart policy before retrying."
+            )
+
+
 def converged(desired: dict, observations: list[dict], *, resume_provider: bool = False) -> bool:
     """Require complete per-service live evidence; one provider token is insufficient."""
     services = desired['services']
+    require_supervision(desired, observations, applied=False)
 
     if len(observations) != len(services):
         return False
@@ -257,20 +285,6 @@ def converged(desired: dict, observations: list[dict], *, resume_provider: bool 
             (current.get('intent') == expected['intent'])
         ):
             return False
-
-        # Docker can change supervision in place without changing Compose labels.
-        policy = current['restart_policy']
-        retries = policy['MaximumRetryCount']
-        restart = policy['Name'] or 'no'
-
-        if retries:
-            restart += f':{retries}'
-
-        if restart != expected['restart']:
-            raise RuntimeError(
-                f"Cannot confirm {role} supervision. Docker reports {restart!r}, "
-                f"expected {expected['restart']!r}. Restore the declared restart policy before retrying."
-            )
 
         if resume_provider and (role == 'provider'):
             if not (
@@ -449,6 +463,10 @@ def main() -> None:
             write_argv(arguments.run / 'inputs/retirement.argv', plan)
         case 'status' | 'after':
             observed = publish_snapshot(arguments.run, arguments.action)
+            desired_path = arguments.run / 'inputs/desired-deployment.json'
+            if (arguments.action == 'after') and desired_path.exists():
+                require_supervision(read_record(desired_path), observed, applied=True)
+
             if arguments.resumed_provider is not None:
                 provider_ids = [item['id'] for item in observed if item['service'] == 'provider']
                 desired = read_record(arguments.run / 'inputs/desired-deployment.json')
