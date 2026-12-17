@@ -906,15 +906,77 @@ class DiagnosticReportingTests(unittest.TestCase):
         wrapper = DiagnosticError("Preparation stopped.")
         wrapper.__cause__ = unavailable
 
-        for error in (snapshot(unavailable), wrapper):
+        sibling = DiagnosticSnapshot.from_message("Interpreter endpoint failure.")
+        sibling = replace(sibling, cause=snapshot(refusal))
+        frozen = replace(snapshot(unavailable), children=(sibling,))
+
+        for error in (frozen, wrapper):
             outcome = AnalysisFailure(
                 code=FailureCode.INTERPRETER_FAILED, message="Prediction did not start.", error=error, reporting=reporting,
             )
             bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting)
             text = bound.job_text(acknowledged, outcome_summary=outcome.message)
-            self.assertIn("HTTPS exchange", text)
+            self.assertIn("HTTPS exchange", "\n".join(text.splitlines()[:3]))
+            self.assertNotIn("operator locations withheld", text)
+            self.assertLess(len(text), 512)
             self.assertIn("Prediction did not start.", text)
             self.assertNotIn("Earlier model report", text)
+
+    def test_foreign_and_historical_model_claims_are_never_current_advice(self):
+        from provider_core.interpreter import ModelReportedInterpretationProblem
+
+        acknowledged = acknowledge_start(record(), admission())
+        reporting = ReportingSettings.from_config({
+            "logging": {"level": "INFO"},
+            "diagnostics": {"operator": ["public"], "job": ["public", "input", "external"], "model": ["public"]},
+        })
+
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            foreign = ModelReportedInterpretationProblem(model_summary="OTHER-JOB-QUOTE")
+            foreign.__cause__ = ValueError("OTHER-JOB-PROVIDER-QUOTE")
+
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            wrapper = DiagnosticError("Local input.")
+            local = ModelReportedInterpretationProblem(model_summary="OLD-VISIT-QUOTE")
+            earlier = replace(DiagnosticSnapshot.from_message("Earlier endpoint."), cause=snapshot(local))
+            wrapper.__cause__ = foreign
+            diagnostic = replace(snapshot(wrapper), children=(earlier,))
+
+        bound = AttemptDiagnostic(acknowledged, diagnostic, reporting=reporting)
+        text = bound.job_text(acknowledged, outcome_summary="Cannot interpret.")
+        self.assertNotIn("QUOTE", text)
+        self.assertIn("Local input", text)
+
+    def test_direct_interpreter_admits_only_the_selected_quote_without_its_source_graph(self):
+        from provider_core.interpreter import ModelReportedInterpretationProblem
+
+        acknowledged = acknowledge_start(record(), admission())
+        reporting = ReportingSettings.from_config({
+            "logging": {"level": "INFO"},
+            "diagnostics": {"operator": ["public"], "job": ["public", "input", "external"], "model": ["public"]},
+        })
+
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            earlier = ModelReportedInterpretationProblem(model_summary="PRIVATE-EARLIER")
+            current = ModelReportedInterpretationProblem(model_summary="Specify a proton integral.")
+            identifier = "PRIVATE-INPUT"
+            current.__cause__ = DiagnosticError(t"{identifier=}")
+            current.add_note("PRIVATE-EXTERNAL-NOTE")
+            failure = InterpretationFailed(((1, earlier), (2, current)), ())
+
+        wrapper = DiagnosticError("Another source.")
+        wrapper.__cause__ = failure
+
+        for error in (failure, wrapper):
+            outcome = AnalysisFailure(
+                code=FailureCode.INTERPRETER_FAILED, message="Check the input.", error=error, reporting=reporting,
+            )
+            bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting)
+            text = bound.job_text(acknowledged, outcome_summary=outcome.message)
+            self.assertEqual(error is failure, "Specify a proton integral." in text)
+            structured = json.dumps(bound.job_diagnostic(acknowledged))
+            self.assertNotIn("Specify a proton integral.", structured)
+            self.assertNotIn("PRIVATE-", text + structured)
 
     def test_job_explanation_precedes_old_failures_only_with_external_permission(self):
         from provider_core.interpreter import ModelReportedInterpretationProblem

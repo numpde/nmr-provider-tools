@@ -46,16 +46,31 @@ def _owner(value):
     return module_name + "." + class_name
 
 
+def current_model_report(error):
+    """Only a direct SDK interpreter outcome can lend its selected report."""
+    if (
+        (_owner(error) == "provider_core.interpreter.InterpretationFailed") and
+        (_owner(error.final_failure) == "provider_core.interpreter.ModelReportedInterpretationProblem")
+    ):
+        return error.final_failure
+
+    return None
+
+
 def job_summary(error, provider_summary: str) -> str:
     """Use the SDK interpreter's advice for a direct or explicitly wrapped failure."""
-    interpreter = "provider_core.interpreter.InterpretationFailed"
-    if _owner(error) == interpreter:
-        return error.job_advice or provider_summary
+    current = error
+    seen = set()
 
-    if isinstance(error, BaseException):
-        cause = BaseException.__cause__.__get__(error)
-        if _owner(cause) == interpreter:
-            return cause.job_advice or provider_summary
+    while isinstance(current, BaseException) and (id(current) not in seen):
+        if _owner(current) == "provider_core.interpreter.InterpretationFailed":
+            if not current.job_advice:
+                return provider_summary
+
+            return current.job_advice if current is error else f"{current.job_advice} {provider_summary}"
+
+        seen.add(id(current))
+        current = BaseException.__cause__.__get__(current)
 
     return provider_summary
 

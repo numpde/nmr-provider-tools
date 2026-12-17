@@ -1,6 +1,6 @@
 # provider-core 0.17.50
 
-Job discovery can retry after a deadline expires during TLS shutdown
+Job discovery can retry after a peer reset or deadline during TLS shutdown
 once the SDK confirms socket retirement. Existing request, failure and
 ownership checks still apply. Providers without a Hello callback log
 the accepted timestamp and offering count at INFO.
@@ -11,8 +11,9 @@ interpretation service problems from oversized requests. Structured
 diagnostics retain their public and source-bound input restrictions.
 
 The host tools can resume an exited provider on an explicit `make up`
-when the admitted project, image, startup inputs and running dependencies
-still match. This applies only to exit code 1 without an OOM kill.
+when the admitted project, image, startup inputs, running dependencies
+and effective restart policies still match. This applies only to exit
+code 1 without an OOM kill.
 The tools verify the same container after starting it. Use `make status`
 to inspect readiness. Other unclean exits still require investigation.
 

@@ -235,10 +235,13 @@ class ModelReportedInterpretationProblem(DiagnosticError):
     """Retain an external claim for on-demand history and classified diagnostics."""
 
     def __init__(self, *, model_summary: str) -> None:
-        claim = Sensitive(model_summary, Sensitivity.EXTERNAL)
-
-        super().__init__(t"{claim}")
         self.model_summary = model_summary
+        super().__init__(t"{self.claim}")
+
+    @property
+    def claim(self):
+        """The unverified explanation may quote the Job specification."""
+        return Sensitive(Sensitive(self.model_summary, Sensitivity.INPUT), Sensitivity.EXTERNAL)
 
 
 class ModelWindowExpired(Exception):

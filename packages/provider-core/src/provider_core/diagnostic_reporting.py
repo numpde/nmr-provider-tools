@@ -297,9 +297,9 @@ def capture_diagnostic(reported_failure, *, diagnostic_secrets=()) -> Diagnostic
 
 def _snapshot_native_failure(failure: BaseException) -> DiagnosticSnapshot:
     """Walk native links once; related owners lend already-frozen diagnostics."""
-    from provider_core.failure_projection import owned_relationships
+    from provider_core.failure_projection import current_model_report, owned_relationships
 
-    return snapshot(
+    captured = snapshot(
         failure,
         related=lambda related_failure: (
             related_cause
@@ -308,6 +308,30 @@ def _snapshot_native_failure(failure: BaseException) -> DiagnosticSnapshot:
         ),
         details=_owned_native_details,
     )
+
+    # An interpreter can lend its final quote, never its source graph.
+    # Give that one field an independent origin, preserving the original
+    # occurrence and all native links for operator and structured views.
+    report = current_model_report(failure)
+    if report is not None:
+        with sensitivity(Sensitivity.INPUT, independent=True):
+            explanation = DiagnosticSnapshot.from_message(
+                t"Interpreter reported: {report.claim} " + _owned_native_details(failure)
+            )
+
+        return replace(
+            explanation,
+            occurrence=captured.occurrence,
+            error_type=captured.error_type,
+            cause=captured.cause,
+            context=captured.context,
+            children=captured.children,
+            locations=captured.locations,
+            notes=captured.notes,
+            omitted=captured.omitted,
+        )
+
+    return captured
 
 
 def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_categories):
@@ -378,23 +402,29 @@ def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_catego
 
 
 def _job_details(diagnostic: DiagnosticSnapshot, allowed, origins) -> str:
-    """Model reports may quote input. Only the final visit can advise a Job reader."""
-    def visible(node, *, earlier_visit=False):
+    """Present the interpreter's current explanation, never a transcript of past visits."""
+    def visible(node):
         if node is None:
             return None
 
-        if (node.error_type == "ModelReportedInterpretationProblem") and (earlier_visit or (Sensitivity.INPUT not in allowed)):
-            return node.redacted(lambda text: text, drop_external_text=True)
+        if node.error_type == "ModelReportedInterpretationProblem":
+            # Individual reports and their native causes are history. The
+            # interpreter owns the source-labelled explanation of exhaustion.
+            return None
 
         return replace(
             node,
+            locations=node.locations if Sensitivity.OPERATOR in allowed else (),
             cause=visible(node.cause),
             context=visible(node.context),
-            children=tuple(
-                visible(child, earlier_visit=(node.error_type == "InterpretationFailed") and (index > 0))
-                for (index, child) in enumerate(node.children)
+            children=() if node.error_type == "InterpretationFailed" else tuple(
+                view for child in node.children if (view := visible(child)) is not None
             ),
         )
+
+    if diagnostic.error_type in ("InterpretationFailed", "ModelReportedInterpretationProblem"):
+        current = replace(diagnostic, cause=None, context=None, children=(), locations=(), notes=())
+        return render(current, allowed=allowed, origins=origins)
 
     return render(visible(diagnostic), allowed=allowed, origins=origins)
 
