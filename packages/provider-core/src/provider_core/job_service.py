@@ -462,6 +462,9 @@ class JobService:
             readiness_blocked = False
 
             for offering in self.available_offerings:
+                if self.stopping.is_set():
+                    return
+
                 if offering.host in self.unavailable_hosts:
                     continue
 

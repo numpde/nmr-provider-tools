@@ -358,6 +358,11 @@ class _OwnedStream(httpcore.AsyncNetworkStream):
         """Record physical retirement even when AnyIO closes inside unwrap."""
 
         if self in self._owners:
+            # AnyIO awaits local socket cleanup after TLS unwrap. A deadline
+            # there cannot establish that a peer failed to answer.
+            if self._network._pending_stage == "tls_shutdown":
+                self._network._pending_stage = None
+
             try:
                 await self._raw_stream.aclose()
             except BaseException as failure:

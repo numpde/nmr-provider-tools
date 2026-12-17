@@ -296,6 +296,30 @@ class ApiNetworkAvailabilityTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(network_availability(RuntimeError(), network.observation, network_failure=failure))
             await network.aclose()
 
+    async def test_local_close_deadline_after_complete_response_is_not_a_peer_outage(self):
+        class DelayedClose(RawStream):
+            async def aclose(self):
+                if not self.closing.is_set():
+                    self.closing.set()
+                    await asyncio.Event().wait()
+
+                await super().aclose()
+
+        headers = b"".join((name + b": " + value + b"\r\n") for (name, value) in response_headers())
+        response = b"HTTP/1.1 200 OK\r\n" + headers + b"Content-Length: 2\r\n\r\n{}"
+        stream = DelayedClose(chunks=[response])
+        transport = self.transport(exchange_seconds=.05, retirement_seconds=.2)
+        client = api(transport, "https://api.fixture.example")
+
+        with patch("provider_core.network.httpcore.AnyIOBackend", return_value=Backend(stream)):
+            failure = await self.failed_exchange(client, "GET", "/provider/v1/jobs")
+
+        self.assertTrue(stream.closed)
+        self.assertTrue(transport.retirement_confirmed)
+        self.assertIsInstance(failure.cause.primary, TimeoutError)
+        self.assertFalse(client.can_retry_job_discovery(failure))
+        self.assertFalse(failure.cause.network_io.deadline_cancelled)
+
     async def test_sdk_deadline_pending_io_qualifies_but_caller_cancel_remains_exact_and_blocks(self):
         for cancel in (False, True):
             with self.subTest(cancel=cancel):

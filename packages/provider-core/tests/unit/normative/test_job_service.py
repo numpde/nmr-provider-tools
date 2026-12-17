@@ -1442,6 +1442,30 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], sessions)
         self.assertTrue(service.shutdown_ready)
 
+    async def test_stop_during_empty_page_prevents_polling_another_offering(self):
+        (service, fixture, sessions, _, _, _) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30),
+            preparations=1,
+            kinds=("first", "second"),
+        )
+        fixture.jobs.clear()
+        poll = service.api.jobs
+
+        async def stop_after_page(**request):
+            page = await poll(**request)
+            service.stopping.set()
+
+            return page
+
+        service.api.jobs = stop_after_page
+        await asyncio.wait_for(service.serve(), 2)
+
+        self.assertEqual("first", fixture.feed_requests.get_nowait())
+        self.assertTrue(fixture.feed_requests.empty())
+        self.assertFalse(sessions)
+        self.assertTrue(service.shutdown_ready)
+        self.assertEqual([], fixture.announcements[-1])
+
     async def test_cooled_offering_does_not_block_ready_offering_and_resumes(self):
         cooldown = [30.0]
 
