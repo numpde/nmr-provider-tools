@@ -309,7 +309,7 @@ def compose(projection, image, namespace, operation, fixture, support):
         "mem_limit": "256m",
         "memswap_limit": "256m",
         "pids_limit": 64,
-        "entrypoint": ["/opt/provider-core/environment/bin/python", "-I", "-B", "/fixture.py", "client"],
+        "entrypoint": [sys.executable, "-I", "-B", "/fixture.py", "client"],
         "command": ["success", projection["client_socket"]],
         "labels": {"org.nmr-provider-tools.operation": operation},
         "depends_on": projection["client_depends_on"],

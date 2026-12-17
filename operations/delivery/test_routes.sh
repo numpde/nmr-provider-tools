@@ -110,11 +110,15 @@ operation_create "${worker[@]}" --network host --user 65532:65532 "${fixture_gra
 peer=$operation_container
 operation_call 'start synthetic loopback TLS peer' 30 stdio "${engine[@]}" start "$peer"
 fixture_call peer-info > "$operation_directory/binding.toml"
+# A rootless container maps even the same numeric UID to a different host user.
+# Only the synthetic loopback definition and its public projection cross this boundary.
+chmod 444 "$operation_directory/binding.toml"
 operation_run 30 "${worker[@]}" --network none --user "$uid:$gid" \
     --mount "type=bind,src=$operation_directory/binding.toml,dst=/binding.toml,readonly" \
     --entrypoint "$python" "$image" -I -B -m provider_core.deployment_route render \
     --definition /binding.toml --binding fixture --service-name api --image "$image" --interpreter "$python" \
     --namespace "$project" --uid 65532 --gid 65532 --named-volume > "$operation_directory/projection.json"
+chmod 444 "$operation_directory/projection.json"
 operation_run 30 "${worker[@]}" --network none --user "$uid:$gid" "${fixture_grants[@]}" \
     --mount "type=bind,src=$operation_directory/projection.json,dst=/projection.json,readonly" \
     --entrypoint "$python" "$image" -I -B /fixture.py compose /projection.json --image "$image" \
