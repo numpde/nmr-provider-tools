@@ -383,13 +383,17 @@ class RunLifecycleTests(unittest.TestCase):
 
                 self.assertEqual({('unix:///fixture.sock', image_id, None)}, work.unretired_image_facts(retained))
 
-    def test_maintenance_releases_only_the_settled_tool_copy(self) -> None:
-        """Keep the authenticated pin and inspection facts without a tool tree per status call."""
+    def test_success_releases_only_settled_tool_and_selection_copies(self) -> None:
+        """Keep selection evidence without retaining another source tree per profile."""
         pin = {'version': '1.2.3', 'archive_sha256': 'a' * 64, 'manifest_sha256': 'b' * 64}
 
         for (operation_name, profile, output_name, outcome, compact) in (
             ('inspection', 'production/status', 'deployment.json', 'success', True),
             ('inspection', 'production/qualify', 'deployment.json', 'success', True),
+            ('deployment', 'production/up', 'deployment.json', 'success', False),
+            ('deployment', 'production/up', 'result.json', 'success', False),
+            ('deployment', 'production/up', 'deployment.json', 'failure', False),
+            ('deployment', 'production/up', 'deployment.json', None, False),
             ('retire', 'images', 'retirement.json', 'success', True),
             ('cache-gc', 'engine', 'result.json', 'success', True),
             ('retire', 'delivery', 'result.json', 'success', False),
@@ -403,12 +407,33 @@ class RunLifecycleTests(unittest.TestCase):
 
                 (run / 'inputs/hub').mkdir()
                 (run / 'inputs/hub/tool').write_text('runtime copy')
+                selection_directory = run / 'inputs/image-selection'
+
+                for profile_name in ('provider', 'worker'):
+                    (selection_directory / profile_name / 'source-capture').mkdir(parents=True)
+                    (selection_directory / profile_name / 'source-capture/source').write_text('build context')
+
+                for decision_file in ('target.json', 'services.json', 'deployment.json'):
+                    (selection_directory / decision_file).write_text('{}')
+
+                (run / 'inputs/other/source-capture').mkdir(parents=True)
+                (selection_directory / 'linked').symlink_to('../other', target_is_directory=True)
                 (run / 'inputs/observation').write_text('engine evidence')
                 (run / 'logs/operation.log').write_text('diagnostics')
                 retained = run if outcome is None else work.complete_run(self.root, run, {}, outcome)
 
                 work.clean_runs(self.root)
                 self.assertEqual(not compact, (retained / 'inputs/hub').exists())
+                selection_directory = retained / 'inputs/image-selection'
+                sources_released = (output_name == 'deployment.json') and (outcome == 'success')
+
+                for profile_name in ('provider', 'worker'):
+                    self.assertEqual(not sources_released, (selection_directory / profile_name / 'source-capture').exists())
+
+                for decision_file in ('target.json', 'services.json', 'deployment.json'):
+                    self.assertEqual('{}', (selection_directory / decision_file).read_text())
+
+                self.assertTrue((retained / 'inputs/other/source-capture').is_dir())
                 self.assertEqual(pin, work.read_record(retained / 'inputs/request.json')['hub'])
                 self.assertEqual('engine evidence', (retained / 'inputs/observation').read_text())
                 self.assertEqual('diagnostics', (retained / 'logs/operation.log').read_text())
@@ -431,6 +456,11 @@ class RunLifecycleTests(unittest.TestCase):
         (inspection / 'inputs/hub').mkdir()
         (inspection / 'inputs/hub/first').touch()
         (inspection / 'inputs/hub/last').touch()
+        source_capture = inspection / 'inputs/image-selection/provider/source-capture'
+
+        source_capture.mkdir(parents=True)
+        (source_capture / 'first').touch()
+        (source_capture / 'last').touch()
 
         def interrupt_cleanup(capture_directory: Path) -> None:
             (capture_directory / 'first').unlink()
@@ -449,11 +479,15 @@ class RunLifecycleTests(unittest.TestCase):
 
         work.clean_runs(self.root)
         self.assertTrue((published / 'inputs/hub/last').is_file())
+        retained_capture = published / 'inputs/image-selection/provider/source-capture'
+
+        self.assertTrue((retained_capture / 'last').is_file())
         borrower_request = borrower / 'inputs/request.json'
 
         work.write_record(borrower_request, work.read_record(borrower_request) | {'dependencies': []})
         work.clean_runs(self.root)
         self.assertFalse((published / 'inputs/hub').exists())
+        self.assertFalse(retained_capture.exists())
 
     def test_sdk_compaction_preserves_unsettled_and_non_test_captures(self) -> None:
         """A legacy-looking name alone grants no permission to drop captured inputs."""

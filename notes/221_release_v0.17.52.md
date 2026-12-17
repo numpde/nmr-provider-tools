@@ -25,5 +25,9 @@ Update the host tools for recovery instructions when an offline wheel
 check fails. The instructions identify the captured selection and explain
 how to find the acquisition command for the recipe.
 
+After successful qualification or deployment, cleanup releases the
+source copies used to compare images once no operation borrows them.
+Image decisions, build records and failure evidence remain available.
+
 The shared delivery image selects provider-core 0.17.51. Provider wheel
 updates do not require a delivery restart.
