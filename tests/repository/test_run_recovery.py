@@ -18,7 +18,7 @@ from tools.container_guard import require_container
 
 require_container()
 
-from hub import run_recovery, work  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub import image_build, image_retirement, run_recovery, work  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
 
@@ -47,6 +47,32 @@ class RunRecoveryTests(unittest.TestCase):
             engine_endpoint=self.endpoint,
             recovery_run=self.recovery,
         )
+
+    def test_abandoned_build_keeps_admitted_image_for_retirement_only(self) -> None:
+        """Interruption after admission grants cleanup authority but never deployment approval."""
+        inputs = self.original / 'inputs'
+        image_id = 'sha256:' + 'a' * 64
+        tag = 'fixture:local'
+        work.write_record(inputs / 'build-execution.json', {'target': {'fixture': {'tags': [tag]}}})
+        (inputs / 'image-observed').write_text(image_id + '\n')
+        (inputs / 'candidate.id').write_text(image_id + '\n')
+        (inputs / 'image-digests.before.jsonl').write_text('')
+        work.write_record(inputs / 'image-digests.observed.json', [])
+        image_build.main(['admit', str(self.original), 'fixture'])
+        closed = self.abandon()
+        result = work.read_record(closed / 'images.json')
+
+        self.assertEqual('failure', result['outcome'])
+        self.assertEqual('unknown', result['original_effect_outcome'])
+        self.assertNotIn('images', result)
+        ownership = image_retirement.owned_outputs(
+            repository_root=self.checkout,
+            engine_endpoint=self.endpoint,
+            retirement_run=self.recovery,
+            declared_profiles={'fixture'},
+        )
+        self.assertEqual({image_id: [tag]}, ownership['owned'])
+        self.assertEqual([], ownership['protected'])
 
     def test_deployment_recovery_requires_same_up_profile_and_engine(self) -> None:
         """Only the matching native retry may recover an earlier deployment."""

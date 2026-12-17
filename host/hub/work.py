@@ -746,10 +746,7 @@ def unretired_image_facts(retained_run: RetainedRun) -> set[tuple[str | None, st
     request_facts = retained_run.request_facts
     operation = request_facts['operation']
 
-    if operation == 'build':
-        if output_facts['outcome'] != 'success':
-            return set()
-
+    if (operation == 'build') and (output_facts['outcome'] == 'success'):
         image_outputs = output_facts.get('images')
 
         if not (isinstance(image_outputs, list) and image_outputs):

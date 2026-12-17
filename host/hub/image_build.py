@@ -2029,7 +2029,6 @@ def main(phase_arguments: list[str]) -> None:
             captured_inputs = Path(operation_directory) / 'inputs'
             image_identifier = read_image_id(captured_inputs / 'image-observed')
 
-            (captured_inputs / 'image.id').write_text(image_identifier + '\n')
             image_tags = read_record(captured_inputs / 'build-execution.json')['target'][profile_name].get('tags', [])
 
             if not (
@@ -2041,8 +2040,6 @@ def main(phase_arguments: list[str]) -> None:
             ):
                 raise ValueError('Cannot publish image output: target tags must be nonempty strings')
 
-            write_record(captured_inputs / 'image-tags.json', image_tags)
-
             # Classic Docker reports the config ID from inspect, while the
             # native build digest names the manifest used by RepoDigests.
             image_digests = created_digest_aliases(
@@ -2051,23 +2048,25 @@ def main(phase_arguments: list[str]) -> None:
                 image_tags
             )
 
-            write_record(captured_inputs / 'image-digests.json', image_digests)
-
+            # An admitted image needs an owner even if publication is interrupted.
+            # Only a completed build makes the image eligible for selection.
             with run_lock(Path(operation_directory).parent.parent):
                 operation_request = read_record(captured_inputs / 'request.json')
+                temporary_images = operation_request.setdefault('temporary_images', [])
 
-                if operation_request['operation'] != 'build':
-                    temporary_images = operation_request.setdefault('temporary_images', [])
+                if not isinstance(temporary_images, list):
+                    raise ValueError('Cannot admit a temporary image: request temporary_images must be a list')
 
-                    if not isinstance(temporary_images, list):
-                        raise ValueError('Cannot admit a temporary image: request temporary_images must be a list')
+                temporary_images.extend(
+                    {'id': image_identifier, 'tag': image_tag, 'digests': image_digests}
+                    for image_tag in (image_tags or [None])
+                )
 
-                    temporary_images.extend(
-                        {'id': image_identifier, 'tag': image_tag, 'digests': image_digests}
-                        for image_tag in (image_tags or [None])
-                    )
+                write_record(captured_inputs / 'request.json', operation_request)
 
-                    write_record(captured_inputs / 'request.json', operation_request)
+            (captured_inputs / 'image.id').write_text(image_identifier + '\n')
+            write_record(captured_inputs / 'image-tags.json', image_tags)
+            write_record(captured_inputs / 'image-digests.json', image_digests)
         case _:
             raise ValueError(f'Cannot run package/build phase: unexpected arguments {phase_arguments!r}')
 
