@@ -232,6 +232,31 @@ class DeploymentIntentTests(unittest.TestCase):
 
         self.assertFalse(deployment_intent.converged(desired, self.observations(desired)))
 
+    def test_zero_swap_follows_the_service_even_without_an_intent_label(self) -> None:
+        """A reload must preserve the worker's zero swap without changing its peers."""
+        provider, worker = self.model['services'].values()
+        provider.update(mem_limit='67108864', memswap_limit='134217728')
+        worker.update(mem_limit='67108864', memswap_limit='67108864')
+        write_record(self.run / 'inputs/rendered.json', self.model)
+        desired = deployment_intent.prepare(self.run)
+        overrides = read_record(self.run / 'inputs/intent.override.json')['services']
+        self.assertNotIn('annotations', overrides['provider'])
+        annotation = {'org.systemd.property.MemorySwapMax': 'uint64 0'}
+        self.assertEqual(annotation, overrides['worker']['annotations'])
+        self.assertIn('labels', overrides['worker'])
+
+        # The differing startup grant must invalidate pre-annotation deployments.
+        worker['annotations'] = annotation
+        write_record(self.run / 'inputs/rendered.json', self.model)
+        self.assertEqual(desired, deployment_intent.prepare(self.run))
+        del worker['annotations']
+
+        worker['deploy'] = {'restart_policy': {'condition': 'any'}}
+        write_record(self.run / 'inputs/rendered.json', self.model)
+        deployment_intent.prepare(self.run)
+        overrides = read_record(self.run / 'inputs/intent.override.json')['services']
+        self.assertEqual({'annotations': annotation}, overrides['worker'])
+
     def test_live_supervision_must_still_match_the_admitted_restart_limit(self) -> None:
         """Docker update leaves image, intent and project labels unchanged."""
         self.model['services']['provider']['restart'] = 'on-failure:3'

@@ -37,6 +37,22 @@ def write_argv(path: str | Path, arguments: Sequence[str]) -> None:
             stream.write(os.fsencode(argument) + b"\0")
 
 
+def resource_annotations(service: dict) -> dict[str, str]:
+    """Keep an explicit no-swap grant through systemd manager reloads.
+
+    Equal memory and combined limits disable swap in the kernel. Some
+    runtimes omit the corresponding scope property, so the next reload
+    restores unlimited swap (opencontainers/cgroups#74). Use the same
+    declaration for Compose services and their one-off probes.
+    """
+    memory = service.get('mem_limit')
+
+    if (memory is None) or (memory != service.get('memswap_limit')) or (int(memory) <= 0):
+        return {}
+
+    return {'org.systemd.property.MemorySwapMax': 'uint64 0'}
+
+
 def service_labels(service: dict) -> dict[str, str]:
     """Read either Compose label representation without changing literal values."""
     labels = service.get('labels', {})
@@ -588,6 +604,9 @@ def service_probe(
     ):
         if key in service:
             grants.extend([option, str(service[key])])
+
+    for name, value in resource_annotations(service).items():
+        grants.extend(['--annotation', f'{name}={value}'])
 
     environment = service.get('environment', {}) | (environment_overrides or {})
 

@@ -84,6 +84,7 @@ fi
 arguments=(--init --pull=never --network=none --read-only
     --cap-drop=ALL --security-opt=no-new-privileges
     --pids-limit=64 --memory=512m --memory-swap=512m --cpus=2
+    --annotation 'org.systemd.property.MemorySwapMax=uint64 0'
     --user "$uid:$gid" --tmpfs /tmp:rw,noexec,nosuid,nodev,size=67108864
     --workdir /workspace --env HOME=/tmp --env PYTHONDONTWRITEBYTECODE=1
     --env "PRIVACY_TESTS=$privacy_tests"

@@ -15,6 +15,7 @@ from hub.deployment import (
     inspected_containers,
     observed_service_images,
     provider_config_warning,
+    resource_annotations,
     service_labels,
     service_probe,
     write_argv,
@@ -156,9 +157,16 @@ def prepare(operation_run: Path) -> dict:
     admitted = read_record(inputs / 'image-selection/deployment.json')['services']
     startup_plans = read_record(inputs / 'startup-plan.json')
     services = {}
+    overrides = {}
 
     for (role, declaration) in rendered['services'].items():
         model = dict(declaration)
+        annotations = resource_annotations(declaration)
+
+        if annotations:
+            model['annotations'] = declaration.get('annotations', {}) | annotations
+            overrides[role] = {'annotations': annotations}
+
         model['image'] = admitted[role]['image'] if role in admitted else declaration['image']
         model['labels'] = {key: value for (key, value) in service_labels(declaration).items() if key != INTENT_LABEL}
         startup_plan = startup_plans[role]
@@ -225,16 +233,12 @@ def prepare(operation_run: Path) -> dict:
 
     desired = {'project': rendered['name'], 'services': services}
 
-    override = {
-        'services': {
-            role: {'labels': {INTENT_LABEL: facts['intent']}}
-            for (role, facts) in services.items()
-            if facts['intent'] is not None
-        }
-    }
+    for role, facts in services.items():
+        if facts['intent'] is not None:
+            overrides.setdefault(role, {})['labels'] = {INTENT_LABEL: facts['intent']}
 
     write_record(inputs / 'desired-deployment.json', desired)
-    write_record(inputs / 'intent.override.json', override)
+    write_record(inputs / 'intent.override.json', {'services': overrides})
 
     return desired
 

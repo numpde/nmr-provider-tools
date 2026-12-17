@@ -299,6 +299,8 @@ class ServiceProbeTests(unittest.TestCase):
                 'private',
                 '--platform',
                 'linux/amd64',
+                '--annotation',
+                'org.systemd.property.MemorySwapMax=uint64 0',
                 '--env',
                 'MODEL_MODE=cpu',
                 '--env',
