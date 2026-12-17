@@ -54,7 +54,7 @@ from provider_core.validation.upstream.nmr.v1.paging import require_page_inputs
 
 
 log = logging.getLogger(__name__)
-discovery_log = log.getChild("discovery")
+recovery_log = log.getChild("recovery")
 
 
 def _operation_reporting(reporting, *, load_reporting, diagnostic_secrets, operation):
@@ -249,7 +249,7 @@ class _DiscoveryOutage:
 
     def recovered(self, notice: str, ordinal: int) -> None:
         """Link the latest reported failure for this offering and read operation."""
-        discovery_log.info(
+        recovery_log.info(
             "%s for offering %d (consecutive failures %d) after diagnostic_ref=%s",
             notice,
             ordinal,
@@ -486,7 +486,7 @@ class JobService:
         diagnostic = failure_evidence(captured, secrets=self.diagnostic_secrets, reporting=reporting)
 
         # diagnostic-flow: allow-eager-diagnostic-log-serialization -- Project once at the operator sink after removing foreign prose and configured secrets; proof=packages/provider-core/tests/unit/normative/test_job_service.py::JobServiceTests.test_discovery_warning_keeps_status_and_cause_without_source_or_secret_echo
-        discovery_log.warning(
+        recovery_log.warning(
             "%s for offering %d (consecutive failures %d). "
             "All feeds pause for at least %s seconds. diagnostic=%s",
             notice,
@@ -850,10 +850,26 @@ class JobService:
 
     @staticmethod
     def retry_notice(*details):
-        """Log the SDK's retry evidence without selecting a new operation."""
-        log.warning(f"SDK is retrying the original API or delivery operation; {details=}")
+        """All SDK retry callbacks end with the failure and proposed wait."""
+        (failure, seconds) = details[-2:]
+
+        if isinstance(failure, ApiFailure):
+            status = failure.status
+            recovery_log.warning(
+                "Retry scheduled in %.3g seconds for %s (HTTP status %s).",
+                seconds,
+                failure.operation,
+                status if status is not None else "unavailable",
+            )
+        else:
+            recovery_log.warning(
+                "Retrying delivery of the retained result in %.3g seconds (%s).",
+                seconds,
+                type(failure).__name__,
+            )
 
     @staticmethod
     def recovery_notice(*details):
-        """Report recovery of the original owned exchange."""
-        log.info(f"SDK recovered the original API operation; {details=}")
+        """Use only the SDK operation name, never the retained Attempt or cause."""
+        failure = details[-1]
+        recovery_log.info("API operation recovered (%s).", failure.operation)

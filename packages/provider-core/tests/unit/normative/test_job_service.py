@@ -15,6 +15,8 @@ from tests.fakes.outcomes import FailureCode
 from provider_core.chat import ChatFailed
 from provider_core.api_errors import ApiFailure
 from provider_core.diagnostic_reporting import ReportingSettings
+from provider_core.delivery_client import DeliveryUnavailable
+from provider_core.delivery_store import DeliveryFull
 from provider_core.transport import ExchangeFailed, HttpResponse
 from provider_core.execution import ConditionRecovery, ObservationRecovery
 from tests.fakes.attempts import observation, progress_response, start_response
@@ -38,6 +40,29 @@ class ResidentWorker:
 
 
 class JobServiceTests(unittest.IsolatedAsyncioTestCase):
+    def test_retry_notices_keep_the_operation_and_delay_without_rendering_protected_arguments(self) -> None:
+        """All callback shapes carry protected Attempt, phase or failure details."""
+        failure = ApiFailure("read Job input", "PRIVATE reason", response=api_reply(b"PRIVATE", status=503))
+        with self.assertLogs("provider_core.job_service.recovery", level="INFO") as reported:
+            JobService.retry_notice("PRIVATE record", failure, 17)
+            JobService.recovery_notice("PRIVATE record", failure)
+            JobService.retry_notice("PRIVATE record", "PRIVATE phase", "PRIVATE code", failure, 17)
+            JobService.recovery_notice("PRIVATE record", "PRIVATE phase", "PRIVATE code", failure)
+            JobService.retry_notice("PRIVATE record", DeliveryUnavailable("PRIVATE refusal"), 4)
+            JobService.retry_notice("PRIVATE record", DeliveryFull("PRIVATE limits"), 8)
+
+        self.assertNotIn("PRIVATE", "".join(reported.output))
+        self.assertEqual(["WARNING", "INFO"] * 2 + ["WARNING", "WARNING"], [r.levelname for r in reported.records])
+
+        for warning, recovery in (reported.output[:2], reported.output[2:4]):
+            self.assertIn("read Job input", warning)
+            self.assertIn("503", warning)
+            self.assertIn("17", warning)
+            self.assertIn("read Job input", recovery)
+
+        self.assertIn("DeliveryUnavailable", reported.output[-2])
+        self.assertIn("DeliveryFull", reported.output[-1])
+
     def test_each_offering_must_fit_empty_service_capacity_before_api_creation(self):
         new_api_calls = []
 
@@ -1388,7 +1413,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
         service.pause = interruptible_pause
 
-        with self.assertLogs("provider_core.job_service.discovery", level="INFO") as reported:
+        with self.assertLogs("provider_core.job_service.recovery", level="INFO") as reported:
             task = asyncio.create_task(service.serve())
             try:
                 for _ in gates:
@@ -1622,7 +1647,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
         service.pause = pause
 
-        with self.assertLogs("provider_core.job_service.discovery", level="INFO") as reported:
+        with self.assertLogs("provider_core.job_service.recovery", level="INFO") as reported:
             await asyncio.wait_for(service.serve(), 2)
 
         interval = service.policy.feed_seconds

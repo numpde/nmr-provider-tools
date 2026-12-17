@@ -1621,8 +1621,9 @@ without an Attempt or a retained input. Other failures still stop the service
 through its cleanup owner. With no input callback, the AttemptController keeps
 its ordinary input-read responsibility.
 
-The `provider_core.job_service.discovery` logger reports successful reads after
-an outage at INFO without enabling routine Job logs. Recovery of input reads
+The `provider_core.job_service.recovery` logger reports successful reads and
+Attempt API recovery at INFO without enabling routine Job logs. Retry notices
+omit the Attempt record, input fingerprint and response text. Recovery of input reads
 means the offering read an input successfully. The deferred Job may still be
 waiting. Repeated failures warn at doubling counts and when the cause category,
 status, verified problem code or server delay changes.
