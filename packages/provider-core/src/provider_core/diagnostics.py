@@ -63,13 +63,8 @@ def operator_redactor(*, secrets):
         if spelling
     }
 
-    spellings = sorted(spellings, key=len, reverse=True)
-
     def redact(text):
-        for secret in spellings:
-            text = text.replace(secret, "[redacted]")
-
-        return redact_credential_fields(text)
+        return redact_credential_fields(text, spellings=spellings)
 
     return redact
 

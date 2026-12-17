@@ -18,6 +18,59 @@ from tests.fakes.outcomes import FailureCode
 
 
 class DiagnosticReportingTests(unittest.TestCase):
+    def test_overlapping_credentials_leave_no_fragments_in_admitted_reports(self):
+        """A replacement must not hide the start of another protected spelling."""
+        from provider_core.diagnostics import operator_redactor
+
+        acknowledged = acknowledge_start(record(), admission())
+        reporting = ReportingSettings()
+        secrets = ("LEFT-private-SHARED", "SHARED-RIGHT", "Bearer KNOWN")
+        text = "Check the axis.\nLEFT-private-SHARED-RIGHT and Bearer KNOWN-tail"
+        expected = "Check the axis.\n[redacted] and [redacted]"
+        with sensitivity(Sensitivity.PUBLIC):
+            error = DiagnosticError(t"{text}")
+
+        outcome = AnalysisFailure(
+            code=FailureCode.INTERPRETER_FAILED, message="Check the input.", error=error,
+            reporting=reporting, diagnostic_secrets=secrets,
+        )
+        bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting)
+        surfaces = (
+            outcome.evidence.content.decode(),
+            bound.job_text(acknowledged, outcome_summary=outcome.message),
+            json.dumps(bound.job_diagnostic(acknowledged)),
+        )
+        for surface in surfaces:
+            self.assertIn("Check the axis.", surface)
+            for fragment in ("LEFT-", "SHARED", "-RIGHT", "KNOWN", "-tail"):
+                self.assertNotIn(fragment, surface)
+
+        self.assertEqual(expected, operator_redactor(secrets=secrets)(text))
+
+    def test_echo_and_log_redaction_cover_repeated_and_quoted_matches(self):
+        from provider_core.diagnostic_text import without_echoes
+        from provider_core.diagnostics import operator_redactor
+
+        spelling = "axis-axis"
+        repeated = "axis-" * 4096 + "axis"
+        text = f"Check the units.\n{repeated}\tRetry."
+        redact = operator_redactor(secrets=(spelling, "password"))
+
+        self.assertEqual("Check the units.\n[redacted]\tRetry.", redact(text))
+        self.assertEqual("Check the units. [redacted] Retry.", without_echoes(text, (spelling, spelling)))
+        self.assertNotIn("PRIVATE", redact(r'password="quoted \"PRIVATE\" value"'))
+        self.assertEqual("[redacted]", redact(spelling * 4096))
+
+    def test_truncated_quoted_field_does_not_disclose_its_tail(self):
+        from provider_core.diagnostic_text import redact_credential_fields
+
+        for value in ('"private suffix', "'private suffix\\", r'"private \"suffix'):
+            self.assertEqual("Check units. token=[redacted]", redact_credential_fields(f"Check units. token={value}"))
+        self.assertEqual(
+            "token=[redacted] Check units.",
+            redact_credential_fields('token="private suffix" Check units.'),
+        )
+
     def test_flat_sources_project_separately_without_foreign_or_secret_values(self):
         acknowledged = acknowledge_start(record(), admission())
         reporting = ReportingSettings()
