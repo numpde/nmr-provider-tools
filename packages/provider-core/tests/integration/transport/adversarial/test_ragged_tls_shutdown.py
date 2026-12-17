@@ -257,6 +257,31 @@ class RejectedResponseShutdownTests(unittest.IsolatedAsyncioTestCase):
 
         await self.assert_rejected(fixed_response(encoded, headers=b"Content-Encoding: gzip\r\n"), decoded=True, primary=DecodedBodyRejected)
 
+    async def test_reset_during_local_close_is_not_a_peer_reset(self):
+        await self.assert_transient_close_failure(ConnectionResetError("local close"))
+
+    async def test_reset_during_unwrap_requires_socket_retirement_before_discovery_retry(self):
+        headers = b"".join((name + b": " + value + b"\r\n") for (name, value) in response_headers())
+        response = fixed_response(json.dumps(page()).encode(), headers=headers)
+        query = dict(analysis_kind_ref="nmr_predict", has_provider_execution_attempt=False, limit=1, cursor=None)
+
+        for tunnel in (False, True):
+            with self.subTest(tunnel=tunnel):
+                async with ShutdownPeer([response, response], tunnel=tunnel) as peer:
+                    peer.unwrap_failures.append(ConnectionResetError("peer reset"))
+                    client = api(peer.transport, peer.origin)
+
+                    with self.assertRaises(ApiFailure) as caught:
+                        await client.jobs(**query)
+
+                    self.assertEqual("tls_shutdown", caught.exception.cause.network_io.stage)
+                    self.assertTrue(all(sock.fileno() == -1 for sock in peer.raw_sockets))
+                    self.assertTrue(peer.transport.retirement_confirmed)
+                    self.assertTrue(client.can_retry_job_discovery(caught.exception))
+                    self.assertFalse(client.can_refresh_hello(caught.exception))
+                    self.assertEqual(1, len((await client.jobs(**query)).jobs))
+                    self.assertEqual(2, len(peer.requests))
+
     async def test_discovery_can_retry_after_tls_shutdown_deadline_and_socket_retirement(self):
         headers = b"".join((name + b": " + value + b"\r\n") for (name, value) in response_headers())
         response = fixed_response(json.dumps(page()).encode(), headers=headers)

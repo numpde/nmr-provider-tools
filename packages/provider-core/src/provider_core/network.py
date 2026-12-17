@@ -184,6 +184,7 @@ class OwnedNetworkBackend(httpcore.AsyncNetworkBackend):
         self._streams = set()
         self._proxy_socket = proxy_socket
         self.observation = NetworkIOObservation(configured_unix_path=proxy_socket)
+        self.peer_shutdown_failure = None
         self._pending_stage = None
 
     @contextmanager
@@ -340,7 +341,13 @@ class _OwnedStream(httpcore.AsyncNetworkStream):
 
                     # Only a successful raw close releases this owner;
                     # an EOF-shaped raw-close failure above must still fail.
-                    if (not peer_eof) or (failure is self._raw_close_failure):
+                    if failure is self._raw_close_failure:
+                        raise
+
+                    if not peer_eof:
+                        if self._network.observation.error is failure:
+                            self._network.peer_shutdown_failure = failure
+
                         raise
 
                     (

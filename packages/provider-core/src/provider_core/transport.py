@@ -498,17 +498,17 @@ class HttpTransport:
                 try:
                     await response.aclose()
                 except BaseException as failure:
-                    # Cancellation during TLS goodbye may already have closed
-                    # the raw socket. Keep the interruption as the operation's
-                    # outcome without inventing an unfinished resource owner.
+                    # A peer can reset during unwrap after a complete response.
+                    # Preserve that I/O error for the route owner only after
+                    # local closure succeeds. A failed close remains cleanup.
                     if (
-                        (isinstance(failure, asyncio.CancelledError)) and
                         (network is not None) and
-                        (network.retirement_confirmed)
+                        network.retirement_confirmed and
+                        (failure is network.peer_shutdown_failure) and
+                        (outcome.primary is None)
                     ):
-                        if outcome.primary is None:
-                            outcome.primary = failure
-                            outcome.network_failure = failure
+                        outcome.primary = failure
+                        outcome.network_failure = failure
                     else:
                         outcome.cleanup_failures.append(failure)
 

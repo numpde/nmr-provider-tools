@@ -39,6 +39,7 @@ class ShutdownPeer:
         self.raw_sockets = []
         self.raw_closers = []
         self.shutdown_started = asyncio.Event()
+        self.unwrap_failures = []
 
     async def __aenter__(self):
         self.stack = AsyncExitStack()
@@ -63,6 +64,9 @@ class ShutdownPeer:
 
         async def observe_shutdown(stream):
             self.shutdown_started.set()
+
+            if self.unwrap_failures:
+                raise self.unwrap_failures.pop(0)
 
             return await unwrap(stream)
 
