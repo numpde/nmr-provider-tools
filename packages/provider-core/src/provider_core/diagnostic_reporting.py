@@ -426,6 +426,11 @@ def _job_details(diagnostic: DiagnosticSnapshot, allowed, origins) -> str:
         current = replace(diagnostic, cause=None, context=None, children=(), locations=(), notes=())
         return render(current, allowed=allowed, origins=origins)
 
+    # The generic exception class adds no context to provider-authored prose.
+    # Keep specific error types and the full structured graph intact.
+    if diagnostic.error_type == "DiagnosticError":
+        diagnostic = replace(diagnostic, error_type=None)
+
     return render(visible(diagnostic), allowed=allowed, origins=origins)
 
 

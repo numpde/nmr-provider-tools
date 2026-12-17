@@ -945,7 +945,7 @@ class DiagnosticReportingTests(unittest.TestCase):
         bound = AttemptDiagnostic(acknowledged, diagnostic, reporting=reporting)
         text = bound.job_text(acknowledged, outcome_summary="Cannot interpret.")
         self.assertNotIn("QUOTE", text)
-        self.assertIn("Local input", text)
+        self.assertEqual("Local input.", text.splitlines()[1])
 
     def test_direct_interpreter_admits_only_the_selected_quote_without_its_source_graph(self):
         from provider_core.interpreter import ModelReportedInterpretationProblem
