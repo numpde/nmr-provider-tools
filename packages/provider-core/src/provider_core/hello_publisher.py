@@ -120,10 +120,10 @@ class HelloPublisher:
         self._announced = offerings
         self.withdrawal_required = bool(offerings)
 
+        log.info("API accepted Hello at %s with %d offerings", accepted.accepted_at, len(offerings))
+
         if self.on_accepted is not None:
             self.on_accepted(accepted)
-        else:
-            log.info("API accepted Hello at %s with %d offerings", accepted.accepted_at, len(offerings))
 
         if offerings and (offerings != previous_offerings) and not _has_licensing_hint(self.description):
             for offering in offerings:
@@ -146,6 +146,8 @@ class HelloPublisher:
         """
 
         async with self._publication:
+            failures = 0
+
             while not self.stopping.is_set():
                 try:
                     return await self._send(self.offerings())
@@ -158,6 +160,20 @@ class HelloPublisher:
                     seconds = self.retry_policy(failure)
 
                     require_positive_seconds(seconds)
+
+                    # Report the outage immediately and at doubling intervals.
+                    # A successful refresh ends this streak. Never log response text.
+                    failures += 1
+
+                    if failures.bit_count() == 1:
+                        status = failure.status
+
+                        log.warning(
+                            "Hello publication failed (consecutive failures %d, HTTP status %s). "
+                            "The publisher retries automatically unless stopped.",
+                            failures,
+                            status if status is not None else "unavailable",
+                        )
 
                     if retry_wait is None:
                         if failure.retry_after_seconds is not None:

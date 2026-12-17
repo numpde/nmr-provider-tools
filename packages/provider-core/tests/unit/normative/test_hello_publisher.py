@@ -111,6 +111,31 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
         with self.assertNoLogs("provider_core.hello_publisher", level="WARNING"):
             await publisher.refresh()
 
+    async def test_prolonged_hello_outage_keeps_sparse_warnings_and_a_verified_receipt_with_callback(self) -> None:
+        """Callbacks can reset policy state without hiding the server receipt."""
+        advertised = (AnalysisOffering("first", "PRIVATE_DESCRIPTION"),)
+        unavailable = reply(b"PRIVATE_RESPONSE", status=503)
+        transport = Transport(*([unavailable] * 10), reply(receipt()))
+        receipts = []
+        publisher = self.publisher(transport, lambda: advertised, asyncio.Event(), on_accepted=receipts.append)
+        publisher.retry_policy = fixed_hello_retry_policy(publisher.api, retry_seconds=2)
+        publisher.pause = AsyncMock(return_value=False)
+
+        with self.assertLogs("provider_core.hello_publisher", level="INFO") as messages:
+            accepted = await publisher.refresh()
+
+        self.assertEqual([accepted], receipts)
+        self.assertEqual(10, publisher.pause.await_count)
+        self.assertEqual(11, len(transport.calls))
+        self.assertEqual(["WARNING"] * 4 + ["INFO"], [record.levelname for record in messages.records])
+
+        for (failures, warning) in zip((1, 2, 4, 8), messages.output[:-1], strict=True):
+            self.assertIn(f"consecutive failures {failures}", warning)
+            self.assertIn("503", warning)
+
+        self.assertIn(str(accepted.accepted_at), messages.output[-1])
+        self.assertNotIn("PRIVATE", "".join(messages.output))
+
     async def test_worker_changes_during_send_replace_the_whole_snapshot_before_heartbeat(self) -> None:
         sent = asyncio.Event()
         acknowledge = asyncio.Event()
@@ -171,9 +196,11 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
         publisher = self.publisher(transport, lambda: offerings, stopping, description="Example", retry_policy=retry)
 
         try:
-            with self.assertNoLogs("provider_core.hello_publisher", level="WARNING"):
+            with self.assertLogs("provider_core.hello_publisher", level="WARNING") as warnings:
                 await publisher.refresh()
 
+            self.assertEqual(1, len(warnings.records))
+            self.assertIn("503", warnings.output[0])
             self.assertEqual(self.kinds(transport), [["first"], []])
             self.assertFalse(publisher.withdrawal_required)
         finally:
