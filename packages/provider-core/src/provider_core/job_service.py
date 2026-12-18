@@ -14,6 +14,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import partial
 import logging
 import json
 import secrets
@@ -39,11 +40,11 @@ from provider_core.execution import (
 
 from provider_core.delivery_worker import require_delivery_retry_settings
 from provider_core.failure_collection import FailureCollector
-from provider_core.hello_publisher import HelloPublisher
+from provider_core.hello_publisher import HelloPublisher, fixed_hello_retry_policy
 from provider_core.lifetime import ProviderLifetime
 from provider_core.ownership import AttemptClaims, LiveAttemptLimits, LiveCapacityFull, require_terminal_allowance
 from provider_core.policy_defaults import policy_default
-from provider_core.service_admission import require_admission_capacity, require_maximum_preparations
+from provider_core.service_admission import ServiceAdmissionSettings, require_admission_capacity, require_maximum_preparations
 from provider_core.process_host import ProcessExecutionHost
 from provider_core.process_signals import termination_signals
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
@@ -907,3 +908,46 @@ class JobService:
         """Use only the SDK operation name, never the retained Attempt or cause."""
         failure = details[-1]
         recovery_log.info("API operation recovered (%s).", failure.operation)
+
+
+def prepare_job_service(
+    service: dict,
+    *,
+    allowed_job_states: frozenset[str],
+) -> tuple[ServiceAdmissionSettings, Callable[..., JobService]]:
+    """Admit the standard service table before opening any scientific hosts.
+
+    The caller sizes offerings from the returned admission policy. Supply them
+    and the host, shutdown and reporting policies to the bound constructor.
+    """
+    admission = ServiceAdmissionSettings.from_config(service)
+    policy = JobServicePolicy(**service["policy"])
+    notices = {"on_retry": JobService.retry_notice, "on_recovered": JobService.recovery_notice}
+    observation = ObservationRecovery(**service["observation_recovery"], **notices)
+    condition = ConditionRecovery(**service["condition_recovery"], **notices)
+    initial_seconds = service["delivery_retry"]["initial_seconds"]
+    max_seconds = service["delivery_retry"]["max_seconds"]
+
+    require_execution_settings(
+        allowed_job_states=allowed_job_states,
+        poll_seconds=policy.observation_seconds,
+        task_settle_seconds=policy.settle_seconds,
+    )
+
+    require_delivery_retry_settings(initial_seconds, max_seconds)
+
+    factory = partial(
+        JobService,
+        limits=admission.limits,
+        maximum_preparations=admission.maximum_preparations,
+        policy=policy,
+        allowed_job_states=allowed_job_states,
+        delivery_retry_initial_seconds=initial_seconds,
+        delivery_retry_max_seconds=max_seconds,
+        observation_recovery=observation,
+        condition_recovery=condition,
+        new_hello_retry_policy=partial(fixed_hello_retry_policy, retry_seconds=observation.backoff_max_seconds),
+        on_hello_accepted=None,
+    )
+
+    return (admission, factory)

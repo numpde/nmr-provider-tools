@@ -1,7 +1,7 @@
 """A provider service preserves Attempt ordering and selected results through stop."""
 
 import asyncio
-from dataclasses import replace
+from dataclasses import asdict, replace
 import json
 from itertools import chain, repeat
 from typing import TYPE_CHECKING
@@ -23,13 +23,13 @@ from provider_core.transport import ExchangeFailed, HttpResponse
 from provider_core.execution import ConditionRecovery, ObservationRecovery
 from tests.fakes.attempts import observation, progress_response, start_response
 from tests.fakes.job_input import response
-from provider_core.job_service import JobOffering, JobService, JobServicePolicy, HostFailurePolicy
+from provider_core.job_service import JobOffering, JobService, JobServicePolicy, HostFailurePolicy, prepare_job_service
 from provider_core.ownership import LiveAttemptLimits, LiveCapacityFull
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.api import Transport, api, reply as api_reply, response_headers
 from tests.fakes.checkpoint_execution import RecordingDelivery, CausalDelivery
 from tests.fakes.controller import lifecycle_replies
-from tests.fakes.hello import receipt
+from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION, receipt
 from tests.fakes.job_feed import page
 from tests.fakes.job_service import JobApi, job_service
 from tests.fakes.live_analysis import LiveSession
@@ -114,7 +114,37 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         session.content = b"x" * 150000
         delivery = CausalDelivery()
 
-        service = job_service(
+        settings = {
+            "limits": asdict(LiveAttemptLimits(1, 262144, 262144, 65536)),
+            "maximum_preparations": 1,
+            "maximum_terminal_bytes": 262144,
+            "policy": {
+                "feed_seconds": 0.01,
+                "hello_seconds": 10,
+                "observation_seconds": 1,
+                "drain_retry_seconds": 0.02,
+                "settle_seconds": 1,
+                "start_window_seconds": 37,
+                "start_maximum_replays": 0,
+                "discovery_page_size": 7,
+            },
+            "delivery_retry": {"initial_seconds": 0.01, "max_seconds": 0.02},
+            "observation_recovery": {"gap_seconds": 90, "backoff_max_seconds": 0.02},
+            "condition_recovery": {"window_seconds": 90, "backoff_max_seconds": 0.02},
+        }
+
+        (admission, new_service) = prepare_job_service(settings, allowed_job_states=frozenset({"open"}))
+        settings["delivery_retry"]["initial_seconds"] = 1
+
+        with self.assertRaisesRegex(ValueError, "initial_seconds"):
+            prepare_job_service(settings, allowed_job_states=frozenset({"open"}))
+
+        service = new_service(
+            provider_ref="provider:example",
+            display_name="Test provider",
+            description=EXAMPLE_PROVIDER_DESCRIPTION,
+            host_failure_policy=HostFailurePolicy.STOP,
+            pre_start_delay_seconds=None,
             offerings=(
                 JobOffering(
                     announcement=AnalysisOffering("nmr_predict", "Test science"),
@@ -122,19 +152,8 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                     consumer_id="test-provider",
                     generation="one",
                     new_session=lambda: session,
-                    maximum_terminal_bytes=262144,
+                    maximum_terminal_bytes=admission.maximum_terminal_bytes,
                 ),
-            ),
-            limits=LiveAttemptLimits(1, 262144, 262144, 65536),
-            policy=JobServicePolicy(
-                0.01,
-                10,
-                1,
-                0.02,
-                1,
-                start_window_seconds=37,
-                start_maximum_replays=0,
-                discovery_page_size=7,
             ),
             new_api=fixture.new_api,
             new_delivery=lambda: delivery,

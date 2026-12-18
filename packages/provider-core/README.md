@@ -1565,17 +1565,23 @@ count remains bounded to zero or one by the SDK's same-request START safety
 rule, and the page size must fit the API's discovery limit. Existing five
 positional `JobServicePolicy` intervals remain valid.
 
-Provider startup decodes that section from its existing configuration capture:
+For deployments with fixed Hello retries, validate the service table before
+opening hosts. Use the existing startup snapshot.
 
 ```python
+from provider_core.job_service import prepare_job_service
+
 configuration = ConfigurationSnapshot.load(config)
 service = configuration.document["service"]
-admission = ServiceAdmissionSettings.from_config(service)
-policy = JobServicePolicy(**service["policy"])
+admission, new_service = prepare_job_service(
+    service, allowed_job_states=frozenset(service["allowed_job_states"]),
+)
 ```
 
-Pass `policy` to `JobService` and `admission.maximum_terminal_bytes` to each
-`JobOffering`. There is no separate policy file read during Job admission.
+Pass `admission.maximum_terminal_bytes` to each `JobOffering`. Call `new_service`
+with the offerings, clients, identity, host failure policy, stop signals and
+reporting settings. The bound constructor uses the observation backoff maximum
+for authorized Hello retries. For custom recovery, use `JobService` directly.
 The packaged [defaults.toml](src/provider_core/defaults.toml) is part of the
 SDK wheel and cold proxy bundle. It preserves library constructor behavior
 when a caller omits an optional override. Operator configuration still enters
