@@ -28,6 +28,7 @@ from hub.artifacts import copy_input as copy_input, digest as digest
 from hub.complete_environment import export_wheels as export_wheels, wheel_destinations as wheel_destinations
 
 from hub.work import (
+    latest_success,
     read_image_id,
     read_record,
     run_lock,
@@ -1355,22 +1356,17 @@ def current_build_image(
             borrowed_matches = True
 
             for (name, producer) in current_service.get('x-build-inputs', {}).items():
-                producer_runs = [
-                    retained_run
-                    for retained_run in retained_runs.values()
-                    if retained_run.successful_for(
-                        operation_name=producer['operation'],
-                        engine_endpoint=engine_endpoint,
-                        profile_name=producer['profile'],
-                    )
-                ]
+                selected_producer_run = latest_success(
+                    retained_runs,
+                    operation_name=producer['operation'],
+                    engine_endpoint=engine_endpoint,
+                    profile_name=producer['profile'],
+                )
 
-                if not producer_runs:
+                if selected_producer_run is None:
                     borrowed_matches = False
 
                     break
-
-                selected_producer_run = max(producer_runs, key=lambda retained_run: retained_run.completion_order)
 
                 producer_path = PurePosixPath(producer['path'])
 
