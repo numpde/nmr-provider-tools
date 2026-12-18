@@ -6,7 +6,7 @@ import json
 import unittest
 from unittest.mock import Mock
 
-from nmr_diagnostics import DiagnosticSnapshot
+from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot
 from provider_core.chat_errors import ChatFailed
 from provider_core.conversation_errors import ConversationFailed
 from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
@@ -71,9 +71,10 @@ class FullUntilReleased(RecordingDelivery):
 
 
 class DeliveryExecutionTests(unittest.IsolatedAsyncioTestCase):
-    async def test_direct_service_advice_is_delivered_once_with_source_and_diagnostic_identity(self) -> None:
-        """Preserve the operator evidence and separate input detail when advice stands alone."""
-        for with_source in (False, True):
+    async def test_service_advice_is_delivered_once_with_source_and_diagnostic_identity(self) -> None:
+        """Keep provider and input facts when the summary already carries the service advice."""
+
+        for (wrapped, with_source) in ((False, False), (False, True), (True, True)):
             (store, acknowledged, claim) = await live_attempt()
             (session, delivery) = (CheckpointSession(store), RecordingDelivery())
             reporting = ReportingSettings.from_config({
@@ -82,10 +83,16 @@ class DeliveryExecutionTests(unittest.IsolatedAsyncioTestCase):
             source = AttemptDiagnostic(acknowledged, DiagnosticSnapshot.from_message("One spectrum."), reporting=reporting)
             rejected = ChatFailed("invalid_tool_carrier", "PRIVATE-REPLY")
             failed = InterpretationFailed(((1, ConversationFailed("No successor", cause=rejected)),), ())
+            failure = failed
+
+            if wrapped:
+                failure = DiagnosticError("Could not select the requested region.")
+                failure.__cause__ = failed
+
             session.preparation = AnalysisFailure(
                 code=FailureCode.INTERPRETER_FAILED,
-                message="Check your input.",
-                error=failed,
+                message="Prediction did not run.",
+                error=failure,
                 reporting=reporting,
                 input_diagnostics=(source,) if with_source else (),
             )
@@ -95,9 +102,14 @@ class DeliveryExecutionTests(unittest.IsolatedAsyncioTestCase):
             (delivered,) = delivery.delivery_outcomes
             body = json.loads(delivered.body)
             diagnostic_ref = session.preparation.error.occurrence
-            expected = [failed.job_advice]
+            expected = [f"{failed.job_advice} Prediction did not run." if wrapped else failed.job_advice]
+
             if with_source:
                 expected.append("One spectrum.")
+
+            if wrapped:
+                expected.append("Could not select the requested region.")
+
             self.assertEqual([*expected, f"{diagnostic_ref=}"], body["failure_message"].splitlines())
             self.assertIn("ChatFailed", {node["error_type"] for node in body["failure_diagnostic"]["nodes"]})
             self.assertNotIn(b"PRIVATE-REPLY", delivered.body)

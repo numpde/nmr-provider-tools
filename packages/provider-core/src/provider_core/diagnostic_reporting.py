@@ -409,10 +409,27 @@ def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_catego
     return (captured_diagnostic, protected_diagnostic)
 
 
-def _job_details(diagnostic: DiagnosticSnapshot, allowed, origins) -> str:
+def _job_details(
+    diagnostic: DiagnosticSnapshot,
+    allowed: frozenset[Sensitivity],
+    origins: frozenset[str],
+    *,
+    explained: bool,
+) -> str:
     """Present the interpreter's current explanation, never a transcript of past visits."""
+
+    # Summary selection stops at the first interpreter on the explicit cause
+    # chain. Never suppress an independent input, context or sibling report.
+    covered = diagnostic if explained else None
+
+    while (covered is not None) and (covered.error_type != "InterpretationFailed"):
+        covered = covered.cause
+
+    if covered is diagnostic:
+        return ""
+
     def visible(node):
-        if node is None:
+        if (node is None) or (node is covered):
             return None
 
         if node.error_type == "ModelReportedInterpretationProblem":
@@ -639,26 +656,29 @@ class AttemptDiagnostic:
         primary_failure_explained: bool = False,
         maximum_characters: int = MAX_OUTCOME_TEXT_CHARACTERS,
     ) -> str:
-        """Render retained evidence using the Job categories and source checks."""
+        """Render retained evidence using the Job categories and source checks.
+
+        Pass the summary and primary_failure_explained from the same AnalysisFailure.
+        A standalone summary makes no claim to cover a retained cause.
+        """
         self._require_owner(acknowledged_attempt)
         diagnostic_ref = self.failure_snapshot.occurrence
         identity_suffix = "\n" + f"{diagnostic_ref=}"
         maximum_characters = min(maximum_characters, MAX_OUTCOME_TEXT_CHARACTERS)
         summary = self._redact(outcome_summary)
 
-        # A direct service explanation can stand alone. Keep independently
-        # admitted input facts and the original occurrence in either case.
-        sources = self.input_diagnostics if primary_failure_explained else (*self.input_diagnostics, self)
         details = []
 
-        for source in sources:
-            details.append(
-                _job_details(
-                    source.failure_snapshot.redacted(self._redact),
-                    self.disclosure_settings.job_categories,
-                    source._origins(),
-                )
+        for source in (*self.input_diagnostics, self):
+            detail = _job_details(
+                source.failure_snapshot.redacted(self._redact),
+                self.disclosure_settings.job_categories,
+                source._origins(),
+                explained=(source is self) and primary_failure_explained,
             )
+
+            if detail:
+                details.append(detail)
 
             if sum(map(len, details)) >= maximum_characters:
                 break

@@ -75,7 +75,7 @@ def select_job_summary(error: object, provider_summary: str) -> tuple[str, bool]
             if current is error:
                 return (current.job_advice, True)
 
-            return (f"{current.job_advice} {provider_summary}", False)
+            return (f"{current.job_advice} {provider_summary}", True)
 
         seen.add(id(current))
         current = BaseException.__cause__.__get__(current)

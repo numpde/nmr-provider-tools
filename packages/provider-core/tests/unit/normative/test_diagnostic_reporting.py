@@ -928,10 +928,18 @@ class DiagnosticReportingTests(unittest.TestCase):
                 # NMRNet and NMRPeak select text before freezing provider-owned evidence.
                 self.assertEqual(outcome.message, job_summary(failure_report, "Check the input."))
                 bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=outcome.reporting)
-                message = bound.job_text(acknowledged, outcome_summary=outcome.message)
+
+                message = bound.job_text(
+                    acknowledged,
+                    outcome_summary=outcome.message,
+                    primary_failure_explained=outcome.primary_failure_explained,
+                )
+
                 self.assertIn("Check the input." if recovered else explanation, message.splitlines()[0])
                 if recovered:
                     self.assertNotIn(explanation, message)
+                else:
+                    self.assertEqual(1, message.count(explanation))
                 self.assertNotIn("PRIVATE-RESPONSE", message)
                 self.assertNotIn("PRIVATE-RESPONSE", json.dumps(bound.job_diagnostic(acknowledged)))
 
@@ -976,8 +984,16 @@ class DiagnosticReportingTests(unittest.TestCase):
                 code=FailureCode.INTERPRETER_FAILED, message="Prediction did not start.", error=error, reporting=reporting,
             )
             bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting)
-            text = bound.job_text(acknowledged, outcome_summary=outcome.message)
+
+            text = bound.job_text(
+                acknowledged,
+                outcome_summary=outcome.message,
+                primary_failure_explained=outcome.primary_failure_explained,
+            )
+
             self.assertIn("HTTPS exchange", "\n".join(text.splitlines()[:3]))
+            self.assertEqual(1, text.count("HTTPS exchange"))
+            self.assertIn("No interpreter available.", text)
             self.assertNotIn("operator locations withheld", text)
             self.assertLess(len(text), 512)
             self.assertIn("Prediction did not start.", text)
