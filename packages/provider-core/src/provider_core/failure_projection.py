@@ -58,11 +58,17 @@ def current_model_report(error):
 
 
 def job_summary(error: object, provider_summary: str) -> str:
-    """Return text for providers that freeze their own failure evidence."""
+    """Return standalone text. AnalysisFailure selects its own summary before capture."""
+
     return select_job_summary(error, provider_summary)[0]
 
 
-def select_job_summary(error: object, provider_summary: str) -> tuple[str, bool]:
+def select_job_summary(
+    error: object,
+    provider_summary: str,
+    *,
+    service_context: str | None = None,
+) -> tuple[str, bool]:
     """Select the summary and whether it already explains the primary failure."""
     current = error
     seen = set()
@@ -72,10 +78,13 @@ def select_job_summary(error: object, provider_summary: str) -> tuple[str, bool]
             if not current.job_advice:
                 break
 
-            if current is error:
-                return (current.job_advice, True)
+            if (service_context is None) and (current is not error):
+                service_context = provider_summary
 
-            return (f"{current.job_advice} {provider_summary}", True)
+            if service_context:
+                return (f"{current.job_advice} {service_context}", True)
+
+            return (current.job_advice, True)
 
         seen.add(id(current))
         current = BaseException.__cause__.__get__(current)

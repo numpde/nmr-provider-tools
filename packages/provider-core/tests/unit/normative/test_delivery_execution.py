@@ -9,7 +9,7 @@ from unittest.mock import Mock
 from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot
 from provider_core.chat_errors import ChatFailed
 from provider_core.conversation_errors import ConversationFailed
-from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
+from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings, capture_diagnostic
 from provider_core.interpreter import InterpretationFailed
 from provider_core.analysis import AnalysisFailure
 from provider_core.attempt_record import TerminalOperation
@@ -74,7 +74,12 @@ class DeliveryExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_service_advice_is_delivered_once_with_source_and_diagnostic_identity(self) -> None:
         """Keep provider and input facts when the summary already carries the service advice."""
 
-        for (wrapped, with_source) in ((False, False), (False, True), (True, True)):
+        for (wrapped, with_source, capture) in (
+            (False, False, None),
+            (False, True, None),
+            (True, True, None),
+            (True, True, capture_diagnostic),
+        ):
             (store, acknowledged, claim) = await live_attempt()
             (session, delivery) = (CheckpointSession(store), RecordingDelivery())
             reporting = ReportingSettings.from_config({
@@ -91,8 +96,10 @@ class DeliveryExecutionTests(unittest.IsolatedAsyncioTestCase):
 
             session.preparation = AnalysisFailure(
                 code=FailureCode.INTERPRETER_FAILED,
-                message="Prediction did not run.",
+                message="Prediction did not run." if capture is None else "Check the input.",
                 error=failure,
+                capture=capture,
+                service_context="Prediction did not run." if capture is not None else None,
                 reporting=reporting,
                 input_diagnostics=(source,) if with_source else (),
             )

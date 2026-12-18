@@ -10,6 +10,7 @@ from provider_core.container_guard import require_container
 
 require_container()
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import auto
 from typing import Protocol
@@ -74,6 +75,10 @@ class AnalysisFailure:
     not replace the typed diagnostic or grant permission to publish those bytes.
     Input owners may retain flat source views after checking current-Job
     membership. Execution binds those same views to its acknowledged Attempt.
+    Supply a capture function when the provider needs a custom snapshot.
+    Core selects service advice on the same native failure before capture.
+    The optional service context states what did not run when that advice
+    replaces the provider's fallback message.
     """
 
     code: ErrorCode
@@ -91,6 +96,8 @@ class AnalysisFailure:
         code: ErrorCode,
         message: LiteralString,
         error: BaseException | DiagnosticSnapshot,
+        capture: Callable[[BaseException], DiagnosticSnapshot] | None = None,
+        service_context: LiteralString | None = None,
         reporting: ReportingSettings | None = None,
         diagnostic_secrets=(),
         evidence: ProtectedEvidence | None = None,
@@ -101,6 +108,9 @@ class AnalysisFailure:
         require_instance(code, ErrorCode)
         require_failure_code(code.value)
         require_type(message, str)
+
+        if service_context is not None:
+            require_type(service_context, str)
 
         if evidence is not None:
             require_type(evidence, ProtectedEvidence)
@@ -117,11 +127,14 @@ class AnalysisFailure:
                 raise ValueError("Input diagnostics must use the operation's disclosure categories")
 
         source_secrets = tuple(secret for source in input_diagnostics for secret in source.diagnostic_secrets)
+        (summary, primary_failure_explained) = select_job_summary(error, message, service_context=service_context)
         (captured, diagnostic_evidence) = admit_diagnostic(
-            error, reporting=reporting, diagnostic_secrets=(*diagnostic_secrets, *source_secrets),
+            error,
+            capture=capture,
+            reporting=reporting,
+            diagnostic_secrets=(*diagnostic_secrets, *source_secrets),
         )
 
-        (summary, primary_failure_explained) = select_job_summary(error, message)
         object.__setattr__(self, "code", code)
         object.__setattr__(self, "message", summary)
         object.__setattr__(self, "primary_failure_explained", primary_failure_explained)

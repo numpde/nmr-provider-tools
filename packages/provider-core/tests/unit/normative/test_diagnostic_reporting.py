@@ -925,7 +925,7 @@ class DiagnosticReportingTests(unittest.TestCase):
                         {"logging": {"level": "INFO"}, "diagnostics": {"job": ["public", "input", "external"]}}
                     ),
                 )
-                # NMRNet and NMRPeak select text before freezing provider-owned evidence.
+                # Standalone summaries agree with the selection used at delivery.
                 self.assertEqual(outcome.message, job_summary(failure_report, "Check the input."))
                 bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=outcome.reporting)
 
@@ -979,9 +979,18 @@ class DiagnosticReportingTests(unittest.TestCase):
         sibling = replace(sibling, cause=snapshot(refusal))
         frozen = replace(snapshot(unavailable), children=(sibling,))
 
-        for error in (frozen, wrapper):
+        def capture(failure: BaseException) -> DiagnosticSnapshot:
+            self.assertIs(failure, unavailable)
+
+            return frozen
+
+        for (error, custom_capture) in ((frozen, None), (wrapper, None), (unavailable, capture)):
             outcome = AnalysisFailure(
-                code=FailureCode.INTERPRETER_FAILED, message="Prediction did not start.", error=error, reporting=reporting,
+                code=FailureCode.INTERPRETER_FAILED,
+                message="Prediction did not start.",
+                error=error,
+                capture=custom_capture,
+                reporting=reporting,
             )
             bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=reporting)
 
@@ -993,11 +1002,55 @@ class DiagnosticReportingTests(unittest.TestCase):
 
             self.assertIn("HTTPS exchange", "\n".join(text.splitlines()[:3]))
             self.assertEqual(1, text.count("HTTPS exchange"))
+
+            if custom_capture is not None:
+                self.assertIn("HTTPS exchange", text.splitlines()[0])
+                self.assertEqual(frozen.occurrence, outcome.error.occurrence)
+                self.assertIn("InterpretationFailed", json.dumps(bound.job_diagnostic(acknowledged)))
+
             self.assertIn("No interpreter available.", text)
             self.assertNotIn("operator locations withheld", text)
             self.assertLess(len(text), 512)
             self.assertIn("Prediction did not start.", text)
             self.assertNotIn("Earlier model report", text)
+
+    def test_failed_custom_capture_preserves_the_service_remedy_and_occurrence(self) -> None:
+        """A capture failure cannot replace the outcome or publish its own exception text."""
+        from provider_core.chat_errors import ChatFailed
+        from provider_core.conversation_errors import ConversationFailed
+
+        def unavailable_capture(failure: BaseException) -> DiagnosticSnapshot:
+            self.assertIs(failure, exhausted)
+
+            raise OSError("PRIVATE-CAPTURE")
+
+        acknowledged = acknowledge_start(record(), admission())
+        rejected = ChatFailed("http_status", "PRIVATE-RESPONSE")
+        exhausted = InterpretationFailed(((1, ConversationFailed("No successor", cause=rejected)),), ())
+        outcome = AnalysisFailure(
+            code=FailureCode.INTERPRETER_FAILED,
+            message="Check the input.",
+            service_context="Prediction did not run.",
+            error=exhausted,
+            capture=unavailable_capture,
+            reporting=ReportingSettings(),
+        )
+
+        bound = AttemptDiagnostic(acknowledged, outcome.error, reporting=outcome.reporting)
+
+        text = bound.job_text(
+            acknowledged,
+            outcome_summary=outcome.message,
+            primary_failure_explained=outcome.primary_failure_explained,
+        )
+
+        self.assertEqual(1, text.count("interpretation service rejected"))
+        self.assertIn("Prediction did not run.", text)
+        self.assertNotIn("Check the input.", text)
+        self.assertIn("Diagnostic capture unavailable", text)
+        self.assertTrue(outcome.error.omitted)
+        self.assertIn(outcome.error.occurrence, text)
+        self.assertNotIn("PRIVATE", text)
 
     def test_foreign_and_historical_model_claims_are_never_current_advice(self):
         from provider_core.interpreter import ModelReportedInterpretationProblem

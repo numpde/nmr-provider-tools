@@ -10,6 +10,7 @@ from provider_core.container_guard import require_container
 
 require_container()
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 import os
 import re
@@ -38,7 +39,7 @@ from provider_core.attempt_record import AcknowledgedAttempt, MAX_EVIDENCE_BYTES
 from provider_core.policy_defaults import policy_default
 from provider_core.diagnostic_text import require_logging_namespaces
 from provider_core.startup_file import read_startup_file
-from provider_core.type_requirements import require_type
+from provider_core.type_requirements import require_instance, require_type
 from provider_core.validation.upstream.nmr.v1.attempt_request import MAX_OUTCOME_TEXT_CHARACTERS
 
 from provider_core.validation.upstream.nmr.v1.failure_diagnostic import (
@@ -256,6 +257,7 @@ def _owned_native_details(reported_failure):
 def admit_diagnostic(
     reported_failure: BaseException | DiagnosticSnapshot,
     *,
+    capture: Callable[[BaseException], DiagnosticSnapshot] | None = None,
     reporting: ReportingSettings | None = None,
     diagnostic_secrets=(),
 ) -> tuple[DiagnosticSnapshot, ProtectedEvidence]:
@@ -279,6 +281,7 @@ def admit_diagnostic(
 
     return _capture_diagnostic(
         reported_failure,
+        capture=capture,
         diagnostic_secrets=diagnostic_secrets,
         retained_categories=retained_categories
     )
@@ -342,12 +345,14 @@ def _snapshot_native_failure(failure: BaseException, *, redact) -> DiagnosticSna
     return captured
 
 
-def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_categories):
+def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_categories, capture=None):
     from provider_core.diagnostics import operator_redactor
 
     credential_redactor = operator_redactor(secrets=diagnostic_secrets)
 
-    if not isinstance(reported_failure, BaseException):
+    if capture is not None:
+        require_instance(reported_failure, BaseException)
+    elif not isinstance(reported_failure, BaseException):
         require_type(reported_failure, DiagnosticSnapshot)
 
     captured_diagnostic = None
@@ -356,7 +361,11 @@ def _capture_diagnostic(reported_failure, *, diagnostic_secrets, retained_catego
         from provider_core.conversation_errors import ToolRejected
         from provider_core.payload import PayloadRejected
 
-        if type(reported_failure) is DiagnosticSnapshot:
+        if capture is not None:
+            captured_diagnostic = capture(reported_failure)
+
+            require_type(captured_diagnostic, DiagnosticSnapshot)
+        elif type(reported_failure) is DiagnosticSnapshot:
             captured_diagnostic = reported_failure
         elif type(reported_failure) is PayloadRejected:
             # Its codec-owned message/ref survives even if native cause capture fails.
