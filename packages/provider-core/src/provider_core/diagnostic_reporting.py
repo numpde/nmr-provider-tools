@@ -232,21 +232,10 @@ def _owned_native_details(reported_failure):
     source_references = []
 
     for (fact_name, fact_value) in failure_facts.items():
-        if (
-            (fact_name == "message") or
-            (
-                fact_name.startswith("endpoint_error_") and (fact_name != "endpoint_error_unverified")
-            )
-        ):
-            continue
-
         if fact_name in {"job_ref", "execution_attempt_ref"}:
             source_references.append((fact_name, fact_value))
         else:
             operational_facts.append((fact_name, fact_value))
-
-    if (not operational_facts) and (not source_references):
-        return None
 
     operator_facts = Sensitive(tuple(operational_facts), Sensitivity.OPERATOR)
     source_facts = Sensitive(tuple(source_references), Sensitivity.INPUT)

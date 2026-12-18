@@ -11,7 +11,7 @@ from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sens
 
 from provider_core.api_errors import ApiFailure
 from provider_core.attempt_record import ProtectedEvidence, acknowledge_start
-from provider_core.analysis import AnalysisSuccess
+from provider_core.analysis import AnalysisOutcomeUnresolved, AnalysisSuccess
 from provider_core.payload import EncodedPayload
 from tests.fakes.outcomes import BytesCodec
 from provider_core.delivery_worker import DeliveryWorkerFailed
@@ -216,6 +216,12 @@ class CoreFailureProjectionTests(unittest.TestCase):
 
         evidence = failure_evidence(error, secrets=())
 
+        with patch.object(ExecutionStopGraceExpired, "__str__", side_effect=AssertionError("Rendered omitted prose")):
+            facts = owned_details(error, include_message=False)
+
+        self.assertEqual({}, owned_details(AnalysisOutcomeUnresolved("PRIVATE"), include_message=False))
+        self.assertNotIn("message", facts)
+        self.assertEqual("operation", facts["operation_id"])
         self.assertEqual("operation", evidence["operation_id"])
         self.assertEqual(60, evidence["execution_stop_request_seconds"])
         self.assertEqual(10, evidence["execution_stop_grace_seconds"])
@@ -557,6 +563,14 @@ class CoreFailureProjectionTests(unittest.TestCase):
         failure = ChatFailed("exchange_failed", "Cannot complete this model exchange", cause=exchange)
 
         self.assertNotIn("status", owned_details(failure))
+
+        failure.endpoint_error = {"message": "EXTERNAL_CANARY"}
+
+        self.assertEqual("EXTERNAL_CANARY", owned_details(failure)["endpoint_error_message"])
+        self.assertEqual(
+            {"reason": "exchange_failed", "endpoint_error_unverified": True},
+            owned_details(failure, include_message=False),
+        )
 
         exchange.response_head = HttpResponseHead(
             429,

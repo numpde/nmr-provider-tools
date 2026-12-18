@@ -260,6 +260,7 @@ def owned_relationships(error):
 def owned_details(error, *, include_message=True):
     """Return fresh scalar facts for protected, redacted consumer reporting.
 
+    Without include_message, omit owner prose and unverified endpoint text.
     Only exact reviewed owner types may provide text/fields. Received metadata
     says nothing about durable acceptance; transport correlation keeps its own
     header admission. Redaction and display truncation remain with the consumer.
@@ -278,87 +279,32 @@ def owned_details(error, *, include_message=True):
 
     kind = _owner(error)
 
-    if kind == "provider_core.scientific_call.ExecutionStopGraceExpired":
-        # diagnostic-flow: allow-message-field-stringification -- Exact execution-owner prose accompanies its retained operation and timing facts only in protected operator evidence; proof=packages/provider-core/tests/unit/normative/test_failure_projection.py::CoreFailureProjectionTests.test_execution_stop_grace_retains_operation_and_allowances
-        return {
-            "message": str(error),
-            "operation_id": error.operation.operation_id,
-            "execution_stop_request_seconds": error.execution_stop_request_seconds,
-            "execution_stop_grace_seconds": error.execution_stop_grace_seconds,
-        }
-
     if kind == "provider_core.analysis.AnalysisOutcomeUnresolved":
-        return {"message": "No publishable analysis outcome was established; retain this Attempt."}
+        return {"message": "No publishable analysis outcome was established; retain this Attempt."} if include_message else {}
 
-    if kind not in (
-        "provider_core.validation.upstream.nmr.v1.credential.CredentialRejected",
-        "provider_core.analysis.ObservedWorkerCrash",
-        "provider_core.scientific_call.AdmissionRejected",
-        "provider_core.api_errors.ApiFailure",
-        "provider_core.controller.ControllerFailed",
-        "provider_core.controller.ControllerRefused",
-        "provider_core.execution.ExecutionFailed",
-        "provider_core.execution.ExecutionRefused",
-        "provider_core.execution.ExecutionStopped",
-        "provider_core.execution.ExecutionStopRequested",
-        "provider_core.execution.ObservationGapExpired",
-        "provider_core.execution.ConditionRecoveryExpired",
-        "provider_core.ownership.OwnershipRefused",
-        "provider_core.ownership.LiveCapacityFull",
-        "provider_core.lifetime.LifetimeRefused",
-        "provider_core.starting.StartFailed",
-        "provider_core.starting.StartRefused",
-        "provider_core.chat_errors.ChatFailed",
-        "provider_core.conversation_errors.ConversationFailed",
-        "provider_core.interpreter.InterpretationFailed",
-        "provider_core.interpreter.InterpretationInputRejected",
-        "provider_core.conversation.ConversationRetirementFailed",
-        "provider_core.conversation_errors.ToolRejected",
-        "provider_core.upload_file.UploadFailed",
-        "provider_core.upload_workspace.UploadWorkspaceExpired",
-        "provider_core.upload_workspace.UploadWorkspaceExpiryFailed",
-        "provider_core.uploads.UploadRecoveryExhausted",
-        "provider_core.upload_file.UploadInputRejected",
-        "provider_core.upload_file.UploadFileReadFailed",
-        "provider_core.transport_errors.ExchangeFailed",
-        "provider_core.runner_protocol.LifecycleRejected",
-        "provider_core.decoded_body.DecodedBodyRejected",
-        "provider_core.runner_protocol.RetirementUnconfirmed",
-        "provider_core.delivery_client.DeliveryRejected",
-        "provider_core.delivery_ipc.DeliveryRequestRejected",
-        "provider_core.delivery_client.DeliveryUnavailable",
-        "provider_core.delivery_store.DeliveryConflict",
-        "provider_core.delivery_store.DeliveryFull",
-        "provider_core.delivery_store.DeliveryInventoryUnavailable",
-        "provider_core.delivery_store.DeliveryStorageFailed",
-        "provider_core.delivery_worker.DeliveryWorkerFailed",
-        "provider_core.startup_file.StartupFileRejected",
-        "provider_core.api_config.ApiConfigurationRejected",
-        "provider_core.delivery_config.DeliveryConfigurationRejected",
-        "provider_core.deployment_errors.BindingDefinitionRejected",
-        "provider_core.deployment_errors.RouteProjectionRejected",
-    ):
-        return {}
+    details = {}
 
-    # Shared snapshots already own classified prose. Their scalar projection
-    # must not stringify an old unreviewed message merely to discard it later.
-    # diagnostic-flow: allow-message-field-stringification -- The closed exact-owner registry supplies protected legacy operator prose; source-bound shared capture explicitly disables it; proof=packages/provider-core/tests/unit/normative/test_failure_projection.py::CoreFailureProjectionTests.test_reviewed_owner_message_is_separate_from_unreviewed_cause_text
-    details = {"message": str(error)} if include_message else {}
+    if kind == "provider_core.scientific_call.ExecutionStopGraceExpired":
+        details.update(
+            operation_id=error.operation.operation_id,
+            execution_stop_request_seconds=error.execution_stop_request_seconds,
+            execution_stop_grace_seconds=error.execution_stop_grace_seconds,
+        )
 
-    if kind == "provider_core.scientific_call.AdmissionRejected":
+    elif kind == "provider_core.scientific_call.AdmissionRejected":
         details["admission_code"] = error.refusal.code.value
 
-    if kind == "provider_core.decoded_body.DecodedBodyRejected":
+    elif kind == "provider_core.decoded_body.DecodedBodyRejected":
         details["reason"] = error.reason
 
-    if kind == "provider_core.interpreter.InterpretationFailed":
+    elif kind == "provider_core.interpreter.InterpretationFailed":
         # Preserve allocation facts from the owner without inventing a causal
         # role for generic group edges or copying unreviewed endpoint prose.
         details["failed_model_visits"] = tuple(visit for (visit, _) in error.failures)
 
         details["correction_locations"] = tuple((visit, turn) for (visit, turn, _) in error.correction_failures)
 
-    if kind == "provider_core.analysis.ObservedWorkerCrash":
+    elif kind == "provider_core.analysis.ObservedWorkerCrash":
         details.update(
             {
                 "phase": error.phase,
@@ -369,20 +315,20 @@ def owned_details(error, *, include_message=True):
             }
         )
 
-    if kind == "provider_core.delivery_client.DeliveryUnavailable":
+    elif kind == "provider_core.delivery_client.DeliveryUnavailable":
         details["status"] = error.status
 
-    if kind == "provider_core.delivery_worker.DeliveryWorkerFailed":
+    elif kind == "provider_core.delivery_worker.DeliveryWorkerFailed":
         details["api_receipt_received"] = error.api_receipt_received
 
-    if kind == "provider_core.runner_protocol.LifecycleRejected":
+    elif kind == "provider_core.runner_protocol.LifecycleRejected":
         if error.returncode is not None:
             details["returncode"] = error.returncode
 
         if error.scratch_released is not None:
             details["scratch_released"] = error.scratch_released
 
-    if kind == "provider_core.api_errors.ApiFailure":
+    elif kind == "provider_core.api_errors.ApiFailure":
         details.update(
             operation=error.operation,
             status=error.status,
@@ -392,36 +338,31 @@ def owned_details(error, *, include_message=True):
             attempt_mutation_may_have_committed=error.attempt_mutation_may_have_committed,
         )
 
-    if (
-        (kind == "provider_core.execution.ExecutionFailed") and
-        (
-            _owner(error.attempt) == "provider_core.attempt_record.AcknowledgedAttempt"
-        )
-    ):
-        details.update(
-            job_ref=error.attempt.admission.job_ref,
-            execution_attempt_ref=error.attempt.admission.execution_attempt_ref,
-            delivery_acceptance_received=(error.delivery_acceptance is not None),
-        )
-
-    if kind == "provider_core.execution.ObservationGapExpired":
+    elif kind == "provider_core.execution.ObservationGapExpired":
         details.update(
             gap_seconds=error.gap_seconds,
             read_started=error.read_started,
             observation_pending=error.observation_pending,
         )
 
-    if kind == "provider_core.execution.ConditionRecoveryExpired":
+    elif kind == "provider_core.execution.ConditionRecoveryExpired":
         details.update(window_seconds=error.window_seconds, phase=error.phase, condition_code=error.condition_code)
 
-    if kind == "provider_core.execution.ExecutionFailed":
+    elif kind == "provider_core.execution.ExecutionFailed":
+        if _owner(error.attempt) == "provider_core.attempt_record.AcknowledgedAttempt":
+            details.update(
+                job_ref=error.attempt.admission.job_ref,
+                execution_attempt_ref=error.attempt.admission.execution_attempt_ref,
+                delivery_acceptance_received=(error.delivery_acceptance is not None),
+            )
+
         # Historical failure age is not a live claim or worker-readiness check.
         details["failure_age_seconds"] = time.monotonic() - error.observed_at
 
         details["outcome_in_memory"] = (error.outcome is not None)
         details["condition_receipt_received"] = (error.condition_receipt is not None)
 
-    if kind in (
+    elif kind in (
         "provider_core.upload_file.UploadFailed",
         "provider_core.upload_file.UploadInputRejected",
         "provider_core.uploads.UploadRecoveryExhausted",
@@ -438,16 +379,17 @@ def owned_details(error, *, include_message=True):
         if error.response is not None:
             details.update(status=error.response.status, request_id=_diagnostic_request_id(error.response.headers))
 
-    if kind == "provider_core.chat_errors.ChatFailed":
-        from provider_core.adapters.chat_completions.diagnostics import endpoint_error_fields
-
+    elif kind == "provider_core.chat_errors.ChatFailed":
         details["reason"] = error.reason
 
         if error.endpoint_error is not None:
             details["endpoint_error_unverified"] = True
 
-            for (name, diagnostic_text) in endpoint_error_fields(error.endpoint_error):
-                details["endpoint_error_" + name] = diagnostic_text
+            if include_message:
+                from provider_core.adapters.chat_completions.diagnostics import endpoint_error_fields
+
+                for (name, diagnostic_text) in endpoint_error_fields(error.endpoint_error):
+                    details["endpoint_error_" + name] = diagnostic_text
 
         head = error.response
 
@@ -457,43 +399,69 @@ def owned_details(error, *, include_message=True):
         if head is not None:
             details.update(status=head.status, request_id=_diagnostic_request_id(head.headers))
 
-    if (
-        (kind == "provider_core.transport_errors.ExchangeFailed") and
-        (
-            _owner(error.network_io) == "provider_core.network.NetworkIOObservation"
-        )
-    ):
-        details["network_io_stage"] = error.network_io.stage
-        details["network_io_eof"] = error.network_io.eof
-        details["network_io_deadline_cancelled"] = error.network_io.deadline_cancelled
+    elif kind == "provider_core.transport_errors.ExchangeFailed":
+        if _owner(error.network_io) == "provider_core.network.NetworkIOObservation":
+            details["network_io_stage"] = error.network_io.stage
+            details["network_io_eof"] = error.network_io.eof
+            details["network_io_deadline_cancelled"] = error.network_io.deadline_cancelled
 
-    if (kind == "provider_core.transport_errors.ExchangeFailed") and (error.response_head is not None):
-        details.update(
-            status=error.response_head.status,
-            request_id=_diagnostic_request_id(error.response_head.headers)
-        )
+        if error.response_head is not None:
+            details.update(
+                status=error.response_head.status,
+                request_id=_diagnostic_request_id(error.response_head.headers)
+            )
 
-    if (kind == "provider_core.transport_errors.ExchangeFailed") and (error.proxy_connect_status is not None):
-        details["proxy_connect_status"] = error.proxy_connect_status
+        if error.proxy_connect_status is not None:
+            details["proxy_connect_status"] = error.proxy_connect_status
 
-    if (
-        (kind == "provider_core.transport_errors.ExchangeFailed") and
-        (
-            _owner(error.process) == "provider_core.chat_process.ChatProcessResult"
-        )
-    ):
-        # silent-defaults: allow-contract -- No sent signal has no last-signal identity; retain that absence alongside its zero count.
-        details.update(
-            model_http_pid=error.process.pid,
-            model_http_returncode=error.process.returncode,
-            model_http_signals_sent=len(error.process.signals_sent),
-            model_http_last_signal=error.process.signals_sent[-1] if error.process.signals_sent else None,
-        )
+        if _owner(error.process) == "provider_core.chat_process.ChatProcessResult":
+            # silent-defaults: allow-contract -- No sent signal has no last-signal identity; retain that absence alongside its zero count.
+            details.update(
+                model_http_pid=error.process.pid,
+                model_http_returncode=error.process.returncode,
+                model_http_signals_sent=len(error.process.signals_sent),
+                model_http_last_signal=error.process.signals_sent[-1] if error.process.signals_sent else None,
+            )
 
-    if kind == "provider_core.starting.StartFailed":
+    elif kind == "provider_core.starting.StartFailed":
         details["acknowledgement_received"] = (error.acknowledgement is not None)
 
         if error.acknowledgement is not None:
             details["observed_attempt_state"] = error.acknowledgement.admission.state
 
-    return details
+    elif kind not in (
+        "provider_core.validation.upstream.nmr.v1.credential.CredentialRejected",
+        "provider_core.controller.ControllerFailed",
+        "provider_core.controller.ControllerRefused",
+        "provider_core.execution.ExecutionRefused",
+        "provider_core.execution.ExecutionStopped",
+        "provider_core.execution.ExecutionStopRequested",
+        "provider_core.ownership.OwnershipRefused",
+        "provider_core.ownership.LiveCapacityFull",
+        "provider_core.lifetime.LifetimeRefused",
+        "provider_core.starting.StartRefused",
+        "provider_core.conversation_errors.ConversationFailed",
+        "provider_core.interpreter.InterpretationInputRejected",
+        "provider_core.conversation.ConversationRetirementFailed",
+        "provider_core.conversation_errors.ToolRejected",
+        "provider_core.upload_file.UploadFileReadFailed",
+        "provider_core.runner_protocol.RetirementUnconfirmed",
+        "provider_core.delivery_client.DeliveryRejected",
+        "provider_core.delivery_ipc.DeliveryRequestRejected",
+        "provider_core.delivery_store.DeliveryConflict",
+        "provider_core.delivery_store.DeliveryFull",
+        "provider_core.delivery_store.DeliveryInventoryUnavailable",
+        "provider_core.delivery_store.DeliveryStorageFailed",
+        "provider_core.startup_file.StartupFileRejected",
+        "provider_core.api_config.ApiConfigurationRejected",
+        "provider_core.delivery_config.DeliveryConfigurationRejected",
+        "provider_core.deployment_errors.BindingDefinitionRejected",
+        "provider_core.deployment_errors.RouteProjectionRejected",
+    ):
+        return {}
+
+    if not include_message:
+        return details
+
+    # diagnostic-flow: allow-message-field-stringification -- Exact reviewed owners provide protected operator prose only. Shared capture excludes it before rendering; proof=packages/provider-core/tests/unit/normative/test_failure_projection.py::CoreFailureProjectionTests.test_reviewed_owner_message_is_separate_from_unreviewed_cause_text
+    return {"message": str(error), **details}
