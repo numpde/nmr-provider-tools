@@ -4,7 +4,6 @@
 # deployment_admit(root, rendered, run, endpoint, revision). Admission uses the
 # plan, image inspection and probe helpers; the fixed lifecycle remains here.
 # Call deployment_run directly: an if/&& context disables Bash's failure exit.
-deployment_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 deployment_plan() {
     operation_call --controller 'plan deployment' untimed stdio "$@"
@@ -14,13 +13,13 @@ deployment_images() {
     local output=$1
     shift
     local -a admitted_images=()
-    deployment_plan python3 -I -S -B "$deployment_tools/../hub/image_build.py" \
+    deployment_plan python3 -I -S -B "$run/inputs/hub/hub/image_build.py" \
         deployment-inspection-images "$run" "$output.argv" "$@"
     mapfile -d '' -t admitted_images < "$output.argv"
     _deployment_client image inspect --format \
         '{"id":{{json .Id}},"user":{{json (index .Config "User")}},"labels":{{json (index .Config "Labels")}},"os":{{json .Os}},"architecture":{{json .Architecture}}}' \
         "${admitted_images[@]}" > "$output.raw.jsonl"
-    deployment_plan python3 -I -S -B "$deployment_tools/../hub/image_build.py" \
+    deployment_plan python3 -I -S -B "$run/inputs/hub/hub/image_build.py" \
         deployment-inspection-facts "$run" "$output" "$@"
 }
 
@@ -40,7 +39,7 @@ deployment_probe() {
     mapfile -d '' -t application < "$prefix.application"
     mapfile -d '' -t volumes < "$prefix.volumes"
     [[ ${#images[@]} == 1 && -n ${images[0]} ]] || return 2
-    deployment_plan python3 -I -S -B "$deployment_tools/../hub/image_build.py" \
+    deployment_plan python3 -I -S -B "$run/inputs/hub/hub/image_build.py" \
         deployment-inspection-images "$run" "$prefix.admitted-image" "${images[@]}"
     mapfile -d '' -t images < "$prefix.admitted-image"
     if [[ ${#options[@]} == 0 ]]; then
@@ -125,27 +124,23 @@ _deployment_status() {
 deployment_run() {
     set -euo pipefail
     umask 077
-    local root operation endpoint deployment bundle run revision
+    local root operation endpoint deployment run revision
     local -a compose=() retirement=() references=() startup_probes=()
     local probe wait_seconds=150 deadline
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
     case "$operation" in up|down|qualify|config|status|logs) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
     cd -- "$root"
-    bundle=$(dirname -- "$deployment_tools")
-    export PYTHONPATH=$root:$bundle
     export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
-    source "$deployment_tools/container_operation.sh"
+    source "${HUB_RELEASE_ROOT:?Run through make}/tools/container_operation.sh"
     case "$operation" in
         up|down) operation_begin --exclusive "$root" deployment "$deployment/$operation" deployment.json ;;
         qualify) operation_begin --exclusive "$root" inspection "$deployment/$operation" deployment.json ;;
         *) operation_begin "$root" inspection "$deployment/$operation" deployment.json ;;
     esac
-    # These names are the existing domain-adapter contract. The operation owner
-    # supplies the leased revision/run and performs all terminal publication.
+    # operation_begin authenticates and retains the pinned SDK for this run.
     run=$operation_record_run revision=$operation_source_revision
-    deployment_plan python3 -I -S -B "$bundle/acquisition_tool/source_update.py" \
-        verify --source-dir "$bundle" > "$run/logs/source-verification.log" 2>&1
+    export PYTHONPATH=$root:$run/inputs/hub
     deployment_compose_argv "$root" "$deployment" "$run/inputs/compose.argv"
     mapfile -d '' -t compose < "$run/inputs/compose.argv"
     case "$operation" in
@@ -168,7 +163,7 @@ deployment_run() {
     if [[ $operation == up || $operation == qualify ]]; then
         # Resolve one current image set before domain probes. Probes inspect
         # these IDs, and the derived override gives Compose the same images.
-        source "$deployment_tools/image_build.sh"
+        source "$run/inputs/hub/tools/image_build.sh"
         image_select_deployment
         mapfile -d '' -t references < "$run/inputs/deployment-images.argv"
         deployment_images "$run/inputs/image-facts.json" "${references[@]}"
@@ -188,7 +183,7 @@ deployment_run() {
     _deployment_snapshot before
     mapfile -d '' -t retirement < "$run/inputs/retirement.argv"
     if [[ $operation == up ]]; then
-        source "$deployment_tools/run_recovery.sh"
+        source "$run/inputs/hub/tools/run_recovery.sh"
         recovery_retry_wrappers
     fi
     case ${retirement[0]} in

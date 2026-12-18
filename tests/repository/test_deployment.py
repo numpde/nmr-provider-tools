@@ -56,10 +56,12 @@ deployment_admit() {
         deployment_plan python3 -B -c '
 import json,sys
 from pathlib import Path
-from hub.deployment import observed_service_images,service_probe
+from hub import deployment
+if not Path(deployment.__file__).is_relative_to(Path(sys.argv[4]).parent / "hub"):
+    raise SystemExit("Admission used a different SDK tree from the operation snapshot")
 rendered = json.load(open(sys.argv[1]))
-image = observed_service_images(rendered, ("provider",), image_facts_path=Path(sys.argv[4]))["provider"]
-service_probe(rendered, "provider", image, sys.argv[2], [sys.argv[3]], [])
+image = deployment.observed_service_images(rendered, ("provider",), image_facts_path=Path(sys.argv[4]))["provider"]
+deployment.service_probe(rendered, "provider", image, sys.argv[2], [sys.argv[3]], [])
 ' "$2" "$3/inputs/$name" "$name" "$3/inputs/image-facts.json"
     done
     if [[ ${TEST_FAILURE-} == volume ]]; then printf 'missing-checkpoint\0' > "$3/inputs/config.volumes"; fi
