@@ -9,10 +9,13 @@ endpoint.
 Rare cases in the 95% workflow review, 2026-12-18
 ------------------------------------------------
 
-Keep low-impact exceptions here. Update an existing entry when the same
-issue recurs. Revisit it when it affects routine work or threatens a
-required guarantee. Treat correctness, privacy and data loss immediately.
+Update recurring items here. Address routine friction, correctness, privacy
+and data loss immediately.
 
+* SIGTERM between local reservation and START. Check whether JobService
+  reports a clean deferral as failed delivery if this race occurs. No such
+  exit occurred in the seven ProArt replacements. Distinguish a request
+  never sent from a possibly committed START before changing recovery.
 * Early host maintenance cancellation. TERM during native scratch allocation
   can send the record path to logs/setup.stdout inside the failed record.
   Setup import and update both retained status 143 without dispatching the
