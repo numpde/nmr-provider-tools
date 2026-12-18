@@ -51,7 +51,7 @@ class DeploymentIntentTests(unittest.TestCase):
         )
 
         write_record(
-            self.run / 'inputs/startup-images.json',
+            self.run / 'inputs/image-facts.json',
             {
                 self.model['services']['provider']['image']: {
                     'id': self.model['services']['provider']['image'],
@@ -118,7 +118,7 @@ class DeploymentIntentTests(unittest.TestCase):
             else:
                 self.assertEqual(expected, actual)
 
-        deployment_intent.startup_requests(self.run)
+        deployment_intent.startup_probes(self.run)
 
         self.assertEqual(
             '/config.toml',
@@ -134,7 +134,7 @@ class DeploymentIntentTests(unittest.TestCase):
         write_record(self.run / 'inputs/rendered.json', self.model)
 
         with redirect_stderr(StringIO()) as warnings:
-            deployment_intent.startup_requests(self.run)
+            deployment_intent.startup_probes(self.run)
 
         self.assertIn("status_config='/config.toml' differs from startup", warnings.getvalue())
         self.assertNotIn('private-child-argument', warnings.getvalue())
@@ -151,7 +151,7 @@ class DeploymentIntentTests(unittest.TestCase):
         write_record(self.run / 'inputs/rendered.json', self.model)
 
         with redirect_stderr(StringIO()) as warnings:
-            deployment_intent.startup_requests(self.run)
+            deployment_intent.startup_probes(self.run)
 
         self.assertIn('differs from startup', warnings.getvalue())
 
@@ -161,7 +161,7 @@ class DeploymentIntentTests(unittest.TestCase):
         write_record(self.run / 'inputs/rendered.json', self.model)
 
         with redirect_stderr(StringIO()) as warnings:
-            deployment_intent.startup_requests(self.run)
+            deployment_intent.startup_probes(self.run)
 
         self.assertIn('read-only configuration grant', warnings.getvalue())
 
@@ -288,7 +288,7 @@ class DeploymentIntentTests(unittest.TestCase):
         self.model['services']['worker']['configs'] = [{'source': 'provider', 'target': '/worker.toml'}]
 
         write_record(self.run / 'inputs/rendered.json', self.model)
-        deployment_intent.startup_requests(self.run)
+        deployment_intent.startup_probes(self.run)
         plan = read_record(self.run / 'inputs/startup-plan.json')
 
         self.assertEqual('undeclared-sdk', plan['worker']['unavailable'])
@@ -303,14 +303,13 @@ class DeploymentIntentTests(unittest.TestCase):
         self.model['services']['provider']['environment'] = {'PRIVATE_TOKEN': 'private-startup-env-canary'}
 
         write_record(self.run / 'inputs/rendered.json', self.model)
-        deployment_intent.startup_requests(self.run)
         deployment_intent.startup_probes(self.run)
         grants = (self.run / 'inputs/startup-0.grants').read_bytes()
 
         self.assertNotIn(b'private-startup-env-canary', grants)
         self.assertIn(b'PROVIDER_CORE_IN_CONTAINER=1', grants)
 
-    def test_startup_images_follow_roles_when_inspection_arguments_are_reordered(self) -> None:
+    def test_startup_images_follow_roles_when_facts_are_reordered(self) -> None:
         """Reordering an inspection cannot exchange the images receiving file grants."""
         inputs = self.run / 'inputs'
         services = self.model['services']
@@ -322,15 +321,9 @@ class DeploymentIntentTests(unittest.TestCase):
         }
 
         write_record(inputs / 'rendered.json', self.model)
-        deployment_intent.startup_requests(self.run)
-        inspection = inputs / 'startup-images.argv'
-        references = inspection.read_bytes().split(b'\0')[:-1]
+        images = {service['image']: {'id': service['image'], 'user': '1000:1000'} for service in reversed(services.values())}
 
-        inspection.write_bytes(b''.join((reference + b'\0') for reference in reversed(references)))
-        images = read_record(inputs / 'startup-images.json')
-        images[worker['image']] = {'id': worker['image'], 'user': '1000:1000'}
-
-        write_record(inputs / 'startup-images.json', images)
+        (inputs / 'image-facts.json').write_text(json.dumps(images))
         deployment_intent.startup_probes(self.run)
         plans = read_record(inputs / 'startup-plan.json')
 
@@ -341,8 +334,6 @@ class DeploymentIntentTests(unittest.TestCase):
 
     def test_unsupported_projection_is_optional_evidence(self) -> None:
         """The existing projector may refuse a grant without vetoing deployment."""
-        deployment_intent.startup_requests(self.run)
-
         with patch('hub.deployment_intent.service_probe', side_effect=ValueError('unsupported grant')):
             deployment_intent.startup_probes(self.run)
 

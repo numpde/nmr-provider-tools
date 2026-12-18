@@ -52,7 +52,6 @@ source "$HUB_RELEASE_ROOT/tools/deployment.sh"
 deployment_compose_argv() { printf 'compose\0--project-directory\0%s\0' "$1" > "$3"; }
 deployment_admit() {
     [[ ! -v GIT_DIR && ! -v GIT_WORK_TREE && ! -v GIT_CONFIG_COUNT ]]
-    deployment_images "$3/inputs/image-facts.json" provider:fixture
     for name in projection native config; do
         deployment_plan python3 -B -c '
 import json,sys
@@ -219,6 +218,10 @@ printf 'unreachable\n' > "$root/after-owner"
 
         self.assertEqual(0, repeated.returncode, repeated.stderr)
 
+        (inspection,) = [command for command in self.commands() if ('image' in command) and ('inspect' in command)]
+        inspected_ids = [argument for argument in inspection if argument.startswith('sha256:')]
+
+        self.assertCountEqual([self.published_image, 'sha256:' + 'c' * 64], inspected_ids)
         self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
         receipt = read_record(self.run_directory() / 'deployment.json')
 
@@ -454,30 +457,21 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertFalse((self.run_directory() / 'inputs/containers.jsonl').exists())
         self.assertFalse(any((self.run_directory() / 'logs').glob('containers.*.partial')))
 
-    def test_wrong_engine_image_refuses_before_probes_or_deployment_effects(self):
-        for phase in ('domain', 'startup'):
-            with self.subTest(phase=phase):
-                if phase == 'startup':
-                    rendered = read_record(self.root / 'rendered.json')
+    def test_wrong_engine_image_blocks_probes_and_mutation_until_retry(self) -> None:
+        """Reject mismatched IDs before probing, then retry without manual cleanup."""
+        self.enable_declared_recovery()
+        result = self.execute(TEST_FAILURE='image-observation')
 
-                    rendered['services']['provider']['labels'] = {
-                        'io.nmr-provider-tools.status': json.dumps({'provider': {'config': '/config.toml'}}),
-                    }
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(self.published_image, result.stderr)
+        self.assertIn('unexpected_ids=', result.stderr)
+        self.assertIn('Check the selected Docker context', result.stderr)
+        self.assertFalse(any(word in command for command in self.commands() for word in ('create', 'stop', 'up')))
+        self.assertFalse((self.run_directory() / 'inputs/image-facts.json').exists())
 
-                    write_record(self.root / 'rendered.json', rendered)
+        retry = self.execute()
 
-                result = self.execute(TEST_FAILURE='image-observation')
-
-                self.assertNotEqual(0, result.returncode)
-                self.assertIn('unexpected_ids=', result.stderr)
-                commands = self.commands()
-
-                self.assertFalse(any(('create' in command) for command in commands))
-                self.assertFalse(any(('stop' in command) for command in commands))
-                self.assertFalse(any(('up' in command) for command in commands))
-                facts_name = 'startup-images.json' if phase == 'startup' else 'image-facts.json'
-
-                self.assertFalse((self.run_directory() / 'inputs' / facts_name).exists())
+        self.assertEqual(0, retry.returncode, retry.stderr)
 
     def test_new_deployment_does_not_stop_any_provider(self):
         result = self.execute()

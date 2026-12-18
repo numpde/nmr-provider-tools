@@ -1545,6 +1545,9 @@ def _deployment_selection_override(operation_run: Path) -> None:
     override = deployment_image_override(services, profile_images)
 
     write_record(inputs / 'images.override.json', override)
+    references = dict.fromkeys(service['image'] for service in rendered['services'].values())
+
+    artifacts.write_arguments(inputs / 'deployment-images.argv', list(references))
 
     write_record(
         selection / 'deployment.json',
@@ -1622,7 +1625,7 @@ def _deployment_inspection_facts(operation_run: Path, output: Path, references: 
 
         raise ValueError(
             f'Cannot bind deployment images: {missing_ids=}, {unexpected_ids=}. '
-            f'Engine observations must cover exactly the requested image IDs.'
+            f'Check the selected Docker context and image IDs, then retry the same command.'
         )
 
     images_by_reference = {reference: observed_images[image_id] for (reference, image_id) in requested_images.items()}

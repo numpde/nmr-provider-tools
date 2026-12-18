@@ -400,22 +400,23 @@ produce a degraded report and a nonzero exit status; raw configuration, API
 bodies and arbitrary probe output never enter the public report. Their bounded
 diagnostics stay with the operation record.
 
-`make qualify DEPLOYMENT=<name> DOCKER_CONTEXT=<context>` runs the same offline
-admission as `up`, using the selected deployment's current immutable images,
-declared configuration, filesystem grants and startup probes. It retains the
-result under `tmp/` and stops before service inventory, recovery or replacement.
-Use it for integration qualification after building the declared images and
-supplying that deployment's inputs. It starts disposable offline probes, without
-publishing Hello or running a Job. Model correctness and live API acceptance
-remain separate evidence. `make config` only renders Compose and does not run
-this admission.
+For routine deployment, run `make up` and check `make status`. Before changing
+services, `up` checks immutable images, configuration, filesystem grants and
+startup probes. Each operation inspects the images once for both SDK and
+provider checks.
+
+Use `make qualify DEPLOYMENT=<name> DOCKER_CONTEXT=<context>` for those same
+checks alone. It retains evidence under `tmp/` and stops before service inventory
+or changes. Its disposable offline probes publish no Hello and run no Jobs.
+Model correctness and live API acceptance require separate checks. `make config`
+only renders Compose.
 
 If a retained build is missing or out of date, `qualify` and `up` list the
 affected services and the first failed input checks for each unmatched
 profile. The operation keeps this report in `logs/image-selection.log`.
 Run `make build` once per unmatched profile with the same Docker
 context. Supply `WHEELHOUSE` for profiles with a package environment. Then
-repeat `make qualify`. A matching record still needs engine inspection and
+retry the original command. A matching record still needs engine inspection and
 startup checks. Unreadable inputs or corrupt evidence stop selection immediately.
 
 Normal `make up` keeps domain admission, then compares complete service

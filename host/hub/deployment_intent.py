@@ -41,12 +41,9 @@ def digest(value: object) -> str:
     )
 
 
-def startup_requests(operation_run: Path) -> None:
-    """Project only file grants, using their normal in-container owner identity."""
-    inputs = operation_run / 'inputs'
-    rendered = read_record(inputs / 'rendered.json')
+def startup_requests(rendered: dict) -> dict:
+    """Select file grants for the installed digest probes."""
     plans = {}
-    images = []
 
     for (role, service) in rendered['services'].items():
         paths = [binding['target'] for table in ('configs', 'secrets') for binding in service.get(table, [])]
@@ -76,20 +73,16 @@ def startup_requests(operation_run: Path) -> None:
             # capability disables skipping; file paths alone prove no contents.
             plans[role]['unavailable'] = 'undeclared-sdk'
 
-        if paths:
-            images.append(service['image'])
-
-    write_record(inputs / 'startup-plan.json', plans)
-    write_argv(inputs / 'startup-images.argv', images)
+    return plans
 
 
 def startup_probes(operation_run: Path) -> None:
     """Describe isolated SDK digest probes; scientific devices stay unborrowed."""
     inputs = operation_run / 'inputs'
-    plans = read_record(inputs / 'startup-plan.json')
     rendered = read_record(inputs / 'rendered.json')
+    plans = startup_requests(rendered)
     roles = [role for role in rendered['services'] if plans[role]['paths']]
-    images = observed_service_images(rendered, roles, image_facts_path=inputs / 'startup-images.json')
+    images = observed_service_images(rendered, roles, image_facts_path=inputs / 'image-facts.json')
     prefixes = []
 
     for (index, (role, image)) in enumerate(images.items()):
@@ -398,7 +391,6 @@ def main() -> None:
     parser.add_argument(
         'action',
         choices=(
-            'startup-requests',
             'startup-probes',
             'prepare',
             'up',
@@ -416,8 +408,6 @@ def main() -> None:
     arguments = parser.parse_args()
 
     match arguments.action:
-        case 'startup-requests':
-            startup_requests(arguments.run)
         case 'startup-probes':
             startup_probes(arguments.run)
         case 'prepare':

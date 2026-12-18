@@ -126,7 +126,7 @@ deployment_run() {
     set -euo pipefail
     umask 077
     local root operation endpoint deployment bundle run revision
-    local -a compose=() retirement=() startup_images=() startup_probes=()
+    local -a compose=() retirement=() references=() startup_probes=()
     local probe wait_seconds=150 deadline
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
@@ -170,15 +170,10 @@ deployment_run() {
         # these IDs, and the derived override gives Compose the same images.
         source "$deployment_tools/image_build.sh"
         image_select_deployment
-        _deployment_intent startup-requests
-        mapfile -d '' -t startup_images < "$run/inputs/startup-images.argv"
-        if [[ ${#startup_images[@]} != 0 ]]; then
-            deployment_images "$run/inputs/startup-images.json" "${startup_images[@]}"
-        else
-            printf '{}\n' > "$run/inputs/startup-images.json"
-        fi
-        deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
+        mapfile -d '' -t references < "$run/inputs/deployment-images.argv"
+        deployment_images "$run/inputs/image-facts.json" "${references[@]}"
         _deployment_intent startup-probes
+        deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
         mapfile -d '' -t startup_probes < "$run/inputs/startup-probes.argv"
         for probe in "${startup_probes[@]}"; do deployment_probe "$probe"; done
         if [[ $operation == qualify ]]; then
