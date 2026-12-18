@@ -219,10 +219,12 @@ dependency borrows them. Builds with incomplete selection evidence keep their
 captures. Build selection facts remain, including the snapshot metadata needed
 by SDK commands for prepared environments.
 
-Successful deployment inspections, image retirement and engine cache maintenance
-release their private copy of the host bundle. The request keeps the release
-pin alongside the operation's observations and logs. Failed or unfinished
-operations keep their copies for diagnosis and recovery.
+Successful deployments, inspections, package operations, image acquisition,
+image retirement and engine cache maintenance release their private copy of
+the host bundle once borrowers finish. Package runs also release their private
+Wheelhouse executable. The request keeps the release pin alongside the
+operation's observations and logs. Failed or unfinished operations keep their
+copies for diagnosis and recovery.
 
 For builds using the repository root, the SDK records the Dockerfile and
 its active ignore file. A Dockerfile-specific ignore file takes precedence.
@@ -549,7 +551,9 @@ be shared by build-profile aliases of the same complete environment on the same
 engine. Byte-identical pending locks share one choice, using the newest stage.
 With distinct pending locks, select `STAGE` explicitly or choose from the terminal
 menu. Explicit `STAGE` can still select an older equivalent run for provenance.
-Reapplying an already selected lock does not rewrite the file.
+Reapplying an already selected lock does not rewrite the file. When retention
+expires a stage's inputs, its receipt remains visible for diagnosis and the
+stage leaves the menu. Use a retained stage or run `make packages/stage` again.
 
 Acquisition uses the Tool's verified artifact publication. Offline checks and
 builds read the shared cache with networking disabled. Lock refresh is explicit;

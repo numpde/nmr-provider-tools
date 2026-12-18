@@ -519,6 +519,9 @@ def reviewed_lock_problem(
     ):
         return 'select a successful lock run for the selected engine'
 
+    if reviewed_result.get('inputs_released') is True:
+        return 'the reviewed lock inputs expired. Select a retained stage or run make packages/stage again'
+
     reviewed_inputs = read_record(retained_run.run_directory / 'inputs/package.json')
 
     if not (

@@ -390,7 +390,18 @@ class RunLifecycleTests(unittest.TestCase):
         for (operation_name, profile, output_name, outcome, compact) in (
             ('inspection', 'production/status', 'deployment.json', 'success', True),
             ('inspection', 'production/qualify', 'deployment.json', 'success', True),
-            ('deployment', 'production/up', 'deployment.json', 'success', False),
+            ('deployment', 'production/up', 'deployment.json', 'success', True),
+            ('deployment', 'production/down', 'deployment.json', 'success', True),
+            ('image-acquire', 'declared-images', 'images.json', 'success', True),
+            ('lock', 'worker', 'result.json', 'success', True),
+            ('lock-apply', 'worker', 'result.json', 'success', True),
+            ('prepare', 'worker', 'result.json', 'success', True),
+            ('acquire', 'worker', 'result.json', 'success', True),
+            ('check', 'worker', 'result.json', 'success', True),
+            ('tool', 'worker', 'result.json', 'success', True),
+            ('lock', 'worker', 'result.json', 'failure', False),
+            ('check', 'worker', 'result.json', None, False),
+            ('release-prepare', 'provider-core', 'result.json', 'success', False),
             ('deployment', 'production/up', 'result.json', 'success', False),
             ('deployment', 'production/up', 'deployment.json', 'failure', False),
             ('deployment', 'production/up', 'deployment.json', None, False),
@@ -407,6 +418,8 @@ class RunLifecycleTests(unittest.TestCase):
 
                 (run / 'inputs/hub').mkdir()
                 (run / 'inputs/hub/tool').write_text('runtime copy')
+                (run / 'inputs/wheelhouse.pyz').write_bytes(b'unexpected executable')
+                work.write_record(run / 'inputs/tool.json', {'sha256': 'c' * 64})
                 selection_directory = run / 'inputs/image-selection'
 
                 for profile_name in ('provider', 'worker'):
@@ -424,6 +437,7 @@ class RunLifecycleTests(unittest.TestCase):
 
                 work.clean_runs(self.root)
                 self.assertEqual(not compact, (retained / 'inputs/hub').exists())
+                self.assertEqual(b'unexpected executable', (retained / 'inputs/wheelhouse.pyz').read_bytes())
                 selection_directory = retained / 'inputs/image-selection'
                 sources_released = (output_name == 'deployment.json') and (outcome == 'success')
 

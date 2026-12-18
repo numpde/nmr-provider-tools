@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -179,7 +180,14 @@ exec bash -c 'pwd -P'
         """Publish an opaque exact lock result with its captured dependency intent."""
         operation_run = self.capture(operation='lock', profile=profile)
 
-        (operation_run / 'inputs/wheelhouse.lock').write_bytes(contents)
+        inputs = operation_run / 'inputs'
+        pin = {'version': '1.2.3', 'archive_sha256': 'a' * 64, 'manifest_sha256': 'b' * 64}
+        request = inputs / 'request.json'
+        work.write_record(request, work.read_record(request) | {'hub': pin})
+        (inputs / 'hub').mkdir()
+        (inputs / 'wheelhouse.pyz').write_bytes(b'resolver')
+        work.write_record(inputs / 'tool.json', {'sha256': hashlib.sha256(b'resolver').hexdigest()})
+        (inputs / 'wheelhouse.lock').write_bytes(contents)
 
         completed_run = work.complete_run(
             self.checkout_root,
@@ -187,6 +195,11 @@ exec bash -c 'pwd -P'
             {'sha256': hashlib.sha256(contents).hexdigest(), 'target': 'wheelhouse.lock'},
             'success',
         )
+
+        retained = completed_run / 'inputs'
+        self.assertFalse((retained / 'hub').exists())
+        self.assertFalse((retained / 'wheelhouse.pyz').exists())
+        self.assertTrue((retained / 'tool.json').is_file())
 
         return completed_run.name
 
@@ -283,6 +296,56 @@ exec bash -c 'pwd -P'
 
         self.assertEqual([self.base_reference], [invocation.args[2] for invocation in acquired.call_args_list])
         self.assertEqual(b'libfixture=1.0\n', (operation_run / 'inputs/os-packages.lock').read_bytes())
+
+    def test_cleanup_rechecks_borrowers_and_wheelhouse_identity_on_older_stages(self) -> None:
+        """Prior releases kept tool copies even after publishing their lock."""
+        stage = self.stage()
+        retained = self.checkout_root / 'tmp' / stage / 'inputs'
+        executable = retained / 'wheelhouse.pyz'
+        release = retained / 'tool.json'
+        pin = work.read_record(release)
+        (retained / 'hub').mkdir()
+        executable.write_bytes(b'resolver')
+        release.write_text('incomplete')
+        borrower = work.allocate_run(self.checkout_root, 'test', {'dependencies': [stage]}, 'tests.json')
+
+        work.clean_runs(self.checkout_root)
+        self.assertTrue((retained / 'hub').is_dir())
+        request = borrower / 'inputs/request.json'
+        work.write_record(request, work.read_record(request) | {'dependencies': []})
+
+        with self.assertWarnsRegex(UserWarning, 'cannot read its release record'):
+            work.clean_runs(self.checkout_root)
+
+        self.assertFalse((retained / 'hub').exists())
+        self.assertEqual(b'resolver', executable.read_bytes())
+        work.write_record(release, pin)
+        work.clean_runs(self.checkout_root)
+        self.assertFalse(executable.exists())
+        self.assertEqual(b'new reviewed bytes', (retained / 'wheelhouse.lock').read_bytes())
+
+    def test_expired_lock_cannot_block_or_replace_the_current_stage(self) -> None:
+        """Expired inputs leave a receipt for diagnosis, never a selectable stage."""
+        expired = self.stage(b'older bytes')
+        current = self.stage()
+        work.clean_runs(self.checkout_root, now=datetime.now(UTC) + timedelta(days=8))
+        expired_directory = self.checkout_root / 'tmp' / expired
+
+        self.assertTrue((expired_directory / 'result.json').is_file())
+        self.assertFalse((expired_directory / 'inputs/package.json').exists())
+        operation_run = self.capture(operation='lock-apply')
+
+        self.assertEqual(
+            [current],
+            complete_environment.reviewed_lock_choices(repository_root=self.checkout_root, operation_run=operation_run),
+        )
+
+        with self.assertRaisesRegex(ValueError, 'packages/stage'):
+            complete_environment.apply_lock(
+                repository_root=self.checkout_root, operation_run=operation_run, selected_run=expired
+            )
+
+        self.assertEqual(b'previous reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
 
     def test_pending_stage_is_preferred_over_an_already_applied_equivalent(self) -> None:
         """Repeated identical stages and applied history do not create a real choice."""
