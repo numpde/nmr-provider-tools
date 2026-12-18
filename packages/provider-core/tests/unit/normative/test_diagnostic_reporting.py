@@ -1187,7 +1187,9 @@ class DiagnosticReportingTests(unittest.TestCase):
 
         outcome = AnalysisFailure(code=FailureCode.INTERPRETER_FAILED, message="Cannot interpret input.", error=native)
         acknowledged = acknowledge_start(record(), admission())
-        bound = AttemptDiagnostic(acknowledged, outcome.error)
+        # The public correlation ID can contain the HTTP status by chance.
+        diagnostic = replace(outcome.error, occurrence="503" + "0" * 29)
+        bound = AttemptDiagnostic(acknowledged, diagnostic)
 
         operator = (
             bound
@@ -1202,9 +1204,12 @@ class DiagnosticReportingTests(unittest.TestCase):
 
         public = bound.job_text(acknowledged, outcome_summary=outcome.message)
 
+        public_details = public.removesuffix(f"\ndiagnostic_ref='{diagnostic.occurrence}'")
+        operator_details = operator.partition("\n")[2]
+
         for useful in ("http_status", "503", "request:fixture"):
-            self.assertIn(useful, operator)
-            self.assertNotIn(useful, public)
+            self.assertIn(useful, operator_details)
+            self.assertNotIn(useful, public_details)
 
         self.assertNotIn("PRIVATE", operator)
         self.assertNotIn(b"PRIVATE", outcome.evidence.content)
