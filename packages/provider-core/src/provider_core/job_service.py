@@ -525,10 +525,7 @@ class JobService:
         pending_recovery = defaultdict(_DiscoveryOutage)
         input_outages = defaultdict(_DiscoveryOutage)
 
-        while not self.stopping.is_set():
-            if not await self._wait_for_pre_start_admission():
-                return
-
+        while await self._wait_for_pre_start_admission():
             readiness_blocked = False
             waited_for_retry = False
 
@@ -577,9 +574,6 @@ class JobService:
                 if kind in pending_recovery:
                     pending_recovery.pop(kind).recovered("Job discovery recovered", ordinal)
 
-                if not self._available(offering):
-                    continue
-
                 for job in page.jobs:
                     if self.stopping.is_set():
                         return
@@ -587,34 +581,31 @@ class JobService:
                     if not self._available(offering):
                         break
 
-                    if self.claims.owns_job(scope, job.input.job_ref):
+                    feed = job.input
+
+                    if self.claims.owns_job(scope, feed.job_ref):
                         continue
 
-                    # Keep this bounded page and its current entry while capacity
-                    # is held by science, retirement or delivery. Do not lose its tail.
                     verified_input = None
+                    input_delay = offering.input_pre_start_delay_seconds
 
+                    # Capacity waits and input reads yield. Recheck admission
+                    # against the same feed entry before every possible START.
                     while True:
-                        # Re-read readiness after awaits, then recheck mutable
-                        # admission facts before constructing or starting a controller.
                         if not await self._wait_for_pre_start_admission():
                             return
 
-                        if not self._available(offering):
-                            break
-
-                        if self.claims.owns_job(scope, job.input.job_ref):
+                        if (not self._available(offering)) or self.claims.owns_job(scope, feed.job_ref):
                             break
 
                         if not offering.ready():
                             readiness_blocked = True
-
                             break
 
                         try:
                             self.claims.require_capacity(
                                 terminal_bytes=offering.maximum_terminal_bytes,
-                                input_bytes=job.input.input_byte_length
+                                input_bytes=feed.input_byte_length,
                             )
                         except LiveCapacityFull:
                             verified_input = None
@@ -622,46 +613,38 @@ class JobService:
                             if not self.claims.live_owners():
                                 raise
 
-                            # An unresolved claim cannot drain in this service.
-                            # Leave this Job unattempted and try the page tail.
-                            if self._held_capacity_problem(offering, input_bytes=job.input.input_byte_length) is not None:
+                            if self._held_capacity_problem(offering, input_bytes=feed.input_byte_length) is not None:
                                 readiness_blocked = True
-
                                 break
 
                             if await self.pause(self.policy.feed_seconds):
                                 return
-                        else:
-                            if offering.input_pre_start_delay_seconds is not None:
-                                if verified_input is None:
-                                    (verified_input, seconds) = await self._read_selected_input(
-                                        job.input, kind=kind, ordinal=ordinal, outages=input_outages,
-                                    )
 
-                                    if seconds is not None:
-                                        if await self.pause(seconds):
-                                            return
+                            continue
 
-                                        waited_for_retry = True
+                        if (input_delay is not None) and (verified_input is None):
+                            (verified_input, seconds) = await self._read_selected_input(
+                                feed, kind=kind, ordinal=ordinal, outages=input_outages,
+                            )
 
-                                    if verified_input is None:
-                                        break
+                            if verified_input is not None:
+                                continue
 
-                                    # Reading may yield: recheck stop, host, ownership,
-                                    # capacity and offering readiness before START.
-                                    continue
+                            if seconds is not None:
+                                if await self.pause(seconds):
+                                    return
 
-                                delay = require_nonnegative_seconds(
-                                    offering.input_pre_start_delay_seconds(verified_input.specification_bytes)
-                                )
+                                waited_for_retry = True
 
-                                if delay > 0:
-                                    readiness_blocked = True
-
-                                    break
-
-                            await self.start_job(offering, job.input, attempts, preverified_input=verified_input)
                             break
+
+                        if input_delay is not None:
+                            if require_nonnegative_seconds(input_delay(verified_input.specification_bytes)) > 0:
+                                readiness_blocked = True
+                                break
+
+                        await self.start_job(offering, feed, attempts, preverified_input=verified_input)
+                        break
 
                     verified_input = None
 
