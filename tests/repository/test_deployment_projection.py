@@ -11,11 +11,38 @@ import sys
 import tempfile
 import unittest
 
-from hub.deployment import capacity_probe, service_probe, write_argv
+from hub.deployment import capacity_probe, compose_argv, service_probe, write_argv
 
 
 class ArgvPlanTests(unittest.TestCase):
-    """Rejected literal arguments never create or replace plan artifacts."""
+    """Select one deployment and retain its exact literal arguments."""
+
+    def test_compose_orders_only_the_selected_layers(self) -> None:
+        """Keep the base before deployment overrides and the provider policy last."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='root with spaces ')))
+        selected = root / 'deployments' / 'local_1'
+
+        selected.mkdir(parents=True)
+
+        inference = root / 'compose/inference.yaml'
+        provider = root / 'compose/provider.yaml'
+        layout = selected / 'compose.yaml'
+        policy = selected / 'provider.yaml'
+
+        for files in ((inference, layout), (provider, layout, policy), (inference, layout, provider, policy)):
+            with self.subTest(files=files):
+                arguments = compose_argv(root, selected.name, inference=(inference in files), provider=(provider in files))
+
+                self.assertEqual(['compose', '--project-directory', str(root), '--env-file', '/dev/null'], arguments[:5])
+                self.assertEqual(['-f'] * len(files), arguments[5::2])
+                self.assertEqual(list(map(str, files)), arguments[6::2])
+
+        for name in ('', '../deployments/local_1', 'missing', 'Local', 'local_1/'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'deployment'):
+                compose_argv(root, name, inference=True, provider=True)
+
+        with self.assertRaisesRegex(ValueError, 'layer'):
+            compose_argv(root, selected.name, inference=False, provider=False)
 
     def test_bad_arguments_identify_the_plan_and_position_without_echoing_values(self) -> None:
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))

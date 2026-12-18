@@ -12,6 +12,40 @@ from typing import Any
 from hub.work import read_record
 
 
+def compose_argv(root: str | Path, deployment: str, *, inference: bool, provider: bool) -> list[str]:
+    """Order the selected Compose layers and isolate them from the caller's .env."""
+    root = Path(root).resolve(strict=True)
+    directory = root / 'deployments' / deployment
+
+    if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', deployment):
+        raise ValueError(
+            'Cannot select the Compose deployment. Use a directory name starting with a lowercase letter '
+            'or digit and containing only lowercase letters, digits, underscores and hyphens.'
+        )
+
+    if not directory.is_dir():
+        raise ValueError(f'Cannot select {deployment=}. The directory {directory!s} does not exist or is not a directory.')
+
+    if not (inference or provider):
+        raise ValueError('Cannot prepare Compose arguments without an inference or provider layer.')
+
+    base = root / 'compose'
+    files = [base / ('inference.yaml' if inference else 'provider.yaml'), directory / 'compose.yaml']
+
+    if provider:
+        if inference:
+            files.append(base / 'provider.yaml')
+
+        files.append(directory / 'provider.yaml')
+
+    arguments = ['compose', '--project-directory', str(root), '--env-file', '/dev/null']
+
+    for path in files:
+        arguments.extend(('-f', str(path)))
+
+    return arguments
+
+
 def write_argv(path: str | Path, arguments: Sequence[str]) -> None:
     """Write literal argv as NUL-separated bytes; the caller never evaluates text."""
     argv_path = Path(path)
