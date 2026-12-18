@@ -579,6 +579,9 @@ source_update.finish_update(pathlib.Path(sys.argv[2]), 0)
         self.assertEqual(previous_pin_bytes, (failed_record / 'inputs/previous-selector.json').read_bytes())
         self.assertFalse((failed_record / 'inputs/selector.json').exists())
         self.assertIn('acquisition_tool/source_download.py', (failed_record / 'logs/setup.stderr').read_text())
+        self.assertIn(f"Update failed with exit status {failed_facts['exit_status']}", update_result.stderr)
+        self.assertIn(str(failed_record / 'logs/setup.stderr'), update_result.stderr)
+        self.assertNotIn('Traceback', update_result.stderr)
         self.assertEqual([], list((self.checkout / 'tmp').glob('*_update.in-progress')))
 
     def test_cold_update_rejects_system_before_allocating_or_downloading(self) -> None:

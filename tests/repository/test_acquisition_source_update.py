@@ -22,6 +22,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+from contextlib import nullcontext
 from unittest.mock import patch
 
 from acquisition_tool.adapters import public_release
@@ -82,6 +83,19 @@ class SourceUpdateTests(unittest.TestCase):
             if not pathlib.Path(owner.__file__).resolve().is_relative_to(extracted_source):
                 raise AssertionError("Source maintenance must execute from the captured acquisition archive")
 
+    def test_downloader_help_lists_the_update_command(self) -> None:
+        """The issued CLI must advertise version selection alongside cold setup."""
+
+        with (
+            patch.object(sys, "argv", ["source_download", "--help"]),
+            patch.object(sys, "stdout", new_callable=io.StringIO) as command_help,
+            self.assertRaises(SystemExit) as help_exit,
+        ):
+            self.downloader.main()
+
+        self.assertEqual(0, help_exit.exception.code)
+        self.assertIn("update", command_help.getvalue())
+
     def test_digest_pinned_images_reuse_native_cache_without_hiding_lookup_or_integrity_failure(self) -> None:
         expected_digest = "sha256:" + "a" * 64
         image_reference = "registry.example/image@" + expected_digest
@@ -122,26 +136,26 @@ class SourceUpdateTests(unittest.TestCase):
 
                     return subprocess.CompletedProcess(command_arguments, 0)
 
+                image_command = [
+                    "source_download",
+                    "images",
+                    "--interface",
+                    "selected-wlan",
+                    "--destination",
+                    str(output_directory),
+                    image_reference,
+                ]
+
                 with (
+                    patch.object(sys, "argv", image_command),
                     patch.object(self.downloader, "bound_proxy") as proxy,
                     patch.object(self.downloader, "capture_dns_servers", return_value=("192.0.2.1",)),
                     patch.object(self.downloader.subprocess, "run", side_effect=invoke_podman),
                 ):
                     proxy.return_value.__enter__.return_value = 32123
 
-                    if expected_error is None:
-                        self.downloader.acquire_images(
-                            network_interface="selected-wlan",
-                            output_directory=output_directory,
-                            image_references=[image_reference],
-                        )
-                    else:
-                        with self.assertRaises(expected_error):
-                            self.downloader.acquire_images(
-                                network_interface="selected-wlan",
-                                output_directory=output_directory,
-                                image_references=[image_reference],
-                            )
+                    with self.assertRaises(expected_error) if expected_error else nullcontext():
+                        self.downloader.main()
 
                     proxy.assert_called_once_with("selected-wlan", dns_servers=("192.0.2.1",))
 
@@ -1027,13 +1041,14 @@ class SourceUpdateTests(unittest.TestCase):
         run = self.source_updates.begin_setup(self.checkout)
 
         with (
+            patch.object(sys, 'argv', ['source_download', 'setup', '--run', str(run), '--interface', 'lo']),
             patch.object(self.public_release.urllib.request, 'build_opener') as opener,
             patch.object(self.downloader, 'download_asset', wraps=self.downloader.download_asset) as download,
             patch.object(subprocess, 'run', side_effect=AssertionError('Cold setup must not invoke external commands')),
         ):
             opener.return_value.open.side_effect = self.download
 
-            self.downloader.setup(run=run, network_interface='lo')
+            self.downloader.main()
 
         self.assertEqual(1, download.call_count)
         self.assertEqual('2.0.0', self.source_updates.verify(self.published_source(run))['release_version'])

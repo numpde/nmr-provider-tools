@@ -671,6 +671,7 @@ esac
             )
 
             self.assertEqual(0, offline_setup.returncode, offline_setup.stderr)
+            self.assertIn("Setup record: ", offline_setup.stdout)
 
             operation_probe = subprocess.run(
                 [

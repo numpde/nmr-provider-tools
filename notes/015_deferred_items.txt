@@ -13,6 +13,12 @@ Keep low-impact exceptions here. Update an existing entry when the same
 issue recurs. Revisit it when it affects routine work or threatens a
 required guarantee. Treat correctness, privacy and data loss immediately.
 
+* Early host maintenance cancellation. TERM during native scratch allocation
+  can send the record path to logs/setup.stdout inside the failed record.
+  Setup import and update both retained status 143 without dispatching the
+  installer. ProArt tests 20261218-074326-503376 and 20261218-074426-598378
+  distinguish the missing terminal output from the saved message. Revisit
+  at the native reporting boundary if this affects routine cancellation.
 * Interrupted multi-lock upgrade. In a discarded SDK trial, Ctrl-C during
   NMRPeak's second lock resolution printed a Python traceback. The log
   then identified the retained failure record. The worker retired and
