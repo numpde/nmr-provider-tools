@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-from hub.deployment import capacity_probe, compose_argv, service_probe, write_argv
+from hub.deployment import capacity_probe, compose_argv, configuration_probe, service_probe, write_argv
 
 
 class ArgvPlanTests(unittest.TestCase):
@@ -293,10 +293,12 @@ class ServiceProbeTests(unittest.TestCase):
         )
 
     def test_configuration_grants_preserve_security_resources_and_literal_argv(self):
-        self.capture()
+        self.service['command'] = ['--config', '/config/one$$-two$$$$.toml']
+
+        configuration_probe(self.rendered, 'provider', self.image, self.prefix)
         self.assertEqual(['--container-user', '65532:65532'], self.arguments('.options'))
         self.assertEqual([self.image['id']], self.arguments('.image'))
-        self.assertEqual(['--check-config', 'literal $$ $() \'quote\''], self.arguments('.application'))
+        self.assertEqual(['--config', '/config/one$-two$$.toml', '--check-config'], self.arguments('.application'))
 
         self.assertEqual(
             [
@@ -560,8 +562,9 @@ class ServiceProbeTests(unittest.TestCase):
         private_argument = 'argument-value-must-not-appear-in-diagnostics'
 
         for (declaration, application, overrides, expected_fact) in (
-            ({'command': private_argument}, None, {}, 'type(selected_command)'),
-            ({'entrypoint': private_argument}, [], {}, 'type(selected_entrypoint)'),
+            ({'command': private_argument}, None, {}, 'command (received str)'),
+            ({'command': [private_argument, 1]}, None, {}, 'command (received list)'),
+            ({'entrypoint': private_argument}, [], {}, 'entrypoint (received str)'),
             ({}, [], {'entrypoint': [private_argument]}, 'type(entrypoint)'),
             ({}, [], {'entrypoint': ''}, "entrypoint=''"),
         ):

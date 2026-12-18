@@ -416,6 +416,18 @@ def _probe_filesystem_grants(
     return (mount_arguments, volume_names)
 
 
+def _compose_arguments(service_name: str, field: str, arguments: object) -> list[str]:
+    """Decode inherited Compose arguments once, without exposing their values."""
+
+    if not (isinstance(arguments, list) and all(isinstance(word, str) for word in arguments)):
+        raise ValueError(
+            f'Cannot project {service_name=} {field} (received {type(arguments).__name__}). '
+            f'Set the Compose {field} to a list of literal strings.'
+        )
+
+    return [word.replace('$$', '$') for word in arguments]
+
+
 def _probe_application(
     service_declaration: dict[str, Any],
     *,
@@ -427,15 +439,8 @@ def _probe_application(
     entrypoint_arguments = []
 
     if application_override is None:
-        selected_command = service_declaration.get('command') or []
-
-        if not isinstance(selected_command, list):
-            raise ValueError(
-                f'Cannot project {service_name=} command: {type(selected_command)=} '
-                f'must be list to preserve literal arguments.'
-            )
-
-        application_arguments = [argument.replace('$$', '$') for argument in selected_command]
+        command = service_declaration.get('command')
+        application_arguments = [] if command is None else _compose_arguments(service_name, 'command', command)
     else:
         application_arguments = list(application_override)
 
@@ -448,15 +453,7 @@ def _probe_application(
 
         entrypoint_arguments.extend(['--entrypoint', entrypoint])
     elif service_declaration.get('entrypoint') is not None:
-        selected_entrypoint = service_declaration['entrypoint']
-
-        if not isinstance(selected_entrypoint, list):
-            raise ValueError(
-                f'Cannot project {service_name=} entrypoint: {type(selected_entrypoint)=} '
-                f'must be list to preserve literal arguments.'
-            )
-
-        selected_entrypoint = [argument.replace('$$', '$') for argument in selected_entrypoint]
+        selected_entrypoint = _compose_arguments(service_name, 'entrypoint', service_declaration['entrypoint'])
 
         if selected_entrypoint:
             entrypoint_arguments.extend(['--entrypoint', selected_entrypoint[0]])
@@ -684,6 +681,34 @@ def service_probe(
     write_argv(prefix.with_suffix('.grants'), grants)
     write_argv(prefix.with_suffix('.application'), application_arguments)
     write_argv(prefix.with_suffix('.volumes'), list(dict.fromkeys(volume_names)))
+
+
+def configuration_probe(
+    rendered: dict[str, Any],
+    role: str,
+    image: dict[str, Any],
+    prefix: str | Path,
+    *,
+    mounts: list[dict[str, Any]] | None = None,
+    environment_overrides: dict[str, str] | None = None,
+) -> None:
+    """Check the service command offline, excluding runtime volumes by default."""
+    service = rendered['services'][role]
+    command = _compose_arguments(role, 'command', service.get('command'))
+
+    if mounts is None:
+        # Keep unknown mount types for the projector to reject.
+        mounts = [mount for mount in service.get('volumes', []) if mount['type'] != 'volume']
+
+    service_probe(
+        rendered,
+        role,
+        image,
+        prefix,
+        [*command, '--check-config'],
+        mounts,
+        environment_overrides=environment_overrides,
+    )
 
 
 def _launcher_options(launcher_arguments: list) -> list:
