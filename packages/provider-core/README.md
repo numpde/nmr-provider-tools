@@ -1655,6 +1655,13 @@ service. An unresolved scientific outcome also withdraws its host under this
 policy, retaining the original Attempt and cause rather than inventing a public
 failure. Neither policy starts a replacement worker.
 
+An unresolved Attempt still consumes capacity. Discovery waits for active
+work and delivery to free space. If the held claims alone prevent a Job from
+fitting, discovery leaves it unattempted and continues to the next Job.
+The provider withdraws offerings that cannot admit even a one-byte input
+alongside the held claims. If none remain, it stops admission, drains its
+owners and surfaces the original failure.
+
 The service selects jobs with no previous Attempt for this provider. A shared
 recoverable API failure pauses discovery across offerings without changing
 scientific outcomes. Shutdown retains every acquired Attempt and selected result

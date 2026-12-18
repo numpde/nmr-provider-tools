@@ -396,6 +396,7 @@ class JobService:
 
         self.stopping = stopping
         self.claims = AttemptClaims.live(limits=limits)
+        self._held_controllers = set()
         self.admitting = None
 
     async def serve(self):
@@ -459,10 +460,25 @@ class JobService:
 
     @property
     def available_offerings(self):
-        """Project availability from the actual host associations."""
+        """Only announce working hosts with room for at least one possible input."""
 
         # repo-check: allow-tuple-generator -- One immutable inventory is traversed across awaits while host monitors may change availability.
-        return tuple(offering for offering in self.offerings if offering.host not in self.unavailable_hosts)
+        return tuple(offering for offering in self.offerings if self._available(offering))
+
+    def _available(self, offering: JobOffering) -> bool:
+        return (offering.host not in self.unavailable_hosts) and (self._held_capacity_problem(offering) is None)
+
+    def _held_capacity_problem(self, offering: JobOffering, *, input_bytes: int = 1) -> str | None:
+        """Check the smallest legal input for a feed, or a particular Job's size."""
+
+        if not self._held_controllers:
+            return None
+
+        return self.claims.capacity_problem(
+            held_owners=self._held_controllers,
+            terminal_bytes=offering.maximum_terminal_bytes,
+            input_bytes=input_bytes,
+        )
 
     async def jobs(self):
         """Keep join observers bounded by claims already committed by start()."""
@@ -520,7 +536,7 @@ class JobService:
                 if self.stopping.is_set():
                     return
 
-                if offering.host in self.unavailable_hosts:
+                if not self._available(offering):
                     continue
 
                 if not offering.ready():
@@ -561,14 +577,14 @@ class JobService:
                 if kind in pending_recovery:
                     pending_recovery.pop(kind).recovered("Job discovery recovered", ordinal)
 
-                if offering.host in self.unavailable_hosts:
+                if not self._available(offering):
                     continue
 
                 for job in page.jobs:
                     if self.stopping.is_set():
                         return
 
-                    if offering.host in self.unavailable_hosts:
+                    if not self._available(offering):
                         break
 
                     if self.claims.owns_job(scope, job.input.job_ref):
@@ -584,7 +600,7 @@ class JobService:
                         if not await self._wait_for_pre_start_admission():
                             return
 
-                        if offering.host in self.unavailable_hosts:
+                        if not self._available(offering):
                             break
 
                         if self.claims.owns_job(scope, job.input.job_ref):
@@ -606,11 +622,15 @@ class JobService:
                             if not self.claims.live_owners():
                                 raise
 
+                            # An unresolved claim cannot drain in this service.
+                            # Leave this Job unattempted and try the page tail.
+                            if self._held_capacity_problem(offering, input_bytes=job.input.input_byte_length) is not None:
+                                readiness_blocked = True
+
+                                break
+
                             if await self.pause(self.policy.feed_seconds):
                                 return
-
-                            if offering.host in self.unavailable_hosts:
-                                break
                         else:
                             if offering.input_pre_start_delay_seconds is not None:
                                 if verified_input is None:
@@ -645,7 +665,7 @@ class JobService:
 
                     verified_input = None
 
-                if offering.host not in self.unavailable_hosts:
+                if self._available(offering):
                     self.cursors[kind] = page.next_cursor
 
             # Deferred Jobs stay unattempted in the feed. Finish scanning later
@@ -768,7 +788,14 @@ class JobService:
                 (type(error.cause.cause) is AnalysisOutcomeUnresolved)
             ):
                 controller.require_held_failure(pending, error)
+                self._held_controllers.add(controller)
                 self.withdraw_host(offering.host, error)
+
+                if not self.stopping.is_set():
+                    recovery_log.warning(
+                        "Scientific completion is unknown. The worker was withdrawn and its Attempt remains held. "
+                        "Jobs that exceed the remaining capacity will stay unattempted."
+                    )
             else:
                 match await controller.settle_revocation(error):
                     case None:
@@ -803,9 +830,16 @@ class JobService:
         if host not in self.unavailable_hosts:
             self.unavailable_hosts[host] = cause
 
-        for offering in self.offerings:
-            if offering.host is host:
-                self.cursors[offering.announcement.analysis_kind_ref] = None
+        for (ordinal, offering) in enumerate(self.offerings, start=1):
+            if offering.host not in self.unavailable_hosts:
+                problem = self._held_capacity_problem(offering)
+
+                if problem is None:
+                    continue
+
+                recovery_log.warning("Withdrawing offering %d because unresolved Attempts need its capacity. %s", ordinal, problem)
+
+            self.cursors[offering.announcement.analysis_kind_ref] = None
 
         if not (
             (self.host_failure_policy is HostFailurePolicy.WITHDRAW) and (len(self.unavailable_hosts) < len(self.hosts))
@@ -820,6 +854,10 @@ class JobService:
             raise RuntimeError(
                 f"Cannot continue the job service: {len(self.unavailable_hosts)=} of {len(self.hosts)=} scientific hosts are unavailable under {self.host_failure_policy=}"
             ) from exception_cause
+
+        if not self.available_offerings:
+            log.error("Unresolved Attempts leave no capacity for any remaining offering. Stopping admission.")
+            self.stopping.set()
 
     async def observe_worker(self, host):
         """Retain original worker loss, including uncertain monitor failures."""

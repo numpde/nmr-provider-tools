@@ -158,6 +158,14 @@ class AttemptClaims:
         claim_live still commits exclusion and capacity together. Callers that
         preflight session construction must claim before yielding the event loop.
         """
+        problem = self.capacity_problem(terminal_bytes=terminal_bytes, input_bytes=input_bytes)
+
+        if not (problem is None):
+            raise LiveCapacityFull(problem)
+
+    def capacity_problem(self, *, terminal_bytes: int, input_bytes: int, held_owners: set | None = None) -> str | None:
+        """Explain the limiting budget. A held-only forecast never authorizes START."""
+
         require_terminal_allowance(terminal_bytes)
         require_type(input_bytes, int)
 
@@ -166,17 +174,21 @@ class AttemptClaims:
 
         self._require_live_view()
         existing_claims = set(self._claims.values())
+
+        if held_owners is not None:
+            existing_claims = {claim for claim in existing_claims if claim.lifecycle_owner in held_owners}
+
         limits = self._limits
         prospective_attempt_count = len(existing_claims) + 1
 
         if not (prospective_attempt_count <= limits.maximum_attempts):
-            raise LiveCapacityFull(f"{prospective_attempt_count=} should not exceed {limits.maximum_attempts=}")
+            return f"{prospective_attempt_count=} should not exceed {limits.maximum_attempts=}"
 
         # Note 010 reserves the retained START and control metadata
         prospective_control_bytes = prospective_attempt_count * CONTROL_BYTES_PER_ATTEMPT
 
         if not (prospective_control_bytes <= limits.maximum_control_bytes):
-            raise LiveCapacityFull(f"{prospective_control_bytes=} should not exceed {limits.maximum_control_bytes=}")
+            return f"{prospective_control_bytes=} should not exceed {limits.maximum_control_bytes=}"
 
         prospective_pending_terminal_bytes = (
             sum(
@@ -186,12 +198,14 @@ class AttemptClaims:
         )
 
         if not (prospective_pending_terminal_bytes <= limits.maximum_pending_terminal_bytes):
-            raise LiveCapacityFull(f"{prospective_pending_terminal_bytes=} should not exceed {limits.maximum_pending_terminal_bytes=}")
+            return f"{prospective_pending_terminal_bytes=} should not exceed {limits.maximum_pending_terminal_bytes=}"
 
         prospective_input_bytes = sum(claim._pending.input.input_byte_length for claim in existing_claims) + input_bytes
 
         if prospective_input_bytes > limits.maximum_input_bytes:
-            raise LiveCapacityFull(f"Cannot admit another Job: {prospective_input_bytes=} exceeds {limits.maximum_input_bytes=}; existing inputs remain owned")
+            return f"Cannot admit another Job: {prospective_input_bytes=} exceeds {limits.maximum_input_bytes=}; existing inputs remain owned"
+
+        return None
 
     def live_owners(self):
         """Keep held controllers reachable when composition selects unrelated work."""

@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import replace
 import json
 from itertools import chain, repeat
+from typing import TYPE_CHECKING
 import unittest
 from unittest.mock import patch, AsyncMock
 from nmr_diagnostics import DiagnosticError, Sensitivity, sensitivity
@@ -13,6 +14,7 @@ from provider_core.attempt_record import TerminalOperation
 from provider_core.validation.upstream.nmr.v1.attempt_request import read_complete_body, read_fail_body
 from tests.fakes.outcomes import FailureCode
 from provider_core.chat import ChatFailed
+from provider_core.controller import ControllerFailed
 from provider_core.api_errors import ApiFailure
 from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.delivery_client import DeliveryUnavailable
@@ -31,6 +33,9 @@ from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION, receipt
 from tests.fakes.job_feed import page
 from tests.fakes.job_service import JobApi, no_hello_retries
 from tests.fakes.live_analysis import LiveSession
+
+if TYPE_CHECKING:
+    from provider_core.validation.upstream.nmr.v1.job_feed import JobPage
 
 
 class ResidentWorker:
@@ -2047,6 +2052,162 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(task, 3)
         self.assertEqual((), service.claims.live_owners())
         self.assertTrue(all((session.events == ["prepare", "execute", "retire"]) for session in sessions))
+
+    def service_with_lost_host(
+        self,
+        limits: LiveAttemptLimits,
+        *,
+        lost_input: bytes,
+        fitting_input: bytes,
+    ) -> tuple[JobService, JobApi, list[RecordingDelivery]]:
+        """Leave a passive claim on a withdrawn host after the first calculation."""
+
+        (service, fixture, _, _, _, _) = self.service(
+            limits=limits,
+            preparations=1,
+            kinds=("lost", "healthy", "healthy"),
+            payloads=(lost_input, b"0123456789", fitting_input),
+            input_delays={"healthy": lambda _payload: 0.0},
+        )
+
+        lost_session = LiveSession()
+        lost_session.execute = AsyncMock(side_effect=AnalysisOutcomeUnresolved("Scientific completion is unknown"))
+        (lost, healthy) = service.offerings
+        service.offerings = (replace(lost, new_session=lambda: lost_session), replace(healthy, new_session=LiveSession))
+
+        return (service, fixture, self.stop_after_delivery(service))
+
+    @staticmethod
+    def stop_after_delivery(service: JobService) -> list[RecordingDelivery]:
+        """Stop a multi-host service on the first delivery acknowledgement."""
+
+        service.host_failure_policy = HostFailurePolicy.WITHDRAW
+        deliveries = []
+
+        def new_delivery() -> RecordingDelivery:
+            delivery = RecordingDelivery()
+            delivery.accepted = service.stopping
+
+            deliveries.append(delivery)
+
+            return delivery
+
+        service.new_delivery = new_delivery
+
+        return deliveries
+
+    async def test_held_input_leaves_the_rest_of_the_page_available(self) -> None:
+        """Leave a blocked Job untouched and finish the next fitting Job."""
+
+        for (lost_bytes, fitting_input) in ((65530, b"fits"), (65535, b"x")):
+            with self.subTest(lost_bytes=lost_bytes):
+                (service, fixture, deliveries) = self.service_with_lost_host(
+                    LiveAttemptLimits(2, 262144, 262144, 65536),
+                    lost_input=b"x" * lost_bytes,
+                    fitting_input=fitting_input,
+                )
+
+                with self.assertRaises(ControllerFailed) as original:
+                    await asyncio.wait_for(service.serve(), 2)
+
+                self.assertEqual(["job:0", "job:2"], fixture.started)
+                self.assertEqual([("job:0", True), ("job:2", False)], fixture.input_reads)
+                self.assertEqual(["job:2"], [report.job_ref for delivery in deliveries for report in delivery.delivery_outcomes])
+
+                (held,) = service.claims.live_owners()
+
+                self.assertIs(held.last_failure, original.exception)
+                self.assertTrue(service.claims.owns_job(service.scopes["lost"], "job:0"))
+                self.assertTrue(service.shutdown_ready)
+
+    async def test_held_capacity_exhaustion_withdraws_even_without_another_job(self) -> None:
+        """Stop advertising when the hold alone consumes the entire budget."""
+
+        for (field, limits) in (
+            ("maximum_attempts", LiveAttemptLimits(1, 262144, 262144, 30)),
+            ("maximum_control_bytes", LiveAttemptLimits(2, 131072, 262144, 30)),
+            ("maximum_pending_terminal_bytes", LiveAttemptLimits(2, 262144, 131072, 30)),
+            ("maximum_input_bytes", LiveAttemptLimits(2, 262144, 262144, 10)),
+        ):
+            with self.subTest(limits=limits):
+                (service, fixture, deliveries) = self.service_with_lost_host(
+                    limits,
+                    lost_input=b"x" * 10,
+                    fitting_input=b"fits",
+                )
+
+                fixture.jobs = {"job:0": fixture.jobs["job:0"]}
+
+                with self.assertLogs("provider_core.job_service.recovery") as notices, self.assertRaises(ControllerFailed) as original:
+                    await asyncio.wait_for(service.serve(), 2)
+
+                self.assertIn(field, notices.output[0])
+                self.assertIsInstance(original.exception.cause.cause, AnalysisOutcomeUnresolved)
+                self.assertEqual(["job:0"], fixture.started)
+                self.assertFalse(any(delivery.delivery_outcomes for delivery in deliveries))
+                self.assertEqual([], fixture.announcements[-1])
+                self.assertTrue(service.shutdown_ready)
+
+    async def test_two_holds_during_a_feed_read_leave_only_the_fitting_offering(self) -> None:
+        """Reject a late page without restoring its cursor or using the remaining budget."""
+
+        (service, fixture, _, _, _, _) = self.service(
+            limits=LiveAttemptLimits(3, 393216, 393216, 30),
+            preparations=1,
+            kinds=("first", "second", "large", "small"),
+        )
+
+        (reading, withdrawn) = (asyncio.Event(), asyncio.Event())
+
+        async def unresolved(*_args: object, **_kwargs: object) -> None:
+            await reading.wait()
+
+            raise AnalysisOutcomeUnresolved("Unconfirmed calculation")
+
+        def lost_session() -> LiveSession:
+            session = LiveSession()
+            session.execute = unresolved
+
+            return session
+
+        (first, second, large, small) = service.offerings
+
+        service.offerings = (
+            replace(first, new_session=lost_session),
+            replace(second, new_session=lost_session),
+            replace(large, maximum_terminal_bytes=262144),
+            replace(small, new_session=LiveSession),
+        )
+
+        deliveries = self.stop_after_delivery(service)
+        poll = service.api.jobs
+
+        def published(_receipt: object) -> None:
+            if [item["analysis_kind_ref"] for item in fixture.announcements[-1]] == ["small"]:
+                withdrawn.set()
+
+        async def jobs(**query: object) -> JobPage:
+            result = await poll(**query)
+
+            if query["analysis_kind_ref"] == "large":
+                reading.set()
+                await withdrawn.wait()
+
+                return replace(result, next_cursor="YQ")
+
+            return result
+
+        service.api.jobs = jobs
+        service.publisher.on_accepted = published
+
+        with self.assertRaises(ExceptionGroup) as original:
+            await asyncio.wait_for(service.serve(), 2)
+
+        self.assertEqual(["job:0", "job:1", "job:3"], fixture.started)
+        self.assertEqual(["job:3"], [report.job_ref for delivery in deliveries for report in delivery.delivery_outcomes])
+        self.assertIsNone(service.cursors["large"])
+        self.assertCountEqual([owner.last_failure for owner in service.claims.live_owners()], original.exception.exceptions)
+        self.assertTrue(service.shutdown_ready)
 
     async def test_each_capacity_limit_keeps_page_tail_until_owner_releases(self):
         for limits in (
