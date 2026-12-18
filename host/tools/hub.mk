@@ -61,7 +61,8 @@ hub/tmp/clean: ## Clean expired host setup records with the existing retention p
 
 override provider_inputs := source "$(provider_tools)/operator.sh" "$(REPOSITORY_ROOT)"; source "$(provider_tools)/docker_context.sh"; select_docker_context
 override provider_declaration := provider_declaration
-override provider_profiles := $(provider_declaration) | python3 -I -S -B "$(hub_python)/image_build.py" profiles
+override provider_query := python3 -I -S -B "$(hub_python)/image_build.py"
+override provider_profiles := $(provider_declaration) | $(provider_query) profiles
 
 # Ordinary operator commands:
 #   Read literal selections from Make's command-line inputs.
@@ -79,12 +80,12 @@ packages/check: ## Verify the complete locked wheel selection offline.
 build: ## Build the declared target offline from committed source and its complete environment.
 packages/tool packages/prepare packages/lock packages/stage packages/apply packages/acquire packages/check build:
 	@$(provider_inputs); \
-	profiles=$$($(provider_profiles)); \
+	declaration=$$($(provider_declaration)); \
+	profiles=$$($(provider_query) profiles <<< "$$declaration"); \
 	profile=$$(choose PROFILE "$$profiles"); wheel_pool=-; \
-	package_action='$(@F)'; route=none; package_options=(); \
-	if [[ $$package_action != apply ]]; then \
-	  if [[ $$package_action != build ]] || $$($(provider_declaration) | python3 -I -S -B "$(hub_python)/image_build.py" package-required "$$profile"); then wheel_pool=$$(choose WHEELHOUSE); fi; \
-	fi; \
+	package_action='$(@F)'; route=none; package_options=(); needs_pool=true; \
+	if [[ $$package_action == build ]]; then needs_pool=$$($(provider_query) package-required "$$profile" <<< "$$declaration"); fi; \
+	if [[ $$package_action != apply && $$needs_pool == true ]]; then wheel_pool=$$(choose WHEELHOUSE); fi; \
 	if [[ " $$REPRO_EXPLICIT_INPUTS " == *' STAGE '* && $$package_action != apply ]]; then printf '%s\n' 'STAGE belongs only to packages/apply.' >&2; exit 2; fi; \
 	if [[ " $$REPRO_EXPLICIT_INPUTS " == *' UPGRADE_PACKAGE '* && $$package_action != lock && $$package_action != stage ]]; then printf '%s\n' 'UPGRADE_PACKAGE belongs only to packages/lock or packages/stage.' >&2; exit 2; fi; \
 	case $$package_action in tool|prepare|lock|stage|acquire) route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN");; esac; \

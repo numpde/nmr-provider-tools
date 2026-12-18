@@ -42,11 +42,7 @@ package_capture() {
         fi
     done
     package_project select "$checkout_root" "$package_run" "$@"
-    if [[ -e $package_stage/no-python-environment ]]; then
-        package_project capture "$checkout_root" "$package_run" - "$package_action"
-        return
-    fi
-    if [[ $package_action == apply ]]; then
+    if [[ $package_action == apply || -e $package_stage/no-python-environment ]]; then
         package_project capture "$checkout_root" "$package_run" - "$package_action"
         return
     fi
@@ -57,8 +53,6 @@ package_capture() {
     }
     package_pool=$wheel_pool
     package_project capture "$checkout_root" "$package_run" "$wheel_pool" "$package_action"
-    # Non-Python targets have no environment worker or Python identity probe.
-    if [[ $package_action == build && ! -e $package_stage/base.txt ]]; then return; fi
     read -r package_base < "$package_stage/base.txt"
     operation_inspect_build_input "$package_stage/base-observed" "$package_base" \
         '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}}}'

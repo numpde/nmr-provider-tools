@@ -467,18 +467,15 @@ exec bash -c 'pwd -P'
                             'base': self.base_reference,
                             'resolver': 'ghcr.io/astral-sh/uv:fixture@sha256:' + 'b' * 64,
                         },
-                    }
+                    },
+                    'no-python': {'image': self.base_reference, 'build': {}},
                 },
-                'services': {'alias': {'image': self.base_reference}},
+                'services': {
+                    service_name: {'image': self.base_reference}
+                    for service_name in ('alias', 'no-python')
+                },
             },
         )
-
-        compose_path = self.checkout_root / 'compose/images.yaml'
-        compose = work.read_record(compose_path)
-        compose['x-build-targets']['no-python'] = {'image': self.base_reference}
-        compose['services']['no-python'] = {'image': self.base_reference}
-
-        work.write_record(compose_path, compose)
 
         selected_stage = self.stage()
         owner_root = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'owner'
@@ -550,8 +547,8 @@ exec bash "$1/tools/package.sh" "$2" unix:///fixture.sock apply - none --profile
             f'REPOSITORY_ROOT := {self.checkout_root}\n'
             f'include {self.checkout_root}/hub/bootstrap/tools/hub.mk\n'
             f'override provider_tools := {owner_root}/tools\n'
-            f'override provider_inputs := export NMR_SELECTED_DOCKER_ENDPOINT=unix:///fixture.sock; source "{owner_root}/tools/operator.sh" "{self.checkout_root}"\n'
-            f'override provider_profiles := printf "%s\\n" alias no-python\n'
+            f'override provider_inputs := export NMR_SELECTED_DOCKER_ENDPOINT=unix:///fixture.sock; source "{owner_root}/tools/operator.sh" "{self.checkout_root}"; '
+            f'provider_declaration() {{ echo render >&2; cat compose/images.yaml; }}\n'
         )
 
         make_program = r'''set -euo pipefail
@@ -570,17 +567,8 @@ exec make --no-print-directory -C "$@"
             }
         )
 
-        def run_make(
-            *,
-            profile: str = 'alias',
-            stage: str | None = None,
-            fail_receipt: bool = False
-        ) -> subprocess.CompletedProcess[str]:
-            """Use the same public recipe for normal, ambiguous and recovery calls."""
-            selections = ['PROFILE=' + profile]
-
-            if stage is not None:
-                selections.append('STAGE=' + stage)
+        def run_make(*make_arguments: str, selected_profile: str = 'alias', fail_receipt: bool = False) -> subprocess.CompletedProcess[str]:
+            """Exercise the generated recipes with only the engine and build ports replaced."""
 
             return subprocess.run(  # ruffer: ignore[ruff-S603] -- Actual recipe with fixed discovery and engine ports.
                 [
@@ -589,8 +577,8 @@ exec make --no-print-directory -C "$@"
                     make_program,
                     'package-apply-make',
                     str(self.checkout_root),
-                    'packages/apply',
-                    *selections,
+                    *(make_arguments or ('packages/apply',)),
+                    'PROFILE=' + selected_profile,
                 ],
                 env=environment | {'PROOF_FAIL_APPLY_RESULT': '1' if fail_receipt else ''},
                 capture_output=True,
@@ -598,6 +586,23 @@ exec make --no-print-directory -C "$@"
                 check=False,
                 timeout=30,
             )
+
+        (owner_root / 'tools/image_build.sh').write_text('printf "%s\\n" "$4"\n')
+
+        for (build_result, expected_pool) in (
+            (run_make('build', 'WHEELHOUSE=/pool'), '/pool'),
+            (run_make('build', selected_profile='no-python'), '-'),
+        ):
+            self.assertEqual(0, build_result.returncode, build_result.stderr)
+            self.assertEqual(1, build_result.stderr.splitlines().count('render'))
+            self.assertEqual(expected_pool, build_result.stdout.strip())
+
+        for (rejected_build, message) in (
+            (run_make('build'), 'Supply WHEELHOUSE=<value>'),
+            (run_make('build', selected_profile='absent'), 'Invalid PROFILE=absent. Choose from alias no-python.'),
+        ):
+            self.assertNotEqual(0, rejected_build.returncode)
+            self.assertIn(message, rejected_build.stderr)
 
         repeated = run_make()
 
@@ -615,18 +620,18 @@ exec make --no-print-directory -C "$@"
         self.assertIn(second_pending, ambiguous.stderr)
         self.assertEqual(b'new reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
 
-        empty_selection = run_make(stage='')
+        empty_selection = run_make('packages/apply', 'STAGE=')
 
         self.assertNotEqual(0, empty_selection.returncode)
         self.assertIn('explicit stage name is empty', empty_selection.stderr)
         self.assertEqual(b'new reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
 
-        selected = run_make(stage=first_pending)
+        selected = run_make('packages/apply', 'STAGE=' + first_pending)
 
         self.assertEqual(0, selected.returncode, selected.stderr)
         self.assertEqual(b'first pending bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
 
-        no_environment = run_make(profile='no-python')
+        no_environment = run_make(selected_profile='no-python')
 
         self.assertNotEqual(0, no_environment.returncode)
         self.assertIn('declares no x-package environment', no_environment.stderr)

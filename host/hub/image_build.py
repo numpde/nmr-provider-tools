@@ -1857,16 +1857,9 @@ def main(phase_arguments: list[str]) -> None:
                 member_names=member_names,
             )
         case ['profiles']:
-            rendered_services = json.load(sys.stdin)['x-build-targets']
-
-            print(
-                *(
-                    profile_name
-                    for (profile_name, service_declaration) in rendered_services.items()
-                    if ('x-package' in service_declaration) or ('build' in service_declaration)
-                ),
-                sep='\n',
-            )
+            for (profile_name, service_declaration) in json.load(sys.stdin)['x-build-targets'].items():
+                if ('x-package' in service_declaration) or ('build' in service_declaration):
+                    sys.stdout.write(profile_name + '\n')
         case ['package-required', profile_name]:
             print('true' if 'x-package' in json.load(sys.stdin)['x-build-targets'][profile_name] else 'false')
         case ['test-pool-required', profile_name]:
