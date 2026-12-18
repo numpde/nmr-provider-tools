@@ -32,8 +32,7 @@ from provider_core.scientific import Contribution, operation
 from provider_core.scientific_call import ErrorPolicy, ScientificCall
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.checkpoint_execution import RecordingDelivery
-from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION
-from tests.fakes.job_service import JobApi, no_hello_retries
+from tests.fakes.job_service import JobApi, job_service
 from tests.fakes.runner import RunningSupervisor
 from tests.fakes.scientific_process import Number
 
@@ -208,10 +207,8 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
 
                 return accepted
 
-        service = JobService(
-            provider_ref="provider:example",
+        service = job_service(
             display_name="Fixture",
-            description=EXAMPLE_PROVIDER_DESCRIPTION,
             offerings=(
                 self.offering("runtime", shared, shared_science, Science.runtime),
                 self.offering("calculate", shared, shared_science, Science.calculate, preceding_results=preceding_results),
@@ -220,14 +217,8 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
             host_failure_policy=HostFailurePolicy.WITHDRAW,
             limits=LiveAttemptLimits(3, 786432, 393216),
             policy=JobServicePolicy(0.01, 10, 0.05, 0.02, 1),
-            allowed_job_states=frozenset({'open'}),
-            delivery_retry_initial_seconds=0.01,
-            delivery_retry_max_seconds=0.02,
             observation_recovery=ObservationRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
             condition_recovery=ConditionRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
-            on_hello_accepted=None,
-            new_hello_retry_policy=no_hello_retries,
-            pre_start_delay_seconds=None,
             new_api=jobs.new_api,
             new_delivery=Delivery,
             stopping=stopping,
@@ -316,25 +307,16 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
 
                 return result
 
-        service = JobService(
-            provider_ref="provider:example",
+        service = job_service(
             display_name="Fixture",
-            description=EXAMPLE_PROVIDER_DESCRIPTION,
             offerings=(
                 self.offering("runtime", host, science, Science.runtime),
                 self.offering("calculate", host, science, Science.calculate),
             ),
-            host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 262144, 131072),
             policy=JobServicePolicy(0.01, 10, 0.05, 0.02, 1),
-            allowed_job_states=frozenset({'open'}),
-            delivery_retry_initial_seconds=0.01,
-            delivery_retry_max_seconds=0.02,
             observation_recovery=ObservationRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
             condition_recovery=ConditionRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
-            on_hello_accepted=None,
-            new_hello_retry_policy=no_hello_retries,
-            pre_start_delay_seconds=None,
             new_api=jobs.new_api,
             new_delivery=Delivery,
             stopping=stopping,

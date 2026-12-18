@@ -29,9 +29,9 @@ from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.api import Transport, api, reply as api_reply, response_headers
 from tests.fakes.checkpoint_execution import RecordingDelivery, CausalDelivery
 from tests.fakes.controller import lifecycle_replies
-from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION, receipt
+from tests.fakes.hello import receipt
 from tests.fakes.job_feed import page
-from tests.fakes.job_service import JobApi, no_hello_retries
+from tests.fakes.job_service import JobApi, job_service
 from tests.fakes.live_analysis import LiveSession
 
 if TYPE_CHECKING:
@@ -77,8 +77,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError("API factories must not run for an impossible offering capacity")
 
         with self.assertRaisesRegex(ValueError, "maximum_terminal_bytes=262144"):
-            JobService(
-                provider_ref="provider:example",
+            job_service(
                 offerings=(
                     JobOffering(
                         AnalysisOffering("smaller", "Smaller allowance"),
@@ -97,23 +96,11 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                         maximum_terminal_bytes=262144,
                     ),
                 ),
-                host_failure_policy=HostFailurePolicy.STOP,
                 limits=LiveAttemptLimits(8, 131072, 200000, 65536),
-                display_name="Test provider",
-                description=EXAMPLE_PROVIDER_DESCRIPTION,
-                policy=JobServicePolicy(0.01, 10, 1, 0.02, 1),
                 new_api=new_api,
                 new_delivery=lambda: None,
                 stopping=asyncio.Event(),
                 execution_stopping=asyncio.Event(),
-                allowed_job_states=frozenset({"open"}),
-                delivery_retry_initial_seconds=0.01,
-                delivery_retry_max_seconds=0.02,
-                observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-                condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-                new_hello_retry_policy=no_hello_retries,
-                on_hello_accepted=None,
-                pre_start_delay_seconds=None,
                 reporting=ReportingSettings.emergency(),
             )
 
@@ -127,8 +114,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         session.content = b"x" * 150000
         delivery = CausalDelivery()
 
-        service = JobService(
-            provider_ref="provider:example",
+        service = job_service(
             offerings=(
                 JobOffering(
                     announcement=AnalysisOffering("nmr_predict", "Test science"),
@@ -139,10 +125,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                     maximum_terminal_bytes=262144,
                 ),
             ),
-            host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 262144, 262144, 65536),
-            display_name="Test provider",
-            description=EXAMPLE_PROVIDER_DESCRIPTION,
             policy=JobServicePolicy(
                 0.01,
                 10,
@@ -157,14 +140,6 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             new_delivery=lambda: delivery,
             stopping=stopping,
             execution_stopping=stopping,
-            allowed_job_states=frozenset({"open"}),
-            delivery_retry_initial_seconds=0.01,
-            delivery_retry_max_seconds=0.02,
-            observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-            condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-            on_hello_accepted=None,
-            new_hello_retry_policy=no_hello_retries,
-            pre_start_delay_seconds=None,
         )
 
         discovery_limits = []
@@ -259,8 +234,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         sessions = iter((refused, following))
         delivery = LocalAcceptance()
 
-        service = JobService(
-            provider_ref="provider:example",
+        service = job_service(
             offerings=(
                 JobOffering(
                     AnalysisOffering("nmr_predict", "Test science"),
@@ -270,23 +244,11 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                     lambda: next(sessions),
                 ),
             ),
-            host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 262144, 131072),
-            display_name="Test provider",
-            description=EXAMPLE_PROVIDER_DESCRIPTION,
-            policy=JobServicePolicy(0.01, 10, 1, 0.02, 1),
             new_api=fixture.new_api,
             new_delivery=lambda: delivery,
             stopping=stopping,
             execution_stopping=stopping,
-            allowed_job_states=frozenset({"open"}),
-            delivery_retry_initial_seconds=0.01,
-            delivery_retry_max_seconds=0.02,
-            observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-            condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-            on_hello_accepted=None,
-            new_hello_retry_policy=no_hello_retries,
-            pre_start_delay_seconds=None,
         )
 
         watch_held_capacity = asyncio.Event()
@@ -562,8 +524,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
 
             return remaining
 
-        service = JobService(
-            provider_ref="provider:example",
+        service = job_service(
             offerings=(
                 JobOffering(
                     AnalysisOffering("nmr_predict", "Test science"),
@@ -573,22 +534,12 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                     LiveSession,
                 ),
             ),
-            host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 131072, 131072),
-            display_name="Test provider",
-            description=EXAMPLE_PROVIDER_DESCRIPTION,
             policy=JobServicePolicy(0.01, 10, 0.01, 0.02, 1),
             new_api=fixture.new_api,
             new_delivery=lambda: delivery,
             stopping=stopping,
             execution_stopping=stopping,
-            allowed_job_states=frozenset({"open"}),
-            delivery_retry_initial_seconds=0.01,
-            delivery_retry_max_seconds=0.02,
-            observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-            condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-            on_hello_accepted=None,
-            new_hello_retry_policy=no_hello_retries,
             pre_start_delay_seconds=pre_start_delay_seconds,
         )
 
@@ -656,8 +607,9 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         attempt = Transport(*lifecycle_replies())
         transports = iter((discovery, hello, attempt))
 
-        service = JobService(
-            provider_ref='provider:example',
+        policies.setdefault("execution_stopping", stopping)
+
+        service = job_service(
             offerings=(
                 JobOffering(
                     announcement=AnalysisOffering('nmr_predict', 'Test science'),
@@ -667,40 +619,13 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                     new_session=lambda: session,
                 ),
             ),
-            host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 262144, 131072),
-            display_name='Test provider',
-            description=EXAMPLE_PROVIDER_DESCRIPTION,
-            policy=JobServicePolicy(
-                feed_seconds=0.01,
-                hello_seconds=10,
-                observation_seconds=1,
-                drain_retry_seconds=0.02,
-                settle_seconds=1,
-            ),
             new_api=lambda: api(next(transports), 'https://api.example'),
             new_delivery=lambda: delivery,
             stopping=stopping,
             diagnostic_secrets=diagnostic_secrets,
             pre_start_delay_seconds=pre_start_delay_seconds,
-            **(
-                dict(
-                    execution_stopping=stopping,
-                    allowed_job_states=frozenset({'open'}),
-                    delivery_retry_initial_seconds=0.01,
-                    delivery_retry_max_seconds=0.02,
-                    observation_recovery=ObservationRecovery(
-                        90,
-                        0.02,
-                        JobService.retry_notice,
-                        JobService.recovery_notice
-                    ),
-                    condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-                    on_hello_accepted=None,
-                    new_hello_retry_policy=no_hello_retries,
-                )
-                | policies
-            ),
+            **policies,
         )
 
         return (service, hello)
@@ -1173,8 +1098,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
             return delivery
 
-        service = JobService(
-            provider_ref="provider:example",
+        service = job_service(
             offerings=tuple(
                 JobOffering(
                     announcement=AnalysisOffering(kind, "Test science"),
@@ -1187,21 +1111,10 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                 )
                 for kind in dict.fromkeys(kinds)
             ),
-            host_failure_policy=HostFailurePolicy.STOP,
             limits=limits,
             maximum_preparations=preparations,
             display_name="Test",
-            description=EXAMPLE_PROVIDER_DESCRIPTION,
-            policy=JobServicePolicy(0.01, 10, 1, 0.02, 1),
             execution_stopping=asyncio.Event(),
-            allowed_job_states=frozenset({'open'}),
-            delivery_retry_initial_seconds=0.01,
-            delivery_retry_max_seconds=0.02,
-            observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-            condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
-            on_hello_accepted=None,
-            new_hello_retry_policy=no_hello_retries,
-            pre_start_delay_seconds=None,
             new_api=fixture.new_api,
             new_delivery=new_delivery,
             stopping=stopping,

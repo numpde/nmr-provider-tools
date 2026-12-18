@@ -20,9 +20,7 @@ from provider_core.diagnostic_text import CredentialRedactingFormatter, Operator
 from provider_core.diagnostics import failure_evidence_json
 
 from provider_core.job_service import (
-    HostFailurePolicy,
     JobOffering,
-    JobService,
     JobServicePolicy,
     serve_provider,
 )
@@ -30,7 +28,7 @@ from provider_core.job_service import (
 from provider_core.lifetime import ProviderLifetime
 from provider_core.ownership import LiveAttemptLimits
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
-from tests.fakes.job_service import JobApi, no_hello_retries
+from tests.fakes.job_service import JobApi, job_service
 
 
 def operator_settings(*categories):
@@ -64,7 +62,7 @@ class ServiceReportingTests(unittest.IsolatedAsyncioTestCase):
         if stopping is None:
             stopping = asyncio.Event()
 
-        return JobService(
+        return job_service(
             provider_ref="provider:reporting-test",
             offerings=(
                 JobOffering(
@@ -75,7 +73,6 @@ class ServiceReportingTests(unittest.IsolatedAsyncioTestCase):
                     new_session=lambda: None,
                 ),
             ),
-            host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 262144, 131072),
             display_name="Reporting test",
             description="A service with in-memory API ports",
@@ -84,14 +81,8 @@ class ServiceReportingTests(unittest.IsolatedAsyncioTestCase):
             new_delivery=lambda: None,
             stopping=stopping,
             execution_stopping=stopping,
-            allowed_job_states=frozenset({"open"}),
-            delivery_retry_initial_seconds=0.01,
-            delivery_retry_max_seconds=0.02,
             observation_recovery=None,
             condition_recovery=None,
-            new_hello_retry_policy=no_hello_retries,
-            on_hello_accepted=None,
-            pre_start_delay_seconds=None,
             diagnostic_secrets=("unlabelled-credential",),
             load_reporting=load_reporting,
             reporting=reporting,

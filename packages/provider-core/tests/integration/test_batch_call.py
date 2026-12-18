@@ -16,14 +16,13 @@ from tests.fakes.outcomes import BytesCodec
 from provider_core.attempt_record import ProtectedEvidence
 from provider_core.batch_call import BatchCall, BatchPolicy
 from provider_core.execution import ConditionRecovery, ObservationRecovery
-from provider_core.job_service import HostFailurePolicy, JobOffering, JobService, JobServicePolicy
+from provider_core.job_service import JobOffering, JobService, JobServicePolicy
 from provider_core.ownership import LiveAttemptLimits
 from provider_core.payload import JsonDataclassCodec
 from provider_core.execution_setup import ExecutionSettings
 from provider_core.scientific import Contribution, operation
 from tests.fakes.checkpoint_execution import CausalDelivery
-from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION
-from tests.fakes.job_service import JobApi, no_hello_retries
+from tests.fakes.job_service import JobApi, job_service
 from tests.fakes.runner import RunningSupervisor
 from tests.fakes.scientific_process import Number
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
@@ -196,25 +195,16 @@ class NativeBatchTests(unittest.IsolatedAsyncioTestCase):
 
             return delivery
 
-        service = JobService(
-            provider_ref="provider:example",
+        service = job_service(
             offerings=(
                 JobOffering(AnalysisOffering("numbers", "Fixture"), call.host, "test", "one", new_session),
             ),
-            host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(3, 393216, 393216, 32768),
             maximum_preparations=2,
             display_name="Batch fixture",
-            description=EXAMPLE_PROVIDER_DESCRIPTION,
             policy=JobServicePolicy(0.01, 10, 0.02, 0.02, 1),
-            allowed_job_states=frozenset({'open'}),
-            delivery_retry_initial_seconds=0.01,
-            delivery_retry_max_seconds=0.02,
             observation_recovery=ObservationRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
             condition_recovery=ConditionRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
-            on_hello_accepted=None,
-            new_hello_retry_policy=no_hello_retries,
-            pre_start_delay_seconds=None,
             new_api=fixture.new_api,
             new_delivery=new_delivery,
             stopping=stopping,

@@ -27,7 +27,7 @@ from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.execution_setup import ExecutionSettings
 from provider_core.interpreter_settings import ManagedInterpreter
 from provider_core.execution import ConditionRecovery, ObservationRecovery
-from provider_core.job_service import HostFailurePolicy, JobOffering, JobService, JobServicePolicy
+from provider_core.job_service import JobOffering, JobService, JobServicePolicy
 from provider_core.ownership import LiveAttemptLimits
 
 from provider_core.process_wire import (
@@ -41,8 +41,7 @@ from provider_core.scientific import Contribution, operation
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.checkpoint_execution import RecordingDelivery
 from tests.fakes.conversation import endpoint, interpreter_test_limits
-from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION
-from tests.fakes.job_service import JobApi, no_hello_retries
+from tests.fakes.job_service import JobApi, job_service
 from tests.fakes.runner import RunningSupervisor
 
 
@@ -266,8 +265,7 @@ class FailureTransparencyTests(unittest.IsolatedAsyncioTestCase):
         delivery = RecordingDelivery()
         stopping = asyncio.Event()
 
-        service = JobService(
-            provider_ref="provider:example",
+        service = job_service(
             offerings=(
                 JobOffering(
                     AnalysisOffering("fixture", "Diagnostic fixture"),
@@ -277,19 +275,12 @@ class FailureTransparencyTests(unittest.IsolatedAsyncioTestCase):
                     lambda: session
                 ),
             ),
-            host_failure_policy=HostFailurePolicy.STOP,
             limits=LiveAttemptLimits(1, 262144, 131072),
             display_name="SDK failure fixture",
-            description=EXAMPLE_PROVIDER_DESCRIPTION,
             policy=JobServicePolicy(0.01, 10, 0.05, 0.01, 1),
-            allowed_job_states=frozenset({'open'}),
-            delivery_retry_initial_seconds=0.01,
             delivery_retry_max_seconds=0.01,
             observation_recovery=ObservationRecovery(1, 0.01, JobService.retry_notice, JobService.recovery_notice),
             condition_recovery=ConditionRecovery(1, 0.01, JobService.retry_notice, JobService.recovery_notice),
-            on_hello_accepted=None,
-            new_hello_retry_policy=no_hello_retries,
-            pre_start_delay_seconds=None,
             new_api=api.new_api,
             new_delivery=lambda: delivery,
             stopping=stopping,

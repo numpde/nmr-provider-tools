@@ -3,13 +3,16 @@
 import asyncio
 from dataclasses import asdict, replace
 import errno
+from functools import partial
 from hashlib import sha256
 import json
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from provider_core.execution import ConditionRecovery, ObservationRecovery
+from provider_core.job_service import HostFailurePolicy, JobService, JobServicePolicy
 from tests.fakes.api import Transport, api, io_failure, reply
 from tests.fakes.attempts import observation, progress_response, start_response
-from tests.fakes.hello import receipt
+from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION, receipt
 from tests.fakes.job_input import facts, response
 
 
@@ -140,3 +143,23 @@ def no_hello_retries(_api):
     def reject(failure):
         raise failure
     return reject
+
+
+# Share only immutable policy. Each scenario supplies its own hosts, exchanges,
+# admission budget and stop signals, and overrides the settings it exercises.
+job_service = partial(
+    JobService,
+    provider_ref="provider:example",
+    display_name="Test provider",
+    description=EXAMPLE_PROVIDER_DESCRIPTION,
+    host_failure_policy=HostFailurePolicy.STOP,
+    policy=JobServicePolicy(0.01, 10, 1, 0.02, 1),
+    allowed_job_states=frozenset({"open"}),
+    delivery_retry_initial_seconds=0.01,
+    delivery_retry_max_seconds=0.02,
+    observation_recovery=ObservationRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+    condition_recovery=ConditionRecovery(90, 0.02, JobService.retry_notice, JobService.recovery_notice),
+    new_hello_retry_policy=no_hello_retries,
+    on_hello_accepted=None,
+    pre_start_delay_seconds=None,
+)
