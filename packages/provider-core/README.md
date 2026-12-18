@@ -1510,10 +1510,11 @@ The scientific owner still decides execution concurrency. `ProcessCall` serializ
 its invocations; direct low-level calls sharing a host must respect that host's
 admission limits. An Attempt limit of one preserves a serial service.
 
-Supply independent API-client factories, a shared-delivery factory, and an
-`asyncio.Event` for stop. `ProviderClients` captures their shared configuration;
-its `new_api` and `new_delivery` methods create fresh clients. At the process
-entrypoint, `termination_signals(stopping.set)` installs and restores handlers.
+Use `ProviderClients.new_api` and `new_delivery` to create independent clients.
+For graceful shutdown, pass the signal event as `stopping` and a separate
+`asyncio.Event()` as `execution_stopping`. Share the latter with upload retries.
+`termination_signals(stopping.set)` closes admission while accepted Attempts
+finish and hand off results. Pass the same event only to stop science too.
 `JobServicePolicy` supplies service polling, drain retry and settlement intervals.
 Supply `allowed_job_states`, delivery retry initial/max delays, and the existing
 `ObservationRecovery` and `ConditionRecovery` objects separately to `JobService`.
@@ -1638,12 +1639,6 @@ omit the Attempt record, input fingerprint and response text. Recovery of input 
 means the offering read an input successfully. The deferred Job may still be
 waiting. Repeated failures warn at doubling counts and when the cause category,
 status, verified problem code or server delay changes.
-
-`stopping` closes service admission; `execution_stopping` controls scientific
-permission for already admitted Attempts. Pass the same event for cooperative
-science stopping, preserving the previous service behavior. Pass distinct events
-when admission stop must let active science drain. Controllers, result handoff
-and resource retirement remain SDK-owned under either policy.
 
 For publication without scientific execution, pass
 `HelloService(publisher, refresh_seconds, poll_seconds)` from

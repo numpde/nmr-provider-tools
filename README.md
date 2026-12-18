@@ -380,7 +380,7 @@ immediately and leaves `release-failures.txt` and the complete
 Failed artifacts are not eligible for publication. See `make help` for all
 targets and arguments.
 
-Run `make help` to see the available commands. Builds, tests and deployments use Docker on Linux/amd64.
+Builds, tests and deployments use Docker on Linux/amd64.
 
 Provider checkouts use `make status DEPLOYMENT=<name> DOCKER_CONTEXT=<context>`
 for a structured, read-only operational report. The shared owner joins exact
@@ -399,16 +399,19 @@ produce a degraded report and a nonzero exit status; raw configuration, API
 bodies and arbitrary probe output never enter the public report. Their bounded
 diagnostics stay with the operation record.
 
-For routine deployment, run `make up` and check `make status`. Before changing
-services, `up` checks immutable images, configuration, filesystem grants and
-startup probes. Each operation inspects the images once for both SDK and
-provider checks.
+Run `make up` and check `make status`. Before changing services, `up` checks
+configuration, filesystem grants and startup probes. The SDK and provider
+share one inspection of each immutable image. For just those checks, use
+`make qualify DEPLOYMENT=<name> DOCKER_CONTEXT=<context>`. It retains evidence
+under `tmp/` and stops before service inventory or changes. Its offline probes
+publish no Hello and run no Jobs. Model correctness and live API acceptance
+require separate checks. `make config` only renders Compose.
 
-Use `make qualify DEPLOYMENT=<name> DOCKER_CONTEXT=<context>` for those same
-checks alone. It retains evidence under `tmp/` and stops before service inventory
-or changes. Its disposable offline probes publish no Hello and run no Jobs.
-Model correctness and live API acceptance require separate checks. `make config`
-only renders Compose.
+To drain one provider, run `make down DEPLOYMENT=<name> DOCKER_CONTEXT=<context>`
+in its checkout. A replacement through `make up` drains it automatically.
+With separate admission and execution events, SIGTERM stops new claims and
+lets admitted jobs finish and hand off results. The host waits for a clean
+provider exit before stopping workers. Unsettled work can keep it waiting.
 
 If a retained build is missing or out of date, `qualify` and `up` list the
 affected services and the first failed input checks for each unmatched
@@ -418,12 +421,10 @@ context. Supply `WHEELHOUSE` for profiles with a package environment. Then
 retry the original command. A matching record still needs engine inspection and
 startup checks. Unreadable inputs or corrupt evidence stop selection immediately.
 
-Normal `make up` keeps domain admission, then compares complete service
-membership, selected immutable images, declarations and bounded startup-file
-identities. An identical deployment returns without another provider stop or
-Compose up. Declared healthchecks must still report healthy. API connectivity
-and worker readiness remain separate `status` observations, so a transient
-remote outage does not by itself trigger a deployment restart.
+`make up` leaves healthy services running when membership, images, declarations
+and startup files match. It checks declared healthchecks. `make status` checks
+API connectivity and worker readiness separately, so a transient remote
+outage alone cannot trigger a deployment restart.
 
 Startup identities run offline under the service's ordinary UID and file grants;
 they retain hashes, never credential contents. The configuration snapshot owns
