@@ -390,6 +390,90 @@ class HubInstallationTests(unittest.TestCase):
                     self.assertEqual(('failure', 1), (facts['outcome'], facts['exit_status']))
                     self.assertNotIn('selector_changed', facts)
 
+    def test_interrupted_hub_finalization_rebuilds_the_pair_offline(self) -> None:
+        """A stopped finalizer can leave an incomplete tree before the exchange."""
+        self.install(self.checkout)
+        self.owner.refresh_bootstrap(self.checkout)
+        hub_directory = self.checkout / 'hub'
+        previous_pin = (hub_directory / 'release.json').read_bytes()
+        update_run = self.owner.begin_update(self.checkout, self.update_version)
+
+        self.update_from_public_release(update_run)
+
+        interrupt_finalizer = '''import os, pathlib, signal, sys
+
+sys.path.insert(0, sys.argv[1])
+from acquisition_tool import source_update
+
+def stop(*args, **kwargs):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+setattr(source_update, sys.argv[3], stop)
+source_update.finish_update(pathlib.Path(sys.argv[2]), 0)
+'''
+
+        interrupted_inodes = set()
+
+        for boundary in ('_write_payload', '_exchange_directories'):
+            finalizer = subprocess.run(
+                [sys.executable, '-I', '-S', '-B', '-c', interrupt_finalizer, self.issued_source, update_run, boundary],
+                check=False,
+                timeout=10,
+            )
+
+            self.assertEqual(-signal.SIGKILL, finalizer.returncode)
+            self.assertEqual(previous_pin, (hub_directory / 'release.json').read_bytes())
+            interrupted_inodes.add((update_run / 'inputs/hub').stat().st_ino)
+
+        # Resume with the checkout's real cold command after both children die.
+        maintenance = hub_directory / 'bootstrap/acquisition_tool/maintain_source.sh'
+        receipt = subprocess.check_output(
+            ['bash', maintenance, 'finish-update', '--run', update_run, '--status', '0'],
+            text=True,
+            timeout=10,
+        )
+        completed_run = Path(receipt.strip())
+
+        self.assertEqual('success', json.loads((completed_run / 'result.json').read_bytes())['outcome'])
+        self.assertEqual(self.update_pin, json.loads((hub_directory / 'release.json').read_bytes()))
+        self.assertEqual(self.update_version, self.owner.verify(hub_directory / 'bootstrap')['release_version'])
+        self.assertEqual(previous_pin, (completed_run / 'inputs/hub/release.json').read_bytes())
+        self.assertEqual(2, len(interrupted_inodes))
+        retained_stages = (completed_run / 'inputs').glob('interrupted-hub-*')
+
+        self.assertEqual(interrupted_inodes, {stage.stat().st_ino for stage in retained_stages})
+
+    def test_interrupted_hub_finalization_refuses_a_link_to_another_checkout(self) -> None:
+        """Only a real directory in the retained run can be moved aside."""
+        self.install(self.checkout)
+        update_run = self.owner.begin_update(self.checkout, self.update_version)
+
+        self.update_from_public_release(update_run)
+        other_hub = self.new_checkout('other') / 'hub'
+
+        (update_run / 'inputs/hub').symlink_to(other_hub)
+
+        with self.assertRaisesRegex(ValueError, 'Cannot publish directory'):
+            self.owner.finish_update(update_run, 0)
+
+        for hub_directory in (other_hub, self.checkout / 'hub'):
+            self.assertEqual(self.release_pin, json.loads((hub_directory / 'release.json').read_bytes()))
+            self.assertFalse((hub_directory / 'bootstrap').exists())
+
+    def test_finalization_refuses_redirected_run_inputs(self) -> None:
+        """A moved inputs directory cannot authorize publication through a link."""
+        update_run = self.owner.begin_update(self.checkout, self.update_version)
+        captured_inputs = update_run / 'inputs'
+        moved_inputs = self.root / 'moved'
+
+        captured_inputs.rename(moved_inputs)
+        captured_inputs.symlink_to(moved_inputs)
+
+        with self.assertRaisesRegex(ValueError, 'canonical unfinished record'):
+            self.owner.finish_update(update_run, 1)
+
+        self.assertTrue(update_run.is_dir())
+
     def test_published_hub_retry_does_not_exchange_pair_twice(self) -> None:
         """A failed run rename retries record publication without swapping the hub again."""
         self.install(self.checkout)
@@ -606,6 +690,12 @@ class HubInstallationTests(unittest.TestCase):
 
             try:
                 self.assertTrue(first_checkout_lease_entered.wait(timeout=10))
+
+                # A repeated finish command must not close the active owner's run.
+                with self.assertRaisesRegex(RuntimeError, 'conflicting lease'):
+                    self.owner.finish_update(first_run, 0)
+
+                self.assertTrue(first_run.is_dir())
                 second_finalizer = finalizers.submit(self.owner.finish_update, second_run, 0)
 
                 with self.assertRaisesRegex(RuntimeError, 'conflicting lease'):

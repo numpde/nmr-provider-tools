@@ -167,10 +167,13 @@ still uses the committed full pin and never resolves a newer version.
 `make hub/bootstrap/update` uses the same publication owner to regenerate cold
 files for the current pin. The previous complete tree stays under the dated
 checkout run until ordinary retention removes it.
-If run-record publication fails after selection, the owner prints the existing
-`finish-update` command with its run and confirmed acquisition status. Retrying
-that command verifies the published selection and finishes its record without
-exchanging the retained old tree again.
+If finalization fails with an unfinished record after acquisition has retired,
+the owner prints a `finish-update` command with the run and confirmed status.
+Before selection, retrying that command keeps any interrupted staging tree
+under the same run and rebuilds the pair from the verified installation offline.
+After selection, it verifies the published pair and finishes the record without
+exchanging the retained old tree again. A second finalizer for the same run
+cannot mark the active update as failed.
 
 Tool release selection has the same explicit boundary:
 
