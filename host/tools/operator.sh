@@ -124,13 +124,8 @@ select_wheelhouse() {
         printf '%s\n' 'WHEELHOUSE cannot be empty; select a cache path. There is no default.' >&2
         return 2
     fi
-    # Resolve relative input where Make runs (after -C), before any caller cd:
-    # https://www.gnu.org/software/make/manual/html_node/Recursion.html
-    # Docker receives the resolved target, including operator-selected symlinks.
-    # Missing cache directories are allowed; acquisition owns their creation.
-    # https://www.gnu.org/software/coreutils/manual/html_node/realpath-invocation.html
-    # NUL output preserves a trailing newline introduced by a symlink target,
-    # so the mount-delimiter check below can reject it without changing its name.
+    # Resolve from Make's working directory. NUL preserves symlink target delimiters.
+    # delivery/prepare can create the pool. Package builds require it to exist.
     if ! IFS= read -r -d '' wheelhouse_directory < <(realpath -zm -- "$wheelhouse_directory"); then
         printf '%s\n' 'Cannot resolve WHEELHOUSE to an absolute cache path.' >&2
         return 2

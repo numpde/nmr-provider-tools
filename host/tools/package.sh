@@ -24,35 +24,34 @@ package_begin() {
 package_capture() {
     # A domain artifact recipe already owns its operation and lease. Capture its
     # environment here without changing that recipe's identity or final output.
-    local package_action=$1 checkout_root=$2 wheel_pool=$3 selection_argument
+    local package_action=$1 wheel_pool=$3 selection_argument
+    package_root=$(cd -- "$2" && pwd -P)
     shift 3
-    checkout_root=$(cd -- "$checkout_root" && pwd -P)
-    package_root=$checkout_root package_pool=$wheel_pool
     package_run=$operation_record_run
     package_stage=$package_run/inputs
-    package_project hub-source "$checkout_root" "$package_run"
+    package_project hub-source "$package_root" "$package_run"
     for selection_argument in "$@"; do
-        if [[ $selection_argument == --profile || $selection_argument == --profile=* ]]; then
-            package_project declaration "$checkout_root" "$package_run" "$package_action"
-            operation_call 'package target declaration' 30 stdio "${engine[@]}" compose \
-                --project-directory "$checkout_root" --env-file /dev/null \
-                -f "$package_stage/declaration/compose/images.yaml" config --no-path-resolution --format json \
-                > "$package_stage/compose.json" 2> "$package_run/logs/declaration.log"
-            break
-        fi
+        [[ $selection_argument == --profile || $selection_argument == --profile=* ]] || continue
+        package_project declaration "$package_root" "$package_run" "$package_action"
+        operation_call 'package target declaration' 30 stdio "${engine[@]}" compose \
+            --project-directory "$package_root" --env-file /dev/null \
+            -f "$package_stage/declaration/compose/images.yaml" config --no-path-resolution --format json \
+            > "$package_stage/compose.json" 2> "$package_run/logs/declaration.log"
+        break
     done
-    package_project select "$checkout_root" "$package_run" "$@"
+    package_project select "$package_root" "$package_run" "$@"
     if [[ $package_action == apply || -e $package_stage/no-python-environment ]]; then
-        package_project capture "$checkout_root" "$package_run" - "$package_action"
-        return
-    fi
-    wheel_pool=$(realpath -e -- "$wheel_pool")
-    [[ -d $wheel_pool && $wheel_pool != "$checkout_root" && $wheel_pool != "$checkout_root/"* && $checkout_root != "$wheel_pool/"* && ! $wheel_pool =~ [[:cntrl:],] && ! $checkout_root =~ [[:cntrl:],] ]] || {
-        printf '%s\n' 'Select a wheel pool outside the checkout and its ancestors, with no control characters or commas in either mount path.' >&2
+        package_pool=-
+    elif ! IFS= read -r -d '' package_pool < <(realpath -ze -- "$wheel_pool") || [[ ! -d $package_pool ]]; then
+        printf 'Cannot open %q as a directory. Set WHEELHOUSE to an existing wheel pool and retry.\n' "$wheel_pool" >&2
         return 2
-    }
-    package_pool=$wheel_pool
-    package_project capture "$checkout_root" "$package_run" "$wheel_pool" "$package_action"
+    elif [[ $package_pool == / || $package_pool/ == "$package_root/"* || $package_root/ == "$package_pool/"* ||
+            $package_root =~ [[:cntrl:],] || $package_pool =~ [[:cntrl:],] ]]; then
+        printf '%s\n' 'Select WHEELHOUSE outside the checkout and its ancestors. Avoid commas and control characters in both paths.' >&2
+        return 2
+    fi
+    package_project capture "$package_root" "$package_run" "$package_pool" "$package_action"
+    if [[ $package_pool == - ]]; then return; fi
     read -r package_base < "$package_stage/base.txt"
     operation_inspect_build_input "$package_stage/base-observed" "$package_base" \
         '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}}}'

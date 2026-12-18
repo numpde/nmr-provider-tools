@@ -2312,30 +2312,31 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         (project, pool, _environment, _command) = fixture
         lock = project / "pylock.toml"
         tool = pool / "wheelhouse.pyz"
-        (original_lock, original_tool) = (lock.read_bytes(), tool.read_bytes())
 
-        for kind in ("missing-lock", "stale-lock", "missing-tool", "corrupt-tool"):
-            with self.subTest(kind=kind):
-                lock.write_bytes(original_lock)
-                tool.write_bytes(original_tool)
-
-                if kind == "missing-lock":
-                    lock.unlink()
-                elif kind == "stale-lock":
-                    lock.write_text('{"project-sha256":"changed"}')
-                elif kind == "missing-tool":
-                    tool.unlink()
-                else:
-                    tool.write_bytes(b"corrupt tool bytes")
-
-                (status, run, calls, evidence) = self.transaction_case(fixture, kind)
+        for (failure_kind, build_input, invalid_bytes) in (
+            ("missing-lock", lock, None),
+            ("stale-lock", lock, b'{"project-sha256":"changed"}'),
+            ("missing-tool", tool, None),
+            ("corrupt-tool", tool, b"corrupt tool bytes"),
+            ("missing-pool", pool, None),
+        ):
+            with self.subTest(kind=failure_kind):
+                original_input = build_input.rename(self.directory / 'original')
+                try:
+                    if invalid_bytes is not None:
+                        build_input.write_bytes(invalid_bytes)
+                    (status, run, calls, evidence) = self.transaction_case(fixture, failure_kind)
+                finally:
+                    original_input.replace(build_input)
 
                 self.assertNotEqual(0, status)
                 self.assertTrue(run.name.endswith(".failed"), (evidence / "stderr").read_text())
                 self.assertTrue(all((call[0] == "compose") for call in calls), calls)
                 self.assertEqual("failure", json.loads((run / "images.json").read_text())["outcome"])
 
-                if kind in ("missing-lock", "stale-lock"):
+                if failure_kind == "missing-pool":
+                    self.assertIn('Set WHEELHOUSE to an existing', (evidence / "stderr").read_text())
+                elif failure_kind in ("missing-lock", "stale-lock"):
                     self.assertEqual(
                         (project / "pyproject.toml").read_bytes(),
                         (run / "inputs/intent/pyproject.toml").read_bytes(),

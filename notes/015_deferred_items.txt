@@ -29,6 +29,8 @@ required guarantee. Treat correctness, privacy and data loss immediately.
   refusal. The test removed its own marker before retrying. Leave competing
   edits to the maintainer. If this becomes routine, measure contention
   at the checkout lease before introducing another coordination mechanism.
+* Wheel pool removed during a build. Removal after validation could surface
+  a mount error. This remains hypothetical. Check WHEELHOUSE and retry.
 * Multiple matching lock candidates. Package tests cover this ambiguity.
   The seven upgrade trials required no manual selection. Review the
   candidates and use packages/apply with an explicit STAGE. Revisit the
