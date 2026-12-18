@@ -58,8 +58,8 @@ class CheckerProvisioningTests(unittest.TestCase):
             check=False
         )
 
-    def test_noninteractive_cache_selection_requires_literal_make_inputs(self) -> None:
-        """The checker and publisher must ignore ambient inputs and refuse unusable choices."""
+    def test_noninteractive_acquisition_requires_usable_make_inputs(self) -> None:
+        """Reject ambient inputs and unsupported routes before starting workers."""
 
         self.environment |= {
             "WHEELHOUSE": str(self.root),
@@ -74,6 +74,7 @@ class CheckerProvisioningTests(unittest.TestCase):
         publisher_check = "tests/delivery/publisher"
 
         refusals = (
+            ("images/acquire", None, "system", "Invalid NETWORK_INTERFACE=system"),
             (checker_download, "", "lo", "WHEELHOUSE selection cancelled"),
             (checker_download, None, "lo", "Supply WHEELHOUSE=<value>"),
             (checker_download, str(self.root), "", "NETWORK_INTERFACE selection cancelled"),

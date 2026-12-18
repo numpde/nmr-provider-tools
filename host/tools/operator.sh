@@ -86,12 +86,11 @@ _network_interface_available() {
 # cannot choose a route. This selects a device, not connectivity or a fallback.
 choose_network_interface() {
     local supplied_value=$1 input_origin=$2 allow_system=${3-true} path name selected
-    local REPRO_EXPLICIT_INPUTS= REPRO_NETWORK_INTERFACE=
+    local REPRO_EXPLICIT_INPUTS= REPRO_NETWORK_INTERFACE=$supplied_value
     local -a choices=()
     if [[ $allow_system == true ]]; then choices=(system); fi
     if [[ -n $supplied_value || $input_origin == 'command line' ]]; then
         REPRO_EXPLICIT_INPUTS=NETWORK_INTERFACE
-        REPRO_NETWORK_INTERFACE=$supplied_value
         if [[ -n $supplied_value && $supplied_value != system ]] && ! _network_interface_available "$supplied_value"; then
             printf 'Cannot acquire artifacts or packages: NETWORK_INTERFACE=%q is not an available network interface.\n' "$supplied_value" >&2
             return 2

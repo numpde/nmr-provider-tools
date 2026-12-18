@@ -127,19 +127,18 @@ settings file, so health has no separately maintained endpoint list.
 
 ## Installing shared host tools
 
-`hub/release.json` selects one public release by version, archive SHA-256 and
-manifest SHA-256. Each checkout keeps its generated cold source in `hub/bootstrap`;
-the complete tools are installed once per digest in the user's data directory:
+`hub/release.json` pins the version, archive SHA-256 and manifest SHA-256.
+Each checkout includes its installer in `hub/bootstrap`. Run it once per
+digest. Omit `NETWORK_INTERFACE` to choose a device at the terminal.
 
 ```sh
-make hub/setup NETWORK_INTERFACE=<host-network-device>
-make hub/verify
+make hub/setup NETWORK_INTERFACE=YOUR_INTERFACE
 ```
 
-Setup downloads the public archive through that host's network settings, authenticates
-its bytes and manifest, and atomically installs it. A matching installation is reused
-without networking. The frozen pin prevents an edit during transfer from retargeting
-the operation. Setup retains its own logs and result and needs neither Git nor `gh`.
+Setup authenticates the archive and installs it atomically. It verifies and
+reuses matching installations offline. Use `make hub/verify` for a separate
+offline audit. Setup freezes the pin before transfer, records the result and
+needs neither Git nor `gh`.
 Release assets use the byte ceiling and socket timeout in the versioned SDK
 `defaults.toml` under `[acquisition]`. Streaming enforces the ceiling even when
 the response omits its length. A declared HTTP body must arrive completely

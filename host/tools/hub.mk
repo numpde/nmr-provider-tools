@@ -96,8 +96,8 @@ packages/tool packages/prepare packages/lock packages/stage packages/apply packa
 	exec bash "$(provider_tools)/package.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$package_action" "$$wheel_pool" "$$route" --profile "$$profile" "$${package_options[@]}"
 
 .PHONY: test images/acquire images/retire tmp/clean tmp/timer/install cleanup/timer/install
-images/acquire: ## Acquire all declared immutable base/context images through the selected interface into this Docker store.
-	@$(provider_inputs); route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN"); \
+images/acquire: ## Acquire declared images through a named network device into this Docker store.
+	@$(provider_inputs); route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN" false); \
 	exec bash "$(provider_tools)/acquire.sh" --images "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$route"
 
 test: ## Run TEST_SUITE from compose/test.yml against PROFILE's built image; TEST_WORKERS defaults to 4.
