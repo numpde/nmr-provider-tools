@@ -6,6 +6,28 @@ Priorities and active design obligations are recorded in
 rejected runtime, report-ownership or operational compromise into an accepted
 endpoint.
 
+Rare cases in the 95% workflow review, 2026-12-18
+------------------------------------------------
+
+Keep low-impact exceptions here. Update an existing entry when the same
+issue recurs. Revisit it when it affects routine work or threatens a
+required guarantee. Treat correctness, privacy and data loss immediately.
+
+* Interrupted multi-lock upgrade. In a discarded SDK trial, Ctrl-C during
+  NMRPeak's second lock resolution printed a Python traceback. The log
+  then identified the retained failure record. The worker retired and
+  retry preserved the first lock. If batch adoption is reconsidered,
+  let the package owner finish before reporting completion. Reproduce
+  with ProArt test 20261218-061905-275039 before changing cancellation.
+* Concurrent edits. In the same trial an edit to another project survived
+  refusal. The test removed its own marker before retrying. Leave competing
+  edits to the maintainer. If this becomes routine, measure contention
+  at the checkout lease before introducing another coordination mechanism.
+* Multiple matching lock candidates. Package tests cover this ambiguity.
+  The seven upgrade trials required no manual selection. Review the
+  candidates and use packages/apply with an explicit STAGE. Revisit the
+  package owner's selection rule if upgrades repeatedly need this choice.
+
 Shared proxy and deployment observations
 ----------------------------------------
 
