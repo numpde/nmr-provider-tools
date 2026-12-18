@@ -299,16 +299,19 @@ class HubInstallationTests(unittest.TestCase):
         self.assertEqual(self.update_pin, json.loads((failed_records[0] / 'inputs/hub/release.json').read_bytes()))
 
         retry_run = self.owner.begin_update(self.checkout, self.update_version)
+        cached_release = self.data_home / 'hub/releases' / self.update_pin['archive_sha256']
 
-        self.update_from_public_release(retry_run)
+        with patch.object(self.owner, 'verify', wraps=self.owner.verify) as authenticate:
+            self.update_from_public_release(retry_run, archive_bytes=b'no second download')
+
+        authenticate.assert_called_once_with(cached_release, expected_manifest_sha256=self.update_pin['manifest_sha256'])
         terminal = self.owner.finish_update(retry_run, 0)
 
         self.assertEqual(self.update_pin, json.loads(pin_path.read_bytes()))
         self.assertFalse(terminal.name.endswith(('.in-progress', '.failed')))
         self.assertEqual(previous_pin_bytes, (terminal / 'inputs/hub/release.json').read_bytes())
         self.assertEqual('success', json.loads((terminal / 'result.json').read_bytes())['outcome'])
-        selected = self.data_home / 'hub/releases' / self.update_pin['archive_sha256']
-        selected_members = json.loads((selected / 'bootstrap-files.json').read_bytes())
+        selected_members = json.loads((cached_release / 'bootstrap-files.json').read_bytes())
         cold_manifest = json.loads((hub_directory / 'bootstrap/acquisition-manifest.json').read_bytes())
 
         expected_manifest = self.update_manifest | {
@@ -323,7 +326,7 @@ class HubInstallationTests(unittest.TestCase):
 
         for member_name in selected_members:
             self.assertEqual(
-                (selected / member_name).read_bytes(),
+                (cached_release / member_name).read_bytes(),
                 (hub_directory / f'bootstrap/{member_name}').read_bytes()
             )
 

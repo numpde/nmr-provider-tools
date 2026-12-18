@@ -245,9 +245,9 @@ def acquire_images(*, network_interface: str, output_directory: pathlib.Path, im
 
 def setup(*, run: pathlib.Path, network_interface: str) -> None:
     """Download the frozen request, join the route, then admit and install it."""
-    (_store, run, pin) = source_update._setup_run(run)
+    (host_store, run, pin) = source_update._setup_run(run)
 
-    if source_update.reuse_setup(run):
+    if source_update.publish_setup(store=host_store, run=run, pin=pin) is not None:
         return
 
     if not network_interface:
@@ -324,7 +324,9 @@ def update(run: pathlib.Path, network_interface: str) -> None:
         write_record(run / "inputs/release.json", pin)
         pin = source_update.read_pin(run / "inputs/release.json")
 
-        if not source_update._publish_setup(store=store, run=run, pin=pin, stage=None):
+        manifest = source_update.publish_setup(store=store, run=run, pin=pin)
+
+        if manifest is None:
             download_asset(
                 "numpde/nmr-provider-tools",
                 f"v{version}",
@@ -336,11 +338,6 @@ def update(run: pathlib.Path, network_interface: str) -> None:
             )
 
             manifest = source_update._install_release(store=store, run=run, pin=pin)
-        else:
-            manifest = source_update.verify(
-                store / "releases" / pin["archive_sha256"],
-                expected_manifest_sha256=pin["manifest_sha256"]
-            )
 
         if not (manifest["release_version"] == version):
             raise ValueError(f"Cannot select hub {version}: the authenticated archive declares {manifest['release_version']}.")
