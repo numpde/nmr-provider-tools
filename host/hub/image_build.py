@@ -269,14 +269,14 @@ def _capture_gitlinks(
 
 
 def _root_context_sources(repository_root: Path, *, source_revision: str, ignore_path: str) -> list[str]:
-    """Bound a deny-all root by whole top-level trees. BuildKit still selects their contents."""
+    """Capture literal inclusions and bound globs by their tree. BuildKit owns matching."""
     rules = source_git(repository_root, 'show', f'{source_revision}:{ignore_path}').split(b'\n')
     patterns = [line.strip() for line in rules if line.strip() and not line.startswith(b'#')]
 
     if not (patterns and (patterns[0] in (b'*', b'**'))):
         return ['.']
 
-    roots = set()
+    paths = set()
 
     for pattern in patterns[1:]:
         # Exclusions can only shrink the input. Any possible re-inclusion
@@ -289,15 +289,17 @@ def _root_context_sources(repository_root: Path, *, source_revision: str, ignore
         if (inclusion is None) or (b'..' in pattern.split(b'/')) or (inclusion[1] in (b'.', b'..')):
             return ['.']
 
-        roots.add(inclusion[1])
+        path = inclusion[1] if b'*' in pattern else pattern[1:]
 
-    # Optional paths may be absent in this revision. Never select a missing
-    # directory or recurse a Gitlink merely because an ignore file names it.
-    listing = source_git(repository_root, 'ls-tree', '-z', source_revision, '--', '.')
+        paths.add(str(PurePosixPath(path.decode('ascii'))))
 
-    names = {entry.partition(b'\t')[2] for entry in listing.split(b'\0') if entry}
+    if not paths:
+        return []
 
-    return sorted(root.decode('ascii') for root in roots.intersection(names))
+    # Git resolves optional paths in the pinned revision with literal pathspecs.
+    listing = source_git(repository_root, 'ls-tree', '-z', source_revision, '--', *sorted(paths))
+
+    return [entry.split(b'\t', 1)[1].decode('utf-8') for entry in listing.split(b'\0') if entry]
 
 
 def _recipe_sources(repository_root: Path, *, source_revision: str, context: str, dockerfile: str) -> list[str]:

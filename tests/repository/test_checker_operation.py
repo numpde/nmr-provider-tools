@@ -1426,19 +1426,20 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
     def test_root_context_reuses_image_across_host_pins_but_checks_actual_sources(self) -> None:
         """A deny-all context still binds its recipe, allowlist and independent named inputs."""
-        (project, engine, expected, published, selection) = self.current_image_fixture(root_ignore='**\n!payload.py\n')
+        rules = '**\n!payload.py\n!upstream/model.py\n'
+        (project, engine, expected, published, selection) = self.current_image_fixture(root_ignore=rules)
         inventory = read_record(published / 'inputs/sources.json')['contexts']
+        inputs = {'.dockerignore', 'Dockerfile', 'payload.py', 'model/binding.py', 'upstream/model.py'}
 
-        self.assertEqual(
-            {'.dockerignore', 'Dockerfile', 'payload.py', 'model/binding.py'},
-            {member['path'] for member in inventory},
-        )
+        self.assertEqual(inputs, {member['path'] for member in inventory})
+
         pin = read_record(project / 'hub/release.json') | {'version': '1.2.4', 'archive_sha256': 'd' * 64}
 
         self.commit_fixture_source(project, filename='hub/release.json', contents=json.dumps(pin))
+        self.commit_fixture_source(project, filename='upstream/provider.py', contents='unrelated')
         self.assertEqual(expected, image_build.current_build_image(project, 'worker', engine, selection_run=selection()))
 
-        for filename in ('payload.py', 'model/binding.py', 'Dockerfile', '.dockerignore'):
+        for filename in sorted(inputs):
             with self.subTest(filename=filename):
                 original = (project / filename).read_text()
 
