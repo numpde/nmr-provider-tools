@@ -770,24 +770,15 @@ class RunLifecycleTests(unittest.TestCase):
         """Recent successful profiles are suggested within the static allowed choices."""
         self.publish('worker-cpu')
         self.publish('not-an-allowed-profile')
-        menu_result = self.prompt(menu_variable='PROFILE', allowed_choices='provider worker-cpu worker-cuda')
+        menu_result = self.prompt(menu_command='choose PROFILE "provider worker-cpu worker-cuda"')
 
         self.assertEqual(0, menu_result.returncode, menu_result.stderr)
         self.assertEqual('worker-cpu', (self.root / 'selected').read_text().strip())
         self.assertNotIn('not-an-allowed-profile', menu_result.stdout)
 
-    def prompt(self, *, menu_variable: str, allowed_choices: str) -> subprocess.CompletedProcess[str]:
-        """Run the operator menu against a temporary copy of this checkout."""
-        make = self.root / 'make'
-
-        make.mkdir()
-        repository_source = Path(work.__file__).resolve().parents[1]
-
-        (make / 'tools').mkdir()
-        (make / 'hub').mkdir()
-        shutil.copyfile(repository_source / 'tools/operator.sh', make / 'tools/operator.sh')
-        shutil.copyfile(repository_source / 'hub/work.py', make / 'hub/work.py')
-        shutil.copyfile(repository_source / 'hub/__init__.py', make / 'hub/__init__.py')
+    def prompt(self, *, menu_command: str, menu_input: str = '1') -> subprocess.CompletedProcess[str]:
+        """Run the SDK menu against the temporary checkout's own history."""
+        operator_script = Path(work.__file__).resolve().parents[1] / 'tools/operator.sh'
 
         return subprocess.run(  # ruffer: ignore[ruff-S603] -- Invoke the copied operator menu.
             [
@@ -800,23 +791,25 @@ class RunLifecycleTests(unittest.TestCase):
                         'bash',
                         '-eu',
                         '-c',
-                        'source "$1" "$2"; choose "$3" "$4" > "$5"',
+                        f'source "$1" "$2"; {menu_command} > "$3"',
                         'bash',
-                        str(make / 'tools/operator.sh'),
+                        str(operator_script),
                         str(self.root),
-                        menu_variable,
-                        allowed_choices,
                         str(self.root / 'selected'),
                     ]
                 ),
                 '/dev/null',
             ],
-            input='1\n',
+            input=menu_input + '\n',
             text=True,
             capture_output=True,
-            env={'PATH': str(Path(sys.executable).parent) + os.pathsep + '/usr/bin:/bin', 'REPRO_EXPLICIT_INPUTS': ''},
+            env={
+                'PATH': str(Path(sys.executable).parent) + os.pathsep + '/usr/bin:/bin',
+                'REPRO_EXPLICIT_INPUTS': 'WHEELHOUSE',
+                'REPRO_WHEELHOUSE': '/ambient',
+            },
             timeout=10,
-            check=True,
+            check=False,
         )
 
     def test_cache_suggestions_are_bounded_actual_successes_and_never_write_history(self) -> None:
@@ -859,7 +852,16 @@ class RunLifecycleTests(unittest.TestCase):
 
         sentinel.write_text('operator-owned history\n')
         (self.root / 'tmp/inputs').symlink_to(outside_directory, target_is_directory=True)
-        selection_process = self.prompt(menu_variable='WHEELHOUSE', allowed_choices='')
+        cache_prompt = 'select_wheelhouse; echo "$wheelhouse_directory"'
+
+        for (menu_input, refusal_message) in (('', 'WHEELHOUSE selection cancelled'), ('/', 'below the filesystem root')):
+            refused_prompt = self.prompt(menu_command=cache_prompt, menu_input=menu_input)
+
+            self.assertEqual(2, refused_prompt.returncode)
+            self.assertIn(refusal_message, refused_prompt.stdout)
+            self.assertFalse((self.root / 'selected').exists())
+
+        selection_process = self.prompt(menu_command=cache_prompt)
 
         self.assertEqual(0, selection_process.returncode, msg=selection_process.stderr)
         self.assertEqual('/cache 6', (self.root / 'selected').read_text().strip())

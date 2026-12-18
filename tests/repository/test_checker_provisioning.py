@@ -58,31 +58,37 @@ class CheckerProvisioningTests(unittest.TestCase):
             check=False
         )
 
-    def test_explicit_empty_and_environment_only_selectors_do_not_authorize_acquisition(self):
+    def test_noninteractive_cache_selection_requires_literal_make_inputs(self) -> None:
+        """The checker and publisher must ignore ambient inputs and refuse unusable choices."""
+
         self.environment |= {
             "WHEELHOUSE": str(self.root),
             "WHEELHOUSE_INPUT": str(self.root),
             "WHEELHOUSE_INPUT_ORIGIN": "command line",
             "NETWORK_INTERFACE_INPUT": "lo",
+            "REPRO_EXPLICIT_INPUTS": "WHEELHOUSE",
+            "REPRO_WHEELHOUSE": "/ambient",
         }
 
-        cases = (
-            ("", "lo", "WHEELHOUSE selection cancelled"),
-            (None, "lo", "Supply WHEELHOUSE=<value>"),
-            (str(self.root), "", "NETWORK_INTERFACE selection cancelled"),
-            (str(self.root), "missing-interface", "is not an available network interface"),
+        checker_download = "checks/dependencies/download"
+        publisher_check = "tests/delivery/publisher"
+
+        refusals = (
+            (checker_download, "", "lo", "WHEELHOUSE selection cancelled"),
+            (checker_download, None, "lo", "Supply WHEELHOUSE=<value>"),
+            (checker_download, str(self.root), "", "NETWORK_INTERFACE selection cancelled"),
+            (checker_download, str(self.root), "missing-interface", "is not an available network interface"),
+            (publisher_check, None, None, "Supply WHEELHOUSE="),
+            (publisher_check, "", None, "WHEELHOUSE cannot be empty"),
+            (publisher_check, "1", None, f"WHEELHOUSE={self.root}/1: the shared pool directory is missing"),
         )
 
-        for (wheelhouse, interface, diagnostic) in cases:
-            with self.subTest(wheelhouse=wheelhouse, interface=interface):
-                make_invocation = self.invoke_make(
-                    "checks/dependencies/download",
-                    wheelhouse=wheelhouse,
-                    interface=interface
-                )
+        for (make_target, wheelhouse, network_interface, refusal_message) in refusals:
+            with self.subTest(target=make_target, wheelhouse=wheelhouse, interface=network_interface):
+                make_invocation = self.invoke_make(make_target, wheelhouse=wheelhouse, interface=network_interface)
 
                 self.assertNotEqual(0, make_invocation.returncode)
-                self.assertIn(diagnostic, make_invocation.stderr)
+                self.assertIn(refusal_message, make_invocation.stderr)
 
     def test_owned_checker_provides_make_without_ruff(self):
         self.assertIsNotNone(shutil.which("make"))

@@ -113,79 +113,13 @@ choose_network_interface() {
     printf '%s\n' "$selected"
 }
 
-select_docker() {
-    local variable context endpoint contexts=
-    for variable in ${!DOCKER_@} ${!COMPOSE_@} ${!BUILDX_@} ${!BUILDKIT_@}; do
-        unset "$variable"
-    done
-    if [[ " $REPRO_EXPLICIT_INPUTS " != *' DOCKER_CONTEXT '* ]]; then
-        contexts=$(docker context ls --format '{{.Name}}')
-    fi
-    context=$(choose DOCKER_CONTEXT "$contexts")
-    endpoint=$(docker context inspect "$context" --format '{{.Endpoints.docker.Host}}')
-    case $endpoint in
-        unix:///*) ;;
-        *) printf 'Docker context %s must use a local Unix socket.\n' "$context" >&2; return 2 ;;
-    esac
-    printf 'Using Docker context %s (%s)\n' "$context" "$endpoint" >&2
-    for variable in ${!REPRO_@}; do unset "$variable"; done
-    unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEOVERRIDES
-    docker=(docker --host "$endpoint")
-    docker_host=$endpoint
-    docker_context=$context
-}
-
-# CUDA builds are a host-placement policy; this does not qualify GPU execution.
-check_gpu() {
-    local assume_gpu=$1 devices
-    case $assume_gpu in
-        1)
-            printf '%s\n' 'ASSUME_GPU=1: skipping the host NVIDIA GPU probe.' >&2
-            return 0
-            ;;
-        0) ;;
-        *)
-            printf 'ASSUME_GPU must be 0 or 1; received %q.\n' "$assume_gpu" >&2
-            return 2
-            ;;
-    esac
-    if ! command -v nvidia-smi >/dev/null 2>&1; then
-        printf '%s\n' 'Cannot confirm a host NVIDIA GPU: nvidia-smi is unavailable. Use a GPU host or ASSUME_GPU=1 for an intentional cross-build.' >&2
-        return 2
-    fi
-    if devices=$(nvidia-smi --query-gpu=uuid,name --format=csv,noheader); then :; else
-        printf '%s\n' 'Cannot confirm a host NVIDIA GPU: nvidia-smi failed. Use a GPU host or ASSUME_GPU=1 for an intentional cross-build.' >&2
-        return 2
-    fi
-    if [[ -z ${devices//[[:space:]]/} ]]; then
-        printf '%s\n' 'Cannot confirm a host NVIDIA GPU: nvidia-smi returned no devices. Use a GPU host or ASSUME_GPU=1 for an intentional cross-build.' >&2
-        return 2
-    fi
-    printf '%s\n' "$devices"
-}
-
-# Cache selection shares the explicit CLI/terminal operator boundary.
-# Free-text operator selection follows Magnet's controlling-terminal owner:
-# https://github.com/numpde/magnet-deploy/blob/0619d9ffd92a4326758b442c532aa09496161098/scripts/operator-input.sh#L19-L66
-# Callers own creation and mounts. This resolves data only, without a default.
-
+# Keep explicit paths literal, including trailing delimiters for validation.
 select_wheelhouse() {
-    local tty_fd directory
-    if [[ -v WHEELHOUSE_INPUT_ORIGIN && $WHEELHOUSE_INPUT_ORIGIN == 'command line' ]]; then
-        wheelhouse_directory=
-        if [[ -v WHEELHOUSE_INPUT ]]; then wheelhouse_directory=$WHEELHOUSE_INPUT; fi
+    local directory REPRO_EXPLICIT_INPUTS=
+    if [[ ${WHEELHOUSE_INPUT_ORIGIN-} == 'command line' ]]; then
+        wheelhouse_directory=${WHEELHOUSE_INPUT-}
     else
-        if ! { exec {tty_fd}<>/dev/tty; } 2>/dev/null; then
-            printf '%s\n' 'WHEELHOUSE must be set on the make command line when no interactive terminal is available: WHEELHOUSE=/absolute/cache/root' >&2
-            return 2
-        fi
-        printf 'WHEELHOUSE (absolute or relative path): ' >&"$tty_fd"
-        if ! IFS= read -r wheelhouse_directory <&"$tty_fd"; then
-            exec {tty_fd}>&-
-            printf '%s\n' 'WHEELHOUSE input ended before a path was read.' >&2
-            return 2
-        fi
-        exec {tty_fd}>&-
+        wheelhouse_directory=$(choose WHEELHOUSE) || return "$?"
     fi
     if [[ -z $wheelhouse_directory ]]; then
         printf '%s\n' 'WHEELHOUSE cannot be empty; select a cache path. There is no default.' >&2
