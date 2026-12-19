@@ -684,7 +684,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         pause = service.pause
 
         async def observe_pause(seconds):
-            if seconds == 3600:
+            if seconds >= 3600:
                 waiting.set()
             return await pause(seconds)
 
@@ -1066,6 +1066,11 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
+    def assert_discovery_waits(self, service, waits, minimums):
+        for actual, minimum in zip(waits, minimums, strict=True):
+            self.assertGreaterEqual(actual, minimum)
+            self.assertLessEqual(actual, minimum + service.policy.feed_seconds / 5)
+
     def service(
         self,
         *,
@@ -1383,7 +1388,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(service.api.retirement_confirmed)
             waits.append(seconds)
 
-            if seconds > service.policy.feed_seconds:
+            if seconds >= 3600:
                 blocked.set()
 
                 return await original_pause(seconds)
@@ -1400,7 +1405,8 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                 service.stopping.set()
                 await asyncio.wait_for(task, 2)
 
-        self.assertEqual([service.policy.feed_seconds] * 2 + [3600], waits)
+        interval = service.policy.feed_seconds
+        self.assert_discovery_waits(service, waits, (interval, interval, 3600))
         self.assertEqual(5, len(replies.calls))
         self.assertEqual(["WARNING", "WARNING", "INFO", "WARNING"], [r.levelname for r in reported.records])
         self.assertIn("Job discovery recovered", reported.output[2])
@@ -1444,7 +1450,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                 for _ in gates:
                     await asyncio.wait_for(entered.get(), 2)
 
-                self.assertEqual([17], waits)
+                self.assert_discovery_waits(service, waits, [17])
                 self.assertEqual(["job:1", "job:0"], fixture.started)
                 self.assertEqual([("job:0", False), ("job:1", False), ("job:0", False)], fixture.input_reads)
                 self.assertEqual(2, len(sessions))
@@ -1627,12 +1633,21 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
         service.pause = pause
 
-        with self.assertLogs("provider_core.job_service", level="INFO") as reported:
+        # Alternate the two ends of the jitter range across retries and normal polling.
+        samples = iter((1, 0, 0, 1))
+
+        def draw(low, high):
+            return (low, high)[next(samples)]
+
+        with (
+            patch("provider_core.job_service.uniform", new=draw),
+            self.assertLogs("provider_core.job_service", level="INFO") as reported,
+        ):
             await asyncio.wait_for(service.serve(), 2)
 
         interval = service.policy.feed_seconds
-
-        self.assertEqual([(1, 7), (2, 11), (5, interval), (9, interval)], waits)
+        extra = interval / 5
+        self.assertEqual([(1, 7 + extra), (2, 11), (5, interval), (9, interval + extra)], waits)
         warnings = [line for line in reported.output if "Job discovery will retry" in line]
         recovered = [line for line in reported.output if "Job discovery recovered" in line]
 
@@ -1678,7 +1693,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(service.serve(), 2)
 
         interval = service.policy.feed_seconds
-        self.assertEqual([interval] * 5 + [11] * 4 + [interval] * 3, waits)
+        self.assert_discovery_waits(service, waits, [interval] * 5 + [11] * 4 + [interval] * 3)
         self.assertEqual(["WARNING"] * 5 + ["INFO", "WARNING", "INFO"], [r.levelname for r in reported.records])
 
         for count, warning in zip((1, 2, 4, 6, 8, 1), (*reported.output[:5], reported.output[6]), strict=True):
@@ -1897,7 +1912,7 @@ class ConcurrentJobServiceTests(unittest.IsolatedAsyncioTestCase):
         service.cursors['nmr_predict'] = 'YQ'
 
         async def pause(seconds):
-            self.assertEqual(service.policy.feed_seconds, seconds)
+            self.assert_discovery_waits(service, [seconds], [service.policy.feed_seconds])
             service.stopping.set()
 
             return True

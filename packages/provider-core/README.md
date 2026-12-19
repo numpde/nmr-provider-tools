@@ -1566,6 +1566,11 @@ count remains bounded to zero or one by the SDK's same-request START safety
 rule, and the page size must fit the API's discovery limit. Existing five
 positional `JobServicePolicy` intervals remain valid.
 
+After a feed scan, the SDK adds a random delay of up to 20% of
+`service.policy.feed_seconds` to the polling interval. Discovery retries
+use the same jitter after the longer of the feed interval and `Retry-After`.
+The first poll and immediate pagination stay prompt.
+
 For deployments with fixed Hello retries, validate the service table before
 opening hosts. Use the existing startup snapshot.
 

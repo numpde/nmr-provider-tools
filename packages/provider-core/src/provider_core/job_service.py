@@ -17,6 +17,7 @@ from enum import StrEnum
 from functools import partial
 import logging
 import json
+from random import uniform
 import secrets
 
 from provider_core.adapters.nmr.v1.attempt_request import start_body
@@ -517,6 +518,10 @@ class JobService:
 
         return seconds
 
+    async def _pause_discovery(self, minimum: float) -> bool:
+        """Spread polls and retries without shortening the feed or server delay."""
+        return await self.pause(minimum + uniform(0, self.policy.feed_seconds / 5))
+
     async def _discover(self, attempts):
         """Poll each available offering; a shared API backoff pauses all discovery."""
 
@@ -563,7 +568,7 @@ class JobService:
                         error, pending_recovery[kind], ordinal=ordinal, notice="Job discovery will retry",
                     )
 
-                    if (await self.pause(seconds)) or (not await self._wait_for_pre_start_admission()):
+                    if (await self._pause_discovery(seconds)) or (not await self._wait_for_pre_start_admission()):
                         return
 
                     # The shared delay has elapsed. Leave this cursor intact
@@ -632,7 +637,7 @@ class JobService:
                                 continue
 
                             if seconds is not None:
-                                if await self.pause(seconds):
+                                if await self._pause_discovery(seconds):
                                     return
 
                                 waited_for_retry = True
@@ -655,7 +660,7 @@ class JobService:
             # Deferred Jobs stay unattempted in the feed. Finish scanning later
             # pages, then the normal cursor wrap revisits them without a cache.
             if not waited_for_retry and (readiness_blocked or not any(self.cursors.values())):
-                await self.pause(self.policy.feed_seconds)
+                await self._pause_discovery(self.policy.feed_seconds)
 
     async def _wait_for_pre_start_admission(self):
         """Wait out a consumer-owned cooldown while SDK owns timing and stop."""
