@@ -739,6 +739,7 @@ class JobService:
             maximum_terminal_bytes=offering.maximum_terminal_bytes,
             preparation_slots=self.preparations,
             diagnostic_secrets=self.diagnostic_secrets,
+            preparation_failure_reporting=self.reporting,
             delivery=self.new_delivery(),
             on_delivery_retry=self.retry_notice,
             delivery_retry_initial_seconds=self.delivery_retry_initial_seconds,

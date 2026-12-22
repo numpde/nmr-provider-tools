@@ -23,8 +23,9 @@ import reprlib
 import time
 from builtins import BaseExceptionGroup
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from enum import Enum
+from contextlib import nullcontext
+from dataclasses import dataclass, field, replace
+from enum import Enum, auto
 
 from nmr_diagnostics import DiagnosticSnapshot
 
@@ -32,6 +33,7 @@ from provider_core.task_boundary import contain_task_exit
 
 from provider_core.analysis import (
     AnalysisFailure,
+    AnalysisOutcomeUnresolved,
     AnalysisSuccess,
     ObservedWorkerCrash,
     PreparedAnalysis,
@@ -58,7 +60,10 @@ from provider_core.validation.upstream.nmr.v1.attempt_response import (
     observation_revokes_execution,
 )
 
-from provider_core.conversation import independent_interruption_failure
+from provider_core.contribution_errors import ErrorCode
+from provider_core.conversation import ConversationRetirementFailed, independent_interruption_failure
+from provider_core.conversation_errors import ConversationFailed
+from provider_core.upload_file import UploadFailed
 from provider_core.delivery_client import DeliveryUnavailable
 from provider_core.delivery_store import DeliveryFull, DeliveryOutcome
 from provider_core.delivery_worker import require_delivery_retry_settings
@@ -77,7 +82,7 @@ from provider_core.transport import ExchangeFailed
 from provider_core.tools import metadata_mismatch_message
 from provider_core.time_limits import require_positive_seconds
 from provider_core.type_requirements import require_type
-from provider_core.diagnostic_reporting import AttemptDiagnostic, admit_diagnostic
+from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings, admit_diagnostic
 
 
 # Keep ordinary identifiers complete while bounding rejected configuration text
@@ -85,6 +90,10 @@ from provider_core.diagnostic_reporting import AttemptDiagnostic, admit_diagnost
 _EXECUTION_EVIDENCE = reprlib.Repr()
 
 _EXECUTION_EVIDENCE.maxstring = 256
+
+
+class _ExecutionCode(ErrorCode):
+    PREPARATION_FAILED = auto()
 
 
 class _Retirement(Enum):
@@ -216,6 +225,7 @@ class _ConditionReporter:
         self.execution_attempt_ref = executor._record.admission.execution_attempt_ref
         self.active = True
         self.failure = None
+        self.preparation_error = None
         self.reporting = False
 
     def require_active(self):
@@ -345,10 +355,12 @@ def require_execution_settings(
     allowed_job_states: frozenset[str],
     poll_seconds: float,
     task_settle_seconds: float,
+    preparation_failure_reporting: ReportingSettings | None = None,
 ) -> None:
     """Validate before either a controller or executor accepts its session."""
 
     require_type(allowed_job_states, frozenset)
+    require_type(preparation_failure_reporting, (ReportingSettings, type(None)))
 
     if not (allowed_job_states):
         raise ValueError(f"{allowed_job_states=} should be nonempty")
@@ -405,6 +417,7 @@ class AttemptExecutor:
         condition_recovery=None,
         preparation_slots=None,
         diagnostic_secrets=(),
+        preparation_failure_reporting: ReportingSettings | None = None,
     ):
         claim.require_live(scope)
 
@@ -433,7 +446,8 @@ class AttemptExecutor:
         require_execution_settings(
             allowed_job_states=allowed_job_states,
             poll_seconds=poll_seconds,
-            task_settle_seconds=task_settle_seconds
+            task_settle_seconds=task_settle_seconds,
+            preparation_failure_reporting=preparation_failure_reporting,
         )
 
         require_delivery_retry_settings(delivery_retry_initial_seconds, delivery_retry_max_seconds)
@@ -455,6 +469,7 @@ class AttemptExecutor:
         self._condition_recovery = condition_recovery
         self._preparation_slots = preparation_slots
         self._diagnostic_secrets = tuple(diagnostic_secrets)
+        self._preparation_failure_reporting = preparation_failure_reporting
         self._condition_failure = self._latest_condition_failure = self._condition_receipt = None
         self._task = None
         self._observation_wait = None
@@ -686,24 +701,25 @@ class AttemptExecutor:
             await self._observe_active()
             await self._monitor("running", self._execute_session, prepared)
 
-        # Both original tasks start before either is observed.
-        # Relay backpressure cannot defer native cleanup.
+        # Declared outcomes can transfer concurrently with retirement.
+        # An unexpected preparation error has already required confirmed retirement.
         self._begin_retirement()
 
         self._handoff_wait = asyncio.create_task(contain_task_exit(self._handoff))
 
         self._handoff_wait.add_done_callback(_observe_task_failure)
 
-        await asyncio.wait(
-            {self._handoff_wait, self._retirement_task},
-            timeout=self._task_settle_seconds,
-            return_when=asyncio.FIRST_EXCEPTION,
-        )
+        if self._retirement_task is not None:
+            await asyncio.wait(
+                {self._handoff_wait, self._retirement_task},
+                timeout=self._task_settle_seconds,
+                return_when=asyncio.FIRST_EXCEPTION,
+            )
 
-        if self._handoff_wait.done():
-            await self._settle_handoff()
+            if self._handoff_wait.done():
+                await self._settle_handoff()
 
-        await self._retire_session()
+            await self._retire_session()
 
         if self._handoff_wait is not None:
             await asyncio.shield(self._handoff_wait)
@@ -712,14 +728,41 @@ class AttemptExecutor:
         return self._checkpoint
 
     async def _prepare_session(self, acknowledged, instructions, *, report_condition):
-        if self._preparation_slots is None:
-            prepared = await self.session.prepare(acknowledged, instructions, report_condition=report_condition)
-        else:
-            async with self._preparation_slots:
+        slots = self._preparation_slots
+
+        async with slots if slots is not None else nullcontext():
+            if slots is not None:
                 # Permission can expire while another Attempt holds the slot.
                 report_condition.require_execution()
 
+            try:
                 prepared = await self.session.prepare(acknowledged, instructions, report_condition=report_condition)
+            except (
+                AnalysisOutcomeUnresolved,
+                ObservedWorkerCrash,
+                ExecutionStopped,
+                ExecutionRefused,
+                ObservationGapExpired,
+                ConditionRecoveryExpired,
+                ApiFailure,
+                ExchangeFailed,
+                UploadFailed,
+                ConversationFailed,
+                ConversationRetirementFailed,
+                ExceptionGroup,
+            ):
+                raise
+            except Exception as cause:
+                # Leave the original exception on the task. A concurrent stop or
+                # failed observation still needs it when settling this phase.
+                if (
+                    (self._preparation_failure_reporting is not None) and
+                    (report_condition.failure is None) and
+                    (not asyncio.current_task().cancelling())
+                ):
+                    report_condition.preparation_error = cause
+
+                raise
 
         if type(prepared) is AnalysisFailure:
             self._outcome = prepared
@@ -905,7 +948,13 @@ class AttemptExecutor:
             task = self._task
             self._task = None
 
-            phase_return = task.result()
+            try:
+                phase_return = task.result()
+            except Exception as cause:
+                if not (cause is reporter.preparation_error):
+                    raise
+
+                return await self._failed_preparation(cause)
 
             self._require_live_permission()
 
@@ -921,6 +970,51 @@ class AttemptExecutor:
             return phase_return
         finally:
             reporter.active = False
+
+    async def _failed_preparation(self, preparation_error: Exception) -> AnalysisFailure:
+        try:
+            await self._retire_session()
+            await self._observe_active()
+            self._require_live_permission()
+        except asyncio.CancelledError as interruption:
+            self._remember(interruption)
+            self._remember(preparation_error, cleanup=True)
+            raise
+        except (Exception, BaseExceptionGroup) as recovery_error:
+            self._remember(preparation_error)
+            self._remember(recovery_error, cleanup=True)
+            raise
+
+        reporting = self._preparation_failure_reporting
+
+        (operator_snapshot, evidence) = admit_diagnostic(
+            preparation_error,
+            reporting=reporting,
+            diagnostic_secrets=self._diagnostic_secrets,
+        )
+
+        # Unclassified errors have no Job disclosure grant, even if a nested
+        # provider error carries public or input-labelled facts.
+        job_notice = DiagnosticSnapshot.from_message("Give the diagnostic reference to the provider operator.")
+
+        outcome = AnalysisFailure(
+            code=_ExecutionCode.PREPARATION_FAILED,
+            message="The provider could not prepare the input. Analysis did not start.",
+            error=replace(job_notice, occurrence=operator_snapshot.occurrence, omitted=True),
+            evidence=evidence,
+            reporting=reporting,
+        )
+
+        diagnostic = AttemptDiagnostic(
+            self._record,
+            operator_snapshot,
+            reporting=reporting,
+            diagnostic_secrets=self._diagnostic_secrets,
+        )
+
+        self._emit_operator(diagnostic, outcome)
+
+        return outcome
 
     def _require_live_permission(self) -> None:
         if not (self._observed_stop is None):
@@ -1347,6 +1441,18 @@ class AttemptExecutor:
                 input_diagnostics=outcome.input_diagnostics,
             )
 
+    def _emit_operator(self, diagnostic: AttemptDiagnostic, outcome: AnalysisFailure) -> None:
+        if self._diagnostic_emitted:
+            return
+
+        self._diagnostic_emitted = True
+
+        try:
+            diagnostic.emit_operator(self._record, outcome_summary=outcome.message, failure_code=outcome.code.value)
+        except Exception as diagnostic_error:
+            if self._delivery_diagnostic_failure is None:
+                self._delivery_diagnostic_failure = diagnostic_error
+
     def _terminal(self):
         reference = self._record.admission.execution_attempt_ref
 
@@ -1354,18 +1460,7 @@ class AttemptExecutor:
             body = complete_body(reference, self._outcome.result.format, self._outcome.result.content)
             operation = TerminalOperation.COMPLETE
         elif type(self._outcome) is AnalysisFailure:
-            if not self._diagnostic_emitted:
-                self._diagnostic_emitted = True
-
-                try:
-                    self._terminal_diagnostic.emit_operator(
-                        self._record,
-                        outcome_summary=self._outcome.message,
-                        failure_code=self._outcome.code.value
-                    )
-                except Exception as diagnostic_error:
-                    if self._delivery_diagnostic_failure is None:
-                        self._delivery_diagnostic_failure = diagnostic_error
+            self._emit_operator(self._terminal_diagnostic, self._outcome)
 
             message = self._terminal_diagnostic.job_text(
                 self._record,

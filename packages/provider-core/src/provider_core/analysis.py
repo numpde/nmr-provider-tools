@@ -235,6 +235,8 @@ class PreparedAnalysis:
 class AnalysisSession(Protocol):
     """One bounded async owner existing before preparation can acquire resources.
 
+    Start the requested analysis only in execute(). Preparation may run input
+    workers, but must never dispatch the calculation or activate a batch entry.
     Preparation binds the Attempt, current generation and exact admitted inputs to
     a live handle. Execute verifies that handle belongs to this session and consumes
     it before work. Core retains its candidate identity digest, never the live authority.
@@ -264,8 +266,10 @@ class AnalysisSession(Protocol):
     requires the binding's qualified quiescence policy; core grants no such reuse.
     A stop request, closed channel or cancelled Python task is not confirmation.
 
-    Raise AnalysisOutcomeUnresolved when no result or reviewed public failure can
-    be established. Preserve its original cause; never return it as an outcome.
+    JobService can report unexpected preparation errors as preparation_failed after
+    confirmed retirement and fresh permission. Raise AnalysisOutcomeUnresolved
+    when no result or reviewed public failure can be established. Preserve its
+    original cause and never return it as an outcome.
     Core retains ownership without fabricating FAIL; original retirement must be
     confirmed before continuation.
     """

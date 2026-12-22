@@ -24,6 +24,7 @@ from provider_core.analysis import AnalysisOutcomeUnresolved, retire_session
 from provider_core.api_errors import ApiFailure
 from provider_core.attempt_record import AcknowledgedAttempt, RecoveryScope, StartPending
 from provider_core.delivery_worker import require_delivery_retry_settings
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint, SuppressedCheckpoint
 from provider_core.validation.upstream.nmr.v1.job_input import VerifiedJobInput
 from provider_core.validation.upstream.nmr.v1.attempt_response import attempt_is_in_progress
@@ -200,6 +201,7 @@ class AttemptController:
         condition_recovery=None,
         preparation_slots=None,
         diagnostic_secrets=(),
+        preparation_failure_reporting: ReportingSettings | None = None,
         admission_stopping=None,
     ):
         claims._require_live_view()
@@ -228,7 +230,8 @@ class AttemptController:
         require_execution_settings(
             allowed_job_states=allowed_job_states,
             poll_seconds=poll_seconds,
-            task_settle_seconds=task_settle_seconds
+            task_settle_seconds=task_settle_seconds,
+            preparation_failure_reporting=preparation_failure_reporting,
         )
 
         require_delivery_retry_settings(delivery_retry_initial_seconds, delivery_retry_max_seconds)
@@ -250,6 +253,7 @@ class AttemptController:
         self._condition_recovery = condition_recovery
         self._preparation_slots = preparation_slots
         self._diagnostic_secrets = tuple(diagnostic_secrets)
+        self._preparation_failure_reporting = preparation_failure_reporting
 
         (self.api, self._claims, self.session) = (api, claims, session)
         self.scope = scope
@@ -779,6 +783,7 @@ class AttemptController:
             condition_recovery=self._condition_recovery,
             preparation_slots=self._preparation_slots,
             diagnostic_secrets=self._diagnostic_secrets,
+            preparation_failure_reporting=self._preparation_failure_reporting,
         )
 
         return AttemptExecutor.live(

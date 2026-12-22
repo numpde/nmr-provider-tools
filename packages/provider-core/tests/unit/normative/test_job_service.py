@@ -209,7 +209,50 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 3)
 
     async def test_preparation_fail_acceptance_precedes_next_start_and_complete(self) -> None:
-        """A held local ACK blocks the next START without an API publication gate."""
+        class RefusingSession(LiveSession):
+            async def prepare(self, acknowledged, instructions, *, report_condition) -> AnalysisFailure:
+                self.events.append("prepare")
+                self.instructions = instructions
+
+                return AnalysisFailure(
+                    code=FailureCode.INPUT_REJECTED,
+                    message="The first input cannot be interpreted.",
+                    error=DiagnosticError("The supplied peaks have no calibrated region."),
+                )
+
+        first = await self._fail_then_complete(RefusingSession())
+        (code, message, diagnostic) = read_fail_body(first.body, execution_attempt_ref=first.execution_attempt_ref)
+
+        self.assertEqual(FailureCode.INPUT_REJECTED.value, code)
+        self.assertIn("no calibrated region", message)
+        self.assertIsNotNone(diagnostic)
+
+    async def test_unexpected_preparation_error_is_private_and_the_next_job_runs(self) -> None:
+        class BrokenPreparation(LiveSession):
+            async def prepare(self, acknowledged, instructions, *, report_condition):
+                await super().prepare(acknowledged, instructions, report_condition=report_condition)
+                raise DiagnosticError("Private conformer failure") from ValueError("PRIVATE_SOURCE")
+
+        with patch("provider_core.diagnostics.write_notice") as notices:
+            first = await self._fail_then_complete(BrokenPreparation())
+
+        (code, message, diagnostic) = read_fail_body(first.body, execution_attempt_ref=first.execution_attempt_ref)
+
+        self.assertEqual("preparation_failed", code)
+
+        reference = diagnostic["nodes"][0]["occurrence"]
+
+        self.assertIn(reference, message)
+        self.assertNotIn(b"Private conformer failure", first.body)
+        self.assertNotIn(b"PRIVATE_SOURCE", first.body)
+
+        notice = next(call.args[0] for call in notices.call_args_list if reference.encode() in call.args[0])
+
+        self.assertIn(b"Private conformer failure", notice)
+        self.assertIn(b"ValueError", notice)
+
+    async def _fail_then_complete(self, refused: LiveSession):
+        """Keep the next START blocked until the relay accepts the first failure."""
 
         stopping = asyncio.Event()
         events = []
@@ -225,17 +268,6 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                 events.append(("start", job_ref))
                 super().append(job_ref)
 
-        class RefusingSession(LiveSession):
-            async def prepare(self, acknowledged, instructions, *, report_condition) -> AnalysisFailure:
-                self.events.append("prepare")
-                self.instructions = instructions
-
-                return AnalysisFailure(
-                    code=FailureCode.INPUT_REJECTED,
-                    message="The first input cannot be interpreted.",
-                    error=DiagnosticError("The supplied peaks have no calibrated region."),
-                )
-
         class LocalAcceptance(CausalDelivery):
             async def submit(self, item):
                 accepted = await super().submit(item)
@@ -248,7 +280,6 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
                 return accepted
 
         fixture.started = Starts()
-        refused = RefusingSession()
         following = LiveSession()
         sessions = iter((refused, following))
         delivery = LocalAcceptance()
@@ -294,11 +325,6 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertIs(TerminalOperation.FAIL, first.operation)
             self.assertEqual("job:first", fixture.attempts[first.execution_attempt_ref])
-            (code, message, diagnostic) = read_fail_body(first.body, execution_attempt_ref=first.execution_attempt_ref)
-
-            self.assertEqual(FailureCode.INPUT_REJECTED.value, code)
-            self.assertIn("no calibrated region", message)
-            self.assertIsNotNone(diagnostic)
             self.assertEqual(["job:first"], fixture.started)
             self.assertEqual([], delivery.delivery_outcomes)
 
@@ -328,6 +354,8 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual((), service.claims.live_owners())
             self.assertTrue(service.shutdown_ready)
+
+            return first
         finally:
             delivery.release_for_teardown()
             stopping.set()

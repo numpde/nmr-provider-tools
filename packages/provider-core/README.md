@@ -752,6 +752,22 @@ accepting another Job. This operation does not terminate hung cleanup.
 
 ## Crashes and recovery
 
+Start the requested calculation only in `execute()`. Input workers, interpretation
+and batch reservations may run in `prepare()`. If preparation raises an unexpected
+exception, `JobService` first confirms session retirement, then rereads the Attempt
+and Job and checks local permission. Only then can it submit `preparation_failed`
+through normal delivery. The Job receives a diagnostic reference. The operator
+receives the corresponding protected exception details. No work is replayed.
+
+Direct `AttemptController` and `AttemptExecutor` callers keep their own recovery
+decisions by default. To delegate unexpected preparation failures to the SDK,
+pass the operation's `ReportingSettings` as `preparation_failure_reporting`.
+
+Cancellation, lost permission, unresolved outcomes, grouped exceptions and
+failures of API, Upload or conversation recovery retain their existing handling.
+An unconfirmed retirement or readback blocks this report. An exception during
+`execute()` cannot establish that the calculation never ran.
+
 Return `AnalysisFailure(code=ApplicationCode.INVALID_INPUT, message="Input was rejected",
 error=original_error)` with a member of a producer-owned `ErrorCode` enum. The
 short message is code-owned literal prose; the original error supplies its

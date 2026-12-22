@@ -8,7 +8,9 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from provider_core.analysis import AnalysisOutcomeUnresolved
 from provider_core.attempt_record import SuppressionReason
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.execution import ExecutionFailed, ExecutionStopped
 from provider_core.ownership import OwnershipRefused
 from provider_core.transport import ExchangeFailed
@@ -312,8 +314,11 @@ class ExecutionObservationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             session.release.set()
 
-    async def test_failed_binding_needs_no_final_acceptance_read(self):
-        for phase in ("prepare", "execute"):
+    async def test_unresolved_preparation_and_failed_execution_need_no_acceptance_read(self):
+        for (phase, cause) in (
+            ("prepare", AnalysisOutcomeUnresolved("Unconfirmed worker outcome")),
+            ("execute", RuntimeError("private binding failure")),
+        ):
             with self.subTest(phase=phase):
                 (store, acknowledged, claim) = await live_attempt()
                 replies = [reply(observation()), reply(response()), reply(progress_response())]
@@ -323,13 +328,13 @@ class ExecutionObservationTests(unittest.IsolatedAsyncioTestCase):
 
                 transport = Transport(*replies, ExchangeFailed("must not read after binding failure"))
                 session = Session(store)
-                cause = RuntimeError("private binding failure")
 
                 executor = live_executor(
                     api(transport, store.scope.api_origin),
                     store,
                     claim,
                     session,
+                    preparation_failure_reporting=ReportingSettings(),
                     delivery=RecordingDelivery(),
                     on_delivery_retry=Mock(),
                     delivery_retry_initial_seconds=0.01,

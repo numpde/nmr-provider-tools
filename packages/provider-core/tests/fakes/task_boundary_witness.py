@@ -43,7 +43,8 @@ async def child(owner_kind, failure_kind):
     from unittest.mock import Mock
     from provider_core.async_runner_session import await_original
     from provider_core.controller import ControllerFailed
-    from provider_core.execution import ExecutionFailed
+    from provider_core.diagnostic_reporting import ReportingSettings
+    from provider_core.execution import ExecutionFailed, ExecutionStopped
     from provider_core.ownership import AttemptClaims
     from tests.fakes.api import Transport, api, reply
     from tests.fakes.attempt_store import record
@@ -122,6 +123,7 @@ async def child(owner_kind, failure_kind):
             await asyncio.wait_for(child_process.wait(), 1)
 
         await scripted_retire()
+        transport.replies = iter((reply(observation(state="expired")),))
 
     session.retire = retire
 
@@ -137,10 +139,11 @@ async def child(owner_kind, failure_kind):
             await super().retire()
 
     delivery = Delivery()
-    transport = Transport(*prefix, reply(observation()), reply(response()), reply(progress_response()))
+    transport = Transport(*prefix, reply(observation()), reply(response()), reply(progress_response()), reply(observation()))
     client = api(transport, probe.scope.api_origin)
 
     settings = dict(
+        preparation_failure_reporting=ReportingSettings(),
         delivery=delivery,
         on_delivery_retry=Mock(),
         delivery_retry_initial_seconds=0.01,
@@ -203,7 +206,15 @@ async def child(owner_kind, failure_kind):
     assert delivery.retire_calls >= 1
     assert (len(child_processes) == 1) and (child_processes[0].returncode is not None), "the original child must actually be reaped"
     assert not delivery.delivery_outcomes, "an authored Python process exit must not synthesize terminal FAIL"
-    assert len(transport.calls) == (3 + len(prefix)), "no science replay or later API publication"
+
+    if (primary_kind == "ordinary") and (cleanup is None):
+        executor = owner.operation if owner_kind == "controller" else owner
+        (stop,) = executor.last_failure.cleanup_failures
+
+        assert isinstance(stop, ExecutionStopped) and (stop.observation.state == "expired")
+    else:
+        assert len(transport.calls) == (3 + len(prefix)), "no further API work after interruption or failed cleanup"
+
     assert not original.cancelled()
 
     if cleanup is not None:

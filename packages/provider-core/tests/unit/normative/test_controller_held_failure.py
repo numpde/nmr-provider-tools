@@ -15,6 +15,7 @@ from provider_core.attempt_record import StartPending
 from provider_core.validation.upstream.nmr.v1.attempt_response import AttemptObservation
 from provider_core.controller import ControllerFailed, ControllerRefused
 from provider_core.diagnostics import failure_evidence
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.execution import ExecutionStopped, ObservationGapExpired, ObservationRecovery
 from provider_core.ownership import AttemptClaims, LiveAttemptLimits, LiveCapacityFull, OwnershipRefused
 from provider_core.transport import HttpTransport
@@ -91,6 +92,7 @@ def configured(claims, selected, reference, failure, *, source=False, transport=
         poll_seconds=0.1,
         task_settle_seconds=0.1,
         observation_recovery=recovery,
+        preparation_failure_reporting=ReportingSettings(),
     )
 
     return (controller, session, delivery, transport)
@@ -108,6 +110,48 @@ class HeldFailureTests(unittest.IsolatedAsyncioTestCase):
             controller.require_held_failure(selected, failure)
 
         self.assertIs(caught.exception, failure)
+
+    async def test_failed_retirement_keeps_preparation_and_cleanup_errors_without_delivery(self):
+        selected = pending("a")
+        error = RuntimeError("conformer preparation failed")
+        cleanup = OSError("worker retirement not confirmed")
+
+        (controller, session, delivery, _) = configured(
+            AttemptClaims.live(),
+            selected,
+            "execution_attempt:sha256:" + "a" * 64,
+            error,
+            source=True,
+        )
+
+        session.retirement_failure = cleanup
+        failure = await self.failed_run(controller, selected)
+
+        self.assertIs(error, failure.cause.cause)
+        self.assertIn(cleanup, failure.cause.cleanup_failures)
+        self.assertEqual([], delivery.delivery_outcomes)
+
+    async def test_unavailable_readback_preserves_the_preparation_error_without_delivery(self):
+        selected = pending("a")
+        reference = "execution_attempt:sha256:" + "a" * 64
+        outage = io_failure("Read unavailable", primary=ConnectionRefusedError(), stage="connect")
+        transport = Transport(*wire_replies(selected, reference)[:4], outage)
+        error = RuntimeError("conformer preparation failed")
+
+        (controller, _, delivery, _) = configured(
+            AttemptClaims.live(),
+            selected,
+            reference,
+            error,
+            source=True,
+            transport=transport,
+        )
+
+        failure = await self.failed_run(controller, selected)
+
+        self.assertIs(error, failure.cause.cause)
+        self.assertIs(outage, failure.cause.api_failure.cause)
+        self.assertEqual([], delivery.delivery_outcomes)
 
     async def test_adapter_cannot_authorize_release_with_its_own_cancelled_observation(self):
         (claims, selected) = (AttemptClaims.live(), pending("a"))
