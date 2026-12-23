@@ -100,3 +100,44 @@ installed files of all distributions whose names start with magnet, excluding
 dist-info and bytecode. SHA-256 matched for every path, 57 files in the test
 image and 53 files in each default, G01-local and ProArt provider. This checks
 the full installed application payload in addition to the entrypoint probes.
+
+## Matched Magnet rebuilds
+
+The follow-up used host tools 0.17.61 in one isolated Magnet checkout.
+Compare the provider ignore rules from 3533ff7c and 6ee4e4d6. Use the same
+test image tag in both arms, separate from development tags. For each pair,
+append the same new comment to the E02 client module in both arms, changing
+the comment between pairs. Run each offline test build twice before switching.
+Only the model and product copies and application install missed cache on
+the first build of each arm. All dependency layers stayed warm. Every repeat
+reused all steps and returned the same image ID as its preceding build.
+
+| Order | Original edit / repeat (s) | Revised edit / repeat (s) | Layer export on edit, original / revised (s) |
+|---|---:|---:|---:|
+| Original first | 14.4 / 11.0 | 14.5 / 10.5 | 0.6 / 0.1 |
+| Revised first | 15.4 / 10.8 | 14.6 / 10.4 | 0.8 / 0.1 |
+| Original first | 14.8 / 10.5 | 14.5 / 10.8 | 0.6 / 0.1 |
+
+One-minute load at launch ranged from 1.81 to 4.90. End-to-end times
+overlapped. The largest consistent effects were the context reduction
+(24.22 MB to 159.31 kB with the comment) and shorter layer export.
+
+For the first pair, sum the compressed layer sizes in the OCI manifest
+from each Docker image save. The first 13 layer digests matched. The model
+layer fell from 21,007,425 to 28,890 bytes. Total compressed layers fell
+from 116,283,666 to 95,304,404 bytes. Docker image inspect reported
+431,176,673 and 385,473,952 bytes respectively. These measurements describe
+an image and its export. They cannot predict freed filesystem blocks while
+the engine retains shared content, build cache and other tags.
+
+An isolated BuildKit copy probe selected identical trees with the 30637a35
+and 6ee4e4d6 rules. Adding a runner checkpoint kept the copy cached. Editing
+a client invalidated the copy and changed only that file. The four final
+Magnet profiles built offline, and the test image passed 52 unit and one
+contract test.
+
+For comparison, the first repeated NMRPeak builds transferred 99.75 kB
+(HF), 101.12 kB (CHF) and 117.56 kB (benchmark) in their main source
+contexts. Separate upstream contexts each transferred less than 0.5 MB
+per step. The test runner had no application copy. The dominant recurring
+benchmark input was the 4.27 GB platform wheel context.
