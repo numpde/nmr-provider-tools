@@ -56,3 +56,47 @@ The next experiment should isolate the common CUDA and Torch wheels within
 the existing verified installation plan. Compare three full builds and a
 single-model dependency update. Require identical selected packages, working
 imports and measured disk savings before changing the shared build recipe.
+
+## Repeated measurements and package equivalence
+
+With Magnet 30637a35, NMRPeak 31ad77d and host bundle 0.17.60, three
+consecutive rounds reused every RUN and COPY and returned one image ID per
+profile. The local Linux amd64 engine used Docker 29.10.1, Buildx 0.39.1,
+overlayfs, 12 CPUs and 58.8 GB of memory. One-minute host load at launch
+ranged from 1.47 to 8.46. Other work ran concurrently. These are observed
+ranges on a warm engine, with no claim of isolated throughput or cold speedup.
+
+| Profile | Round 1 (s) | Round 2 (s) | Round 3 (s) | Image SHA-256 prefix |
+|---|---:|---:|---:|---|
+| Magnet test | 11.4 | 17.8 | 11.8 | a52d33f018af |
+| NMRPeak test-runner | 13.0 | 11.9 | 10.8 | f5270d9dc8fe |
+| HF | 12.9 | 13.0 | 13.9 | 9d348b8ce745 |
+| CHF | 13.2 | 13.3 | 18.3 | 11748e0205fd |
+| CUDA benchmark | 39.9 | 41.3 | 50.1 | 856550bf4f3b |
+
+Run the following from the parent of the checkouts with the locked pools
+and base images already acquired. Use the same engine throughout.
+
+```sh
+for round in 1 2 3; do
+    for pair in magnet-deploy:test nmrpeak-repro:test-runner nmrpeak-repro:hf-runner nmrpeak-repro:chf-runner nmrpeak-repro:benchmark; do
+        make -C "${pair%:*}" build PROFILE="${pair#*:}" DOCKER_CONTEXT=science WHEELHOUSE="$HOME/Downloads/wheelhouse" || exit 1
+    done
+done
+make -C nmr-provider-tools tests/images/identity DOCKER_CONTEXT=science
+```
+
+For each completed build, subtract the UTC timestamp in the run name from
+`completed_at` in `images.json`. Compare immutable IDs there and the CACHED
+markers in `logs/build.log`. For layer sharing compare ordered RootFS.Layers
+from image inspect, pairing nonempty history sizes in base-first order.
+For installed duplication, enumerate distribution files with importlib.metadata,
+skip symlinks and files of at most 1,000,000 bytes, then intersect the relative
+path, actual file SHA-256 and size across the three runners.
+
+A separate local checkout rebuilt Magnet 3533ff7c with only the output tag
+namespace changed. For each original and current image pair, compare the
+installed files of all distributions whose names start with magnet, excluding
+dist-info and bytecode. SHA-256 matched for every path, 57 files in the test
+image and 53 files in each default, G01-local and ProArt provider. This checks
+the full installed application payload in addition to the entrypoint probes.
