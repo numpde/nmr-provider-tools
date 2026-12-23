@@ -196,7 +196,6 @@ done
 python3 -I -S -B "$source_root/tests/repository/fixtures/image_cache.py" check "$run"
 
 read -r shared_image < "$run/outputs/cache/cache-debian.image-id"
-image_probe "$shared_image" dpkg-query --show cache-probe
 read -r installed_image < "$run/outputs/cache/cache-portable.image-id"
 shared_owner=$run/inputs/shared-owner
 mkdir -p -- "$shared_owner/compose" "$shared_owner/hub" "$run/outputs/shared-owner"
@@ -213,6 +212,8 @@ operation_read 'inspect shared image references' "${engine[@]}" image inspect \
     "$shared_image" > "$run/outputs/shared-owner/image.json"
 operation_call 'verify shared reference retirement' untimed stdio python3 -I -S -B \
     "$source_root/tests/repository/fixtures/image_cache.py" shared "$root" "$run" "$shared_image"
+# Probing earlier would keep the image borrowed during the retirement assertion.
+image_probe "$shared_image" dpkg-query --show cache-probe
 image_probe "$installed_image" python -I -B -c \
     'import sys,cache_native_probe,cache_portable_probe; assert cache_native_probe.VALUE==sys.argv[1]; assert cache_portable_probe.VALUE==sys.argv[2]' \
     "$run_nonce:native-a" "$run_nonce:portable-b"
