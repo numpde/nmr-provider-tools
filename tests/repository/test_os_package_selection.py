@@ -2,6 +2,9 @@
 
 import hashlib
 import io
+import os
+import platform
+import subprocess
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -170,3 +173,84 @@ class OsPackageSelectionTests(unittest.TestCase):
             self.acquire(self.stage('missing'))
 
         self.assertEqual([], self.requests)
+
+    def test_apt_plan_replays_the_security_source_path_and_binary_epoch(self) -> None:
+        """Use Debian's source directories even when a binary has a different name or an epoch."""
+        stage = self.stage('bookworm')
+        cutoff = self.lock['snapshot']
+        git = self.lock['archives']['git']
+        expat = self.lock['archives']['libexpat1']
+
+        plan = (
+            f"'https://snapshot.debian.org/archive/debian/{cutoff}/pool/main/g/git/git_2.39.5-0%2bdeb12u3_amd64.deb' "
+            f"git_1%3a2.39.5-0+deb12u3_amd64.deb {git['size']} SHA256:{git['sha256']}\n"
+            f"'https://snapshot.debian.org/archive/debian-security/{cutoff}/pool/updates/main/e/expat/libexpat1_2.5.0-1%2bdeb12u6_amd64.deb' "
+            f"libexpat1_2.5.0-1+deb12u6_amd64.deb {expat['size']} SHA256:{expat['sha256']}\n"
+        )
+
+        self.lock['archives'] = debian.archive_plan(plan, timestamp=cutoff)
+
+        write_record(stage / 'os-packages.lock', self.lock)
+        self.acquire(stage)
+        self.assertEqual('1:2.39.5-0+deb12u3', self.lock['archives']['git']['version'])
+
+        self.assertIn(
+            f'https://snapshot.debian.org/archive/debian-security/{cutoff}/pool/updates/main/e/expat/libexpat1_2.5.0-1+deb12u6_amd64.deb',
+            self.requests,
+        )
+
+        debian.cached(self.stage('offline'), capture=True)
+
+    def test_interruption_preserves_cached_objects_and_retry_fetches_only_the_missing_archive(self) -> None:
+        """Keep usable cache bytes when the transport stops before publication."""
+        self.acquire(self.stage('original'))
+        archive = self.pool / (self.lock['archives']['libexpat1']['sha256'] + '.deb')
+
+        archive.unlink()
+        stage = self.stage('interrupted')
+
+        debian.cached(stage, acquire=True)
+
+        with patch.object(debian, 'open_https', side_effect=ConnectionResetError('disconnected')):
+            with self.assertRaises(ConnectionResetError) as failure:
+                debian.download(stage, stage / 'scratch')
+
+        self.assertIn('libexpat1=1.0', str(failure.exception.__notes__))
+        self.requests.clear()
+        self.acquire(self.stage('retry'))
+        self.assertEqual(1, len(self.requests))
+        self.assertEqual(self.payloads['libexpat1'], archive.read_bytes())
+
+    def test_apt_rejects_unsigned_historical_indexes(self) -> None:
+        """Allow expired historical dates without dropping APT signature verification."""
+        suite = platform.freedesktop_os_release()['VERSION_CODENAME']
+        repository = self.root / 'unsigned'
+
+        for distribution in (suite, suite + '-updates', suite + '-security'):
+            metadata = repository / 'dists' / distribution
+
+            metadata.mkdir(parents=True)
+
+            (metadata / 'Release').write_text(f'Origin: Debian\n'
+                f'Codename: {distribution}\n')
+
+        stage = self.stage('unsigned-source')
+
+        write_record(stage / 'package.json', self.inputs | {'snapshot': self.lock['snapshot']})
+        output = stage / 'scratch/os-packages.lock'
+        run = subprocess.run
+
+        with (
+            patch.object(debian, 'snapshot_url', return_value=repository.as_uri() + '/'),
+            patch.dict(os.environ, https_proxy='', LC_ALL='C'),
+            patch.object(
+                subprocess,
+                'run',
+                side_effect=lambda *args, **kwargs: run(*args, **kwargs, stderr=subprocess.PIPE)
+            ),
+            self.assertRaises(subprocess.CalledProcessError) as refusal,
+        ):
+            debian.resolve(stage, output)
+
+        self.assertIn(b'is not signed', refusal.exception.stderr)
+        self.assertFalse(output.exists())

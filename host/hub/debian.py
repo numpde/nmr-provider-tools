@@ -1,13 +1,15 @@
 """Resolve Debian archives once against authenticated snapshots and replay them offline."""
 
-from datetime import UTC, datetime
 import hashlib
 import os
+import platform
 import re
 import shlex
 import subprocess
 import tempfile
 import time
+from datetime import UTC, datetime
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -38,14 +40,7 @@ def resolve(stage: Path, output: Path) -> None:
     inputs = read_record(stage / 'package.json')
     timestamp = inputs['snapshot']
 
-    suite = dict(
-        line.split('=', 1)
-        for line in Path('/etc/os-release').read_text().splitlines()
-        if '=' in line
-    )[
-        'VERSION_CODENAME'
-    ].strip('"')
-
+    suite = platform.freedesktop_os_release()['VERSION_CODENAME']
     architecture = read_record(stage / 'base-observed')['architecture']
 
     with tempfile.TemporaryDirectory(prefix='debian-') as directory:
@@ -120,36 +115,50 @@ def resolve(stage: Path, output: Path) -> None:
             timeout=60,
         ).stdout
 
-    archives = {}
-
-    for line in plan.splitlines():
-        (url, filename, size, checksum) = shlex.split(line)
-        (package, version, package_architecture) = unquote(filename.removesuffix('.deb')).split('_')
-
-        (archive, path) = next(
-            (source, url.removeprefix(snapshot_url(source, timestamp)))
-            for source in ('debian', 'debian-security')
-            if url.startswith(snapshot_url(source, timestamp))
-        )
-
-        archives[package] = {
-            'version': version,
-            'architecture': package_architecture,
-            'archive': archive,
-            'path': unquote(path),
-            'size': int(size),
-            'sha256': checksum.removeprefix('SHA256:'),
-        }
-
     lock = {
         'snapshot': timestamp,
         'base': inputs['base'],
         'architecture': architecture,
         'packages': inputs['packages'],
-        'archives': archives,
+        'archives': archive_plan(plan, timestamp=timestamp),
     }
 
     write_record(output, lock)
+
+
+def archive_plan(plan: str, *, timestamp: str) -> dict[str, dict[str, Any]]:
+    """Preserve APT's archive path and the binary version, including Debian epochs."""
+    archives = {}
+
+    for (line_number, line) in enumerate(plan.splitlines(), start=1):
+        try:
+            (url, filename, size, checksum) = shlex.split(line)
+            (package, version, package_architecture) = unquote(filename.removesuffix('.deb')).split('_')
+
+            for archive in ('debian', 'debian-security'):
+                prefix = snapshot_url(archive, timestamp)
+
+                if url.startswith(prefix):
+                    break
+            else:
+                raise ValueError('Expected a URL in the selected Debian snapshot')
+
+            if not (checksum.startswith('SHA256:') and (package not in archives)):
+                raise ValueError(f'Expected one SHA256 selection for {package}={version}')
+
+            archives[package] = {
+                'version': version,
+                'architecture': package_architecture,
+                'archive': archive,
+                'path': unquote(url.removeprefix(prefix)),
+                'size': int(size),
+                'sha256': checksum.removeprefix('SHA256:'),
+            }
+        except ValueError as error:
+            error.add_note(f'Cannot lock Debian packages from {timestamp} at APT plan line {line_number}')
+            raise
+
+    return archives
 
 
 def validate(lock: dict[str, Any], inputs: dict[str, Any], architecture: str) -> None:
@@ -174,18 +183,15 @@ def validate(lock: dict[str, Any], inputs: dict[str, Any], architecture: str) ->
 
     for (name, item) in archives.items():
         version = item['version']
-        platform = item['architecture']
-        filename = f"{name}_{version.split(':')[-1]}_{platform}.deb"
+        package_architecture = item['architecture']
+        filename = f"{name}_{version.split(':')[-1]}_{package_architecture}.deb"
 
         if not (
             re.fullmatch(r'[a-z0-9][a-z0-9+.-]+', name) and
             re.fullmatch(r'(?:[0-9]+:)?[0-9][a-zA-Z0-9.+~-]*', version) and
-            (platform in (architecture, 'all')) and
+            (package_architecture in (architecture, 'all')) and
             (item['archive'] in ('debian', 'debian-security')) and
-            re.fullmatch(
-                r'pool/(?:updates/)?main/[a-z0-9]+/[a-z0-9][a-z0-9+.-]*/' + re.escape(filename),
-                item['path']
-            ) and
+            re.fullmatch(r'pool/(?:[a-z0-9][a-z0-9+.-]*/)+' + re.escape(filename), item['path']) and
             (type(item['size']) is int) and
             (item['size'] > 0) and
             re.fullmatch(r'[a-f0-9]{64}', item['sha256'])
@@ -237,7 +243,7 @@ def cached(stage: Path, *, acquire: bool = False, capture: bool = False) -> None
     if capture:
         context.mkdir(mode=0o700)
 
-    if (stage / 'os-packages.lock').exists():
+    if (stage / 'os-pool.txt').exists():
         lock = read_record(stage / 'os-packages.lock')
 
         validate(lock, read_record(stage / 'package.json'), read_record(stage / 'base-observed')['architecture'])
@@ -291,7 +297,10 @@ def download(stage: Path, scratch: Path) -> None:
 
                     stream.write(chunk)
                     remaining -= len(chunk)
-        except (OSError, ValueError) as error:
+
+                if remaining:
+                    raise ValueError(f"Received {item['size'] - remaining} bytes, expected {item['size']}")
+        except (OSError, HTTPException, ValueError) as error:
             error.add_note(f"Cannot acquire {name}={item['version']} from {url}")
             raise
 
@@ -316,3 +325,4 @@ def publish(stage: Path) -> None:
                 raise
 
             staged.replace(pool / filename)
+            (stage / 'scratch' / filename).unlink()

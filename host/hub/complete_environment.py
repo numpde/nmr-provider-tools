@@ -89,15 +89,25 @@ def normalize_package_declaration(
         selection = package_declaration['os-packages']
 
         if not (
-            isinstance(selection, dict) and selection.keys() == {'lock', 'packages'} and
-            isinstance(selection['packages'], list) and selection['packages'] and
-            all(isinstance(name, str) and re.fullmatch(r'[a-z0-9][a-z0-9+.-]+', name) for name in selection['packages'])
+            isinstance(selection, dict) and
+            (selection.keys() == {'lock', 'packages'}) and
+            isinstance(selection['packages'], list) and
+            (selection['packages']) and
+            all(
+                (isinstance(name, str) and re.fullmatch(r'[a-z0-9][a-z0-9+.-]+', name))
+                for name in selection['packages']
+            )
         ):
             raise ValueError('Declare os-packages with a lock path and a nonempty packages list of Debian package names.')
 
         os_lock = resolve_context_path(repository_root, str(declaration_directory / selection['lock']))
 
-        if os_lock in (project_relative_path, lock_relative_path, environment_inputs.get('constraints'), 'compose/images.yaml'):
+        if os_lock in (
+            project_relative_path,
+            lock_relative_path,
+            environment_inputs.get('constraints'),
+            'compose/images.yaml',
+        ):
             raise ValueError(f'Cannot use {os_lock} as both a Debian lock and another dependency input')
 
         environment_inputs['os-packages'] = os_lock
@@ -496,9 +506,14 @@ def resolved_lock(operation_run: Path) -> None:
     resolved_environment = json.loads(read_regular_file(operation_run / 'inputs/scratch' / filename)[0])
 
     if 'snapshot' in environment_inputs:
-        debian.validate(resolved_environment, environment_inputs, read_record(operation_run / 'inputs/base-observed')['architecture'])
+        debian.validate(
+            resolved_environment,
+            environment_inputs,
+            read_record(operation_run / 'inputs/base-observed')['architecture'],
+        )
     else:
         resolved_environment['inputs'] = environment_inputs['input_hashes']
+
         # Wheelhouse normalizes groups. Retain the exact request for stale-input admission.
         resolved_environment['requested-groups'] = environment_inputs['groups']
 
