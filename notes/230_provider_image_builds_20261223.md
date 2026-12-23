@@ -170,3 +170,10 @@ different content, 810 were Python bytecode files whose bytes matched
 after excluding the 16-byte header. The remaining two were the dynamic
 linker auxiliary cache and the dpkg log. Warm-cache ID reuse therefore
 does not establish byte-identical independent builds.
+
+After removing ten isolated measurement tags, Docker reported 547 images
+instead of 551 and 175.6 GB of image data instead of 175.9 GB. Build cache
+stayed at 108 GB, with the reclaimable portion rising from 33.08 GB to
+33.42 GB. The four development tags still resolved. Removing the tags
+changed Docker's accounting while cached content remained. No shared cache
+was pruned, and these engine totals cannot establish physical space freed.
