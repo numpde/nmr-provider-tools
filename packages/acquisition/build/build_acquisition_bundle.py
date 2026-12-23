@@ -49,6 +49,7 @@ SOURCE_FILES = MappingProxyType(
         "hub/__init__.py": True,
         "hub/image_build.py": False,
         "hub/complete_environment.py": False,
+        "hub/debian.py": False,
         "hub/artifacts.py": False,
         "hub/image_identity.py": False,
         "tools/image_retirement.sh": False,

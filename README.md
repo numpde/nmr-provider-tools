@@ -582,10 +582,36 @@ Pass `--policy ruffer.toml` when using the Ruffer controller against SDK files,
 or use `make -f ../ruffer/Makefile rules/check POLICY=ruffer.toml` for discovery.
 A completed format operation is separate from its reported code findings.
 
-Profiles declaring `os-packages` ask APT for the archive set compatible with the
-captured base and pinned direct OS packages. Acquisition reuses matching cached
-archives and publishes that set after worker retirement. Offline builds verify
-and capture the published set. An APT download failure leaves it unchanged.
+### Debian dependencies
+
+Declare only direct packages in the profile’s `x-package` mapping. Profiles
+can share the same OS lock when their base digest, architecture and package
+requests match.
+
+```yaml
+os-packages:
+  lock: ../containers/test/os-packages.lock
+  packages: [git, make]
+```
+
+Supply the profile, engine and wheel pool as usual. To refresh Debian packages,
+run `make packages/lock DEBIAN_SNAPSHOT=20261222T000000Z NETWORK_INTERFACE=system`
+with the desired past UTC cutoff. This selects a separate transaction from
+Python locking. To review first, use `packages/stage` and then `packages/apply`
+with the same cutoff. Review and commit the generated OS lock. Repeating a
+Python lock update leaves Debian dependencies alone.
+
+APT runs inside the pinned base and authenticates Debian main, updates and
+security snapshot indexes with its archive keyring. Only the historical
+sources permit expired metadata. The reviewed lock selects the entire archive
+set and its hashes. An older cutoff will continue to select older packages,
+including older security revisions. Advance the cutoff to take fixes.
+
+`make packages/acquire NETWORK_INTERFACE=system` obtains missing archives and
+repairs corrupt entries. Without an interface, noninteractive acquisition
+requires a complete cache. `packages/check` and `build` work offline. Keep the
+wheel pool, including its `debian` directory, to rebuild during archive outages.
+An empty cache requires the selected snapshot service to remain available.
 
 Private diagnostics candidates use the same commands with an explicitly selected
 private `WHEELHOUSE`, containing the exact locked public wheels and the issued

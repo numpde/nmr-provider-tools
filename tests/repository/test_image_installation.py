@@ -13,7 +13,7 @@ from tools.container_guard import require_container
 
 require_container()
 
-from hub import complete_environment, image_build  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub import complete_environment, debian, image_build  # ruffer: ignore[ruff-E402] -- Container admission.
 from hub.work import read_record, write_record  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.fixtures.image_cache import prepare_installation  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
@@ -44,23 +44,13 @@ class InstallationLayersTests(unittest.TestCase):
         complete_lines = (captured_inputs / 'scratch/install.txt').read_text().splitlines(keepends=True)
 
         complete_environment.installation_layers(operation_run)
-        os_pool = operation_run / 'os-pool'
-
-        os_pool.mkdir()
-        (os_pool / 'fixture.deb').write_bytes(b'fixture archive')
-        os_archives = {'fixture.deb': hashlib.sha256(b'fixture archive').hexdigest()}
-
-        write_record(os_pool / 'selection.json', os_archives)
-        (captured_inputs / 'os-pool.txt').write_text(str(os_pool))
-        complete_environment.retain_os_packages(operation_run)
+        debian.cached(captured_inputs, capture=True)
 
         projection = complete_environment.installation_plan(
             read_record(captured_inputs / 'request.json')['wheels'],
             ''.join(complete_lines),
             read_record(captured_inputs / 'os-archives.json'),
         )
-
-        self.assertEqual(os_archives, read_record(captured_inputs / 'os-archives.json'))
 
         for (context_name, context) in projection.items():
             directory = (

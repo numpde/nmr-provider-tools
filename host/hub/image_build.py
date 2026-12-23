@@ -20,7 +20,7 @@ from typing import Any
 # Direct isolated scripts and package imports use the same dependency root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hub import artifacts, complete_environment, image_identity, image_retirement
+from hub import artifacts, complete_environment, debian, image_identity, image_retirement
 
 # Provider preparation recipes use this import surface across SDK updates.
 from hub.artifacts import copy_input as copy_input, digest as digest
@@ -1303,6 +1303,8 @@ def current_build_image(
                 continue
 
             if (
+                # Older declarations gave a bare path and selected archives from mutable cache state.
+                isinstance(prior_service.get('x-package', {}).get('os-packages'), str) or
                 (current_package != _package_image_inputs(repository_root, prior_service)) or
                 (
                     current_service.get('x-build-inputs', {}) != prior_service.get('x-build-inputs', {})
@@ -1990,19 +1992,14 @@ def main(phase_arguments: list[str]) -> None:
             )
         case ['installation-layers', operation_directory]:
             complete_environment.installation_layers(Path(operation_directory))
-        case ['os-capture', operation_directory]:
-            complete_environment.retain_os_packages(Path(operation_directory))
-        case ['os-acquire', os_pool_directory, download_directory, *package_specifications]:
-            complete_environment.acquire_os_packages(
-                os_pool=Path(os_pool_directory),
-                download_directory=Path(download_directory),
-                package_specifications=package_specifications,
-            )
-        case ['os-publish', operation_directory, acquisition_directory]:
-            complete_environment.retain_os_packages(
-                Path(operation_directory),
-                acquisition_directory=Path(acquisition_directory)
-            )
+        case ['os-lock']:
+            debian.resolve(Path('/stage'), Path('/scratch/os-packages.lock'))
+        case ['os-download']:
+            debian.download(Path('/stage'), Path('/scratch'))
+        case ['os-publish', operation_directory]:
+            debian.publish(Path(operation_directory) / 'inputs')
+        case [('os-capture' | 'os-check' | 'os-missing') as action, operation_directory]:
+            debian.cached(Path(operation_directory) / 'inputs', acquire=action == 'os-missing', capture=action == 'os-capture')
         case ['failed-build-refs', operation_directory, profile_name, *prior_native_groups]:
             (native_group_ref, native_ref_ids) = failed_build_refs(
                 Path(operation_directory),

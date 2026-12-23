@@ -122,31 +122,14 @@ package_install() {
 }
 
 package_acquire_os() {
-    # APT owns the exact transaction. Its private archives can reuse verified
-    # cache bytes; the network worker never writes the shared published cache.
     [[ -e $package_stage/os-pool.txt ]] || return 0
-    local os_pool os_downloads=$operation_directory/os-downloads
-    local -a os_packages=() os_grants=() os_command=()
-    read -r os_pool < "$package_stage/os-pool.txt"
-    mkdir -p -- "$os_pool"
-    mkdir -- "$os_downloads"
-    mapfile -d '' -t os_packages < "$package_stage/os-packages.argv"
-    os_grants=(--read-only --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory 2g --pids-limit 64
-        --tmpfs /tmp:rw,nosuid,nodev,size=512m
-        --mount "type=bind,src=$os_pool,dst=/pool,readonly"
-        --mount "type=bind,src=$os_downloads,dst=/archives"
-        --mount "type=bind,src=$package_stage/hub,dst=/shared-tools,readonly"
-        --entrypoint /usr/local/bin/python)
-    os_command=(-B /shared-tools/hub/image_build.py os-acquire /pool /archives "${os_packages[@]}")
-    operation_call --controller --acquisition-receipt "$package_run/logs/os-packages.retired" 'OS package acquisition' untimed stdio \
-        bash "$package_tools/acquire.sh" "$NMR_SELECTED_DOCKER_ENDPOINT" "$package_base" "$package_route" \
-        --retired-receipt "$package_run/logs/os-packages.retired" "${os_grants[@]}" -- "${os_command[@]}" \
-        > "$package_run/logs/os-packages.log" 2>&1
-    # Finish the atomic cache publication and its same-filesystem temporary
-    # cleanup before the operation owner reports a pending cancellation.
+    package_project os-missing "$package_run"
+    [[ -e $package_stage/missing.json ]] || return 0
+    package_worker online "$package_base" false os-packages -B /stage/hub/hub/image_build.py os-download
+    # Verify worker output independently and atomically publish immutable blobs.
     operation_call --controller 'OS package cache publication' untimed stdio \
         bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
-        python3 -I -S -B "$package_tools/../hub/image_build.py" os-publish "$package_run" "$os_downloads"
+        python3 -I -S -B "$package_tools/../hub/image_build.py" os-publish "$package_run"
 }
 
 package_resolver() {
@@ -181,12 +164,14 @@ package_main() {
     local checkout_root=$1 engine_endpoint=$2 package_action=$3 wheel_pool=$4 selected_stage= package_index stage_supplied=false
     package_route=$5
     shift 5
+    local debian_lock=false
     local -a selection_arguments=() upgrade_packages=() worker_arguments=() exact_packages=()
     while [[ $# -gt 0 ]]; do
         case $1 in
             --stage)
                 [[ $# -ge 2 ]] || { printf '%s\n' 'Cannot apply a package lock: --stage requires a retained run name.' >&2; exit 2; }
                 selected_stage=$2; stage_supplied=true; shift 2 ;;
+            --debian-snapshot) debian_lock=true; selection_arguments+=("$1" "$2"); shift 2 ;;
             --upgrade-package) upgrade_packages+=("$2"); shift 2 ;;
             *) selection_arguments+=("$1"); shift ;;
         esac
@@ -200,6 +185,10 @@ package_main() {
     fi
     if [[ $stage_supplied == true && -z $selected_stage ]]; then
         printf '%s\n' 'Cannot apply a package lock: the explicit stage name is empty.' >&2; exit 2
+    fi
+    if "$debian_lock" && [[ ! $package_action =~ ^(lock|stage|apply)$ || ${#upgrade_packages[@]} != 0 ]]; then
+        printf '%s\n' 'Select DEBIAN_SNAPSHOT only for lock, stage or apply without UPGRADE_PACKAGE.' >&2
+        exit 2
     fi
     package_begin "$package_action" "$checkout_root" "$engine_endpoint" "$wheel_pool" "${selection_arguments[@]}"
     case $package_action in
@@ -226,10 +215,14 @@ package_main() {
             package_apply "$selected_stage"
             ;;
         stage|lock)
-            package_resolver
-            package_project arguments "$package_run" "$package_action" "${upgrade_packages[@]}"
-            mapfile -d '' -t worker_arguments < "$package_stage/command.argv"
-            package_worker online "$package_resolver_image" false lock -B /stage/wheelhouse.pyz "${worker_arguments[@]}"
+            if "$debian_lock"; then
+                package_worker online "$package_base" false os-lock -B /stage/hub/hub/image_build.py os-lock
+            else
+                package_resolver
+                package_project arguments "$package_run" "$package_action" "${upgrade_packages[@]}"
+                mapfile -d '' -t worker_arguments < "$package_stage/command.argv"
+                package_worker online "$package_resolver_image" false lock -B /stage/wheelhouse.pyz "${worker_arguments[@]}"
+            fi
             package_project resolved "$package_run"
             if [[ $package_action == lock ]]; then package_apply; fi
             ;;
@@ -241,12 +234,15 @@ package_main() {
                 package_worker online "$package_base" true "prepare-$package_index" -B /stage/wheelhouse.pyz "${worker_arguments[@]}"
             done
             ;;
-        acquire)
-            package_acquire_os
-            package_worker online "$package_base" true acquire -B /stage/wheelhouse.pyz acquire --lock /stage/wheelhouse.lock --pool /pool
+        acquire|check)
+            if [[ $package_action == acquire && $package_route != none ]]; then
+                package_acquire_os
+                package_worker online "$package_base" true acquire -B /stage/wheelhouse.pyz acquire --lock /stage/wheelhouse.lock --pool /pool
+            elif [[ -e $package_stage/os-pool.txt ]]; then
+                package_project os-check "$package_run"
+            fi
             package_check
             ;;
-        check) package_check ;;
     esac
 }
 

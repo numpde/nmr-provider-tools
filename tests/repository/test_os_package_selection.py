@@ -1,258 +1,172 @@
-"""Native APT selects exact archives while failed refreshes preserve usable cache."""
+"""Replay a Debian selection without consulting mutable package indexes."""
 
 import hashlib
-import json
-import os
-import shutil
-import subprocess
-import sys
+import io
 import tempfile
-import threading
 import unittest
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.container_guard import require_container
 
 require_container()
 
+from hub import debian  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub.work import write_record  # ruffer: ignore[ruff-E402] -- Container admission.
+
 
 class OsPackageSelectionTests(unittest.TestCase):
-    """Exercise the acquisition and offline-capture CLIs against local HTTP APT."""
+    """Exercise the archive boundary with an isolated network transport and a real shared pool."""
 
     def setUp(self) -> None:
-        """Own a disposable repository, cache and loopback-only package server."""
-        self.fixture_root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='os-selection-')))
-        self.package_repository = self.fixture_root / 'repository'
-        self.pool = self.fixture_root / 'pool'
-        self.operation = self.fixture_root / 'operation'
-        self.downloads = self.fixture_root / 'downloads'
-        self.package_records: dict[Path, str] = {}
+        """Prepare a shared pool and a lock with one direct and one transitive package."""
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.pool = self.root / 'pool'
+        self.payloads = {'git': b'application', 'libexpat1': b'dependency'}
+        self.inputs = {'base': 'sha256:' + 'a' * 64, 'packages': ['git']}
 
-        for fixture_directory in (
-            self.package_repository / 'pool',
-            self.pool,
-            self.downloads,
-            self.operation / 'inputs',
-        ):
-            fixture_directory.mkdir(parents=True)
-
-        (self.operation / 'inputs/os-pool.txt').write_text(str(self.pool) + '\n')
-        self.archive_requests: list[str] = []
-
-        archive_requests = self.archive_requests
-
-        class PackageHandler(SimpleHTTPRequestHandler):
-            """Serve synthetic package bytes and observe whether APT reuses cache."""
-
-            def do_GET(self) -> None:
-                archive_requests.append(self.path)
-                super().do_GET()
-
-            def log_message(self, _format: str, *_log_arguments: object) -> None:
-                pass
-
-        package_server = self.enterContext(
-            ThreadingHTTPServer(('127.0.0.1', 0), partial(PackageHandler, directory=str(self.package_repository)))
-        )
-
-        server_thread = threading.Thread(target=package_server.serve_forever, daemon=True)
-
-        server_thread.start()
-
-        def stop_server() -> None:
-            package_server.shutdown()
-            server_thread.join()
-
-        self.addCleanup(stop_server)
-        sources_list = self.fixture_root / 'sources.list'
-
-        sources_list.write_text(f'deb [trusted=yes] http://127.0.0.1:{package_server.server_port}/ ./\n')
-
-        apt_configuration = self.fixture_root / 'apt.conf'
-
-        apt_configuration.write_text(
-            f'Dir::Etc::main "/dev/null";\n'
-            f'Dir::Etc::parts "-";\n'
-            f'Dir::Etc::sourcelist "{sources_list}";\n'
-            f'Dir::Etc::sourceparts "-";\n'
-            f'Dir::Cache::pkgcache "";\n'
-            f'Dir::Cache::srcpkgcache "";\n'
-            f'Acquire::Languages "none";\n'
-        )
-
-        self.worker_environment = os.environ | {
-            'APT_CONFIG': str(apt_configuration),
-            'http_proxy': '',
-            'https_proxy': '',
+        self.lock = self.inputs | {
+            'snapshot': '20261222T000000Z',
+            'architecture': 'amd64',
+            'archives': {
+                name: {
+                    'version': '1.0',
+                    'architecture': 'amd64',
+                    'archive': 'debian',
+                    'path': f'pool/main/{name[0]}/{name}/{name}_1.0_amd64.deb',
+                    'size': len(content),
+                    'sha256': hashlib.sha256(content).hexdigest(),
+                }
+                for (name, content) in self.payloads.items()
+            },
         }
 
-    def build_package(
-        self,
-        *,
-        package_name: str,
-        package_version: str,
-        dependency_constraint: str | None = None
-    ) -> Path:
-        """Build the same declared metadata into a real .deb and the APT index."""
-        package_root = self.fixture_root / f'{package_name}-{package_version}'
-        control_directory = package_root / 'DEBIAN'
+        self.requests = []
 
-        control_directory.mkdir(parents=True)
+    def stage(self, label: str) -> Path:
+        """Capture isolated operation inputs."""
+        stage = self.root / label
 
-        control_text = (
-            f'Package: {package_name}\n'
-            f'Version: {package_version}\n'
-            f'Architecture: all\n'
-            f'Maintainer: Fixture <fixture@example.invalid>\n'
-            + (f'Depends: {dependency_constraint}\n' if dependency_constraint else '')
-            + 'Description: disposable archive-selection fixture\n'
-        )
+        (stage / 'scratch').mkdir(parents=True)
+        write_record(stage / 'os-packages.lock', self.lock)
+        write_record(stage / 'package.json', self.inputs)
+        write_record(stage / 'base-observed', {'architecture': 'amd64'})
+        (stage / 'os-pool.txt').write_text(str(self.pool))
 
-        (control_directory / 'control').write_text(control_text)
+        return stage
 
-        package_archive = self.package_repository / 'pool' / f'{package_name}_{package_version}_all.deb'
+    def open_archive(self, url: str, *, timeout: float) -> io.BytesIO:
+        """Serve controlled bytes at the external HTTPS boundary."""
+        self.assertGreater(timeout, 0)
+        self.requests.append(url)
 
-        subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed builder and synthetic package paths.
-            ['/usr/bin/dpkg-deb', '--root-owner-group', '--build', str(package_root), str(package_archive)],
-            check=True,
-            capture_output=True,
-        )
+        return io.BytesIO(self.payloads[Path(url).name.split('_')[0]])
 
-        archive_bytes = package_archive.read_bytes()
+    def acquire(self, stage: Path) -> None:
+        """Run the cache, transfer and publication steps."""
+        debian.cached(stage, acquire=True)
 
-        self.package_records[package_archive] = (
-            control_text
-            + f'Filename: pool/{package_archive.name}\n'
-            + f'Size: {len(archive_bytes)}\n'
-            + f'SHA256: {hashlib.sha256(archive_bytes).hexdigest()}\n'
-        )
+        if (stage / 'missing.json').is_file():
+            with patch.object(debian, 'open_https', self.open_archive):
+                debian.download(stage, stage / 'scratch')
 
-        return package_archive
+            debian.publish(stage)
 
-    def write_index(self, archives: tuple[Path, ...]) -> None:
-        """Change repository intent without altering an already-published cache."""
+    def test_cold_concurrent_publication_offline_replay_and_partial_repair(self) -> None:
+        """Retain the exact closure while independent writers fill one shared pool."""
+        stages = [self.stage('first'), self.stage('second')]
 
-        (self.package_repository / 'Packages').write_text(
-            '\n'.join(
-                self.package_records[package_archive]
-                for package_archive in archives
-            )
-        )
+        with patch.object(debian, 'open_https', self.open_archive):
+            for stage in stages:
+                debian.cached(stage, acquire=True)
+                debian.download(stage, stage / 'scratch')
 
-    def invoke_owner(self, *owner_arguments: str) -> subprocess.CompletedProcess[str]:
-        """Run the production CLI, retaining expected failures for assertions."""
-        checkout_root = Path(__file__).resolve().parents[2]
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            list(workers.map(debian.publish, stages))
 
-        return subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed CLI and synthetic fixture arguments.
-            [sys.executable, '-B', str(checkout_root / 'host/hub/image_build.py'), *owner_arguments],
-            env=self.worker_environment,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=30,
-            check=False,
-        )
+        (self.pool / 'unrelated.deb').write_bytes(b'ignore')
+        self.requests.clear()
+        self.acquire(self.stage('warm'))
+        self.assertEqual([], self.requests)
+        capture = self.stage('build')
 
-    def pool_blobs(self) -> dict[str, str]:
-        """Observe all archive bytes so failure cannot silently replace prior data."""
-
-        return {
-            package_archive.name: hashlib.sha256(package_archive.read_bytes()).hexdigest()
-            for package_archive in self.pool.glob('*.deb')
-        }
-
-    def test_current_apt_closure_reuses_cache_and_failed_refresh_preserves_it(self) -> None:
-        """A dependency update excludes stale archives while reusing a missing upstream copy."""
-
-        application_archive = self.build_package(
-            package_name='probe-app',
-            package_version='1.0',
-            dependency_constraint='probe-dep (>= 1)'
-        )
-
-        dependency_one = self.build_package(package_name='probe-dep', package_version='1.0')
-        dependency_two = self.build_package(package_name='probe-dep', package_version='2.0')
-        dependency_three = self.build_package(package_name='probe-dep', package_version='3.0')
-        unrelated = self.build_package(package_name='probe-unrelated', package_version='1.0')
-
-        self.write_index((application_archive, dependency_one, dependency_two, unrelated))
-
-        for old_archive in (application_archive, dependency_one, unrelated):
-            shutil.copyfile(old_archive, self.pool / old_archive.name)
-
-        selection_path = self.pool / 'selection.json'
-
-        selection_path.write_text(json.dumps(self.pool_blobs()))
-
-        previous_selection = selection_path.read_bytes()
-        previous_blobs = self.pool_blobs()
-
-        application_archive.unlink()
-
-        acquired = self.invoke_owner('os-acquire', str(self.pool), str(self.downloads), 'probe-app=1.0')
-
-        self.assertEqual(0, acquired.returncode, acquired.stdout)
-        self.assertEqual(previous_selection, selection_path.read_bytes())
-        self.assertEqual(previous_blobs, self.pool_blobs())
+        debian.cached(capture, capture=True)
 
         self.assertEqual(
-            {application_archive.name, dependency_two.name},
+            set(self.payloads.values()),
             {
-                package_archive.name
-                for package_archive in self.downloads.glob('*.deb')
-            },
+                path.read_bytes()
+                for path in (capture / 'os_packages').iterdir()
+            }
         )
 
-        self.assertNotIn('/pool/' + application_archive.name, self.archive_requests)
-        self.assertIn('/pool/' + dependency_two.name, self.archive_requests)
+        dependency = self.pool / (self.lock['archives']['libexpat1']['sha256'] + '.deb')
 
-        publication_result = self.invoke_owner('os-publish', str(self.operation), str(self.downloads))
+        dependency.write_bytes(b'corruption')
 
-        self.assertEqual(0, publication_result.returncode, publication_result.stdout)
+        with self.assertRaisesRegex(ValueError, 'libexpat1.*SHA256'):
+            debian.cached(self.stage('check'))
 
-        expected_digests = {
-            hashlib.sha256((self.pool / application_archive.name).read_bytes()).hexdigest(),
-            hashlib.sha256(dependency_two.read_bytes()).hexdigest(),
-        }
-
-        expected_cached_archives = {(archive_digest + '.deb'): archive_digest for archive_digest in expected_digests}
-
-        self.assertEqual(expected_cached_archives, json.loads(selection_path.read_text()))
-
-        future_build = self.fixture_root / 'future-build'
-
-        (future_build / 'inputs').mkdir(parents=True)
-        (future_build / 'inputs/os-pool.txt').write_text(str(self.pool) + '\n')
-
-        capture_result = self.invoke_owner('os-capture', str(future_build))
-
-        self.assertEqual(0, capture_result.returncode, capture_result.stdout)
+        self.acquire(self.stage('repaired'))
+        self.assertEqual(self.payloads['libexpat1'], dependency.read_bytes())
 
         self.assertEqual(
-            expected_cached_archives,
-            {
-                package_archive.name: hashlib.sha256(package_archive.read_bytes()).hexdigest()
-                for package_archive in (future_build / 'inputs/os_packages').glob('*.deb')
-            },
+            [
+                'https://snapshot.debian.org/archive/debian/20261222T000000Z/pool/main/l/libexpat1/libexpat1_1.0_amd64.deb'
+            ],
+            self.requests,
         )
 
-        self.write_index((application_archive, dependency_one, dependency_two, dependency_three, unrelated))
-        dependency_three.unlink()
+    def test_failed_upgrade_leaves_the_old_lock_replayable(self) -> None:
+        """Keep historical archive references valid after an interrupted refresh."""
+        self.acquire(self.stage('initial'))
+        previous = self.stage('historical')
+        item = self.lock['archives']['libexpat1']
+        item['sha256'] = 'f' * 64
 
-        previous_selection = selection_path.read_bytes()
-        previous_blobs = self.pool_blobs()
-        failed_downloads = self.fixture_root / 'failed-downloads'
+        with self.assertRaisesRegex(ValueError, 'libexpat1.*SHA256'):
+            self.acquire(self.stage('bad-transfer'))
 
-        failed_downloads.mkdir()
+        self.assertFalse((self.pool / (item['sha256'] + '.deb')).exists())
+        debian.cached(previous, capture=True)
 
-        acquisition_failure = self.invoke_owner('os-acquire', str(self.pool), str(failed_downloads), 'probe-app=1.0')
+    def test_truncation_and_oversize_cannot_publish(self) -> None:
+        """Bound the transfer and reject incomplete bytes."""
 
-        self.assertNotEqual(0, acquisition_failure.returncode, acquisition_failure.stdout)
-        self.assertIn('/pool/' + dependency_three.name, self.archive_requests)
-        self.assertIn('404', acquisition_failure.stdout)
-        self.assertEqual(previous_selection, selection_path.read_bytes())
-        self.assertEqual(previous_blobs, self.pool_blobs())
+        for (index, payload) in enumerate((b'part', b'too many archive bytes')):
+            with self.subTest(payload=payload):
+                self.payloads['git'] = payload
 
-        sys.stdout.write('EXPECTED REJECTION: unavailable selected APT archive preserves the published cache.\n')
+                with self.assertRaisesRegex(ValueError, 'expected'):
+                    self.acquire(self.stage(str(index)))
+
+                self.assertFalse(list(self.pool.glob('*.deb')))
+
+    def test_mismatched_base_architecture_and_direct_intent_fail_before_download(self) -> None:
+        """Refuse a stale lock before consulting the network."""
+
+        for (field, value) in (('base', 'sha256:' + 'b' * 64), ('architecture', 'arm64'), ('packages', ['make'])):
+            with self.subTest(field=field):
+                stage = self.stage(field)
+
+                write_record(stage / 'os-packages.lock', self.lock | {field: value})
+
+                with self.assertRaisesRegex(ValueError, field):
+                    self.acquire(stage)
+
+        self.assertEqual([], self.requests)
+
+    def test_untrusted_path_and_missing_direct_package_are_rejected(self) -> None:
+        """Reject path traversal and omissions at selection."""
+        self.lock['archives']['libexpat1']['path'] = '../../other'
+
+        with self.assertRaisesRegex(ValueError, 'libexpat1'):
+            self.acquire(self.stage('unsafe'))
+
+        del self.lock['archives']['git']
+
+        with self.assertRaisesRegex(ValueError, 'git'):
+            self.acquire(self.stage('missing'))
+
+        self.assertEqual([], self.requests)

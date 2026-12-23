@@ -6,9 +6,6 @@ import json
 import os
 import re
 import reprlib
-import shlex
-import subprocess
-import sys
 import tempfile
 import tomllib
 from pathlib import Path, PurePosixPath
@@ -21,11 +18,10 @@ from acquisition_tool.context import (
     source_git,
 )
 
-from hub import artifacts, image_identity
+from hub import artifacts, debian, image_identity
 
 from hub.work import (
     RetainedRun,
-    directory_lease,
     read_record,
     run_lock,
     run_snapshot,
@@ -89,11 +85,23 @@ def normalize_package_declaration(
         if not (environment_inputs['constraints'] != lock_relative_path):
             raise ValueError('The output lock must be separate from issued constraints')
 
-    if package_declaration.get('os-packages'):
-        environment_inputs['os-packages'] = resolve_context_path(
-            repository_root,
-            str(declaration_directory / package_declaration['os-packages'])
-        )
+    if 'os-packages' in package_declaration:
+        selection = package_declaration['os-packages']
+
+        if not (
+            isinstance(selection, dict) and selection.keys() == {'lock', 'packages'} and
+            isinstance(selection['packages'], list) and selection['packages'] and
+            all(isinstance(name, str) and re.fullmatch(r'[a-z0-9][a-z0-9+.-]+', name) for name in selection['packages'])
+        ):
+            raise ValueError('Declare os-packages with a lock path and a nonempty packages list of Debian package names.')
+
+        os_lock = resolve_context_path(repository_root, str(declaration_directory / selection['lock']))
+
+        if os_lock in (project_relative_path, lock_relative_path, environment_inputs.get('constraints'), 'compose/images.yaml'):
+            raise ValueError(f'Cannot use {os_lock} as both a Debian lock and another dependency input')
+
+        environment_inputs['os-packages'] = os_lock
+        environment_inputs['packages'] = sorted(set(selection['packages']))
 
     return environment_inputs
 
@@ -110,7 +118,7 @@ def package_selection(*, repository_root: Path, operation_run: Path, selection_a
     argument_parser.add_argument('--resolver')
     argument_parser.add_argument('--group', action='append', default=[])
     argument_parser.add_argument('--constraints')
-    argument_parser.add_argument('--os-packages')
+    argument_parser.add_argument('--debian-snapshot')
     selection_options = argument_parser.parse_args(selection_arguments)
 
     if selection_options.profile:
@@ -119,8 +127,7 @@ def package_selection(*, repository_root: Path, operation_run: Path, selection_a
             selection_options.base or
             selection_options.resolver or
             selection_options.group or
-            selection_options.constraints or
-            selection_options.os_packages
+            selection_options.constraints
         ):
             argument_parser.error('A declared profile owns its package inputs; use --project for an independent recipe')
 
@@ -171,9 +178,6 @@ def package_selection(*, repository_root: Path, operation_run: Path, selection_a
             }
         )
 
-        if selection_options.os_packages:
-            package_declaration['os-packages'] = selection_options.os_packages
-
         declaration_directory = repository_root
 
     environment_inputs = normalize_package_declaration(
@@ -181,6 +185,14 @@ def package_selection(*, repository_root: Path, operation_run: Path, selection_a
         declaration_directory=declaration_directory,
         package_declaration=package_declaration,
     )
+
+    if selection_options.debian_snapshot is not None:
+        if 'os-packages' not in environment_inputs:
+            raise ValueError('Select a profile with os-packages to lock a Debian snapshot.')
+
+        debian.require_snapshot(selection_options.debian_snapshot)
+        environment_inputs['snapshot'] = selection_options.debian_snapshot
+        environment_inputs['lock'] = environment_inputs['os-packages']
 
     write_record(operation_run / 'inputs/package.json', environment_inputs)
 
@@ -292,6 +304,9 @@ def _capture_package_workers(
     (captured_inputs / 'base.txt').write_text(selected_base + '\n')
     environment_inputs['base-id'] = selected_base
 
+    if 'snapshot' in environment_inputs:
+        return
+
     if (package_action in ('stage', 'lock')) and ('resolver' in environment_inputs):
         environment_inputs['resolver-id'] = image_identity.acquired_image(
             owning_root,
@@ -300,7 +315,7 @@ def _capture_package_workers(
         )
 
     # The test owner also captures with check before materializing an image.
-    if 'os-packages' in environment_inputs:
+    if ('os-packages' in environment_inputs) and (package_action in ('acquire', 'check', 'build')):
         os_lock_relative = environment_inputs['os-packages']
 
         os_lock_digest = artifacts.copy_input(
@@ -317,18 +332,7 @@ def _capture_package_workers(
             ):
                 raise ValueError(f'Cannot build: captured OS package intent {os_lock_relative} differs from the selected commit')
 
-        os_selection_digest = hashlib.sha256((environment_inputs['base'] + '\n' + os_lock_digest).encode()).hexdigest()
-
-        (captured_inputs / 'os-pool.txt').write_text(str(wheel_pool / 'debian' / os_selection_digest) + '\n')
-        os_packages = (captured_inputs / 'os-packages.lock').read_text().splitlines()
-
-        if not all(
-            re.fullmatch(r'[a-z0-9][a-z0-9+.-]*=[^\s]+', package_specification)
-            for package_specification in os_packages
-        ):
-            raise ValueError('Cannot acquire OS packages: each line must pin package=version')
-
-        artifacts.write_arguments(captured_inputs / 'os-packages.argv', os_packages)
+        (captured_inputs / 'os-pool.txt').write_text(str(wheel_pool / 'debian') + '\n')
 
     tool_release = json.loads(read_regular_file(repository_root / 'builds/wheelhouse-release.json')[0])
     tool_filename = tool_release['name']
@@ -375,11 +379,14 @@ def capture_package(*, repository_root: Path, operation_run: Path, wheel_pool: P
         if package_action == 'tool':
             return
 
-    input_hashes = _capture_dependency_inputs(
-        repository_root=repository_root,
-        captured_inputs=captured_inputs,
-        environment_inputs=environment_inputs,
-    )
+    if 'snapshot' in environment_inputs:
+        input_hashes = {'compose/images.yaml': artifacts.digest(captured_inputs / 'declaration/compose/images.yaml')}
+    else:
+        input_hashes = _capture_dependency_inputs(
+            repository_root=repository_root,
+            captured_inputs=captured_inputs,
+            environment_inputs=environment_inputs,
+        )
 
     environment_inputs['input_hashes'] = input_hashes
     environment_inputs['previous_lock_sha256'] = None
@@ -478,17 +485,24 @@ def package_arguments(operation_run: Path, package_action: str, upgrade_packages
         )
 
 
+def _lock_filename(inputs: dict[str, Any]) -> str:
+    return 'os-packages.lock' if 'snapshot' in inputs else 'wheelhouse.lock'
+
+
 def resolved_lock(operation_run: Path) -> None:
     """Bind solver output to captured intent without changing its package selection."""
     environment_inputs = read_record(operation_run / 'inputs/package.json')
-    resolved_environment = json.loads(read_regular_file(operation_run / 'inputs/scratch/wheelhouse.lock')[0])
-    resolved_environment['inputs'] = environment_inputs['input_hashes']
+    filename = _lock_filename(environment_inputs)
+    resolved_environment = json.loads(read_regular_file(operation_run / 'inputs/scratch' / filename)[0])
 
-    # Wheelhouse owns normalized group semantics; retain the caller's exact
-    # selection separately for stale-input admission, without a second parser.
-    resolved_environment['requested-groups'] = environment_inputs['groups']
+    if 'snapshot' in environment_inputs:
+        debian.validate(resolved_environment, environment_inputs, read_record(operation_run / 'inputs/base-observed')['architecture'])
+    else:
+        resolved_environment['inputs'] = environment_inputs['input_hashes']
+        # Wheelhouse normalizes groups. Retain the exact request for stale-input admission.
+        resolved_environment['requested-groups'] = environment_inputs['groups']
 
-    retained_lock_path = operation_run / 'inputs/wheelhouse.lock'
+    retained_lock_path = operation_run / 'inputs' / filename
 
     retained_lock_path.write_text(json.dumps(resolved_environment, indent=2, sort_keys=True) + '\n')
     retained_lock_path.chmod(0o644)
@@ -496,7 +510,7 @@ def resolved_lock(operation_run: Path) -> None:
     write_record(
         operation_run / 'result.json',
         {
-            'lock': 'inputs/wheelhouse.lock',
+            'lock': 'inputs/' + filename,
             'sha256': artifacts.digest(retained_lock_path),
             'target': environment_inputs['lock'],
         },
@@ -527,7 +541,7 @@ def reviewed_lock_problem(
     if not (
         all(
             (reviewed_inputs.get(environment_field) == environment_inputs.get(environment_field))
-            for environment_field in ('project', 'lock', 'base', 'groups', 'constraints', 'input_hashes')
+            for environment_field in ('project', 'lock', 'base', 'groups', 'constraints', 'input_hashes', 'snapshot')
         ) and
         (
             environment_inputs['previous_lock_sha256']
@@ -594,8 +608,8 @@ def apply_lock(*, repository_root: Path, operation_run: Path, selected_run: str 
 
             if not (
                 artifacts.copy_input(
-                    input_path=reviewed_run / 'inputs/wheelhouse.lock',
-                    captured_path=captured_inputs / 'wheelhouse.lock',
+                    input_path=reviewed_run / 'inputs' / _lock_filename(environment_inputs),
+                    captured_path=captured_inputs / _lock_filename(environment_inputs),
                 )
                 == reviewed_result['sha256']
             ):
@@ -612,7 +626,7 @@ def apply_lock(*, repository_root: Path, operation_run: Path, selected_run: str 
     if not (current_lock_sha256 == environment_inputs['previous_lock_sha256']):
         raise ValueError(f'Cannot replace {lock_path}: the existing lock changed during the operation')
 
-    lock_bytes = read_regular_file(captured_inputs / 'wheelhouse.lock')[0]
+    lock_bytes = read_regular_file(captured_inputs / _lock_filename(environment_inputs))[0]
     selected_sha256 = hashlib.sha256(lock_bytes).hexdigest()
 
     if current_lock_sha256 != selected_sha256:
@@ -664,7 +678,7 @@ def observe_lock_application(*, repository_root: Path, operation_run: Path) -> N
     captured_inputs = operation_run / 'inputs'
     environment_inputs = read_record(captured_inputs / 'package.json')
     lock_path = repository_root / environment_inputs['lock']
-    selected_lock = captured_inputs / 'wheelhouse.lock'
+    selected_lock = captured_inputs / _lock_filename(environment_inputs)
     observed_sha256 = artifacts.digest(lock_path) if lock_path.exists() or lock_path.is_symlink() else None
     selected_sha256 = artifacts.digest(selected_lock) if selected_lock.exists() else None
     previous_sha256 = environment_inputs['previous_lock_sha256']
@@ -875,189 +889,3 @@ def os_package_name(package_name: str) -> str:
         raise ValueError(f'Cannot retain OS package: {package_name!r} is not a .deb filename')
 
     return package_name
-
-
-def acquire_os_packages(*, os_pool: Path, download_directory: Path, package_specifications: list[str]) -> None:
-    """Reuse verified cache bytes for exactly this worker's native APT plan."""
-
-    with tempfile.TemporaryDirectory(prefix='os-acquire-') as apt_directory:
-        lists_directory = Path(apt_directory) / 'lists'
-        plan_archives = Path(apt_directory) / 'plan-archives'
-        installed_status = Path(apt_directory) / 'status'
-
-        (lists_directory / 'partial').mkdir(parents=True)
-        (plan_archives / 'partial').mkdir(parents=True)
-
-        # The dpkg frontend lock follows its status file. Preserve the base's
-        # installed facts while keeping that lock in caller-owned scratch.
-        artifacts.copy_input(input_path=Path('/var/lib/dpkg/status'), captured_path=installed_status)
-
-        apt_environment = os.environ | {'LC_ALL': 'C'}
-
-        apt_arguments = [
-            '/usr/bin/apt-get',
-            '-o',
-            'Acquire::Retries=3',
-            '-o',
-            'Acquire::ForceHash=SHA256',
-            '-o',
-            'APT::Sandbox::User=root',
-            '-o',
-            f'Dir::State::lists={lists_directory}',
-            '-o',
-            f'Dir::State::status={installed_status}',
-            '-o',
-            f'Acquire::http::Proxy={os.environ["http_proxy"]}',
-            '-o',
-            f'Acquire::https::Proxy={os.environ["https_proxy"]}',
-        ]
-
-        subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed APT program and captured package pins.
-            [*apt_arguments, 'update'],
-            env=apt_environment,
-            check=True,
-        )
-
-        installation_arguments = [
-            '--download-only',
-            '--reinstall',
-            '--no-install-recommends',
-            '--yes',
-            'install',
-            *package_specifications,
-        ]
-
-        plan_output = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed APT program and captured package pins.
-            [
-                *apt_arguments,
-                '-o',
-                f'Dir::Cache::archives={plan_archives}',
-                '--quiet=2',
-                '--print-uris',
-                *installation_arguments,
-            ],
-            env=apt_environment,
-            check=True,
-            stdout=subprocess.PIPE,
-            text=True,
-        ).stdout
-
-        selected_archives = {}
-
-        for (archive_line_number, archive_line) in enumerate(plan_output.splitlines(), start=1):
-            if not archive_line.strip():
-                continue
-
-            try:
-                (_, package_name, size_text, archive_hash) = shlex.split(archive_line)
-            except ValueError as malformed_plan:
-                raise ValueError(
-                    f'Cannot acquire OS packages: APT returned an invalid archive plan at line {archive_line_number}'
-                ) from malformed_plan
-
-            package_name = os_package_name(package_name)
-
-            if not (
-                size_text.isdecimal() and (int(size_text) > 0) and re.fullmatch(r'SHA256:[0-9a-f]{64}', archive_hash)
-            ):
-                raise ValueError(f'Cannot acquire OS package {package_name!r}: APT did not supply a positive size and SHA256')
-
-            if not (package_name not in selected_archives):
-                raise ValueError(f'Cannot acquire OS package {package_name!r}: APT selected its archive more than once')
-
-            selected_archives[package_name] = archive_hash.removeprefix('SHA256:')
-
-        if not ((not package_specifications) or selected_archives):
-            raise ValueError('Cannot acquire OS packages: APT returned no archives for the requested pinned packages')
-
-        selection_path = os_pool / 'selection.json'
-        cached_selection = read_record(selection_path) if selection_path.exists() else {}
-
-        cached_names = {
-            expected_digest: os_package_name(package_name)
-            for (package_name, expected_digest) in cached_selection.items()
-        }
-
-        for (package_name, expected_digest) in selected_archives.items():
-            cached_name = cached_names.get(expected_digest, expected_digest + '.deb')
-
-            try:
-                observed_digest = artifacts.copy_input(
-                    input_path=os_pool / cached_name,
-                    captured_path=download_directory / package_name
-                )
-            except FileNotFoundError:
-                continue
-
-            if observed_digest != expected_digest:
-                (download_directory / package_name).unlink()
-
-                sys.stderr.write(f'Cached OS package {package_name!r} has changed; APT will acquire verified bytes.\n')
-
-        subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed APT program and captured package pins.
-            [*apt_arguments, '-o', f'Dir::Cache::archives={download_directory}', *installation_arguments],
-            env=apt_environment,
-            check=True,
-        )
-
-        write_record(download_directory / 'selection.json', selected_archives)
-
-
-def retain_os_packages(operation_run: Path, *, acquisition_directory: Path | None = None) -> None:
-    """Capture one admitted selection; accumulated cache contents are not intent."""
-    captured_inputs = operation_run / 'inputs'
-    os_context = captured_inputs / 'os_packages'
-
-    os_context.mkdir(exist_ok=True)
-
-    if not (captured_inputs / 'os-pool.txt').exists():
-        os_context.chmod(os_installation_context({})['mode'])
-        write_record(captured_inputs / 'os-archives.json', {})
-
-        return
-
-    os_pool = Path((captured_inputs / 'os-pool.txt').read_text().strip())
-
-    package_source = os_pool if acquisition_directory is None else acquisition_directory
-    package_digests = read_record(package_source / 'selection.json')
-    published_archives = {}
-    os_plan = os_installation_context(package_digests)
-
-    os_context.chmod(os_plan['mode'])
-
-    for (package_name, entry) in os_plan['files'].items():
-        expected_digest = entry['sha256']
-
-        observed_digest = artifacts.copy_input(
-            input_path=package_source / package_name,
-            captured_path=os_context / package_name
-        )
-
-        if not (observed_digest == expected_digest):
-            raise ValueError(f'Cannot retain OS package {package_name!r}: archive bytes differ from the selected SHA256')
-
-        (os_context / package_name).chmod(entry['mode'])
-
-        if acquisition_directory is not None:
-            with tempfile.TemporaryDirectory(prefix='.os-publish-', dir=os_pool) as cache_staging_directory:
-                staged_archive = Path(cache_staging_directory) / package_name
-
-                retained_digest = artifacts.copy_input(
-                    input_path=os_context / package_name,
-                    captured_path=staged_archive
-                )
-
-                if not (retained_digest == expected_digest):
-                    raise ValueError(f'Cannot publish OS package {package_name!r}: captured bytes changed during publication')
-
-                cached_name = expected_digest + '.deb'
-
-                staged_archive.replace(os_pool / cached_name)
-
-            published_archives[cached_name] = expected_digest
-
-    write_record(captured_inputs / 'os-archives.json', package_digests)
-
-    if acquisition_directory is not None:
-        with directory_lease(os_pool, exclusive=True, blocking=True):
-            write_record(os_pool / 'selection.json', published_archives)
