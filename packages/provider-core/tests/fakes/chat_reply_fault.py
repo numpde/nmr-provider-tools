@@ -34,7 +34,10 @@ def run():
         if mode == "exit":
             stream.close()
 
-        pathlib.Path(marker).write_text(json.dumps({"written": count, "length": len(frame)}))
+        # The parent treats the marker's appearance as permission to read it.
+        pending = pathlib.Path(marker).with_suffix(".pending")
+        pending.write_text(json.dumps({"written": count, "length": len(frame)}))
+        pending.replace(marker)
 
         # The parent must reject partial bytes or an unretired complete reply.
         # This synchronous fault cannot finish through asyncio cancellation.
