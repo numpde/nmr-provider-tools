@@ -39,6 +39,8 @@ _STOPPED_PROVIDER = textwrap.dedent(r"""
     from provider_core.process_host import ProcessExecutionHost
     from provider_core.runner_session import RunnerSession
     from provider_core.transport import HttpTransport
+    from provider_core.transport_errors import ExchangeFailed
+    from provider_core.upload_file import UploadFailed
     from provider_core.upload_workspace import UploadWorkspace, UploadWorkspaceExpiryFailed
     from provider_core.uploads import JobUploads
     from tests.fakes.acquisition import sources
@@ -104,7 +106,25 @@ _STOPPED_PROVIDER = textwrap.dedent(r"""
         )
         await workspace.open()
         await workspace.inspect()
-        receipt = await workspace.acquire(UPLOAD_REF)
+        try:
+            receipt = await workspace.acquire(UPLOAD_REF)
+        except UploadFailed as failure:
+            # The parent gets only stderr. Release logs must exclude private exchange details.
+            exchange = failure.cause
+            if isinstance(exchange, ExchangeFailed):
+                network = exchange.network_io
+                failure.add_note(
+                    f"HTTP exchange failed with {type(exchange.primary).__name__}, "
+                    f"response headers received={exchange.response_head is not None}, "
+                    f"cleanup failures={[type(error).__name__ for error in exchange.cleanup_failures]}"
+                )
+                if network is not None:
+                    failure.add_note(
+                        f"Network stage={network.stage}, error={type(network.error).__name__}, "
+                        f"cause={type(network.cause).__name__}, EOF={network.eof}, deadline cancelled={network.deadline_cancelled}"
+                    )
+            raise
+
         print(json.dumps({
             "directory": str(workspace.directory),
             "expires_at": expires_at,
