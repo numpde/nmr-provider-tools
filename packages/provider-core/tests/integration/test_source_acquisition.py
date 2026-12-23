@@ -29,6 +29,7 @@ _STOPPED_PROVIDER = textwrap.dedent(r"""
     from pathlib import Path
     import sys
     import time
+    import traceback
 
     repository, socket_path, lock_device, lock_inode, origin, certificate, ttl = sys.argv[1:]
     sys.path.insert(0, repository)
@@ -151,7 +152,11 @@ _STOPPED_PROVIDER = textwrap.dedent(r"""
         asyncio.run(main())
     except Exception as failure:
         # Only the facts below may cross into the published qualification log.
-        evidence = {"error": type(failure).__name__}
+        origin = traceback.extract_tb(failure.__traceback__, limit=-1)[0]
+        evidence = {"error": type(failure).__name__, "function": origin.name, "line": origin.lineno}
+        if isinstance(failure, UploadFailed):
+            evidence["upload_cause"] = type(failure.cause).__name__
+
         if isinstance(failure, UploadFailed) and isinstance(failure.cause, ExchangeFailed):
             exchange = failure.cause
             evidence.update(
@@ -307,7 +312,14 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
         return provider
 
     async def read_report(self, provider, peer):
-        line = await asyncio.wait_for(provider.stdout.readline(), timeout=8)
+        try:
+            line = await asyncio.wait_for(provider.stdout.readline(), timeout=8)
+        except TimeoutError as error:
+            error.add_note(
+                f"No provider report after 8 seconds, handshake observed={peer.handshake_received.is_set()}, "
+                f"requests received={len(peer.requests)}"
+            )
+            raise
 
         if not line:
             status = await asyncio.wait_for(provider.wait(), timeout=5)
@@ -325,6 +337,21 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
             )
 
         return report
+
+    async def test_missing_trust_file_identifies_setup_failure_without_disclosing_paths(self):
+        async with TlsPeer("success") as peer:
+            (Path(peer.scratch.name) / "cert.pem").unlink()
+            provider = await self.start_provider(self.start_runner(), peer, trust=peer)
+
+            with self.assertRaises(AssertionError) as caught:
+                await self.read_report(provider, peer)
+
+            message = str(caught.exception)
+            self.assertIn("FileNotFoundError", message)
+            self.assertIn("'function':", message)
+            self.assertNotIn(peer.scratch.name, message)
+            self.assertFalse(peer.handshake_received.is_set())
+            self.assertNotEqual(0, provider.returncode)
 
     async def test_certificate_rejection_precedes_http_and_omits_credentials(self):
         async with TlsPeer("success") as peer, TlsPeer("success") as unrelated:
