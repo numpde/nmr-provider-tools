@@ -179,14 +179,24 @@ assert_payload changed "$changed_payload"
 mkdir -p -- "$run/outputs/cache"
 image_probe "$base_image" python -I -B -c 'import sysconfig; print(sysconfig.get_platform().replace("-", "_").replace(".", "_"))'
 read -r native_platform < "$operation_log_directory/stdout.log"
+# Generate a real Debian input inside the same pinned base, with no host package tools.
+image_probe "$base_image" sh -ec '
+    mkdir -p /tmp/probe/DEBIAN
+    printf "%s\n" "Package: cache-probe" "Version: 1" "Architecture: all" \
+        "Maintainer: Fixture <fixture@example.invalid>" "Description: Cache probe" > /tmp/probe/DEBIAN/control
+    dpkg-deb --build --root-owner-group /tmp/probe /tmp/probe.deb >/dev/null
+    base64 /tmp/probe.deb'
+cp -- "$operation_log_directory/stdout.log" "$run/inputs/probe.b64"
 python3 -I -S -B "$source_root/tests/repository/fixtures/image_cache.py" prepare "$run" \
     "$source_root/host/images/python.Dockerfile" "$base_image" "$native_platform"
-for scenario_name in cache-baseline cache-portable cache-platform; do
+for scenario_name in cache-baseline cache-portable cache-platform cache-debian; do
     package_project installation-layers "$run/inputs/$scenario_name"
     build_and_retain "$scenario_name" cache
 done
 python3 -I -S -B "$source_root/tests/repository/fixtures/image_cache.py" check "$run"
 
+read -r debian_image < "$run/outputs/cache/cache-debian.image-id"
+image_probe "$debian_image" dpkg-query --show cache-probe
 read -r installed_image < "$run/outputs/cache/cache-portable.image-id"
 read -r shared_image < "$run/outputs/cache/cache-platform.image-id"
 shared_owner=$run/inputs/shared-owner
@@ -209,4 +219,4 @@ image_probe "$installed_image" python -I -B -c \
     "$run_nonce:native-a" "$run_nonce:portable-b"
 require_committed_candidate
 
-printf -v operation_success 'Runnable identity, provenance, portable-update cache reuse and shared-reference retirement passed.\n'
+printf -v operation_success 'Runnable identity, provenance, Debian and portable update cache reuse and shared-reference retirement passed.\n'

@@ -10,3 +10,6 @@ mapping containing `lock` and a list of direct `packages`. Use
 `make packages/lock DEBIAN_SNAPSHOT=YYYYMMDDThhmmssZ` with a past UTC cutoff,
 then acquire and check the profile. Refresh this cutoff to take security fixes.
 Python locks and running provider processes need no changes.
+
+The shared image recipe installs platform wheels before Debian archives.
+A Debian refresh can now reuse large native and CUDA installation layers.

@@ -68,7 +68,7 @@ def prepare_installation(operation_run: Path, artifacts: list[tuple[str, bytes]]
 
 
 def prepare(run: Path, recipe: Path, base_image: str, native_platform: str) -> None:
-    """Produce three fixtures whose only changes are one portable or native wheel."""
+    """Change one installation input at a time across the build sequence."""
 
     if not (re.fullmatch('[A-Za-z0-9_]+', native_platform) is not None):
         raise ValueError('Cannot prepare cache qualification: the observed platform tag must contain only ASCII letters, digits and underscores')
@@ -77,6 +77,7 @@ def prepare(run: Path, recipe: Path, base_image: str, native_platform: str) -> N
         ('cache-baseline', 'portable-a', 'native-a'),
         ('cache-portable', 'portable-b', 'native-a'),
         ('cache-platform', 'portable-b', 'native-b'),
+        ('cache-debian', 'portable-b', 'native-b'),
     ):
         fixture_inputs = run / 'inputs' / scenario_name / 'inputs'
 
@@ -93,6 +94,12 @@ def prepare(run: Path, recipe: Path, base_image: str, native_platform: str) -> N
 
         prepare_installation(fixture_inputs.parent, probe_wheels)
         (fixture_inputs / 'empty').mkdir()
+        os_packages = fixture_inputs / 'empty'
+
+        if scenario_name == 'cache-debian':
+            os_packages = fixture_inputs / 'debian'
+            os_packages.mkdir()
+            (os_packages / 'probe.deb').write_bytes(base64.b64decode((run / 'inputs/probe.b64').read_bytes()))
 
         plan = {
             'target': {
@@ -105,7 +112,7 @@ def prepare(run: Path, recipe: Path, base_image: str, native_platform: str) -> N
                     'contexts': {
                         'platform_wheels': str(fixture_inputs / 'installation/platform'),
                         'portable_wheels': str(fixture_inputs / 'installation/portable'),
-                        'os_packages': str(fixture_inputs / 'empty'),
+                        'os_packages': str(os_packages),
                     },
                 }
             }
@@ -133,15 +140,16 @@ def platform_install_cached(build_log_path: Path) -> bool:
 
 
 def check(run: Path) -> None:
-    """Require a portable-only cache hit and a native-change cache miss."""
+    """Keep the platform install reusable until its own wheel changes."""
     output_directory = run / 'outputs/cache'
+    expected_hits = {'cache-baseline': False, 'cache-portable': True, 'cache-platform': False, 'cache-debian': True}
 
     observed_hits = {
         name: platform_install_cached(output_directory / (name + '.build.log'))
-        for name in ('cache-baseline', 'cache-portable', 'cache-platform')
+        for name in expected_hits
     }
 
-    if not (observed_hits == {'cache-baseline': False, 'cache-portable': True, 'cache-platform': False}):
+    if not (observed_hits == expected_hits):
         raise ValueError(f'Cannot qualify installation cache: {observed_hits=} does not show reuse only for unchanged platform wheels')
 
     (output_directory / 'qualification.json').write_text(

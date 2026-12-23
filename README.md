@@ -562,12 +562,12 @@ acquisition and builds leave committed dependency intent unchanged. SDK artifact
 recipes select the completed environment records and install only the candidate
 wheel into a disposable layer; they never resolve another dependency graph.
 
-The common image recipe installs platform-specific wheels before portable Python
-wheels. Both contexts are derived from the same complete checked lock and its
-installation map, with one dependency check after both installations. Updating
-only portable wheels can reuse the native and CUDA installation layer.
+The common image recipe installs platform wheels, Debian archives and then
+portable wheels. The two Python contexts come from one checked lock. A final
+dependency check covers the installed environment. Debian or portable updates
+can reuse the native and CUDA installation layer.
 `make tests/images/identity DOCKER_CONTEXT=<context>` checks this with small valid
-wheel fixtures and real BuildKit cache observations. It requires committed,
+wheel and Debian fixtures and real BuildKit cache observations. It requires committed,
 unchanged candidate host sources and uses only the acquired Python base offline.
 It also checks automatic reference release between two producers of identical
 image bytes, with the other producer and public Compose names preserved.
