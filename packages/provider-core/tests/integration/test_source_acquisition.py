@@ -8,174 +8,18 @@ from pathlib import Path
 import signal
 import sys
 import time
-import textwrap
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
-from provider_core.transport import HttpTransport
-from provider_core.uploads import JobUploads
+from provider_core.transport import ExchangeFailed, HttpTransport
+from provider_core.uploads import JobUploads, UploadFailed
 from provider_core.upload_workspace import UploadWorkspace, UploadWorkspaceExpired
 from tests.fakes.acquisition import sources, store_headers
 from tests.fakes.analysis_calls import AnalysisCallsTestCase, AnalysisCallScience, Input
 from tests.fakes.runner import RunningSupervisor
+from tests.failure_report import failure_report
 from tests.fakes.tls_peer import TlsPeer
 from tests.fakes.uploads import UPLOAD_REF
-
-
-_STOPPED_PROVIDER = textwrap.dedent(r"""
-    import asyncio
-    from dataclasses import replace
-    import json
-    from pathlib import Path
-    import sys
-    import time
-    import traceback
-
-    repository, socket_path, lock_device, lock_inode, origin, certificate, ttl = sys.argv[1:]
-    sys.path.insert(0, repository)
-
-    from provider_core.analysis_calls import AnalysisCalls
-    from provider_core.api_config import https_trust
-    from provider_core.hosting import OperationPolicy
-    from provider_core.process_host import ProcessExecutionHost
-    from provider_core.runner_session import RunnerSession
-    from provider_core.transport import HttpTransport
-    from provider_core.transport_errors import ExchangeFailed
-    from provider_core.upload_file import UploadFailed
-    from provider_core.upload_workspace import UploadWorkspace, UploadWorkspaceExpiryFailed
-    from provider_core.uploads import JobUploads
-    from tests.fakes.acquisition import sources
-    from tests.fakes.uploads import UPLOAD_REF
-
-    async def main():
-        session = RunnerSession(
-            socket_path,
-            role="stopped-provider-expiry",
-            expected_lock_identity=(int(lock_device), int(lock_inode)),
-            startup_seconds=5,
-            retirement_seconds=5,
-        )
-        host = ProcessExecutionHost(
-            session=session,
-            input_bytes=4096,
-            result_bytes=4096,
-            state_values=1,
-            progress_records=1,
-            initialization_seconds=5,
-            retirement_seconds=1,
-        )
-        root = Path(socket_path).parent
-        from tests.fakes.analysis_calls import AnalysisCallScience
-        contribution = await host.start(
-            contribution_type=AnalysisCallScience,
-            constructor="tests.fakes.analysis_calls:construct",
-            startup={"root": str(root), "witness_directory": str(root), "scenario": "source-expiry"},
-            requirements=frozenset(),
-        )
-        policy = OperationPolicy(
-            queue_stop_request_seconds=5,
-            execution_stop_request_seconds=5,
-            cleanup_overdue_flag_seconds=2,
-            reject_encoded_input_over_bytes=1024,
-            reject_encoded_result_over_bytes=1024,
-        )
-        calls = AnalysisCalls(host=host, contribution=contribution, operation_policy=policy)
-        trust = https_trust(Path(certificate).read_bytes(), label="Test TLS peer")
-        transport = HttpTransport(trust=trust, exchange_seconds=3, retirement_seconds=0.2)
-        original, api, _store = sources()
-        api.grant = replace(
-            api.grant,
-            download_url=origin + "/upload/v1/uploads/" + UPLOAD_REF + "/bytes",
-        )
-        async def retire_api():
-            return None
-        api.retire = retire_api
-        uploads = JobUploads(
-            "job:example",
-            api=api,
-            store=transport,
-            store_origin=origin,
-            limits=original.limits,
-        )
-        expires_at = asyncio.get_running_loop().time() + float(ttl)
-        source = calls.source_workspace(expires_at=expires_at)
-        workspace = UploadWorkspace(
-            source,
-            uploads=uploads,
-            retirement_seconds=3,
-            retire_readers=calls.close,
-        )
-        await workspace.open()
-        await workspace.inspect()
-        receipt = await workspace.acquire(UPLOAD_REF)
-        print(json.dumps({
-            "directory": str(workspace.directory),
-            "expires_at": expires_at,
-            "native_pid": host.process_id,
-            "byte_length": receipt.byte_length,
-            "content_hash": receipt.content_hash,
-            "name": receipt.name,
-        }), flush=True)
-
-        try:
-            await workspace.wait_closed()
-        except UploadWorkspaceExpiryFailed as failure:
-            deadline = time.monotonic() + 5
-
-            while not (source.closed and session.retirement is not None and session.retirement.scratch_released):
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("Original source cleanup did not settle after provider resume")
-
-                await asyncio.sleep(0.01)
-
-            retained = workspace.receipts[UPLOAD_REF]
-            print(json.dumps({
-                "failure_type": type(failure).__name__,
-                "cause_type": type(failure.cause).__name__,
-                "missed_deadline": "missed its fixed deadline" in str(failure.cause),
-                "retirement_reason": session.retirement.reason,
-                "scratch_released": session.retirement.scratch_released,
-                "receipt_bytes": retained.byte_length,
-                "receipt_hash": retained.content_hash,
-                "workspace_closed": source.closed,
-            }), flush=True)
-        finally:
-            if not host.retired:
-                await host.__aexit__(None, None, None)
-
-            if not transport.retirement_confirmed:
-                await transport.retire()
-
-            session.close()
-
-    try:
-        asyncio.run(main())
-    except Exception as failure:
-        # Only the facts below may cross into the published qualification log.
-        origin = traceback.extract_tb(failure.__traceback__, limit=-1)[0]
-        evidence = {"error": type(failure).__name__, "function": origin.name, "line": origin.lineno}
-        if isinstance(failure, UploadFailed):
-            evidence["upload_cause"] = type(failure.cause).__name__
-
-        if isinstance(failure, UploadFailed) and isinstance(failure.cause, ExchangeFailed):
-            exchange = failure.cause
-            evidence.update(
-                primary=type(exchange.primary).__name__,
-                headers=exchange.response_head is not None,
-                cleanup=[type(error).__name__ for error in exchange.cleanup_failures],
-            )
-            network = exchange.network_io
-            if network is not None:
-                evidence.update(
-                    stage=network.stage,
-                    network_error=type(network.error).__name__,
-                    cause=type(network.cause).__name__,
-                    eof=network.eof,
-                    deadline_cancelled=network.deadline_cancelled,
-                )
-        print(json.dumps(evidence), flush=True)
-        raise
-""")
 
 
 class NativeSourceAcquisitionTests(AnalysisCallsTestCase):
@@ -268,6 +112,29 @@ class NativeSourceAcquisitionTests(AnalysisCallsTestCase):
                 await following.close(deadline=asyncio.get_running_loop().time() + 5)
 
 
+class ProviderFailureReportTests(unittest.TestCase):
+    def test_report_identifies_primary_interruption_and_both_cleanups_without_private_text(self):
+        exchange = ExchangeFailed(
+            "private exchange",
+            primary=ConnectionResetError("private fault"),
+            interruption=asyncio.CancelledError("private cancellation"),
+            cleanup_failures=(TimeoutError("private shutdown"),),
+        )
+        failure = UploadFailed("private grant", cause=exchange, cleanup_failures=(OSError("private file"),))
+        report = failure_report(failure)
+
+        self.assertIn("ConnectionResetError", report["types"])
+        self.assertIn("CancelledError", report["types"])
+        self.assertCountEqual(["OSError", "TimeoutError"], report["cleanup"])
+        self.assertNotIn("private", json.dumps(report))
+
+    def test_reporting_failure_preserves_the_original_failure(self):
+        with patch("provider_core.diagnostics.failure_evidence", autospec=True, side_effect=ValueError("private")):
+            report = failure_report(asyncio.CancelledError("private"))
+
+        self.assertEqual({"error": "CancelledError", "diagnostic_error": "ValueError"}, report)
+
+
 class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
     def start_runner(self):
         worker = Path(__file__).parents[1] / "fakes/scientific_process_worker.py"
@@ -289,9 +156,7 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
             sys.executable,
             "-I",
             "-B",
-            "-c",
-            _STOPPED_PROVIDER,
-            str(Path(__file__).parents[2]),
+            str(Path(__file__).parents[1] / "fakes/stopped_provider.py"),
             str(runner.socket_path),
             str(lock.st_dev),
             str(lock.st_ino),
@@ -321,20 +186,22 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
             )
             raise
 
+        peer_state = f"handshake observed={peer.handshake_received.is_set()}, requests received={len(peer.requests)}"
         if not line:
             status = await asyncio.wait_for(provider.wait(), timeout=5)
-
-            self.fail(f"Provider exited without a report with {status=}")
+            self.fail(f"Provider exited without a report with {status=}, {peer_state}")
 
         report = json.loads(line)
 
         if "error" in report:
-            status = await asyncio.wait_for(provider.wait(), timeout=5)
+            try:
+                status = await asyncio.wait_for(provider.wait(), timeout=5)
+            except TimeoutError as error:
+                error.add_note(f"Provider failed but did not exit, {peer_state}, {report=}")
+                raise
 
-            self.fail(
-                f"Provider exited with {status=}, handshake observed={peer.handshake_received.is_set()}, "
-                f"requests received={len(peer.requests)}, {report=}"
-            )
+            failures = ", ".join(report.get("types", [report["error"]]))
+            self.fail(f"Provider failed with {failures}, {status=}, {peer_state}\n{report=}")
 
         return report
 
@@ -362,7 +229,8 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
 
             message = str(caught.exception)
 
-            self.assertIn("SSLCertVerificationError", message)
+            self.assertIn("SSLCertVerificationError", message.splitlines()[0])
+            self.assertIn("certificate_verification_code", message)
             self.assertIn("start_tls", message)
             self.assertNotIn("private-bearer", message)
             self.assertNotIn("private-description", message)

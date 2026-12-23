@@ -22,7 +22,8 @@ class ParallelRunnerTests(unittest.TestCase):
             unit.mkdir(parents=True)
             (tests / "__init__.py").touch()
             (unit / "__init__.py").touch()
-            shutil.copyfile(Path(__file__).resolve().parents[2] / "run_suite.py", tests / "run_suite.py")
+            for name in ("run_suite.py", "failure_report.py"):
+                shutil.copyfile(Path(__file__).resolve().parents[2] / name, tests / name)
             shutil.copyfile(test_suite.__file__, root / "test_suite.py")
             (unit / "test_fixture.py").write_text(source)
             command = [sys.executable, "-I", "-B", str(tests / "run_suite.py"), "unit", "test*.py"]
@@ -178,6 +179,28 @@ class Cases(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(evidence, result.stdout)
                 self.assertIn("FAIL tests.unit.test_fixture", result.stderr)
+
+    def test_serial_and_parallel_failures_retain_hidden_causes_without_private_messages(self):
+        source = """import unittest
+from provider_core.transport_errors import ExchangeFailed
+from provider_core.upload_file import UploadFailed
+
+class Case(unittest.TestCase):
+    def test_hidden(self):
+        error = ExchangeFailed("private exchange", primary=ConnectionResetError("private connection"))
+        raise UploadFailed("Upload store exchange failed", cause=error) from None
+"""
+        for workers in ("1", "2"):
+            with self.subTest(workers=workers):
+                result = self.run_fixture(source, workers)
+                output = result.stdout + result.stderr
+                self.assertEqual(1, result.returncode, output)
+                self.assertIn("Failure details for test_hidden", output)
+                summary = output[output.index("=== TEST FAILURE SUMMARY"):]
+                self.assertIn("ConnectionResetError", summary)
+                self.assertIn("Upload store exchange failed", summary)
+                self.assertNotIn("private connection", output)
+                self.assertNotIn("private exchange", output)
 
     def test_empty_discovery_and_invalid_worker_count_fail(self):
         valid = (

@@ -55,6 +55,7 @@ def main() -> int:
         discovery_root=suite_root / selected_suite,
         top_level=suite_root.parent,
         filename_patterns=sys.argv[2:],
+        failure_reporter="tests.failure_report",
         worker_count=int(os.environ.get("PROVIDER_CORE_TEST_WORKERS", "1")) if selected_suite == "unit" else 1,
     )
 

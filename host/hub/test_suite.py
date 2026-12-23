@@ -8,6 +8,8 @@ Containment and installed-package admission belong to the invoking lane.
 from __future__ import annotations
 
 import argparse
+from functools import partial
+import importlib
 import logging
 import os
 import pathlib
@@ -112,11 +114,12 @@ class _AsyncioDiagnosticObserver(logging.Handler):
 # index. Capture the exception at the original result callback so subtest
 # parameters and primary error types survive formatting and exception chaining.
 class FailureSummaryResult(unittest.TextTestResult):
-    def __init__(self, *runner_arguments: Any, **runner_settings: Any) -> None:
+    def __init__(self, *runner_arguments: Any, failure_reporter: str | None = None, **runner_settings: Any) -> None:
         # unittest owns this constructor, including version-specific options.
         super().__init__(*runner_arguments, **runner_settings)
 
         self.problems = []
+        self._failure_reporter = failure_reporter
         self._active_test = None
         self._asyncio_errored = set()
         self._unattributed_asyncio_test = _UnattributedAsyncioTest()
@@ -159,7 +162,10 @@ class FailureSummaryResult(unittest.TextTestResult):
             # The short index names the cause; the full report retains its chain.
             failure_type = type(test_exception.__cause__)
 
-        failure_reason = str(test_exception).splitlines()
+        try:
+            failure_reason = str(test_exception).splitlines()
+        except Exception as rendering_error:
+            failure_reason = [f"Cannot render the exception message ({type(rendering_error).__name__})"]
 
         if failure_reason:
             failure_reason = failure_reason[0].strip()
@@ -168,6 +174,19 @@ class FailureSummaryResult(unittest.TextTestResult):
 
         if not failure_reason:
             failure_reason = "(no exception message)"
+
+        if self._failure_reporter is not None:
+            try:
+                reporter = importlib.import_module(self._failure_reporter)
+                summary, details = reporter.describe(test_exception)
+            except Exception as reporting_error:
+                summary = f"Failure reporting raised {type(reporting_error).__name__}"
+                details = summary
+
+            if details:
+                self.stream.writeln(f"Failure details for {test_case}: {details}")
+            if summary:
+                failure_reason = f"{summary} — {failure_reason}"
 
         if len(failure_reason) > 240:
             failure_reason = failure_reason[:237] + "..."
@@ -282,6 +301,7 @@ def _run_module(
     relative_suite: str,
     top_level: pathlib.Path,
     stop_workers: threading.Event,
+    failure_reporter: str | None,
 ) -> tuple[str, int, float, str]:
     """Run the existing installed-package reporter in an isolated process group."""
 
@@ -306,6 +326,7 @@ def _run_module(
                 str(top_level / relative_suite),
                 "--top-level",
                 str(top_level),
+                *(["--failure-reporter", failure_reporter] if failure_reporter else []),
                 "--module",
                 module_name,
                 *test_ids,
@@ -345,7 +366,8 @@ def _run_parallel(
     test_suite: unittest.TestSuite,
     relative_suite: str,
     top_level: pathlib.Path,
-    worker_count: int
+    worker_count: int,
+    failure_reporter: str | None,
 ) -> int:
     started_at = time.monotonic()
     module_cases = _modules(test_suite)
@@ -374,6 +396,7 @@ def _run_parallel(
                 relative_suite=relative_suite,
                 top_level=top_level,
                 stop_workers=stop_workers,
+                failure_reporter=failure_reporter,
             )
             for (module_name, test_ids) in sorted(module_cases.items())
         ]
@@ -414,8 +437,13 @@ def run_suite(
     filename_patterns: list[str],
     worker_count: int,
     test_ids: list[str] | None = None,
+    failure_reporter: str | None = None,
 ) -> int:
-    """Run one explicit discovery selection; an empty selection is a failure."""
+    """Run one explicit discovery selection, rejecting an empty selection.
+
+    A suite can name its own module whose describe(error) returns a short
+    summary and safe log detail. Parallel workers load the same module.
+    """
 
     if not (worker_count in range(1, 5)):
         raise ValueError("TEST_WORKERS must be 1 through 4")
@@ -454,14 +482,16 @@ def run_suite(
 
     if (test_ids is None) and (not test_loader.errors):
         if worker_count > 1:
-            return _run_parallel(test_suite, relative_suite, top_level, worker_count)
+            return _run_parallel(test_suite, relative_suite, top_level, worker_count, failure_reporter)
 
         print("WARNING: tests are running serially.", file=sys.stderr)
 
     started_at = time.monotonic()
 
+    result_class = partial(FailureSummaryResult, failure_reporter=failure_reporter)
+
     try:
-        suite_result = unittest.TextTestRunner(verbosity=2, resultclass=FailureSummaryResult).run(test_suite)
+        suite_result = unittest.TextTestRunner(verbosity=2, resultclass=result_class).run(test_suite)
     finally:
         print(f"SUITE_TIME {relative_suite} mode=serial seconds={time.monotonic() - started_at:.3f}", flush=True)
 
@@ -477,6 +507,7 @@ def main() -> int:
     argument_parser.add_argument("--top-level", required=True, type=pathlib.Path)
     argument_parser.add_argument("--pattern", action="append")
     argument_parser.add_argument("--workers", type=int, default=1)
+    argument_parser.add_argument("--failure-reporter")
     argument_parser.add_argument("--module", nargs="+")
     runner_arguments = argument_parser.parse_args()
     test_ids = None
@@ -493,6 +524,7 @@ def main() -> int:
         filename_patterns=runner_arguments.pattern or ["test*.py"],
         worker_count=runner_arguments.workers,
         test_ids=test_ids,
+        failure_reporter=runner_arguments.failure_reporter,
     )
 
 

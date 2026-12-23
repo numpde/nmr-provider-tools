@@ -1,6 +1,7 @@
 """Installed test failures end with a searchable, bounded result index."""
 
 import asyncio
+from functools import partial
 import io
 import logging
 import unittest
@@ -9,14 +10,45 @@ from test_suite import FailureSummaryResult, print_failure_summary
 
 
 class RunnerSummaryTests(unittest.TestCase):
-    def render(self, cases):
+    def render(self, cases, *, failure_reporter=None):
         output = io.StringIO()
-        runner = unittest.TextTestRunner(stream=output, verbosity=0, resultclass=FailureSummaryResult)
+        result_class = partial(FailureSummaryResult, failure_reporter=failure_reporter)
+        runner = unittest.TextTestRunner(stream=output, verbosity=0, resultclass=result_class)
         test_run_result = runner.run(unittest.TestSuite(cases))
 
         print_failure_summary(test_run_result, "integration", output)
 
         return (test_run_result, output.getvalue())
+
+    def test_missing_reporter_cannot_mask_the_original_test_failure(self):
+        class Cases(unittest.TestCase):
+            def test_failure(self):
+                raise TimeoutError("The Job receipt did not arrive")
+
+        result, output = self.render([Cases("test_failure")], failure_reporter="tests.absent_reporter")
+        self.assertEqual(1, len(result.errors))
+        summary = output[output.index("=== TEST FAILURE SUMMARY"):]
+        self.assertIn("TimeoutError", summary)
+        self.assertIn("The Job receipt did not arrive", summary)
+        self.assertIn("Failure reporting raised ModuleNotFoundError", summary)
+
+    def test_unrenderable_error_does_not_interrupt_following_cases(self):
+        class BrokenMessage(Exception):
+            def __str__(self):
+                raise ValueError("private formatting error")
+
+        class Cases(unittest.TestCase):
+            def test_broken(self):
+                raise BrokenMessage()
+
+            def test_following(self):
+                self.fail("following failure")
+
+        result, output = self.render([Cases("test_broken"), Cases("test_following")])
+        self.assertEqual(2, len(result.problems))
+        self.assertIn("BrokenMessage: Cannot render the exception message (ValueError)", output)
+        self.assertIn("following failure", output)
+        self.assertNotIn("private formatting error", output)
 
     def test_names_causes_and_subtests_are_visible_at_the_end(self):
         class Cases(unittest.TestCase):

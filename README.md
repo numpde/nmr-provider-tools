@@ -368,9 +368,15 @@ host files rather than all Engine storage.
 Interrupted workers retain the existing force-removal termination policy;
 unflushed worker-side buffers may be lost.
 
-Installed SDK test failures end with a **PROVIDER-CORE FAILURE SUMMARY**:
-test and subtest names, source locations and short causes, with full unittest
-tracebacks preserved above it. An unowned asyncio ERROR (including SSL handshake
+Installed SDK test failures end with a **TEST FAILURE SUMMARY** listing
+test and subtest names, source locations and short causes. Serial and parallel
+runs include nested exception types even when the SDK suppresses a private
+traceback. The full log above the index includes the unittest traceback and
+selected facts such as the network stage, certificate verification code and
+cleanup failure types. The isolated acquisition fixture sends these facts
+before it exits and reports final success only after cleanup.
+
+An unowned asyncio ERROR (including SSL handshake
 resets and task errors) is a failing test and appears in the same index, even
 when emitted during loop shutdown. Expected injected asyncio errors must be
 explicitly captured and asserted within their test (for example with
