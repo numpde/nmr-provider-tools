@@ -106,25 +106,7 @@ _STOPPED_PROVIDER = textwrap.dedent(r"""
         )
         await workspace.open()
         await workspace.inspect()
-        try:
-            receipt = await workspace.acquire(UPLOAD_REF)
-        except UploadFailed as failure:
-            # The parent gets only stderr. Release logs must exclude private exchange details.
-            exchange = failure.cause
-            if isinstance(exchange, ExchangeFailed):
-                network = exchange.network_io
-                failure.add_note(
-                    f"HTTP exchange failed with {type(exchange.primary).__name__}, "
-                    f"response headers received={exchange.response_head is not None}, "
-                    f"cleanup failures={[type(error).__name__ for error in exchange.cleanup_failures]}"
-                )
-                if network is not None:
-                    failure.add_note(
-                        f"Network stage={network.stage}, error={type(network.error).__name__}, "
-                        f"cause={type(network.cause).__name__}, EOF={network.eof}, deadline cancelled={network.deadline_cancelled}"
-                    )
-            raise
-
+        receipt = await workspace.acquire(UPLOAD_REF)
         print(json.dumps({
             "directory": str(workspace.directory),
             "expires_at": expires_at,
@@ -149,7 +131,7 @@ _STOPPED_PROVIDER = textwrap.dedent(r"""
             print(json.dumps({
                 "failure_type": type(failure).__name__,
                 "cause_type": type(failure.cause).__name__,
-                "cause_text": str(failure.cause),
+                "missed_deadline": "missed its fixed deadline" in str(failure.cause),
                 "retirement_reason": session.retirement.reason,
                 "scratch_released": session.retirement.scratch_released,
                 "receipt_bytes": retained.byte_length,
@@ -165,7 +147,29 @@ _STOPPED_PROVIDER = textwrap.dedent(r"""
 
             session.close()
 
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except Exception as failure:
+        # Only the facts below may cross into the published qualification log.
+        evidence = {"error": type(failure).__name__}
+        if isinstance(failure, UploadFailed) and isinstance(failure.cause, ExchangeFailed):
+            exchange = failure.cause
+            evidence.update(
+                primary=type(exchange.primary).__name__,
+                headers=exchange.response_head is not None,
+                cleanup=[type(error).__name__ for error in exchange.cleanup_failures],
+            )
+            network = exchange.network_io
+            if network is not None:
+                evidence.update(
+                    stage=network.stage,
+                    network_error=type(network.error).__name__,
+                    cause=type(network.cause).__name__,
+                    eof=network.eof,
+                    deadline_cancelled=network.deadline_cancelled,
+                )
+        print(json.dumps(evidence), flush=True)
+        raise
 """)
 
 
@@ -260,27 +264,7 @@ class NativeSourceAcquisitionTests(AnalysisCallsTestCase):
 
 
 class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
-    async def start_provider(self, runner, peer):
-        lock = (runner.endpoint / ".owner-session.lock").stat()
-
-        return await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-I",
-            "-B",
-            "-c",
-            _STOPPED_PROVIDER,
-            str(Path(__file__).parents[2]),
-            str(runner.socket_path),
-            str(lock.st_dev),
-            str(lock.st_ino),
-            peer.origin,
-            str(Path(peer.scratch.name) / "cert.pem"),
-            "10",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-
-    async def test_runner_removes_real_tls_cache_after_provider_is_killed(self):
+    def start_runner(self):
         worker = Path(__file__).parents[1] / "fakes/scientific_process_worker.py"
         runner = RunningSupervisor(
             operation_seconds=None,
@@ -291,22 +275,137 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
 
         self.addCleanup(runner.close)
 
+        return runner
+
+    async def start_provider(self, runner, peer, *, trust):
+        lock = (runner.endpoint / ".owner-session.lock").stat()
+
+        provider = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            _STOPPED_PROVIDER,
+            str(Path(__file__).parents[2]),
+            str(runner.socket_path),
+            str(lock.st_dev),
+            str(lock.st_ino),
+            peer.origin,
+            str(Path(trust.scratch.name) / "cert.pem"),
+            "10",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+
+        async def retire_child() -> None:
+            if provider.returncode is None:
+                provider.kill()
+                await asyncio.wait_for(provider.communicate(), timeout=5)
+
+        self.addAsyncCleanup(retire_child)
+
+        return provider
+
+    async def read_report(self, provider, peer):
+        line = await asyncio.wait_for(provider.stdout.readline(), timeout=8)
+
+        if not line:
+            status = await asyncio.wait_for(provider.wait(), timeout=5)
+
+            self.fail(f"Provider exited without a report with {status=}")
+
+        report = json.loads(line)
+
+        if "error" in report:
+            status = await asyncio.wait_for(provider.wait(), timeout=5)
+
+            self.fail(
+                f"Provider exited with {status=}, handshake observed={peer.handshake_received.is_set()}, "
+                f"requests received={len(peer.requests)}, {report=}"
+            )
+
+        return report
+
+    async def test_certificate_rejection_precedes_http_and_omits_credentials(self):
+        async with TlsPeer("success") as peer, TlsPeer("success") as unrelated:
+            provider = await self.start_provider(self.start_runner(), peer, trust=unrelated)
+
+            with self.assertRaises(AssertionError) as caught:
+                await self.read_report(provider, peer)
+
+            message = str(caught.exception)
+
+            self.assertIn("SSLCertVerificationError", message)
+            self.assertIn("start_tls", message)
+            self.assertNotIn("private-bearer", message)
+            self.assertNotIn("private-description", message)
+            self.assertTrue(peer.handshake_received.is_set())
+            self.assertEqual([], peer.requests)
+            self.assertNotEqual(0, provider.returncode)
+
+    async def test_stalled_handshake_reports_the_client_deadline_before_http(self):
+        async with TlsPeer("tls-stall") as peer:
+            provider = await self.start_provider(self.start_runner(), peer, trust=peer)
+
+            with self.assertRaises(AssertionError) as caught:
+                await self.read_report(provider, peer)
+
+            self.assertIn("Timeout", str(caught.exception))
+            self.assertIn("start_tls", str(caught.exception))
+            self.assertTrue(peer.received.is_set())
+            self.assertEqual([], peer.requests)
+            self.assertNotEqual(0, provider.returncode)
+
+    async def test_disconnect_after_request_is_distinct_from_handshake_failure(self):
+        async with TlsPeer("success", response_bodies=[None]) as peer:
+            provider = await self.start_provider(self.start_runner(), peer, trust=peer)
+
+            with self.assertRaises(AssertionError) as caught:
+                await self.read_report(provider, peer)
+
+            self.assertIn("RemoteProtocolError", str(caught.exception))
+            self.assertIn("'headers': False", str(caught.exception))
+            self.assertNotIn("private-bearer", str(caught.exception))
+            self.assertEqual(1, len(peer.requests))
+            self.assertNotEqual(0, provider.returncode)
+
+    async def test_truncated_body_retains_header_evidence_without_response_data(self):
+        class TruncatedPeer(TlsPeer):
+            async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+                self.requests.append(await reader.readuntil(b"\r\n\r\n"))
+                writer.write(b"HTTP/1.1 200 OK\r\nX-Test: private-header\r\n")
+
+                for (name, value) in store_headers(b"geometry"):
+                    writer.write(name + b": " + value + b"\r\n")
+
+                writer.write(b"\r\nge")
+                await writer.drain()
+                writer.close()
+                await writer.wait_closed()
+
+        async with TruncatedPeer("success") as peer:
+            provider = await self.start_provider(self.start_runner(), peer, trust=peer)
+
+            with self.assertRaises(AssertionError) as caught:
+                await self.read_report(provider, peer)
+
+            self.assertIn("RemoteProtocolError", str(caught.exception))
+            self.assertIn("'headers': True", str(caught.exception))
+            self.assertNotIn("private-header", str(caught.exception))
+            self.assertNotEqual(0, provider.returncode)
+
+    async def test_runner_removes_real_tls_cache_after_provider_is_killed(self):
+        runner = self.start_runner()
+
         # repo-check: allow-tuple-generator -- TlsPeer supplies the exact immutable header pairs without duplicating Content-Length.
         headers = tuple((key, header_value) for key, header_value in store_headers(b"geometry") if key != b"content-length")
 
         async with TlsPeer("success", response_body=b"geometry", response_headers=headers) as peer:
-            provider = await self.start_provider(runner, peer)
+            provider = await self.start_provider(runner, peer, trust=peer)
             child_pidfd = None
 
             try:
-                ready_line = await asyncio.wait_for(provider.stdout.readline(), timeout=8)
-
-                if not ready_line:
-                    stderr = await provider.stderr.read()
-
-                    self.fail(f"Provider exited before TLS acquisition: {stderr.decode('utf-8', errors='replace')}")
-
-                ready = json.loads(ready_line)
+                ready = await self.read_report(provider, peer)
                 directory = Path(ready["directory"]).resolve(strict=True)
                 source_path = directory / ready["name"]
 
@@ -333,40 +432,20 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
                 if child_pidfd is not None:
                     os.close(child_pidfd)
 
-                if provider.returncode is None:
-                    provider.kill()
-                    await asyncio.wait_for(provider.communicate(), timeout=5)
-
     async def test_runner_removes_real_tls_cache_while_provider_is_stopped(self):
-        worker = Path(__file__).parents[1] / "fakes/scientific_process_worker.py"
-
-        runner = RunningSupervisor(
-            operation_seconds=None,
-            role="stopped-provider-expiry",
-            worker_argv=(sys.executable, "-I", "-B", str(worker)),
-            source_cache=True,
-        )
-
-        self.addCleanup(runner.close)
+        runner = self.start_runner()
 
         # repo-check: allow-tuple-generator -- TlsPeer consumes immutable HTTP header pairs without the store-supplied Content-Length.
         headers = tuple((key, header_value) for key, header_value in store_headers(b"geometry") if key != b"content-length")
 
         async with TlsPeer("success", response_body=b"geometry", response_headers=headers) as peer:
-            provider = await self.start_provider(runner, peer)
+            provider = await self.start_provider(runner, peer, trust=peer)
 
             child_pidfd = None
             provider_stopped = False
 
             try:
-                ready_line = await asyncio.wait_for(provider.stdout.readline(), timeout=8)
-
-                if not ready_line:
-                    stderr = await provider.stderr.read()
-
-                    self.fail(f"Provider exited before TLS acquisition: {stderr.decode('utf-8', errors='replace')}")
-
-                ready = json.loads(ready_line)
+                ready = await self.read_report(provider, peer)
                 directory = Path(ready["directory"]).resolve(strict=True)
                 source_path = directory / ready["name"]
 
@@ -429,34 +508,21 @@ class StoppedProviderExpiryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(runner.supervisor_process.poll())
                 provider.send_signal(signal.SIGCONT)
                 provider_stopped = False
-                observed_line = await asyncio.wait_for(provider.stdout.readline(), timeout=8)
-
-                if not observed_line:
-                    stderr = await provider.stderr.read()
-
-                    self.fail(f"Provider exited without expiry evidence: {stderr.decode('utf-8', errors='replace')}")
-
-                observed = json.loads(observed_line)
+                observed = await self.read_report(provider, peer)
 
                 self.assertEqual("UploadWorkspaceExpiryFailed", observed["failure_type"])
                 self.assertEqual("TimeoutError", observed["cause_type"])
-                self.assertIn("missed its fixed deadline", observed["cause_text"])
+                self.assertTrue(observed["missed_deadline"])
                 self.assertEqual("source_deadline", observed["retirement_reason"])
                 self.assertTrue(observed["scratch_released"])
                 self.assertTrue(observed["workspace_closed"])
                 self.assertEqual(ready["byte_length"], observed["receipt_bytes"])
                 self.assertEqual(ready["content_hash"], observed["receipt_hash"])
                 await asyncio.wait_for(provider.wait(), timeout=8)
-                stderr = await provider.stderr.read()
-
-                self.assertEqual(0, provider.returncode, stderr.decode("utf-8", errors="replace"))
+                self.assertEqual(0, provider.returncode)
             finally:
                 if child_pidfd is not None:
                     os.close(child_pidfd)
 
                 if (provider_stopped and (provider.returncode is None)):
                     provider.send_signal(signal.SIGCONT)
-
-                if (provider.returncode is None):
-                    provider.kill()
-                    await asyncio.wait_for(provider.communicate(), timeout=5)
