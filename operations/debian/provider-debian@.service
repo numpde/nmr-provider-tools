@@ -7,4 +7,6 @@ WorkingDirectory=%h/repos/%i
 Environment=DOCKER_CONTEXT=science NETWORK_INTERFACE=system WHEELHOUSE=%h/Downloads/wheelhouse
 ExecStart=/usr/bin/python3 -I -S -B ../nmr-provider-tools/operations/debian/check.py
 ExecStopPost=/bin/bash -c 'if [[ $$SERVICE_RESULT != success ]]; then notify-send "Debian check failed for %i" "See journalctl --user -u %n"; fi'
-TimeoutStartSec=30min
+# Three distinct locks, two attempts each. APT allows 5 min to update
+# and 1 min to plan per attempt. Leave time for setup, backoff and cleanup.
+TimeoutStartSec=45min

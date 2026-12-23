@@ -29,6 +29,9 @@ class DebianUpdatesTests(unittest.TestCase):
         root = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(chdir(root))
         self.enterContext(patch.dict(os.environ, DOCKER_CONTEXT='local', WHEELHOUSE='/pool', NETWORK_INTERFACE='system'))
+        self.compose = Path('compose/images.yaml')
+        self.compose.parent.mkdir()
+        self.compose.write_bytes(b'x-build-targets: {}')
         self.stage = Path.cwd() / 'tmp' / 'example_lock'
         inputs = self.stage / 'inputs'
         inputs.mkdir(parents=True)
@@ -67,6 +70,7 @@ class DebianUpdatesTests(unittest.TestCase):
         }))
         (self.stage / 'inputs/package.json').write_text(json.dumps({
             'snapshot': snapshot,
+            'input_hashes': {'compose/images.yaml': hashlib.sha256(self.compose.read_bytes()).hexdigest()},
             'previous_lock_sha256': hashlib.sha256(self.previous.read_bytes()).hexdigest(),
         }))
 
@@ -131,6 +135,20 @@ class DebianUpdatesTests(unittest.TestCase):
 
         self.stages = iter([str(self.stage), str(self.stage)])
         self.output.side_effect = replace_after_stage
+        self.assertEqual(1, check.main())
+        self.notice.assert_not_called()
+
+    def test_new_declarations_between_discovery_and_stage_cannot_pass_as_unchanged(self) -> None:
+        self.targets = {'test': target('../tests')}
+
+        def edit_after_discovery(command, **kwargs):
+            result = self.stage_output(command, **kwargs)
+            if command[0] == 'docker':
+                self.compose.write_bytes(b'x-build-targets: {added: {}}')
+            return result
+
+        self.stages = iter([str(self.stage), str(self.stage)])
+        self.output.side_effect = edit_after_discovery
         self.assertEqual(1, check.main())
         self.notice.assert_not_called()
 

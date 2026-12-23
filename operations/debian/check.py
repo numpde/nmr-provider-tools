@@ -10,12 +10,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 
-def profiles() -> dict[str, str]:
+def lock_owners(compose: bytes) -> dict[str, str]:
     """Use the same rendered targets as packages/stage. Shared locks need identical intent."""
     declaration = subprocess.check_output([
         'docker', '--context', os.environ['DOCKER_CONTEXT'], 'compose', '--project-directory', str(Path.cwd()),
-        '--env-file', '/dev/null', '-f', 'compose/images.yaml', 'config', '--no-path-resolution', '--format', 'json',
-    ])
+        '--env-file', '/dev/null', '-f', '-', 'config', '--no-path-resolution', '--format', 'json',
+    ], input=compose)
     owners = {}
     intent = {}
 
@@ -47,7 +47,7 @@ def recorded_lock(path: Path, expected_sha256: str) -> dict:
     return json.loads(content)
 
 
-def changes(*, profile: str, snapshot: str, lock: str) -> list[str]:
+def changes(*, profile: str, snapshot: str, lock: str, compose_sha256: str) -> list[str]:
     """Compare the predecessor captured by this operation with its authenticated selection."""
     output = subprocess.check_output([
         'make', '--no-print-directory', 'packages/stage', f'PROFILE={profile}', f'DEBIAN_SNAPSHOT={snapshot}',
@@ -60,6 +60,10 @@ def changes(*, profile: str, snapshot: str, lock: str) -> list[str]:
     inputs = stage / 'inputs'
     result = json.loads((stage / 'result.json').read_bytes())
     package = json.loads((inputs / 'package.json').read_bytes())
+    staged_sha256 = package['input_hashes']['compose/images.yaml']
+    if not (staged_sha256 == compose_sha256):
+        raise ValueError(f'Compose changed during {stage}. Expected {compose_sha256}, staged {staged_sha256}.')
+
     if not (
         (Path('compose') / lock).resolve() == Path.cwd() / result['target'] and
         package['snapshot'] == snapshot
@@ -107,7 +111,9 @@ def changes(*, profile: str, snapshot: str, lock: str) -> list[str]:
 def main() -> int:
     """Check other locks after a failure and retry only the failed selections once."""
     snapshot = datetime.now(UTC).strftime('%Y%m%dT000000Z')
-    pending = profiles()
+    compose = Path('compose/images.yaml').read_bytes()
+    compose_sha256 = hashlib.sha256(compose).hexdigest()
+    pending = lock_owners(compose)
     notice_failed = False
 
     for attempt in range(2):
@@ -119,7 +125,9 @@ def main() -> int:
         for (lock, profile) in list(pending.items()):
             print(f'Checking {profile} at {snapshot} for {lock}', flush=True)
             try:
-                selection = changes(profile=profile, snapshot=snapshot, lock=lock)
+                selection = changes(
+                    profile=profile, snapshot=snapshot, lock=lock, compose_sha256=compose_sha256,
+                )
             except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
                 print(f'Cannot check {lock} with {profile}: {error}', file=sys.stderr)
                 continue
