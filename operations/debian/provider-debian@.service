@@ -1,0 +1,10 @@
+[Unit]
+Description=Check signed Debian package selections for %i
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/repos/%i
+Environment=DOCKER_CONTEXT=science NETWORK_INTERFACE=system WHEELHOUSE=%h/Downloads/wheelhouse
+ExecStart=/bin/bash %h/repos/nmr-provider-tools/operations/debian/check.sh
+ExecStopPost=/bin/bash -c 'if [[ $$SERVICE_RESULT != success ]]; then notify-send "Debian check failed for %i" "See journalctl --user -u %n"; fi'
+TimeoutStartSec=30min
