@@ -168,7 +168,7 @@ def check_shared_owner(repository_root: Path, run: Path, shared_image: str) -> N
     (own_tag,) = (tag for tag in tags if tag.startswith(own_repository + ':'))
     other_tag = build_output_tag(shared_owner, 'identity')
     observed = json.loads((run / 'outputs/shared-owner/image.json').read_text())
-    public_tags = json.loads((run / 'inputs/cache-platform.json').read_text())['target']['identity']['tags']
+    public_tags = json.loads((run / 'inputs/cache-debian.json').read_text())['target']['identity']['tags']
     retained_tags = {own_tag, *public_tags}
 
     if not (

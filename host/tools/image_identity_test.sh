@@ -185,7 +185,7 @@ image_probe "$base_image" sh -ec '
     printf "%s\n" "Package: cache-probe" "Version: 1" "Architecture: all" \
         "Maintainer: Fixture <fixture@example.invalid>" "Description: Cache probe" > /tmp/probe/DEBIAN/control
     dpkg-deb --build --root-owner-group /tmp/probe /tmp/probe.deb >/dev/null
-    base64 /tmp/probe.deb'
+    base64 /tmp/probe.deb' >/dev/null
 cp -- "$operation_log_directory/stdout.log" "$run/inputs/probe.b64"
 python3 -I -S -B "$source_root/tests/repository/fixtures/image_cache.py" prepare "$run" \
     "$source_root/host/images/python.Dockerfile" "$base_image" "$native_platform"
@@ -195,10 +195,9 @@ for scenario_name in cache-baseline cache-portable cache-platform cache-debian; 
 done
 python3 -I -S -B "$source_root/tests/repository/fixtures/image_cache.py" check "$run"
 
-read -r debian_image < "$run/outputs/cache/cache-debian.image-id"
-image_probe "$debian_image" dpkg-query --show cache-probe
+read -r shared_image < "$run/outputs/cache/cache-debian.image-id"
+image_probe "$shared_image" dpkg-query --show cache-probe
 read -r installed_image < "$run/outputs/cache/cache-portable.image-id"
-read -r shared_image < "$run/outputs/cache/cache-platform.image-id"
 shared_owner=$run/inputs/shared-owner
 mkdir -p -- "$shared_owner/compose" "$shared_owner/hub" "$run/outputs/shared-owner"
 cp -- "$root/hub/release.json" "$shared_owner/hub/release.json"
@@ -207,7 +206,7 @@ printf 'services: {}\n' > "$shared_owner/compose/images.yaml"
 operation_call --controller --acquisition-receipt "$run/inputs/shared-owner.retired" \
     'shared image ownership qualification' untimed stdio \
     bash "$root/host/tools/image_identity_test.sh" --shared-owner "$shared_owner" \
-    "$run/inputs/cache-platform.json" "$run/inputs" "$run/inputs/shared-owner.retired" \
+    "$run/inputs/cache-debian.json" "$run/inputs" "$run/inputs/shared-owner.retired" \
     > "$run/outputs/shared-owner/build.log" 2>&1
 operation_read 'inspect shared image references' "${engine[@]}" image inspect \
     --format '{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},"RepoDigests":{{json .RepoDigests}}}' \
