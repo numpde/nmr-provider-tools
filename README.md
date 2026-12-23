@@ -632,8 +632,10 @@ journalctl --user -u provider-debian@magnet-deploy.service
 On Mondays between 09:00 and 09:10 local time, each checkout stages one signed
 selection per distinct Debian lock using midnight UTC as the cutoff. Missed runs
 catch up when the user manager starts. A failed selection leaves the other locks
-independent and gets one retry after a minute. Desktop notifications flag archive changes
-or failed checks. The journal identifies the stages to review. A date change
+independent and gets one retry after a minute. The checker verifies the retained
+lock digests and journals each update before attempting its desktop notification.
+A failed notification leaves other checks running and marks the service failed.
+The journal identifies the stages to review. A date change
 alone stays quiet. The check leaves tracked locks and running images unchanged.
 It covers the declared Debian packages and their resolved dependencies. Base
 image and Python dependency updates require separate review.

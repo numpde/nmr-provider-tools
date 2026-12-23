@@ -1,5 +1,6 @@
 """Stage one signed snapshot per Debian lock and report archive changes on this desktop."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -26,7 +27,7 @@ def profiles() -> dict[str, str]:
         selection = package['os-packages']
         lock = selection['lock']
         requested = package['base'], set(selection['packages'])
-        if intent.setdefault(lock, requested) != requested:
+        if not (intent.setdefault(lock, requested) == requested):
             raise ValueError(f'Cannot check {lock} shared by {owners[lock]} and {name} with different bases or package lists')
         owners[lock] = name
 
@@ -36,32 +37,56 @@ def profiles() -> dict[str, str]:
     return owners
 
 
-def changes(profile: str, snapshot: str) -> list[str]:
+def recorded_lock(path: Path, expected_sha256: str) -> dict:
+    """Read each retained selection once, checking its stage digest before comparison."""
+    content = path.read_bytes()
+    actual_sha256 = hashlib.sha256(content).hexdigest()
+    if not (actual_sha256 == expected_sha256):
+        raise ValueError(f'{actual_sha256=} should match {expected_sha256=} for {path}')
+
+    return json.loads(content)
+
+
+def changes(*, profile: str, snapshot: str, lock: str) -> list[str]:
     """Compare the predecessor captured by this operation with its authenticated selection."""
     output = subprocess.check_output([
         'make', '--no-print-directory', 'packages/stage', f'PROFILE={profile}', f'DEBIAN_SNAPSHOT={snapshot}',
         *(f'{name}={os.environ[name]}' for name in ('DOCKER_CONTEXT', 'WHEELHOUSE', 'NETWORK_INTERFACE')),
     ], text=True)
     stage = Path(output.strip())
-    if stage.parent != Path.cwd() / 'tmp' or not stage.name.endswith('_lock'):
+    if not (stage.parent == Path.cwd() / 'tmp' and stage.name.endswith('_lock')):
         raise ValueError(f'Cannot locate the completed {profile} stage in {Path.cwd() / "tmp"}. Check the host tools version.')
 
     inputs = stage / 'inputs'
-    previous = json.loads((inputs / 'previous.lock').read_bytes())
-    current = json.loads((inputs / 'os-packages.lock').read_bytes())
+    result = json.loads((stage / 'result.json').read_bytes())
+    package = json.loads((inputs / 'package.json').read_bytes())
+    if not (
+        (Path('compose') / lock).resolve() == Path.cwd() / result['target'] and
+        package['snapshot'] == snapshot
+    ):
+        raise ValueError(f'Expected {lock} at {snapshot}, received {result["target"]} at {package["snapshot"]} in {stage}')
+
+    # The checkout lease ends when Make returns. Compare only the bytes it recorded.
+    previous = recorded_lock(inputs / 'previous.lock', package['previous_lock_sha256'])
+    current = recorded_lock(inputs / 'os-packages.lock', result['sha256'])
+
     for key in ('base', 'architecture', 'packages'):
-        if previous[key] != current[key]:
-            raise ValueError(f'Debian {key} changed for {profile}. Review {stage} before comparing versions.')
+        if not (previous[key] == current[key]):
+            raise ValueError(f'Debian {key} changed from {previous[key]!r} to {current[key]!r} for {profile}. Review {stage}.')
 
     before = previous['archives']
     after = current['archives']
-    if not isinstance(before, dict) or not before or not isinstance(after, dict) or not after:
+    if not (isinstance(before, dict) and before and isinstance(after, dict) and after):
         raise ValueError(f'Cannot compare missing or malformed archive selections in {stage}')
 
     differences = []
+
     for name in sorted(before.keys() | after.keys()):
         old = before.get(name)
         new = after.get(name)
+        if (name in before and not old) or (name in after and not new):
+            raise ValueError(f'Empty Debian archive record for {name} in {stage}')
+
         if old == new:
             continue
 
@@ -83,31 +108,38 @@ def main() -> int:
     """Check other locks after a failure and retry only the failed selections once."""
     snapshot = datetime.now(UTC).strftime('%Y%m%dT000000Z')
     pending = profiles()
-    updates = []
+    notice_failed = False
+
     for attempt in range(2):
         if not pending:
             break
         if attempt:
             time.sleep(60)
 
-        for lock, profile in list(pending.items()):
+        for (lock, profile) in list(pending.items()):
             print(f'Checking {profile} at {snapshot} for {lock}', flush=True)
             try:
-                selection = changes(profile, snapshot)
+                selection = changes(profile=profile, snapshot=snapshot, lock=lock)
             except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
                 print(f'Cannot check {lock} with {profile}: {error}', file=sys.stderr)
                 continue
 
             del pending[lock]
-            if selection:
-                updates.append(f'{profile}: ' + ', '.join(selection))
+            if not selection:
+                continue
 
-    if updates:
-        message = '\n'.join(updates)
-        print(message, flush=True)
-        subprocess.run(['notify-send', f'Debian updates for {Path.cwd().name}', message], check=True)
+            message = ', '.join(selection)
+            print(f'{profile}: {message}', flush=True)
+            try:
+                subprocess.run(
+                    ['notify-send', f'Debian updates for {Path.cwd().name} ({profile})', message],
+                    check=True, timeout=10,
+                )
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f'Cannot display Debian updates for {profile}: {error}', file=sys.stderr)
+                notice_failed = True
 
-    return int(bool(pending))
+    return int(bool(pending) or notice_failed)
 
 
 if __name__ == '__main__':

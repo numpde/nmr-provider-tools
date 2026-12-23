@@ -1,5 +1,6 @@
 """Exercise the scheduled checker at its Compose, Make and desktop boundaries."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -42,14 +43,39 @@ class DebianUpdatesTests(unittest.TestCase):
         }
         self.previous.write_text(json.dumps(self.lock))
         self.candidate.write_text(json.dumps(self.lock | {'snapshot': 'new'}))
-        self.targets = {'hf': target('runtime'), 'chf': target('runtime'), 'test': target('tests'), 'other': {}}
+        self.targets = {'hf': target('../runtime'), 'chf': target('../runtime'), 'test': target('../tests'), 'other': {}}
         self.output = self.enterContext(patch.object(check.subprocess, 'check_output', autospec=True))
         self.notice = self.enterContext(patch.object(check.subprocess, 'run', autospec=True))
         self.delay = self.enterContext(patch.object(check.time, 'sleep', autospec=True))
 
+    def stage_output(self, command, **kwargs):
+        """Capture the same operation records consumed after Make releases the checkout."""
+        if command[0] == 'docker':
+            return json.dumps({'x-build-targets': self.targets})
+
+        options = dict(argument.split('=', 1) for argument in command if '=' in argument)
+        profile = options['PROFILE']
+        snapshot = options['DEBIAN_SNAPSHOT']
+        lock = self.targets[profile]['x-package']['os-packages']['lock']
+        result = next(self.stages)
+        if isinstance(result, BaseException):
+            raise result
+
+        (self.stage / 'result.json').write_text(json.dumps({
+            'target': lock.removeprefix('../'),
+            'sha256': hashlib.sha256(self.candidate.read_bytes()).hexdigest() if self.candidate.exists() else None,
+        }))
+        (self.stage / 'inputs/package.json').write_text(json.dumps({
+            'snapshot': snapshot,
+            'previous_lock_sha256': hashlib.sha256(self.previous.read_bytes()).hexdigest(),
+        }))
+
+        return result
+
     def scan(self, *results) -> int:
         """Supply stable stdout for each stage, independent of human progress messages."""
-        self.output.side_effect = [json.dumps({'x-build-targets': self.targets}), *results]
+        self.stages = iter(results)
+        self.output.side_effect = self.stage_output
 
         return check.main()
 
@@ -63,6 +89,7 @@ class DebianUpdatesTests(unittest.TestCase):
         self.lock['archives']['libexpat1']['version'] = '3'
         self.candidate.write_text(json.dumps(self.lock))
         busy = subprocess.CalledProcessError(75, 'make')
+        self.delay.side_effect = lambda seconds: self.notice.assert_called_once()
         self.assertEqual(1, self.scan(busy, str(self.stage), busy))
         commands = [call.args[0] for call in self.output.call_args_list[1:]]
         self.assertTrue(all('packages/stage' in command for command in commands))
@@ -78,12 +105,34 @@ class DebianUpdatesTests(unittest.TestCase):
         self.notice.assert_not_called()
 
     def test_unreadable_selection_cannot_pass_with_no_updates(self) -> None:
-        self.targets = {'test': target('tests')}
+        self.targets = {'test': target('../tests')}
         self.previous.write_bytes(b'{')
         self.assertEqual(1, self.scan(str(self.stage), str(self.stage)))
         self.candidate.unlink()
         self.previous.write_text(json.dumps(self.lock))
         self.assertEqual(1, self.scan(str(self.stage), str(self.stage)))
+
+    def test_empty_predecessor_entry_cannot_look_like_an_absent_package(self) -> None:
+        self.targets = {'test': target('../tests')}
+        self.lock['archives']['extra'] = None
+        self.previous.write_text(json.dumps(self.lock))
+        self.assertEqual(1, self.scan(str(self.stage), str(self.stage)))
+        self.notice.assert_not_called()
+
+    def test_replaced_candidate_cannot_hide_an_update(self) -> None:
+        self.targets = {'test': target('../tests')}
+        self.lock['archives']['git']['version'] = '3'
+
+        def replace_after_stage(command, **kwargs):
+            self.candidate.write_text(json.dumps(self.lock))
+            result = self.stage_output(command, **kwargs)
+            self.candidate.write_bytes(self.previous.read_bytes())
+            return result
+
+        self.stages = iter([str(self.stage), str(self.stage)])
+        self.output.side_effect = replace_after_stage
+        self.assertEqual(1, check.main())
+        self.notice.assert_not_called()
 
     def test_conflicting_owners_cannot_hide_behind_a_shared_lock(self) -> None:
         self.targets['hf']['x-package']['base'] = 'different'
@@ -91,11 +140,10 @@ class DebianUpdatesTests(unittest.TestCase):
             self.scan()
 
     def test_changed_metadata_and_notification_failure_remain_visible(self) -> None:
-        self.targets = {'test': target('tests')}
         self.lock['archives']['git']['sha256'] = 'changed'
         self.candidate.write_text(json.dumps(self.lock))
         self.notice.side_effect = FileNotFoundError('notify-send')
-        with self.assertRaises(FileNotFoundError):
-            self.scan(str(self.stage))
-
+        self.assertEqual(1, self.scan(str(self.stage), str(self.stage)))
+        self.assertEqual(2, self.notice.call_count)
+        self.delay.assert_not_called()
         self.assertIn('git 1 archive metadata changed', self.notice.call_args.args[0][-1])
