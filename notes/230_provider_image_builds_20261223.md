@@ -141,3 +141,32 @@ For comparison, the first repeated NMRPeak builds transferred 99.75 kB
 contexts. Separate upstream contexts each transferred less than 0.5 MB
 per step. The test runner had no application copy. The dominant recurring
 benchmark input was the 4.27 GB platform wheel context.
+
+## Offline replay without layer cache
+
+For Magnet test, retain the source, Dockerfiles, installation plan, wheel
+and Debian contexts and Bake plan captured by Make. In a disposable copy,
+point the plan at those retained paths, assign an isolated output tag and
+give the recorded base image a local tag. Check its digest in the build log.
+Use the original ignore file once and the revised file twice, leaving the
+client unmodified. Run Bake with `--no-cache --load --provenance=false`,
+network disabled and pull disabled. Only the pinned base was cached. All
+install and copy steps ran in each trial.
+
+| Ignore file | Docker image save (bytes) | Allocated 512-byte blocks | Export (s) |
+|---|---:|---:|---:|
+| Original | 116,317,184 | 227,192 | 2.9 |
+| Revised | 95,338,496 | 186,216 | 3.1 |
+| Revised repeat | 95,338,496 | 186,216 | 3.0 |
+
+The two revised archives each used 20,979,712 fewer bytes on the local
+filesystem, measured with stat. This measures standalone export storage.
+All 57 application files matched across all three installs.
+
+The two revised images had distinct IDs. Comparing all 12,255 entries by
+layer and path found identical path sets, modes, ownership and file types.
+There were 3,294 differing modification times. Of the 812 entries with
+different content, 810 were Python bytecode files whose bytes matched
+after excluding the 16-byte header. The remaining two were the dynamic
+linker auxiliary cache and the dpkg log. Warm-cache ID reuse therefore
+does not establish byte-identical independent builds.
