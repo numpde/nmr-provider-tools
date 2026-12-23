@@ -613,9 +613,15 @@ requires a complete cache. `packages/check` and `build` work offline. Keep the
 wheel pool, including its `debian` directory, to rebuild during archive outages.
 An empty cache requires the selected snapshot service to remain available.
 
-For a weekly desktop check, link the user units from this checkout. The defaults
+For a weekly desktop check, use host tools 0.17.61 or later in each provider.
+On success, `make --no-print-directory packages/stage` prints the completed
+stage directory on stdout. Progress stays on stderr. Always check the exit status.
+
+Link the user units from the provider tools checkout. The defaults
 use sibling checkouts under `~/repos`, the `science` Docker context, the system
-network route, `~/Downloads/wheelhouse`, `jq` and `notify-send`.
+network route, `~/Downloads/wheelhouse` and `notify-send`. Override the working
+directory or environment with `systemctl --user edit provider-debian@NAME.service`
+if your sibling checkouts, Docker context or cache live elsewhere.
 
 ```sh
 systemctl --user link "$PWD/operations/debian/provider-debian@.service" "$PWD/operations/debian/provider-debian@.timer"
@@ -625,11 +631,14 @@ journalctl --user -u provider-debian@magnet-deploy.service
 
 On Mondays between 09:00 and 09:10 local time, each checkout stages one signed
 selection per distinct Debian lock using midnight UTC as the cutoff. Missed runs
-catch up when the user manager starts. Desktop notifications flag archive changes
+catch up when the user manager starts. A failed selection leaves the other locks
+independent and gets one retry after a minute. Desktop notifications flag archive changes
 or failed checks. The journal identifies the stages to review. A date change
 alone stays quiet. The check leaves tracked locks and running images unchanged.
 It covers the declared Debian packages and their resolved dependencies. Base
 image and Python dependency updates require separate review.
+Disable a checkout before moving or deleting it with
+`systemctl --user disable --now provider-debian@NAME.timer`.
 
 Private diagnostics candidates use the same commands with an explicitly selected
 private `WHEELHOUSE`, containing the exact locked public wheels and the issued
