@@ -203,6 +203,23 @@ exec bash -c 'pwd -P'
 
         return completed_run.name
 
+    def test_discovery_ignores_other_lock_producers_in_the_same_checkout(self) -> None:
+        """An older runner lock has no package stage and must not block a reviewed application."""
+        other = work.allocate_run(
+            self.checkout_root,
+            'lock',
+            {'profile': 'runner', 'engine': self.engine_endpoint, 'dependencies': []},
+            'lock.json',
+        )
+        work.complete_run(self.checkout_root, other, {'action': 'write', 'sha256': 'a' * 64}, 'success')
+        selected = self.stage()
+        pending = self.capture(operation='lock-apply')
+
+        self.assertEqual(
+            [selected],
+            complete_environment.reviewed_lock_choices(repository_root=self.checkout_root, operation_run=pending),
+        )
+
     def test_alias_profiles_share_one_stage_and_reapplication_preserves_the_file(self) -> None:
         """The complete environment owns the lock, and convergence repeats no write."""
         selected_stage = self.stage()

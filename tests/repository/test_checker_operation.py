@@ -1373,13 +1373,11 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         write_record(captured_inputs / 'request.json', build_request)
         image_build.complete_environment.installation_layers(build_run)
-        os_pool = captured_inputs / 'os-pool'
+        archive_context = captured_inputs / 'os_packages'
 
-        os_pool.mkdir()
-        (os_pool / 'fixture.deb').write_bytes(b'fixture archive')
-        write_record(os_pool / 'selection.json', {'fixture.deb': hashlib.sha256(b'fixture archive').hexdigest()})
-        (captured_inputs / 'os-pool.txt').write_text(str(os_pool))
-        image_build.complete_environment.retain_os_packages(build_run)
+        archive_context.mkdir(mode=0o700)
+        (archive_context / 'fixture.deb').write_bytes(b'fixture archive')
+        write_record(captured_inputs / 'os-archives.json', {'fixture.deb': artifacts.digest(archive_context / 'fixture.deb')})
 
         image_build.capture_contexts(repository_root=project, run_directory=build_run, profile_name='worker')
 

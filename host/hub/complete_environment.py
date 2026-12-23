@@ -548,6 +548,10 @@ def reviewed_lock_problem(
     ):
         return 'select a successful lock run for the selected engine'
 
+    # Other lock producers can share this operation name without a package declaration.
+    if reviewed_request['output'] != 'result.json':
+        return 'select a package lock stage'
+
     if reviewed_result.get('inputs_released') is True:
         return 'the reviewed lock inputs expired. Select a retained stage or run make packages/stage again'
 
