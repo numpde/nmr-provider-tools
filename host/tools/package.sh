@@ -224,7 +224,12 @@ package_main() {
                 package_worker online "$package_resolver_image" false lock -B /stage/wheelhouse.pyz "${worker_arguments[@]}"
             fi
             package_project resolved "$package_run"
-            if [[ $package_action == lock ]]; then package_apply; fi
+            if [[ $package_action == lock ]]; then
+                package_apply
+            else
+                # Consumers use stdout only after successful operation retirement.
+                printf '%s\n' "${package_run%.in-progress}"
+            fi
             ;;
         prepare)
             package_project arguments "$package_run" prepare
