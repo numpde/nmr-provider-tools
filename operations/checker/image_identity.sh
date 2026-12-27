@@ -13,7 +13,7 @@ checker_admit_tools() {
             evidence_message='Private inspection stderr is retained in logs/checker-image.stderr.'
         fi
         printf -v operation_diagnostic \
-            '%sCannot inspect the selected checker: checker_image=%q; engine_endpoint=%q; inspect_status=%s. %s Verify the selected engine and run make checks/prepare before retrying.\n' \
+            '%sCannot inspect the selected checker: checker_image=%q; engine_endpoint=%q; inspect_status=%s. %s Verify the selected engine and run make build PROFILE=checker before retrying.\n' \
             "$operation_diagnostic" "$checker_image" "$NMR_SELECTED_DOCKER_ENDPOINT" "$inspect_status" "$evidence_message"
         return "$inspect_status"
     fi

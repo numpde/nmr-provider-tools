@@ -41,7 +41,7 @@ retain_operation=true
 if controller_native 'qualify real context handoff' untimed stdio env \
     -u NMR_SELECTED_DOCKER_ENDPOINT -u MAKEFLAGS -u MAKEOVERRIDES -u MFLAGS -u MAKELEVEL \
     DOCKER_CONFIG="$private_config" DOCKER_HOST="unix://$operation_directory/poison.sock" DOCKER_CONTEXT="$ambient_context" \
-    make --no-print-directory -C "$root" tests/repository/command checks/dependencies/check \
+    make --no-print-directory -C "$root" tests/repository/command packages/check PROFILE=checker \
     "DOCKER_CONTEXT=$selected_context" "WHEELHOUSE=$wheelhouse_directory" NETWORK_INTERFACE=missing-interface; then :; else
     status=$?
     operation_diagnostic+=$inference_diagnostic

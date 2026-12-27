@@ -372,7 +372,7 @@ class LauncherTests(unittest.TestCase):
 
                     if pid == 0:
                         os.chdir(checkout_root)
-                        os.execvpe("make", ["make", "--no-print-directory", *options, "checks/prepare"], environment)
+                        os.execvpe("make", ["make", "--no-print-directory", *options, "build"], environment)
 
                     output = b""
                     status = None

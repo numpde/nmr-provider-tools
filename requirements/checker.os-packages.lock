@@ -1,0 +1,18 @@
+{
+  "architecture": "amd64",
+  "archives": {
+    "make": {
+      "architecture": "amd64",
+      "archive": "debian",
+      "path": "pool/main/m/make-dfsg/make_4.3-4.1_amd64.deb",
+      "sha256": "a1a83af8cbd854af887b72ad196b1f4af58387815e21ced1000253a116a46e2a",
+      "size": 395632,
+      "version": "4.3-4.1"
+    }
+  },
+  "base": "docker.io/library/python:3.14.10-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d",
+  "packages": [
+    "make"
+  ],
+  "snapshot": "20261227T000000Z"
+}

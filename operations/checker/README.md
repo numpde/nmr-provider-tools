@@ -24,7 +24,15 @@ access, a Docker socket or writable host source mounts. Checkout control,
 credentials, release artifacts and retained operation inputs stay outside its
 source grants. Failures retain a nonzero status and their operation logs.
 
-If the checker is missing, use the preparation sequence in `make help`:
-`checks/prepare` acquires dependencies, and `checks/image/build` builds offline
-from the prepared bootstrap and wheelhouse. Editing checker source does not
-require rebuilding its environment image.
+Supply `DOCKER_CONTEXT` and `WHEELHOUSE` on the Make command line. After
+`images/acquire` and `packages/tool PROFILE=checker`, use the standard workflow.
+
+```sh
+make packages/acquire PROFILE=checker DOCKER_CONTEXT=generic WHEELHOUSE="$HOME/Downloads/wheelhouse" NETWORK_INTERFACE=system
+make packages/check PROFILE=checker DOCKER_CONTEXT=generic WHEELHOUSE="$HOME/Downloads/wheelhouse"
+make build PROFILE=checker DOCKER_CONTEXT=generic WHEELHOUSE="$HOME/Downloads/wheelhouse"
+```
+
+The checker uses the [same Debian workflow](../../README.md#debian-dependencies)
+as providers. The pinned host release supplies the wheel for isolated installer
+tests. Update that pin when changing the installer release.

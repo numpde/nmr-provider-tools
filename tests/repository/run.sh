@@ -99,7 +99,7 @@ if [[ $suite == release ]]; then
                 tests.repository.test_delivery_release
                 tests.repository.test_provider_core_acquire tests.repository.test_provider_core_refresh -v)
 elif [[ $suite == installer ]]; then
-    arguments+=(tests.repository.test_installer_image tests.repository.test_checker_dependencies tests.repository.test_checker_provisioning -v)
+    arguments+=(tests.repository.test_installer_image tests.repository.test_os_package_selection tests.repository.test_checker_provisioning -v)
 elif [[ $suite == bytecode ]]; then
     arguments+=(tests.repository.quality.test_python_bytecode_posture -v)
 elif [[ $suite == acquisition-compose ]]; then

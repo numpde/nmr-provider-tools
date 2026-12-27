@@ -40,8 +40,7 @@ class CheckerProvisioningTests(unittest.TestCase):
         )
 
     def invoke_make(self, target, *, wheelhouse, interface):
-        # This test selects inputs; the native lane qualifies bootstrap builds.
-        arguments = ["make", "--no-print-directory", "-o", "checks/bootstrap/build", target, "DOCKER_CONTEXT=default"]
+        arguments = ["make", "--no-print-directory", target, "DOCKER_CONTEXT=default"]
 
         if wheelhouse is not None:
             arguments.append(f"WHEELHOUSE={wheelhouse}")
@@ -70,15 +69,12 @@ class CheckerProvisioningTests(unittest.TestCase):
             "REPRO_WHEELHOUSE": "/ambient",
         }
 
-        checker_download = "checks/dependencies/download"
         publisher_check = "tests/delivery/publisher"
 
         refusals = (
             ("images/acquire", None, "system", "Invalid NETWORK_INTERFACE=system"),
-            (checker_download, "", "lo", "WHEELHOUSE selection cancelled"),
-            (checker_download, None, "lo", "Supply WHEELHOUSE=<value>"),
-            (checker_download, str(self.root), "", "NETWORK_INTERFACE selection cancelled"),
-            (checker_download, str(self.root), "missing-interface", "is not an available network interface"),
+            ("images/acquire", None, "", "NETWORK_INTERFACE selection cancelled"),
+            ("images/acquire", None, "missing-interface", "is not an available network interface"),
             (publisher_check, None, None, "Supply WHEELHOUSE="),
             (publisher_check, "", None, "WHEELHOUSE cannot be empty"),
             (publisher_check, "1", None, f"WHEELHOUSE={self.root}/1: the shared pool directory is missing"),
@@ -92,6 +88,9 @@ class CheckerProvisioningTests(unittest.TestCase):
                 self.assertIn(refusal_message, make_invocation.stderr)
 
     def test_owned_checker_provides_make_without_ruff(self):
+        lock = json.loads((ROOT / "requirements/checker.os-packages.lock").read_bytes())
+        installed = subprocess.check_output(["dpkg-query", "--show", "--showformat=${Version}", "make"], text=True)
+        self.assertEqual(lock["archives"]["make"]["version"], installed)
         self.assertIsNotNone(shutil.which("make"))
         self.assertIsNone(shutil.which("ruff"))
 

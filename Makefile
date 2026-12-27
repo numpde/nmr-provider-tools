@@ -230,7 +230,6 @@ packages/tool packages/prepare packages/lock packages/stage packages/apply packa
 
 .PHONY: engine/cache/gc engine/cache/gc/install
 .PHONY: tests/images/identity tests/acquisition/identity tests/acquisition/network help tests tests/repository tests/repository/quality tests/repository/runtime tests/repository/command tests/repository/provisioning tests/repository/release tests/repository/network tests/repository/network/identity
-.PHONY: checks/base-image/download checks/dependencies/download checks/dependencies/check checks/image/build checks/prepare
 .PHONY: delivery/deployment/up delivery/deployment/update delivery/deployment/proxy/restart delivery/deployment/down delivery/deployment/status delivery/deployment/logs delivery/deployment/held delivery/deployment/discard delivery/deployment/retire-old
 .PHONY: delivery/prepare publish/prepare publish/release tests/deployment tests/deployment/proxy-grants tests/deployment/route tests/deployment/route/literal delivery/image/build tests/package
 .PHONY: package/build tests/unit/provider-core tests/native/provider-core tests/contract/provider-core tests/integration/provider-core tests/integration/provider-core/delivery tests/fuzz/provider-core
@@ -296,12 +295,10 @@ help:
 	  'make tests/images/identity DOCKER_CONTEXT=<context> Check runnable identity, provenance and portable-update cache reuse offline.' \
 	  'make tests/acquisition/owner Test common session cancellation, streams and retirement offline.' \
 	  'make tests/acquisition/compose Test Compose worker results, cancellation and retirement offline.' \
-	  'make checks/base-image/download NETWORK_INTERFACE=<interface> Acquire declared immutable images into the selected Docker store.' \
-	  'make checks/bootstrap/build Build the checker bootstrap offline from the preloaded pinned images.' \
-	  'make checks/dependencies/download WHEELHOUSE=<cache-dir> NETWORK_INTERFACE=<system|interface> Acquire declared artifacts.' \
-	  'make checks/dependencies/check WHEELHOUSE=<cache-dir> Verify cached artifacts offline.' \
-	  'make checks/image/build WHEELHOUSE=<cache-dir> Build the checker offline.' \
-	  'make checks/prepare WHEELHOUSE=<cache-dir> NETWORK_INTERFACE=<system|interface> Acquire artifacts and build.' \
+	  'make images/acquire NETWORK_INTERFACE=<interface> Acquire declared immutable images into the selected Docker store.' \
+	  'make packages/tool PROFILE=checker WHEELHOUSE=<cache-dir> NETWORK_INTERFACE=<system|interface> Acquire Wheelhouse.' \
+	  'make packages/lock PROFILE=checker DEBIAN_SNAPSHOT=<YYYYMMDDThhmmssZ> WHEELHOUSE=<cache-dir> NETWORK_INTERFACE=<system|interface> Refresh Debian packages.' \
+	  'make build PROFILE=checker WHEELHOUSE=<cache-dir> Build offline after packages/acquire.' \
 	  ''
 	@printf '%s\n' \
 	  '== Shared delivery and deployed service ==' \
@@ -335,7 +332,7 @@ help:
 	  'make engine/cache/gc DOCKER_CONTEXT=<context> ENGINE_CONFIG=/absolute/daemon.json Apply the native cache thresholds now.' \
 	  'make tests/repository [TEST_PATTERN=test_<name>.py] Run repository-specific behavior and authority checks offline.' \
 	  'make tests/repository/quality [TEST_PATTERN=test_<name>.py] Verify repository-specific release, source and operator contracts offline.' \
-  'make tests/repository/installer  Verify the pinned installer and checker bootstrap offline.' \
+  'make tests/repository/installer  Verify the pinned installer and checker tools offline.' \
 	  'make tests/repository/bytecode   Check maintained Python launches suppress source bytecode.' \
 	  'make checks/python-cache/clean    Explicitly remove generated first-party .pyc/.pyo files and empty __pycache__ directories.' \
 	  'make tests/repository/provisioning Run checker preparation and cleanup fixtures offline.' \
@@ -392,26 +389,6 @@ tests/integration/provider-core:
 
 tests/integration/provider-core/delivery:
 	bash packages/provider-core/sdk_build/provider_core.sh integration/delivery
-
-checks/base-image/download: images/acquire
-
-.PHONY: checks/bootstrap/build
-checks/bootstrap/build:
-	@$(provider_inputs); exec bash "$(provider_tools)/image_build.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" checker-bootstrap -
-
-checks/dependencies/download: checks/bootstrap/build
-	bash operations/checker/prepare.sh download
-
-checks/dependencies/check:
-	bash operations/checker/prepare.sh check
-
-checks/dependencies/capture: checks/dependencies/download
-	@bash operations/checker/prepare.sh capture
-
-checks/image/build: packages/intent/check checks/dependencies/capture
-	@$(provider_inputs); pool=$$(choose WHEELHOUSE); exec bash "$(provider_tools)/image_build.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" checker "$$pool"
-
-checks/prepare: checks/image/build
 
 checks/python-cache/clean:
 	bash host/tools/python_cache_clean.sh

@@ -463,7 +463,7 @@ operation_run 1 inert-image
         self.assertEqual(31, result.returncode, msg=result.stderr)
         self.assertIn(image_reference, result.stderr)
         self.assertIn(self.environment["NMR_SELECTED_DOCKER_ENDPOINT"], result.stderr)
-        self.assertIn("make checks/prepare", result.stderr)
+        self.assertIn("make build PROFILE=checker", result.stderr)
         self.assertIn("logs/checker-image.stderr", result.stderr)
         self.assertNotIn("PRIVATE_INSPECT_CAUSE", result.stderr)
         self.assertEqual("PRIVATE_INSPECT_CAUSE\n", (retained_logs / "checker-image.stderr").read_text())
