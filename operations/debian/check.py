@@ -1,10 +1,11 @@
-"""Stage one signed snapshot per Debian lock and report archive changes on this desktop."""
+"""Check independent recovery and freshness of each declared Debian lock."""
 
 import hashlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,7 +15,7 @@ def lock_owners(compose: bytes) -> dict[str, str]:
     """Use the same rendered targets as packages/stage. Shared locks need identical intent."""
     declaration = subprocess.check_output([
         'docker', '--context', os.environ['DOCKER_CONTEXT'], 'compose', '--project-directory', str(Path.cwd()),
-        '--env-file', '/dev/null', '-f', '-', 'config', '--no-path-resolution', '--format', 'json',
+        '--env-file', '/dev/null', '-f', '-', 'config', '--no-path-resolution', '--no-interpolate', '--format', 'json',
     ], input=compose)
     owners = {}
     intent = {}
@@ -108,12 +109,22 @@ def changes(*, profile: str, snapshot: str, lock: str, compose_sha256: str) -> l
     return differences
 
 
+def replay(profile: str) -> None:
+    """Exercise the real acquisition and offline verifier without access to warm archives."""
+    with tempfile.TemporaryDirectory(prefix='debian-replay-') as empty_pool:
+        subprocess.check_call([
+            'make', '--no-print-directory', 'packages/acquire-debian', f'PROFILE={profile}', f'WHEELHOUSE={empty_pool}',
+            *(f'{name}={os.environ[name]}' for name in ('DOCKER_CONTEXT', 'NETWORK_INTERFACE')),
+        ])
+
+
 def main() -> int:
     """Check other locks after a failure and retry only the failed selections once."""
     snapshot = datetime.now(UTC).strftime('%Y%m%dT000000Z')
     compose = Path('compose/images.yaml').read_bytes()
     compose_sha256 = hashlib.sha256(compose).hexdigest()
-    pending = lock_owners(compose)
+    owners = lock_owners(compose)
+    pending = [(lock, profile, task) for lock, profile in owners.items() for task in ('replay', 'freshness')]
     notice_failed = False
 
     for attempt in range(2):
@@ -122,17 +133,21 @@ def main() -> int:
         if attempt:
             time.sleep(60)
 
-        for (lock, profile) in list(pending.items()):
-            print(f'Checking {profile} at {snapshot} for {lock}', flush=True)
+        for (lock, profile, task) in pending.copy():
+            print(f'Checking {task} for {lock} ({profile})', flush=True)
             try:
-                selection = changes(
-                    profile=profile, snapshot=snapshot, lock=lock, compose_sha256=compose_sha256,
-                )
+                if task == 'replay':
+                    replay(profile)
+                    selection = []
+                else:
+                    selection = changes(
+                        profile=profile, snapshot=snapshot, lock=lock, compose_sha256=compose_sha256,
+                    )
             except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
-                print(f'Cannot check {lock} with {profile}: {error}', file=sys.stderr)
+                print(f'Cannot check {task} for {lock} with {profile}: {error}', file=sys.stderr)
                 continue
 
-            del pending[lock]
+            pending.remove((lock, profile, task))
             if not selection:
                 continue
 

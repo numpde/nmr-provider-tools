@@ -325,7 +325,10 @@ def _capture_package_workers(
         )
 
     # The test owner also captures with check before materializing an image.
-    if ('os-packages' in environment_inputs) and (package_action in ('acquire', 'check', 'build')):
+    if package_action == 'acquire-debian' and 'os-packages' not in environment_inputs:
+        raise ValueError('Select a profile with os-packages to acquire Debian archives.')
+
+    if ('os-packages' in environment_inputs) and (package_action in ('acquire', 'acquire-debian', 'check', 'build')):
         os_lock_relative = environment_inputs['os-packages']
 
         os_lock_digest = artifacts.copy_input(
@@ -343,6 +346,10 @@ def _capture_package_workers(
                 raise ValueError(f'Cannot build: captured OS package intent {os_lock_relative} differs from the selected commit')
 
         (captured_inputs / 'os-pool.txt').write_text(str(wheel_pool / 'debian') + '\n')
+
+        if package_action == 'acquire-debian':
+            (captured_inputs / 'scratch').mkdir(mode=0o700)
+            return
 
     tool_release = json.loads(read_regular_file(repository_root / 'builds/wheelhouse-release.json')[0])
     tool_filename = tool_release['name']
@@ -386,7 +393,7 @@ def capture_package(*, repository_root: Path, operation_run: Path, wheel_pool: P
             environment_inputs=environment_inputs,
         )
 
-        if package_action == 'tool':
+        if package_action in ('tool', 'acquire-debian'):
             return
 
     if 'snapshot' in environment_inputs:

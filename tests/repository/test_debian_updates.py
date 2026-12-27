@@ -48,6 +48,7 @@ class DebianUpdatesTests(unittest.TestCase):
         self.candidate.write_text(json.dumps(self.lock | {'snapshot': 'new'}))
         self.targets = {'hf': target('../runtime'), 'chf': target('../runtime'), 'test': target('../tests'), 'other': {}}
         self.output = self.enterContext(patch.object(check.subprocess, 'check_output', autospec=True))
+        self.download = self.enterContext(patch.object(check.subprocess, 'check_call', autospec=True))
         self.notice = self.enterContext(patch.object(check.subprocess, 'run', autospec=True))
         self.delay = self.enterContext(patch.object(check.time, 'sleep', autospec=True))
 
@@ -86,8 +87,28 @@ class DebianUpdatesTests(unittest.TestCase):
     def test_unchanged_snapshot_and_shared_lock_are_quiet(self) -> None:
         self.assertEqual(0, self.scan(str(self.stage), str(self.stage)))
         self.assertEqual(3, self.output.call_count)
+        self.assertEqual(2, self.download.call_count)
         self.notice.assert_not_called()
         self.delay.assert_not_called()
+
+    def test_unavailable_archive_cannot_hide_an_update_or_reuse_a_warm_pool(self) -> None:
+        self.targets = {'test': target('../tests')}
+        self.lock['archives']['git']['version'] = '3'
+        self.candidate.write_text(json.dumps(self.lock))
+
+        def fail_download(command):
+            self.assertIn('packages/acquire-debian', command)
+            pool, = [Path(option.split('=', 1)[1]) for option in command if option.startswith('WHEELHOUSE=')]
+            self.assertNotEqual(Path('/pool'), pool)
+            self.assertEqual([], list(pool.iterdir()))
+            (pool / 'partial').touch()
+            raise subprocess.CalledProcessError(1, command)
+
+        self.download.side_effect = fail_download
+        self.assertEqual(1, self.scan(str(self.stage)))
+        self.assertEqual(2, self.download.call_count)
+        self.notice.assert_called_once()
+        self.assertIn('git 1 → 3', self.notice.call_args.args[0][-1])
 
     def test_failed_selection_retries_after_other_locks_and_keeps_security_notice(self) -> None:
         self.lock['archives']['libexpat1']['version'] = '3'

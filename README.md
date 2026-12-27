@@ -619,7 +619,12 @@ requires a complete cache. `packages/check` and `build` work offline. Keep the
 wheel pool, including its `debian` directory, to rebuild during archive outages.
 An empty cache requires the selected snapshot service to remain available.
 
-For a weekly desktop check, use host tools 0.17.61 or later in each provider.
+To prove recovery after a Debian lock change, run
+`make packages/acquire-debian PROFILE=<role> WHEELHOUSE=<empty-directory> DOCKER_CONTEXT=<context> NETWORK_INTERFACE=system`.
+This retrieves and verifies every locked Debian archive without fetching
+Python wheels or writing to the normal cache. Use a new directory on each run.
+
+For a weekly desktop check, use host tools 0.17.63 or later in each checkout.
 On success, `make --no-print-directory packages/stage` prints the completed
 stage directory on stdout. Progress stays on stderr. Always check the exit status.
 
@@ -631,14 +636,15 @@ if your sibling checkouts, Docker context or cache live elsewhere.
 
 ```sh
 systemctl --user link "$PWD/operations/debian/provider-debian@.service" "$PWD/operations/debian/provider-debian@.timer"
-systemctl --user enable --now provider-debian@magnet-deploy.timer provider-debian@nmrpeak-repro.timer
+systemctl --user enable --now provider-debian@{magnet-deploy,nmrpeak-repro,nmrnet-repro,nmr-provider-tools}.timer
 journalctl --user -u provider-debian@magnet-deploy.service
 ```
 
-On Mondays between 09:00 and 09:10 local time, each checkout stages one signed
-selection per distinct Debian lock using midnight UTC as the cutoff. Missed runs
-catch up when the user manager starts. A failed selection leaves the other locks
-independent and gets one retry after a minute. The checker verifies the retained
+On Mondays between 09:00 and 09:10 local time, each checkout tests recovery
+in an empty temporary pool and stages one signed selection per distinct Debian
+lock using midnight UTC as the cutoff. Missed runs catch up when the user
+manager starts. Each failed operation gets one retry after a minute. An
+unavailable archive cannot suppress an update notice. The checker verifies the retained
 lock digests and journals each update before attempting its desktop notification.
 A failed notification leaves other checks running and marks the service failed.
 The journal identifies the stages to review. A date change

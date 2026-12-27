@@ -17,7 +17,11 @@ package_begin() {
     if [[ $package_action == stage ]]; then record_operation=lock; fi
     if [[ $package_action == apply ]]; then record_operation=lock-apply; fi
     if [[ $package_action == build ]]; then record_output=images.json; fi
-    operation_begin --exclusive "$checkout_root" "$record_operation" package "$record_output"
+    # An offline cache check only reads the pool and borrows the base image.
+    # It can run under another reader, including the context qualification.
+    local -a lease=(--exclusive)
+    if [[ $package_action == check ]]; then lease=(); fi
+    operation_begin "${lease[@]}" "$checkout_root" "$record_operation" package "$record_output"
     package_capture "$package_action" "$checkout_root" "$wheel_pool" "$@"
 }
 
@@ -125,7 +129,11 @@ package_acquire_os() {
     [[ -e $package_stage/os-pool.txt ]] || return 0
     package_project os-missing "$package_run"
     [[ -e $package_stage/missing.json ]] || return 0
-    package_worker online "$package_base" false os-packages -B /stage/hub/hub/image_build.py os-download
+    package_worker online "$package_base" false os-packages -B /stage/hub/hub/image_build.py os-download || {
+        local status=$?
+        operation_diagnostic+=$'Debian download failed. See logs/os-packages.log in the operation record for the archive and cause.\n'
+        return "$status"
+    }
     # Verify worker output independently and atomically publish immutable blobs.
     operation_call --controller 'OS package cache publication' untimed stdio \
         bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
@@ -176,7 +184,7 @@ package_main() {
             *) selection_arguments+=("$1"); shift ;;
         esac
     done
-    case $package_action in prepare|stage|lock|apply|acquire|check|tool) ;; *) printf 'Unknown package operation: %s\n' "$package_action" >&2; exit 2 ;; esac
+    case $package_action in prepare|stage|lock|apply|acquire|acquire-debian|check|tool) ;; *) printf 'Unknown package operation: %s\n' "$package_action" >&2; exit 2 ;; esac
     if [[ $package_action != apply && $stage_supplied == true ]]; then
         printf '%s\n' '--stage belongs only to apply.' >&2; exit 2
     fi
@@ -238,6 +246,10 @@ package_main() {
                 mapfile -d '' -t worker_arguments < "$package_stage/command-$package_index.argv"
                 package_worker online "$package_base" true "prepare-$package_index" -B /stage/wheelhouse.pyz "${worker_arguments[@]}"
             done
+            ;;
+        acquire-debian)
+            package_acquire_os
+            package_project os-check "$package_run"
             ;;
         acquire|check)
             if [[ $package_action == acquire && $package_route != none ]]; then

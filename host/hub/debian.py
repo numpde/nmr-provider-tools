@@ -65,8 +65,15 @@ def resolve(stage: Path, output: Path) -> None:
 
         artifacts.copy_input(input_path=Path('/var/lib/dpkg/status'), captured_path=scratch / 'status')
 
+        # The image's docker-clean hook targets the system archive cache.
+        # Only the private lists and archives below belong to this operation.
+        configuration = scratch / 'apt.conf'
+        configuration.write_text('#clear APT::Update::Post-Invoke;\n')
+
         arguments = [
             '/usr/bin/apt-get',
+            '-c',
+            str(configuration),
             '-o',
             f'Dir::Etc::sourcelist={sources}',
             '-o',

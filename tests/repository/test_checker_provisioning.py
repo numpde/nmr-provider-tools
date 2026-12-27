@@ -89,8 +89,11 @@ class CheckerProvisioningTests(unittest.TestCase):
 
     def test_owned_checker_provides_make_without_ruff(self):
         lock = json.loads((ROOT / "requirements/checker.os-packages.lock").read_bytes())
-        installed = subprocess.check_output(["dpkg-query", "--show", "--showformat=${Version}", "make"], text=True)
-        self.assertEqual(lock["archives"]["make"]["version"], installed)
+        installed_make_version = subprocess.check_output(
+            ["/usr/bin/dpkg-query", "--show", "--showformat=${Version}", "--", "make"], text=True,
+        )
+
+        self.assertEqual(lock["archives"]["make"]["version"], installed_make_version)
         self.assertIsNotNone(shutil.which("make"))
         self.assertIsNone(shutil.which("ruff"))
 

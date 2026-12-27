@@ -44,6 +44,7 @@ if controller_native 'qualify real context handoff' untimed stdio env \
     make --no-print-directory -C "$root" tests/repository/command packages/check PROFILE=checker \
     "DOCKER_CONTEXT=$selected_context" "WHEELHOUSE=$wheelhouse_directory" NETWORK_INTERFACE=missing-interface; then :; else
     status=$?
+    if "$inference_retirement_confirmed"; then retain_operation=false; fi
     operation_diagnostic+=$inference_diagnostic
     exit "$status"
 fi
