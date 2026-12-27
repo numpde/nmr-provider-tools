@@ -92,6 +92,19 @@ from provider_core.validation.upstream.nmr.v1.upload_response import (
 )
 
 
+def competing_start(failure: ApiFailure) -> bool:
+    """Recognize the API's current-send refusal for this START route only.
+
+    See nmr-api-v1 14beb0b3, OpenAPI START 409 x-nmr-send-effects. The controller
+    retains uncertainty from earlier sends of the same request.
+    """
+
+    return (
+        (failure.problem_code == "job_already_attempted_by_provider") and
+        matches_request_route(failure.request_method, failure.request_target, start_route())
+    )
+
+
 class ProviderAPI:
     """One execution owner's authenticated operations, with retained failure context.
 
@@ -898,7 +911,9 @@ class ProviderAPI:
                 "Download access may already have been issued and extended Upload retention; no retry was attempted."
             )
 
-        if (attempt_mutation) and (not attempt_change_refused(failure.status, failure.problem_code)):
+        if attempt_mutation and not (
+            competing_start(failure) or attempt_change_refused(failure.status, failure.problem_code)
+        ):
             failure.attempt_mutation_may_have_committed = True
 
             failure.add_note(

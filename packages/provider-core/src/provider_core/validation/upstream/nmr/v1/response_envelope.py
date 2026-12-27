@@ -99,6 +99,11 @@ _PROBLEM_REASONS = {
         "operation-conflict",
         "job_provider_attempt_limit_reached",
     ): "this provider has reached the Job's attempt limit; this send made no change",
+    (
+        409,
+        "operation-conflict",
+        "job_already_attempted_by_provider",
+    ): "this provider already has an Attempt for the Job; skip automatic discovery of this Job",
     (409, "operation-conflict", "job_attempt_limit_reached"): "the Job has reached its attempt limit; this send made no change",
 }
 

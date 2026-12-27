@@ -20,7 +20,7 @@ from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
 from provider_core.transport import ExchangeFailed, HttpTransport
 from tests.fakes.api import Transport, api, io_failure, reply, response_headers, signature_window_problem
 from tests.fakes.attempt_store import record, scope
-from tests.fakes.attempts import observation, progress_response, retained_start, start_response
+from tests.fakes.attempts import competing_start_problem, observation, progress_response, retained_start, start_response
 from tests.fakes.checkpoint_execution import RecordingDelivery
 from tests.fakes.job_input import response
 from tests.fakes.live_analysis import LiveSession
@@ -423,16 +423,21 @@ class LiveControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], controller.delivery.delivery_outcomes)
 
     async def test_replay_limit_preserves_earlier_commit_uncertainty_after_refusal(self):
-        transport = Transport(reply(b"maintenance", status=503), reply(signature_window_problem(), status=401))
-        controller = self.controller(transport)
+        for refusal in (reply(signature_window_problem(), status=401), reply(competing_start_problem(), status=409)):
+            with self.subTest(status=refusal.status):
+                transport = Transport(reply(b"maintenance", status=503), refusal)
+                claims = AttemptClaims.live()
+                controller = self.controller(transport, claims=claims)
+                pending = record()
 
-        with patch("provider_core.controller.random.uniform", return_value=1):
-            deferred = await controller.run(record())
+                with patch("provider_core.controller.random.uniform", return_value=1):
+                    deferred = await controller.run(pending)
 
-        self.assertTrue(deferred.may_have_committed)
-        self.assertEqual(2, len(transport.calls))
-        self.assertEqual(transport.calls[0][0].content, transport.calls[1][0].content)
-        self.assertEqual(["retire"], controller.session.events)
+                self.assertTrue(deferred.may_have_committed)
+                self.assertTrue(claims.owns_job(pending.scope, pending.input.job_ref))
+                self.assertEqual(2, len(transport.calls))
+                self.assertEqual(transport.calls[0][0].content, transport.calls[1][0].content)
+                self.assertEqual(["retire"], controller.session.events)
 
     async def test_stop_in_retry_observer_preserves_consumer_cadence_without_another_send(self):
         observed = []

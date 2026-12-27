@@ -22,11 +22,11 @@ import secrets
 
 from provider_core.adapters.nmr.v1.attempt_request import start_body
 from provider_core.analysis import AnalysisOutcomeUnresolved, AnalysisSession
-from provider_core.api import ProviderAPI
+from provider_core.api import ProviderAPI, competing_start
 from provider_core.api_errors import ApiFailure, ApiRetryWarnings
 from provider_core.attempt_record import MAX_EVIDENCE_BYTES, RecoveryScope, StartPending
 from provider_core.attempt_shutdown import drain_attempts
-from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy, require_start_replays
+from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy, StartDeferred, require_start_replays
 from provider_core.diagnostics import failure_evidence, failure_evidence_json
 from provider_core.diagnostic_reporting import ReportingSettings, admit_diagnostic
 
@@ -794,6 +794,12 @@ class JobService:
                 log.info(f"Attempt revoked before a result was selected; {job_input.job_ref=}")
         else:
             match outcome:
+                case StartDeferred(may_have_committed=False, failure=ApiFailure() as failure) if competing_start(failure):
+                    log.info("Skipped automatic START because this provider already attempted job_ref=%r", job_input.job_ref)
+                case StartDeferred(failure=ApiFailure() as failure):
+                    raise RuntimeError(
+                        f"START did not reach a confirmed admission; {job_input.job_ref=}, {outcome.may_have_committed=}"
+                    ) from failure
                 case DeliveryAcceptedCheckpoint():
                     log.info(f"Result accepted by shared delivery; {job_input.job_ref=}")
                 case _:

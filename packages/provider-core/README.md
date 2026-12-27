@@ -1522,6 +1522,17 @@ current bounded page while capacity is full. `maximum_preparations` separately
 bounds concurrent session preparation (one by default). Model execution and
 result delivery can wait while other admitted jobs prepare.
 
+For parallel installations, use one provider identity and a different signing
+credential per installation. Each Hello replaces that credential's offerings.
+This requires an API that scopes Hello by credential and serializes automatic
+START per provider and Job. Upgrade the API before enabling parallel polling.
+
+Two installations can discover the same Job. On a verified START 409
+`job_already_attempted_by_provider`, the losing service retires its session
+and continues without running science or publishing a result for that Job.
+An earlier unanswered START still holds the claim until its outcome is known.
+Automatic discovery never requests an additional Attempt.
+
 The scientific owner still decides execution concurrency. `ProcessCall` serializes
 its invocations; direct low-level calls sharing a host must respect that host's
 admission limits. An Attempt limit of one preserves a serial service.

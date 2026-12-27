@@ -20,6 +20,18 @@ def observation(**changes):
     return json.dumps(observation_fields).encode()
 
 
+def competing_start_problem() -> bytes:
+    return json.dumps({
+        "type": "urn:nmr-api:problem:operation-conflict",
+        "title": "Operation conflict",
+        "status": 409,
+        "instance": "urn:nmr-api:request:request%3Atest",
+        "request_id": "request:test",
+        "code": "job_already_attempted_by_provider",
+        "detail": "PRIVATE_SERVER_DETAIL",
+    }).encode()
+
+
 def start_response(**changes):
     return (
         json

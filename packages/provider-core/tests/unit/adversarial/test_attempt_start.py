@@ -12,7 +12,7 @@ from provider_core.api_errors import ApiFailure
 from provider_core.adapters.nmr.v1.signing import SigningIdentity
 from provider_core.transport import ExchangeFailed
 from tests.fakes.api import Transport, reply, response_headers
-from tests.fakes.attempts import retained_start, start_response
+from tests.fakes.attempts import ATTEMPT_REF, competing_start_problem, retained_start, start_response
 
 
 class AttemptStartFailureTests(unittest.IsolatedAsyncioTestCase):
@@ -107,6 +107,23 @@ class AttemptStartFailureTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(api.last_failure.attempt_mutation_may_have_committed)
             self.assertFalse(api.last_failure.issuance_may_have_committed)
             self.assertEqual(len(transport.calls), 1)
+
+    async def test_competition_requires_a_correlated_start_refusal(self) -> None:
+        problem = competing_start_problem()
+        for refusal in (
+            reply(problem, status=409, headers=response_headers(status=409, request_id=b"request:other")),
+            reply(problem, status=503),
+            reply(problem.replace(b"operation-conflict", b"unknown"), status=409),
+            reply(problem.replace(b"job_already_attempted_by_provider", b"unknown"), status=409),
+        ):
+            with self.assertRaises(ApiFailure) as caught:
+                await self.start(self.api(Transport(refusal)))
+            self.assertTrue(caught.exception.attempt_mutation_may_have_committed)
+
+        client = self.api(Transport(reply(problem, status=409)))
+        with self.assertRaises(ApiFailure) as caught:
+            await client.progress_attempt(ATTEMPT_REF, phase="running", condition_code=None)
+        self.assertTrue(caught.exception.attempt_mutation_may_have_committed)
 
     async def _start_refusals_after_lost_response(self):
         for (status, kind, code, uncertain) in (

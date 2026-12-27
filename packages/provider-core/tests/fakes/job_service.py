@@ -16,6 +16,12 @@ from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION, receipt
 from tests.fakes.job_input import facts, response
 
 
+class ResidentWorker:
+    async def observe_exit(self, *, wait_seconds: float) -> None:
+        await asyncio.sleep(wait_seconds)
+        raise TimeoutError()
+
+
 class JobApi:
     def __init__(self):
         self.jobs = {
@@ -28,6 +34,7 @@ class JobApi:
         self.attempts = {}
         self.input_reads = []
         self.next_input_reply = {}
+        self.next_start_reply = {}
         self.phase_updates = []
         self.next_phase_reply = {}
         self.started = []
@@ -95,6 +102,9 @@ class JobApi:
 
                 if path.endswith("/start"):
                     job = json.loads(request.content)["job_ref"]
+                    if job in fixture.next_start_reply:
+                        return fixture.next_start_reply.pop(job)
+
                     reference = "execution_attempt:sha256:" + sha256(job.encode()).hexdigest()
                     fixture.attempts[reference] = job
 

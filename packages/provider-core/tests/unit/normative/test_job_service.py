@@ -21,7 +21,7 @@ from provider_core.delivery_client import DeliveryUnavailable
 from provider_core.delivery_store import DeliveryFull
 from provider_core.transport import ExchangeFailed, HttpResponse
 from provider_core.execution import ConditionRecovery, ObservationRecovery
-from tests.fakes.attempts import observation, progress_response, start_response
+from tests.fakes.attempts import competing_start_problem, observation, progress_response, start_response
 from tests.fakes.job_input import response
 from provider_core.job_service import JobOffering, JobService, JobServicePolicy, HostFailurePolicy, prepare_job_service
 from provider_core.ownership import LiveAttemptLimits, LiveCapacityFull
@@ -31,17 +31,11 @@ from tests.fakes.checkpoint_execution import RecordingDelivery, CausalDelivery
 from tests.fakes.controller import lifecycle_replies
 from tests.fakes.hello import EXAMPLE_PROVIDER_DESCRIPTION, receipt
 from tests.fakes.job_feed import page
-from tests.fakes.job_service import JobApi, job_service
+from tests.fakes.job_service import JobApi, ResidentWorker, job_service
 from tests.fakes.live_analysis import LiveSession
 
 if TYPE_CHECKING:
     from provider_core.validation.upstream.nmr.v1.job_feed import JobPage
-
-
-class ResidentWorker:
-    async def observe_exit(self, *, wait_seconds):
-        await asyncio.sleep(wait_seconds)
-        raise TimeoutError()
 
 
 class JobServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -207,6 +201,33 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             delivery.release_for_teardown()
             stopping.set()
             await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 3)
+
+    async def test_different_start_conflict_remains_fatal_with_its_original_evidence(self) -> None:
+        fixture = JobApi()
+        conflict = competing_start_problem().replace(b"job_already_attempted_by_provider", b"provider_attempt_key_conflict")
+        fixture.next_start_reply["job:runtime"] = api_reply(conflict, status=409)
+        session = LiveSession()
+        stopping = asyncio.Event()
+        delivery = RecordingDelivery()
+        service = job_service(
+            offerings=(JobOffering(
+                AnalysisOffering("runtime", "Test science"), ResidentWorker(), "test-provider", "one", lambda: session,
+            ),),
+            limits=LiveAttemptLimits(1, 262144, 131072),
+            new_api=fixture.new_api,
+            new_delivery=lambda: delivery,
+            stopping=stopping,
+            execution_stopping=stopping,
+        )
+        with self.assertRaises(ExceptionGroup) as caught:
+            await asyncio.wait_for(service.serve(), 3)
+
+        self.assertIsNotNone(caught.exception.subgroup(
+            lambda error: isinstance(error.__cause__, ApiFailure) and
+            error.__cause__.problem_code == "provider_attempt_key_conflict"
+        ))
+        self.assertEqual(["retire"], session.events)
+        self.assertEqual([], delivery.delivery_outcomes)
 
     async def test_preparation_fail_acceptance_precedes_next_start_and_complete(self) -> None:
         class RefusingSession(LiveSession):
