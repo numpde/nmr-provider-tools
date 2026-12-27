@@ -1,5 +1,6 @@
 """Check independent recovery and freshness of each declared Debian lock."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -118,13 +119,14 @@ def replay(profile: str) -> None:
         ])
 
 
-def main() -> int:
+def main(*, replay_only: bool = False) -> int:
     """Check other locks after a failure and retry only the failed selections once."""
     snapshot = datetime.now(UTC).strftime('%Y%m%dT000000Z')
     compose = Path('compose/images.yaml').read_bytes()
     compose_sha256 = hashlib.sha256(compose).hexdigest()
     owners = lock_owners(compose)
-    pending = [(lock, profile, task) for lock, profile in owners.items() for task in ('replay', 'freshness')]
+    tasks = ('replay',) if replay_only else ('replay', 'freshness')
+    pending = [(lock, profile, task) for lock, profile in owners.items() for task in tasks]
     notice_failed = False
 
     for attempt in range(2):
@@ -166,4 +168,6 @@ def main() -> int:
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--replay-only', action='store_true', help='Check recovery without staging updates or sending desktop notifications.')
+    sys.exit(main(replay_only=parser.parse_args().replay_only))

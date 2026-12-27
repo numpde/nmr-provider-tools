@@ -1,0 +1,12 @@
+name: Recover Debian archives
+description: Exercise the checkout's locked archives from an empty pool
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        interface=$(ip -j -4 route get 1.1.1.1 | jq -er '.[0].dev')
+        make hub/setup NETWORK_INTERFACE="$interface"
+        make images/acquire DOCKER_CONTEXT=default NETWORK_INTERFACE="$interface"
+        DOCKER_CONTEXT=default NETWORK_INTERFACE=system python3 -I -S -B \
+          "$GITHUB_ACTION_PATH/../../../operations/debian/check.py" --replay-only

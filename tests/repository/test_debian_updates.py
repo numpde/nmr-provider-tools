@@ -84,6 +84,12 @@ class DebianUpdatesTests(unittest.TestCase):
 
         return check.main()
 
+    def test_clean_runner_checks_every_distinct_lock_without_resolving_updates(self) -> None:
+        self.output.side_effect = self.stage_output
+        self.assertEqual(0, check.main(replay_only=True))
+        self.assertEqual(2, self.download.call_count)
+        self.notice.assert_not_called()
+
     def test_unchanged_snapshot_and_shared_lock_are_quiet(self) -> None:
         self.assertEqual(0, self.scan(str(self.stage), str(self.stage)))
         self.assertEqual(3, self.output.call_count)

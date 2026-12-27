@@ -624,6 +624,10 @@ To prove recovery after a Debian lock change, run
 This retrieves and verifies every locked Debian archive without fetching
 Python wheels or writing to the normal cache. Use a new directory on each run.
 
+On lock and Compose changes, the Debian workflow runs the same recovery
+check on a clean GitHub runner. It only downloads archives. It does not
+require model artifacts, scientific wheels or desktop access.
+
 For a weekly desktop check, use host tools 0.17.63 or later in each checkout.
 On success, `make --no-print-directory packages/stage` prints the completed
 stage directory on stdout. Progress stays on stderr. Always check the exit status.
