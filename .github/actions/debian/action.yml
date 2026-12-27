@@ -7,6 +7,14 @@ runs:
       run: |
         interface=$(ip -j -4 route get 1.1.1.1 | jq -er '.[0].dev')
         make hub/setup NETWORK_INTERFACE="$interface"
-        make images/acquire DOCKER_CONTEXT=default NETWORK_INTERFACE="$interface"
+        docker info --format 'Image store: {{json .DriverStatus}}'
+        if ! make images/acquire DOCKER_CONTEXT=default NETWORK_INTERFACE="$interface"; then
+          # The runner is discarded. Surface the public image import evidence here.
+          for log in tmp/*_image-acquire*/logs/import-*.log; do
+            if [[ -f $log ]]; then tail -c 2048 "$log"; fi
+          done
+          docker image ls --no-trunc --format '{{.Repository}} {{.ID}}' | grep -E '^(python|ghcr.io/astral-sh/uv|<none>) ' || true
+          exit 1
+        fi
         DOCKER_CONTEXT=default NETWORK_INTERFACE=system python3 -I -S -B \
           "$GITHUB_ACTION_PATH/../../../operations/debian/check.py" --replay-only
