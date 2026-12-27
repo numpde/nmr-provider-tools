@@ -15,11 +15,15 @@ runs:
       run: |
         interface=$(ip -j -4 route get 1.1.1.1 | jq -er '.[0].dev')
         make hub/setup NETWORK_INTERFACE="$interface"
-        if ! make images/acquire DOCKER_CONTEXT="$DOCKER_CONTEXT" NETWORK_INTERFACE="$interface"; then
-          # The runner is discarded. Surface the public image import evidence here.
-          for log in tmp/*_image-acquire*/logs/import-*.log; do
-            if [[ -f $log ]]; then tail -c 2048 "$log"; fi
-          done
-          exit 1
-        fi
+        make images/acquire DOCKER_CONTEXT="$DOCKER_CONTEXT" NETWORK_INTERFACE="$interface"
         python3 -I -S -B "$GITHUB_ACTION_PATH/../../../operations/debian/check.py" --replay-only
+    # Preserve the cause before the runner discards the operation records.
+    - if: failure()
+      shell: bash
+      run: |
+        for log in tmp/*_image-acquire*/logs/import-*.log tmp/*_acquire-debian.failed/logs/os-packages.log; do
+          if [[ -f $log ]]; then
+            echo "$log"
+            tail -c 2048 "$log"
+          fi
+        done
