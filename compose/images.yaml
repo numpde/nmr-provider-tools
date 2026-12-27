@@ -6,7 +6,6 @@ x-environment: &sdk-environment
   project: ../requirements/provider-core.pyproject.toml
   base: *python-base
   resolver: *resolver-image
-  groups: []
 x-build-targets: &build-targets
   diagnostics-runtime:
     # Diagnostics has no runtime dependencies; its installed proof uses the
