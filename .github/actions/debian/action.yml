@@ -3,18 +3,23 @@ description: Exercise the checkout's locked archives from an empty pool
 runs:
   using: composite
   steps:
+    # The classic runner store cannot load the verified OCI archives.
+    - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833
+      with:
+        context: checker
+        daemon-config: '{"features":{"containerd-snapshotter":true}}'
     - shell: bash
+      env:
+        DOCKER_CONTEXT: checker
+        NETWORK_INTERFACE: system
       run: |
         interface=$(ip -j -4 route get 1.1.1.1 | jq -er '.[0].dev')
         make hub/setup NETWORK_INTERFACE="$interface"
-        docker info --format 'Image store: {{json .DriverStatus}}'
-        if ! make images/acquire DOCKER_CONTEXT=default NETWORK_INTERFACE="$interface"; then
+        if ! make images/acquire DOCKER_CONTEXT="$DOCKER_CONTEXT" NETWORK_INTERFACE="$interface"; then
           # The runner is discarded. Surface the public image import evidence here.
           for log in tmp/*_image-acquire*/logs/import-*.log; do
             if [[ -f $log ]]; then tail -c 2048 "$log"; fi
           done
-          docker image ls --no-trunc --format '{{.Repository}} {{.ID}}' | grep -E '^(python|ghcr.io/astral-sh/uv|<none>) ' || true
           exit 1
         fi
-        DOCKER_CONTEXT=default NETWORK_INTERFACE=system python3 -I -S -B \
-          "$GITHUB_ACTION_PATH/../../../operations/debian/check.py" --replay-only
+        python3 -I -S -B "$GITHUB_ACTION_PATH/../../../operations/debian/check.py" --replay-only
