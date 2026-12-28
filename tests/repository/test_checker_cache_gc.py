@@ -237,6 +237,17 @@ class EngineCacheGCTests(unittest.TestCase):
 
             engine_socket = self.enterContext(socket.socket(socket.AF_UNIX))
             engine_socket.bind(str(socket_path))
+            unreachable = subprocess.run(
+                periodic_command, capture_output=True, text=True,
+                env=command_environment | {"GC_ENGINE_DOWN": "1"}, timeout=15, check=False,
+            )
+            self.assertNotEqual(0, unreachable.returncode)
+            self.assertIn("Cannot connect to the Docker daemon", unreachable.stderr)
+            self.assertFalse(probe.exists())
+            self.assertFalse(list(root.glob("tmp/*_cache-gc.in-progress")))
+            (failure,) = root.glob("tmp/*_cache-gc.failed/result.json")
+            self.assertEqual("failure", json.loads(failure.read_bytes())["outcome"])
+
             for (mode, command, environment) in (
                 ("periodic", periodic_command, command_environment),
                 ("manual", periodic_command[:-3], manual_environment),

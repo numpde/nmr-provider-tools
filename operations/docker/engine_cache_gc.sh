@@ -51,6 +51,9 @@ source "$root/operations/docker/adapters/cache_gc.sh"
 # evidence and cancellation owner; the native daemon owns cache policy.
 source "$HUB_RELEASE_ROOT/tools/container_operation.sh"
 operation_begin "$root" cache-gc engine result.json
+# A stale socket can survive daemon shutdown. Check it before dispatching
+# a prune whose result would have to remain unknown on connection failure.
+operation_read 'check cache engine' "${engine[@]}" info --format '{{.ID}}' > "$operation_log_root/engine-id"
 prune_arguments=()
 docker_prune_all_cache_arguments prune_arguments default "${limits[0]}" "${limits[1]}" "${limits[2]}"
 operation_call --effect 'engine BuildKit cache GC' 300 stdio "${engine[@]}" "${prune_arguments[@]}"
