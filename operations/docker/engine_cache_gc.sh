@@ -40,6 +40,19 @@ fi
 
 policy=$(python3 -I -S -B "$root/operations/docker/engine_cache_gc.py" policy "$native_config")
 if [[ $policy == disabled ]]; then exit; fi
+
+# Starting a prune against a missing socket leaves an unresolved operation
+# that blocks later image retirement, even after the engine comes back.
+socket_path=${NMR_SELECTED_DOCKER_ENDPOINT#unix://}
+if [[ ! -S $socket_path ]]; then
+    if [[ -v expected_endpoint && ! -e $socket_path && ! -L $socket_path ]]; then
+        printf 'Skipping scheduled cache collection. Engine socket %q is absent.\n' "$socket_path" >&2
+        exit 0
+    fi
+    printf 'Cannot collect the build cache. Expected a local engine socket at %q.\n' "$socket_path" >&2
+    exit 2
+fi
+
 mapfile -t limits <<< "$policy"
 [[ ${#limits[@]} == 3 ]] || exit 2
 source "$root/operations/docker/adapters/cache_gc.sh"

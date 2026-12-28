@@ -9,6 +9,7 @@ import os
 import pathlib
 import shlex
 import shutil
+import socket
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -173,8 +174,10 @@ class EngineCacheGCTests(unittest.TestCase):
             config.write_text(json.dumps(daemon_policy))
             probe = root / "probe.json"
 
+            socket_path = root / "engine.sock"
+            endpoint = f"unix://{socket_path}"
             with patch.dict(os.environ, {"XDG_DATA_HOME": hub_environment["XDG_DATA_HOME"]}):
-                (_, service_document, _) = unit_files(root, "science", "unix:///tmp/selected-engine.sock", config)
+                (_, service_document, _) = unit_files(root, "science", endpoint, config)
 
             command_line = next(
                 unit_directive.removeprefix("ExecStart=:")
@@ -213,6 +216,18 @@ class EngineCacheGCTests(unittest.TestCase):
                 "NMR_SELECTED_DOCKER_ENDPOINT": "unix:///tmp/unselected.sock",
             }
 
+            for command, environment, expected_status in (
+                (periodic_command, command_environment, 0),
+                (periodic_command[:-3], manual_environment, 2),
+            ):
+                offline = subprocess.run(command, capture_output=True, text=True, env=environment, timeout=15, check=False)
+                self.assertEqual(expected_status, offline.returncode, msg=offline.stderr)
+                self.assertIn(str(socket_path), offline.stderr)
+                self.assertFalse(probe.exists())
+                self.assertFalse(list(root.glob("tmp/*_cache-gc*")))
+
+            engine_socket = self.enterContext(socket.socket(socket.AF_UNIX))
+            engine_socket.bind(str(socket_path))
             for (mode, command, environment) in (
                 ("periodic", periodic_command, command_environment),
                 ("manual", periodic_command[:-3], manual_environment),
@@ -233,7 +248,7 @@ class EngineCacheGCTests(unittest.TestCase):
                     observed = json.loads(probe.read_text())
                     argv = observed["argv"]
 
-                    self.assertEqual("unix:///tmp/selected-engine.sock", argv[argv.index("--host") + 1])
+                    self.assertEqual(endpoint, argv[argv.index("--host") + 1])
                     self.assertEqual("default", argv[argv.index("--builder") + 1])
                     self.assertEqual("10GB", argv[argv.index("--reserved-space") + 1])
                     self.assertEqual("24GB", argv[argv.index("--max-used-space") + 1])

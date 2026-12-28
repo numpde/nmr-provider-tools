@@ -48,6 +48,16 @@ class RunRecoveryTests(unittest.TestCase):
             recovery_run=self.recovery,
         )
 
+    def test_abandoned_cache_collection_unblocks_retirement_without_claiming_a_prune(self) -> None:
+        """A failed cache client can leave its effect unknown after all borrowers retire."""
+        self.abandon()
+        self.original = self.allocate('cache-gc', 'result.json')
+        with self.assertRaisesRegex(RuntimeError, 'unfinished'):
+            work.require_settled_engine_runs(self.checkout, self.endpoint, retirement_run=self.recovery)
+        closed = self.abandon()
+        self.assertEqual('unknown', work.read_record(closed / 'result.json')['original_effect_outcome'])
+        work.require_settled_engine_runs(self.checkout, self.endpoint, retirement_run=self.recovery)
+
     def test_abandoned_build_keeps_admitted_image_for_retirement_only(self) -> None:
         """Interruption after admission grants cleanup authority but never deployment approval."""
         inputs = self.original / 'inputs'
