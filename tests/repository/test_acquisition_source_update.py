@@ -99,18 +99,20 @@ class SourceUpdateTests(unittest.TestCase):
     def test_digest_pinned_images_reuse_native_cache_without_hiding_lookup_or_integrity_failure(self) -> None:
         expected_digest = "sha256:" + "a" * 64
         image_reference = "registry.example/image@" + expected_digest
+        exported_digest = "sha256:" + "d" * 64
 
         for (scenario, lookup_status, observed_digest, expected_error) in (
             ("cached", 0, expected_digest, None),
             ("missing", 1, expected_digest, None),
             ("lookup failure", 125, expected_digest, subprocess.CalledProcessError),
             ("wrong cached digest", 0, "sha256:" + "b" * 64, ValueError),
+            ("registry name in archive", 0, expected_digest, ValueError),
         ):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temporary:
                 output_directory = pathlib.Path(temporary) / "images"
                 native_commands: list[list[str]] = []
 
-                def invoke_podman(command_arguments: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
+                def invoke_podman(command_arguments: list[str], **options: object) -> subprocess.CompletedProcess[str]:
                     native_commands.append(command_arguments)
 
                     if command_arguments[2:4] == ["image", "exists"]:
@@ -126,12 +128,22 @@ class SourceUpdateTests(unittest.TestCase):
 
                         return subprocess.CompletedProcess(command_arguments, 0, stdout=json.dumps([image_metadata]))
 
-                    if command_arguments[2] == "save":
-                        archive_index = json.dumps({"manifests": [{"digest": expected_digest}]}).encode()
+                    if command_arguments[2] == "push":
+                        self.assertEqual(image_reference, command_arguments[-2])
+                        transport, archive_name, archive_reference = command_arguments[-1].split(":", 2)
+                        self.assertEqual("oci-archive", transport)
+                        self.assertEqual("localhost/nmr-provider-tools/input:" + "c" * 64, archive_reference)
+                        if scenario == "registry name in archive":
+                            archive_reference = image_reference
+                        descriptor = {
+                            "digest": exported_digest,
+                            "annotations": {"org.opencontainers.image.ref.name": archive_reference},
+                        }
+                        archive_index = json.dumps({"manifests": [descriptor]}).encode()
                         archive_member = tarfile.TarInfo("index.json")
                         archive_member.size = len(archive_index)
 
-                        with tarfile.open(command_arguments[command_arguments.index("--output") + 1], "w") as archive:
+                        with tarfile.open(options["cwd"] / archive_name, "w") as archive:
                             archive.addfile(archive_member, io.BytesIO(archive_index))
 
                     return subprocess.CompletedProcess(command_arguments, 0)
@@ -154,7 +166,7 @@ class SourceUpdateTests(unittest.TestCase):
                 ):
                     proxy.return_value.__enter__.return_value = 32123
 
-                    with self.assertRaises(expected_error) if expected_error else nullcontext():
+                    with self.assertRaises(expected_error) if expected_error else nullcontext() as failure:
                         self.downloader.main()
 
                     proxy.assert_called_once_with("selected-wlan", dns_servers=("192.0.2.1",))
@@ -168,11 +180,14 @@ class SourceUpdateTests(unittest.TestCase):
                     selection = json.loads((output_directory / "selection.json").read_text())
 
                     self.assertEqual(image_reference, selection[0]["reference"])
-                    self.assertEqual(expected_digest, selection[0]["id"])
+                    self.assertEqual(exported_digest, selection[0]["id"])
                     self.assertTrue((output_directory / selection[0]["archive"]).is_file())
                 else:
                     self.assertFalse((output_directory / "selection.json").exists())
-                    self.assertFalse((output_directory / "0.tar").exists())
+                    if scenario == "registry name in archive":
+                        self.assertIn("archive_reference", str(failure.exception))
+                    else:
+                        self.assertFalse((output_directory / "0.tar").exists())
 
     def test_manifest_distinguishes_record_types_from_unsupported_values(self):
         manifest = self.manifest("1.0.0", self.old)
