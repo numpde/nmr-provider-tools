@@ -644,11 +644,12 @@ DOCKER_CONTEXT=generic NETWORK_INTERFACE=system WHEELHOUSE="$HOME/Downloads/whee
   python3 -I -S -B ../nmr-provider-tools/operations/debian/check.py --diff
 ```
 
-This tests recovery in a new empty pool and compares each lock against signed
-indexes at midnight UTC. It prints the changes and review directory, exits
-nonzero on differences or failed checks, and leaves tracked locks unchanged.
-It needs no desktop, timer or GitHub runner. Use `--replay-only` to test
-recovery alone, without `WHEELHOUSE`.
+`--diff` compares each lock against signed indexes at midnight UTC without
+downloading the locked archives. It prints the changes and review directory
+and exits nonzero on differences or errors. To test recovery instead, replace
+`--diff` with `--replay-only`. Each distinct lock gets an empty temporary pool
+and needs no `WHEELHOUSE`. Neither command writes tracked locks or requires
+a desktop, timer or GitHub runner.
 
 The optional weekly desktop check uses the same comparisons and sends
 notifications for updates. Use host tools 0.17.63 or later in each checkout.
@@ -667,10 +668,10 @@ systemctl --user enable --now provider-debian@{magnet-deploy,nmrpeak-repro,nmrne
 journalctl --user -u provider-debian@magnet-deploy.service
 ```
 
-On Mondays between 09:00 and 09:10 local time, each checkout tests recovery
-in an empty temporary pool and stages one signed selection per distinct Debian
-lock using midnight UTC as the cutoff. Missed runs catch up when the user
-manager starts. Each failed operation gets one retry after a minute. An
+On Mondays between 09:00 and 09:10 local time, each checkout checks for
+updates first, then tests recovery separately for each distinct Debian lock.
+Missed runs catch up when the user manager starts. Each failed operation
+gets one retry after a minute. An
 unavailable archive cannot suppress an update notice. The checker verifies the retained
 lock digests and journals each update before attempting its desktop notification.
 A failed notification leaves other checks running and marks the service failed.

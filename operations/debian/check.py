@@ -119,14 +119,15 @@ def replay(profile: str) -> None:
         ])
 
 
-def main(*, replay_only: bool = False, diff: bool = False) -> int:
+def main(*, only: str | None = None) -> int:
     """Check other locks after a failure and retry only the failed selections once."""
     snapshot = datetime.now(UTC).strftime('%Y%m%dT000000Z')
     compose = Path('compose/images.yaml').read_bytes()
     compose_sha256 = hashlib.sha256(compose).hexdigest()
     owners = lock_owners(compose)
-    tasks = ('replay',) if replay_only else ('replay', 'freshness')
-    pending = [(lock, profile, task) for lock, profile in owners.items() for task in tasks]
+    # Send update notices before testing potentially slow historical mirrors.
+    tasks = (only,) if only else ('freshness', 'replay')
+    pending = [(lock, profile, task) for task in tasks for lock, profile in owners.items()]
     updates_need_attention = False
 
     for attempt in range(2):
@@ -156,7 +157,7 @@ def main(*, replay_only: bool = False, diff: bool = False) -> int:
 
             message = ', '.join(selection)
             print(f'{profile}: {message}', flush=True)
-            if diff:
+            if only == 'freshness':
                 updates_need_attention = True
                 continue
 
@@ -175,14 +176,16 @@ def main(*, replay_only: bool = False, diff: bool = False) -> int:
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--replay-only', action='store_true', help='Check recovery without staging updates or sending desktop notifications.')
-    mode.add_argument('--diff', action='store_true', help='Report updates in the terminal and exit nonzero on changes instead of notifying the desktop.')
-    arguments = parser.parse_args()
+    mode.add_argument('--replay-only', dest='only', action='store_const', const='replay',
+                      help='Check recovery without staging updates or sending desktop notifications.')
+    mode.add_argument('--diff', dest='only', action='store_const', const='freshness',
+                      help='Compare signed selections without replaying archives. Exit nonzero on changes or errors.')
+    only = parser.parse_args().only
     required = ['DOCKER_CONTEXT', 'NETWORK_INTERFACE']
-    if not arguments.replay_only:
+    if not (only == 'replay'):
         required.append('WHEELHOUSE')
     missing = [name for name in required if not os.environ.get(name)]
     if missing:
         parser.error(f'Set {", ".join(missing)} in the environment before checking Debian packages.')
 
-    sys.exit(main(replay_only=arguments.replay_only, diff=arguments.diff))
+    sys.exit(main(only=only))
