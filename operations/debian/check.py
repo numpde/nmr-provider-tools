@@ -119,7 +119,7 @@ def replay(profile: str) -> None:
         ])
 
 
-def main(*, replay_only: bool = False) -> int:
+def main(*, replay_only: bool = False, diff: bool = False) -> int:
     """Check other locks after a failure and retry only the failed selections once."""
     snapshot = datetime.now(UTC).strftime('%Y%m%dT000000Z')
     compose = Path('compose/images.yaml').read_bytes()
@@ -127,7 +127,7 @@ def main(*, replay_only: bool = False) -> int:
     owners = lock_owners(compose)
     tasks = ('replay',) if replay_only else ('replay', 'freshness')
     pending = [(lock, profile, task) for lock, profile in owners.items() for task in tasks]
-    notice_failed = False
+    updates_need_attention = False
 
     for attempt in range(2):
         if not pending:
@@ -136,7 +136,8 @@ def main(*, replay_only: bool = False) -> int:
             time.sleep(60)
 
         for (lock, profile, task) in pending.copy():
-            print(f'Checking {task} for {lock} ({profile})', flush=True)
+            cutoff = f' at {snapshot}' if task == 'freshness' else ''
+            print(f'Checking {task} for {lock} ({profile}){cutoff}', flush=True)
             try:
                 if task == 'replay':
                     replay(profile)
@@ -155,6 +156,10 @@ def main(*, replay_only: bool = False) -> int:
 
             message = ', '.join(selection)
             print(f'{profile}: {message}', flush=True)
+            if diff:
+                updates_need_attention = True
+                continue
+
             try:
                 subprocess.run(
                     ['notify-send', f'Debian updates for {Path.cwd().name} ({profile})', message],
@@ -162,12 +167,22 @@ def main(*, replay_only: bool = False) -> int:
                 )
             except (OSError, subprocess.SubprocessError) as error:
                 print(f'Cannot display Debian updates for {profile}: {error}', file=sys.stderr)
-                notice_failed = True
+                updates_need_attention = True
 
-    return int(bool(pending) or notice_failed)
+    return int(bool(pending) or updates_need_attention)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--replay-only', action='store_true', help='Check recovery without staging updates or sending desktop notifications.')
-    sys.exit(main(replay_only=parser.parse_args().replay_only))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--replay-only', action='store_true', help='Check recovery without staging updates or sending desktop notifications.')
+    mode.add_argument('--diff', action='store_true', help='Report updates in the terminal and exit nonzero on changes instead of notifying the desktop.')
+    arguments = parser.parse_args()
+    required = ['DOCKER_CONTEXT', 'NETWORK_INTERFACE']
+    if not arguments.replay_only:
+        required.append('WHEELHOUSE')
+    missing = [name for name in required if not os.environ.get(name)]
+    if missing:
+        parser.error(f'Set {", ".join(missing)} in the environment before checking Debian packages.')
+
+    sys.exit(main(replay_only=arguments.replay_only, diff=arguments.diff))

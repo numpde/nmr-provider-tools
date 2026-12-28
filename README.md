@@ -624,12 +624,26 @@ To prove recovery after a Debian lock change, run
 This retrieves and verifies every locked Debian archive without fetching
 Python wheels or writing to the normal cache. Use a new directory on each run.
 
-On Mondays and after lock or Compose changes, the Debian workflow checks
-tracked files for direct package URLs and tests recovery on a clean GitHub
-runner. It needs no model artifacts, scientific wheels or desktop access.
-The desktop check also resolves updates against signed package indexes.
+To check every distinct Debian lock locally, use a provider or SDK checkout
+with host tools 0.17.63 or later. Choose an existing local Docker context
+and wheel pool. In a fresh checkout first run `make images/acquire
+DOCKER_CONTEXT=<context> NETWORK_INTERFACE=<device>` to record the pinned
+base images, even if Docker already has them. The example uses a context
+named `generic` and sibling checkouts.
 
-For a weekly desktop check, use host tools 0.17.63 or later in each checkout.
+```sh
+DOCKER_CONTEXT=generic NETWORK_INTERFACE=system WHEELHOUSE="$HOME/Downloads/wheelhouse" \
+  python3 -I -S -B ../nmr-provider-tools/operations/debian/check.py --diff
+```
+
+This tests recovery in a new empty pool and compares each lock against signed
+indexes at midnight UTC. It prints the changes and review directory, exits
+nonzero on differences or failed checks, and leaves tracked locks unchanged.
+It needs no desktop, timer or GitHub runner. Use `--replay-only` to test
+recovery alone, without `WHEELHOUSE`.
+
+The optional weekly desktop check uses the same comparisons and sends
+notifications for updates. Use host tools 0.17.63 or later in each checkout.
 On success, `make --no-print-directory packages/stage` prints the completed
 stage directory on stdout. Progress stays on stderr. Always check the exit status.
 

@@ -6,7 +6,8 @@ import os
 import subprocess
 import tempfile
 import unittest
-from contextlib import chdir
+from contextlib import chdir, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -77,18 +78,28 @@ class DebianUpdatesTests(unittest.TestCase):
 
         return result
 
-    def scan(self, *results) -> int:
+    def scan(self, *results, diff: bool = False) -> int:
         """Supply stable stdout for each stage, independent of human progress messages."""
         self.stages = iter(results)
         self.output.side_effect = self.stage_output
 
-        return check.main()
+        return check.main(diff=diff)
 
     def test_clean_runner_checks_every_distinct_lock_without_resolving_updates(self) -> None:
         self.output.side_effect = self.stage_output
         self.assertEqual(0, check.main(replay_only=True))
         self.assertEqual(2, self.download.call_count)
         self.notice.assert_not_called()
+
+    def test_terminal_comparison_reports_drift_without_a_desktop_or_retry(self) -> None:
+        self.lock['archives']['libexpat1']['version'] = '3'
+        self.candidate.write_text(json.dumps(self.lock))
+        with redirect_stdout(StringIO()) as report:
+            self.assertEqual(1, self.scan(str(self.stage), str(self.stage), diff=True))
+        self.assertIn('libexpat1 2 → 3 (debian-security)', report.getvalue())
+        self.assertIn(str(self.stage), report.getvalue())
+        self.notice.assert_not_called()
+        self.delay.assert_not_called()
 
     def test_unchanged_snapshot_and_shared_lock_are_quiet(self) -> None:
         self.assertEqual(0, self.scan(str(self.stage), str(self.stage)))
