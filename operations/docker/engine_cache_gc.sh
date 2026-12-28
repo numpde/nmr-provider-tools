@@ -10,6 +10,7 @@ unset expected_endpoint
 # the endpoint captured at installation, so context rebinding must be refused.
 case "$action:$#" in
     install:0|run:0)
+        invocation=manual
         target=engine/cache/gc
         if [[ $action == install ]]; then target+=/install; fi
         [[ -v DOCKER_CONTEXT_INPUT_ORIGIN && $DOCKER_CONTEXT_INPUT_ORIGIN == 'command line' \
@@ -21,6 +22,7 @@ case "$action:$#" in
         native_config=$ENGINE_CONFIG_INPUT
         ;;
     run:3)
+        invocation=scheduled
         export DOCKER_CONTEXT_INPUT_ORIGIN='command line' DOCKER_CONTEXT_INPUT=$1
         expected_endpoint=$2 native_config=$3
         ;;
@@ -38,20 +40,9 @@ if [[ $action == install ]]; then
         "$DOCKER_CONTEXT_INPUT" "$NMR_SELECTED_DOCKER_ENDPOINT" "$native_config"
 fi
 
-policy=$(python3 -I -S -B "$root/operations/docker/engine_cache_gc.py" policy "$native_config")
-if [[ $policy == disabled ]]; then exit; fi
-
-# Starting a prune against a missing socket leaves an unresolved operation
-# that blocks later image retirement, even after the engine comes back.
-socket_path=${NMR_SELECTED_DOCKER_ENDPOINT#unix://}
-if [[ ! -S $socket_path ]]; then
-    if [[ -v expected_endpoint && ! -e $socket_path && ! -L $socket_path ]]; then
-        printf 'Skipping scheduled cache collection. Engine socket %q is absent.\n' "$socket_path" >&2
-        exit 0
-    fi
-    printf 'Cannot collect the build cache. Expected a local engine socket at %q.\n' "$socket_path" >&2
-    exit 2
-fi
+policy=$(python3 -I -S -B "$root/operations/docker/engine_cache_gc.py" \
+    "$invocation" "$native_config" "${NMR_SELECTED_DOCKER_ENDPOINT#unix://}")
+if [[ $policy == disabled || $policy == offline ]]; then exit 0; fi
 
 mapfile -t limits <<< "$policy"
 [[ ${#limits[@]} == 3 ]] || exit 2

@@ -222,12 +222,12 @@ def install(root, context, endpoint, daemon_config_path):
             check=True,
             timeout=30,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as activation_failure:
         raise RuntimeError(
             "Native GC settings were saved, but timer installation or activation "
-            "could not be confirmed. Inspect the user timer and retry installation; "
-            "no engine was restarted."
-        ) from None
+            f"could not be confirmed ({activation_failure!s}). Inspect the user timer and retry installation. "
+            "No engine was restarted."
+        ) from activation_failure
 
     print(
         f"Installed {timer_unit=}. Native GC thresholds are read each run. "
@@ -235,39 +235,45 @@ def install(root, context, endpoint, daemon_config_path):
     )
 
 
+def collection_policy(daemon_config_path, socket_path, *, scheduled):
+    """Check the socket before recording a prune whose outcome could remain unknown."""
+    (_, daemon_configuration) = native_config(daemon_config_path)
+    thresholds = limits(daemon_configuration)
+    if thresholds is None:
+        return "disabled"
+
+    try:
+        socket_mode = socket_path.stat().st_mode
+    except FileNotFoundError:
+        if scheduled and not socket_path.is_symlink():
+            print(f"Skipping scheduled cache collection. Engine socket {socket_path!s} is absent.", file=sys.stderr)
+            return "offline"
+        raise
+
+    if not stat.S_ISSOCK(socket_mode):
+        raise ValueError(f"Expected a local engine socket at {socket_path!s}")
+    return "\n".join(thresholds)
+
+
 def main():
     try:
-        if (sys.argv[1:2] == ["policy"]) and (len(sys.argv) == 3):
-            (_, daemon_configuration) = native_config(pathlib.Path(sys.argv[2]))
-            thresholds = limits(daemon_configuration)
-
-            if thresholds is None:
-                print("disabled")
-            else:
-                print("\n".join(thresholds))
+        if (len(sys.argv) == 4) and sys.argv[1] in ("manual", "scheduled"):
+            print(collection_policy(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), scheduled=sys.argv[1] == "scheduled"))
         elif (sys.argv[1:2] == ["install"]) and (len(sys.argv) == 6):
             (root, context, endpoint, config) = sys.argv[2:]
 
             install(pathlib.Path(root), context, endpoint, pathlib.Path(config))
         else:
             raise ValueError(
-                f"{reprlib.repr(sys.argv[1:])=} should select 'policy <daemon.json>' or "
+                f"{reprlib.repr(sys.argv[1:])=} should select 'manual|scheduled <daemon.json> <socket>' or "
                 f"'install <root> <context> <endpoint> <daemon.json>'; use the maintained cache-GC target"
             )
 
         return 0
     # silent-defaults: allow-exception-outcome -- Failed installation exits with failure; proof=tests/repository/test_checker_cache_gc.py::EngineCacheGCTests.test_timer_failure_reports_saved_native_policy
-    except (TypeError, ValueError, RuntimeError) as failure:
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError, RuntimeError) as failure:
         # diagnostic-flow: allow-exception-text-flattening -- Final local operator stderr retains native configuration and timer context, without an API/model recipient; proof=tests/repository/test_checker_cache_gc.py::EngineCacheGCTests.test_timer_failure_reports_saved_native_policy
-        print(f"Cannot configure/run engine cache GC: {failure=!s}", file=sys.stderr)
-
-        return 2
-    # silent-defaults: allow-exception-outcome -- Host command/config failure exits unsuccessfully; proof=tests/repository/test_checker_cache_gc.py::EngineCacheGCTests.test_invalid_dockerd_candidate_never_replaces_native_json_or_installs_timer
-    except (OSError, subprocess.SubprocessError, AttributeError, KeyError):
-        print(
-            "Cannot configure/run engine cache GC: a required file or command failed; inspect the native config and user timer. No engine restart was requested.",
-            file=sys.stderr,
-        )
+        print(f"Engine cache GC failed. {failure!s}", file=sys.stderr)
 
         return 2
 

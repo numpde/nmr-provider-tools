@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from operations.docker.engine_cache_gc import configured, install, limits, native_config, unit_files
+from operations.docker.engine_cache_gc import collection_policy, configured, install, limits, native_config, unit_files
 from tests.repository.fixtures.hub import issued_hub
 from tests.repository.quality.sources import ROOT
 
@@ -135,10 +135,19 @@ class EngineCacheGCTests(unittest.TestCase):
                     failure,
                 ],
             ):
-                with self.assertRaisesRegex(RuntimeError, "settings were saved.*activation could not be confirmed"):
+                with self.assertRaisesRegex(RuntimeError, "settings were saved.*activation could not be confirmed") as rejected:
                     install(root, "science", "unix:///tmp/engine.sock", config)
 
+            self.assertIs(failure, rejected.exception.__cause__)
+            self.assertIn("daemon-reload", str(rejected.exception))
             self.assertEqual(["10GB", "32GB", "20GB"], limits(json.loads(config.read_text())))
+
+    def test_malformed_socket_parent_is_not_an_offline_engine(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = pathlib.Path(directory) / "daemon.json"
+            config.write_text(json.dumps(configured({})))
+            with self.assertRaises(NotADirectoryError):
+                collection_policy(config, config / "docker.sock", scheduled=True)
 
     def test_manual_and_periodic_runs_share_engine_selection_and_native_limits(self):
         with tempfile.TemporaryDirectory() as directory:

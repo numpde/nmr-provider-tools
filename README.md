@@ -225,6 +225,14 @@ Wheelhouse executable. The request keeps the release pin alongside the
 operation's observations and logs. Failed or unfinished operations keep their
 copies for diagnosis and recovery.
 
+Scheduled BuildKit collection logs a skip in the user journal when the
+selected engine socket is absent. A successful timer run alone does not
+prove that Docker pruned anything. Manual collection requires the socket.
+If a collection is interrupted, restore the original engine and run
+`make operations/reconcile DOCKER_CONTEXT=<context> RUN=<dated .in-progress name>`.
+The context must still select the original socket path. Reconciliation
+checks owners and borrowers, keeps the logs and leaves the prune result unknown.
+
 For builds using the repository root, the SDK records the Dockerfile and
 its active ignore file. A Dockerfile-specific ignore file takes precedence.
 If the first rule excludes everything (`*` or `**`) and every exception
