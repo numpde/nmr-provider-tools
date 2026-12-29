@@ -37,6 +37,26 @@ pages were pinned to c0dbe27d. The SDK wheel hash matched the local release
 artifact. The ordinary offline build checked the lock before installation.
 The separate packages/check command is useful for a cache audit.
 
+A clone with its own image name, empty tool store and empty wheel cache
+ran setup through test in 66 s. The engine already had base layers.
+Both tests passed. Repeating just the last step took 10 s without a
+wheelhouse or worker count argument. These are observations on one host.
+
+    make -j1 hub/setup images/acquire packages/tool packages/acquire build test \
+        DOCKER_CONTEXT="$engine" NETWORK_INTERFACE="$device" WHEELHOUSE="$pool" \
+        PROFILE=provider TEST_SUITE=provider TEST_WORKERS=1
+    make test DOCKER_CONTEXT="$engine" PROFILE=provider TEST_SUITE=provider
+
+Three negative controls used the clone and a private copy of its cache.
+
+* Changing only the SDK requirement to 0.17.64 blocked the build on the
+  stale lock. Test rejected the retained images and named the changed file.
+* An uncommitted edit in model/main.py also blocked test.
+* Appending bytes to the selected SDK wheel stopped build before the image
+  ID changed. The check log gave the filename, URL and both digests.
+  Acquisition refused the same file. After isolating that one damaged
+  copy, packages/acquire restored the locked bytes and build passed.
+
 What the examples prove
 -----------------------
 
@@ -50,6 +70,13 @@ the real process supervisor, SDK discovery, Attempt lifecycle and scientific
 operation. JobApi and RecordingDelivery stood in for the remote API and
 local outbox. The input [3,4,0,0] produced pattern-a in the encoded COMPLETE
 body. The service withdrew its offering, settled and released the claim.
+
+Then prepare_job_service and serve_provider ran with one Attempt slot.
+An injected JSON decoding exception produced preparation_failed without
+the input marker in the failure body. The next Job produced pattern-a.
+The worker exited cleanly, released scratch and a successor acquired the
+same lifetime directory. The SDK also refused group-writable service TOML
+(0664). The passing trial staged a private copy (0600).
 
 The same matcher can run direct calls on its default thread backend.
 Passing that host to JobOffering failed before Hello. JobService checks

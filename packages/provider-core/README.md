@@ -1513,8 +1513,11 @@ No separate fixture redistribution-rights verification is claimed here.
 `JobService` runs API discovery, aggregate availability announcements,
 AttemptController execution, result handoff, and shutdown for a tuple of
 `JobOffering` declarations. Each declaration associates its public
-`AnalysisOffering` with an already-started host, consumer/generation identity,
-and `AnalysisSession` factory. Several offerings may share one host and select
+`AnalysisOffering` with an already-started `ProcessExecutionHost`,
+consumer/generation identity and `AnalysisSession` factory. The service
+monitors worker exit through `observe_exit()`. An example using
+`InProcessExecutionHost` for direct calls must switch to a supervised
+process before serving Jobs. Several offerings may share one host and select
 different methods on its hosted contribution. `LiveAttemptLimits` bounds active
 and held claims, control bytes, declared input bytes, and reserved report bytes.
 Admission commits a claim before another job can start; discovery retains its
