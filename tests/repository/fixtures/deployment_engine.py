@@ -33,7 +33,9 @@ if port == 'git':
     arguments = arguments[len(prefix):]
     sources = json.loads(os.environ['TEST_SOURCES'])
 
-    for name in ('compose/images.yaml', 'hub/release.json'):
+    for name in ('compose/images.yaml', 'hub/release.json', 'provider.toml'):
+        if not (root / name).is_file():
+            continue
         sources.setdefault(name, (root / name).read_text())
 
     blobs = {
@@ -260,6 +262,8 @@ if args[0] == 'compose':
             for (index, argument) in enumerate(args):
                 if argument == '-f':
                     override = json.loads(pathlib.Path(args[index + 1]).read_text())
+
+                    applied.setdefault('configs', {}).update(override.get('configs', {}))
 
                     for (role, changes) in override['services'].items():
                         for (key, value) in changes.items():

@@ -224,7 +224,7 @@ deployment_run() {
         image_select_deployment
         mapfile -d '' -t references < "$run/inputs/deployment-images.argv"
         deployment_images "$run/inputs/image-facts.json" "${references[@]}"
-        _deployment_intent startup-probes
+        _deployment_intent startup-probes --root "$root"
         deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
         mapfile -d '' -t startup_probes < "$run/inputs/startup-probes.argv"
         for probe in "${startup_probes[@]}"; do deployment_probe "$probe"; done
@@ -234,7 +234,7 @@ deployment_run() {
             exit 0
         fi
         _deployment_intent prepare
-        compose+=(-f "$run/inputs/images.override.json" -f "$run/inputs/intent.override.json")
+        compose+=(-f "$run/inputs/images.override.json" -f "$run/inputs/configuration.override.json" -f "$run/inputs/intent.override.json")
     fi
 
     _deployment_snapshot before

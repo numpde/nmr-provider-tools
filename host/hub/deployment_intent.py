@@ -6,16 +6,24 @@ this does not infer their contents or promise a model reload from Compose up.
 """
 
 import argparse
+import errno
 import hashlib
 import json
+import os
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
+from acquisition_tool.context import materialize_git, resolve_context_path
+from acquisition_tool.source_update import host_directory
+from hub import artifacts
 from hub.deployment import (
     inspected_containers,
     observed_service_images,
     provider_config_warning,
     resource_annotations,
+    service_file_binding,
     service_labels,
     service_probe,
     write_argv,
@@ -39,6 +47,114 @@ def digest(value: object) -> str:
         )
         .hexdigest()
     )
+
+
+def _configuration_snapshot(checkout_root: Path, revision: str, selectors: set[str]) -> Path:
+    """Publish once per distinct set of committed public settings, outside the checkout."""
+    configuration_store = host_directory(create=True) / 'configurations'
+
+    if configuration_store.is_relative_to(checkout_root) or ('$' in str(configuration_store)):
+        raise ValueError(f'Cannot bind configuration from {configuration_store}: use an external XDG_DATA_HOME without Compose interpolation')
+
+    private_mode = 0o700
+
+    configuration_store.mkdir(mode=private_mode, exist_ok=True)
+    store_metadata = configuration_store.lstat()
+
+    if not (stat.S_ISDIR(store_metadata.st_mode) and (store_metadata.st_uid == os.getuid()) and (stat.S_IMODE(store_metadata.st_mode) == private_mode)):
+        raise ValueError(f'Cannot stage configuration in {configuration_store}: expected a private operator-owned directory')
+
+    with tempfile.TemporaryDirectory(dir=configuration_store) as staging_directory:
+        staged_settings = Path(staging_directory) / 'settings'
+
+        file_inventory = materialize_git(
+            repository_root=checkout_root,
+            source_revision=revision,
+            capture_directory=staged_settings,
+            source_selectors=sorted(selectors),
+        )
+
+        if not all((entry['mode'] == '100644') for entry in file_inventory):
+            raise ValueError('Deployment configuration must contain only committed, non-executable regular files')
+
+        # Check names without reading untracked files. Git would silently
+        # omit a local override from an otherwise valid directory grant.
+        granted_directories = {
+            parent
+            for entry in file_inventory
+            for parent in Path(entry['path']).parents
+            if any(parent.is_relative_to(selector) for selector in selectors)
+        }
+
+        for directory in granted_directories:
+            source = checkout_root / directory
+
+            committed_names = {child.name for child in (staged_settings / directory).iterdir()}
+            checkout_names = {child.name for child in source.iterdir()}
+
+            if not (committed_names == checkout_names):
+                raise ValueError(f'Configuration files in {source} differ from Git. Commit settings and keep secrets outside the grant.')
+
+        published_settings = configuration_store / digest(file_inventory)
+
+        if not os.path.lexists(published_settings):
+            try:
+                return staged_settings.rename(published_settings)
+            except OSError as cause:
+                # A concurrent checkout may have published identical content.
+                if not (cause.errno in (errno.EEXIST, errno.ENOTEMPTY)):
+                    raise
+
+        if not (artifacts.tree_inputs(published_settings) == artifacts.tree_inputs(staged_settings)):
+            raise ValueError(f'Cannot reuse damaged configuration at {published_settings}')
+
+        return published_settings
+
+
+def capture_configuration(rendered: dict, *, checkout_root: Path, revision: str) -> dict:
+    """Give admission and Compose the same public settings. Keep external grants in place."""
+    provider = rendered['services'].get('provider', {})
+    descriptor = status_request(service_labels(provider).get(STATUS_LABEL))
+    config_path = descriptor.get('provider', {}).get('config')
+    overrides = {'services': {}}
+    checkout_grants = []
+
+    if config_path:
+        (source, _) = service_file_binding(rendered, 'provider', config_path)
+
+        for mount in provider.get('volumes', []):
+            if (
+                (mount.get('type') == 'bind') and
+                Path(config_path).is_relative_to(mount['target']) and
+                source.is_relative_to(checkout_root)
+            ):
+                overrides['services'].setdefault('provider', {}).setdefault('volumes', []).append(mount)
+                checkout_grants.append((mount, 'source'))
+
+    for (name, definition) in rendered.get('configs', {}).items():
+        if 'file' not in definition:
+            continue
+
+        source = Path(definition['file'])
+
+        if source.is_relative_to(checkout_root) and not source.is_relative_to(checkout_root / 'secrets'):
+            overrides.setdefault('configs', {})[name] = definition
+
+            checkout_grants.append((definition, 'file'))
+
+    if checkout_grants:
+        selectors = [resolve_context_path(checkout_root, grant[field]) for (grant, field) in checkout_grants]
+
+        for selector in selectors:
+            if (selector == '.') or (Path(selector).parts[0] == 'secrets') or ('$' in selector):
+                raise ValueError(f'Cannot bind {selector=}: select public settings outside secrets without Compose interpolation')
+
+        captured = _configuration_snapshot(checkout_root, revision, set(selectors))
+
+        for ((grant, field), selector) in zip(checkout_grants, selectors, strict=True):
+            grant[field] = str(captured / selector)
+
+    return overrides
 
 
 def startup_requests(rendered: dict) -> dict:
@@ -414,6 +530,15 @@ def main() -> None:
 
     match arguments.action:
         case 'startup-probes':
+            inputs = arguments.run / 'inputs'
+            rendered = read_record(inputs / 'rendered.json')
+            overrides = capture_configuration(
+                rendered,
+                checkout_root=arguments.root,
+                revision=read_record(inputs / 'request.json')['revision'],
+            )
+            write_record(inputs / 'configuration.override.json', overrides)
+            write_record(inputs / 'rendered.json', rendered)
             startup_probes(arguments.run)
         case 'prepare':
             prepare(arguments.run)

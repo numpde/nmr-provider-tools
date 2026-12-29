@@ -237,7 +237,9 @@ printf 'unreachable\n' > "$root/after-owner"
         replacement.write_text('[provider]\n'
             'revision = 2\n')
 
+        previous = Path(read_record(self.root / 'project.applied.json')['configs']['provider']['file'])
         replacement.replace(self.root / 'provider.toml')
+        self.assertEqual('[provider]\n', previous.read_text())
         self.reset_commands()
         changed = self.execute()
 
@@ -394,12 +396,16 @@ printf 'unreachable\n' > "$root/after-owner"
 
         self.assertEqual(self.published_image, read_record(override)['services']['provider']['image'])
 
+        active = Path(read_record(self.root / 'project.applied.json')['configs']['provider']['file'])
+        self.assertFalse(active.is_relative_to(self.root))
+        self.assertEqual('[provider]\n', active.read_text())
+
         for command in creates:
             self.assertIn(self.published_image, command)
             self.assertEqual('none', command[command.index('--network') + 1])
             self.assertEqual('65532:65532', command[command.index('--user') + 1])
             self.assertIn('--read-only', command)
-            self.assertIn(f'type=bind,src={self.root}/provider.toml,dst=/config.toml,readonly', command)
+            self.assertIn(f'type=bind,src={active},dst=/config.toml,readonly', command)
 
         self.assertLess(commands.index(creates[-1]), commands.index(stop))
         self.assertEqual('success', json.loads((self.run_directory() / 'deployment.json').read_text())['outcome'])
@@ -558,11 +564,16 @@ printf 'unreachable\n' > "$root/after-owner"
 
         self.assertEqual(3, len(workers))
 
+        qualification_run = next((self.root / 'tmp').glob('*_inspection'))
+        admitted = Path(read_record(qualification_run / 'inputs/rendered.json')['configs']['provider']['file'])
+        self.assertFalse(admitted.is_relative_to(self.root))
+        self.assertEqual('[provider]\n', admitted.read_text())
+
         for worker in workers:
             self.assertIn(self.published_image, worker)
             self.assertEqual('none', worker[worker.index('--network') + 1])
             self.assertEqual('65532:65532', worker[worker.index('--user') + 1])
-            self.assertIn(f'type=bind,src={self.root}/provider.toml,dst=/config.toml,readonly', worker)
+            self.assertIn(f'type=bind,src={admitted},dst=/config.toml,readonly', worker)
 
         self.assertFalse(
             any(
@@ -579,7 +590,6 @@ printf 'unreachable\n' > "$root/after-owner"
         )
 
         self.assertFalse(any((self.root / 'engine-workers').glob('*.json')))
-        qualification_run = next((self.root / 'tmp').glob('*_inspection'))
         receipt = read_record(qualification_run / 'deployment.json')
 
         self.assertEqual('qualify', receipt['operation'])

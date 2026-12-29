@@ -1,5 +1,7 @@
 """Deployment shortcuts require current, complete per-service evidence."""
 
+from copy import deepcopy
+import os
 from contextlib import redirect_stderr
 from io import StringIO
 import json
@@ -340,3 +342,93 @@ class DeploymentIntentTests(unittest.TestCase):
         self.assertEqual(b'', (self.run / 'inputs/startup-probes.argv').read_bytes())
         self.assertEqual('ValueError', read_record(self.run / 'inputs/startup-plan.json')['provider']['unavailable'])
         self.assertIsNone(deployment_intent.prepare(self.run)['services']['provider']['intent'])
+
+
+class ConfigurationActivationTests(unittest.TestCase):
+    """Use the declared grants and committed blobs across checkout changes."""
+
+    def setUp(self) -> None:
+        self.checkout = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, XDG_DATA_HOME=str(self.store)))
+        self.source = self.checkout / 'deployments/production/config'
+        self.source.mkdir(parents=True)
+        self.settings = self.source / 'provider.toml'
+        self.settings.write_text('workers = 1\n')
+        (self.source / 'implementations').mkdir()
+        (self.source / 'implementations/model.toml').write_text('limit = 4\n')
+        self.revision = 'a' * 40
+        self.committed = self.enterContext(patch('acquisition_tool.context._committed_source_objects'))
+        self.commit_settings()
+        self.grants = {
+            'services': {
+                'provider': {
+                    'volumes': [
+                        {'type': 'bind', 'source': str(self.source), 'target': '/config', 'read_only': True},
+                        {'type': 'bind', 'source': '/credentials', 'target': '/run/private', 'read_only': True},
+                    ],
+                    'labels': {deployment_intent.STATUS_LABEL: json.dumps({'provider': {'config': '/config/provider.toml'}})},
+                },
+                'worker': {'configs': [{'source': 'worker', 'target': '/worker.toml'}]},
+            },
+            'configs': {'worker': {'file': str(self.settings)}},
+            'secrets': {'signing': {'file': str(self.checkout / 'secrets/key')}},
+        }
+
+    def commit_settings(self) -> None:
+        """Only Git transport is absent from the isolated repository checker."""
+        self.committed.return_value = ([
+            (path.relative_to(self.checkout), '100644', path.read_bytes())
+            for path in sorted(self.source.rglob('*.toml'))
+        ], [])
+
+    def capture(self) -> dict:
+        rendered = deepcopy(self.grants)
+        overrides = deployment_intent.capture_configuration(
+            rendered, checkout_root=self.checkout, revision=self.revision,
+        )
+        self.assertNotIn('secrets', overrides)
+        self.assertEqual(self.grants['services']['provider']['volumes'][1], rendered['services']['provider']['volumes'][1])
+        self.assertEqual(rendered['services']['provider']['volumes'][:1], overrides['services']['provider']['volumes'])
+        self.assertEqual(rendered['configs'], overrides['configs'])
+        return overrides
+
+    def test_pull_and_rollback_preserve_the_mount_used_by_running_and_restarted_roles(self) -> None:
+        original = self.capture()
+        active = Path(original['services']['provider']['volumes'][0]['source'])
+        worker = Path(original['configs']['worker']['file'])
+        first_generation = active.stat().st_ino
+        previous = self.settings.read_bytes()
+        self.settings.write_text('workers = 2\n')
+        with self.assertRaisesRegex(ValueError, 'differs from commit'):
+            self.capture()
+        self.commit_settings()
+        changed = self.capture()
+        self.assertNotEqual(original, changed)
+        self.settings.unlink()
+        self.settings.symlink_to('/absent')
+        with self.assertRaises((OSError, ValueError)):
+            self.capture()
+        self.assertEqual('workers = 1\n', (active / 'provider.toml').read_text())
+        self.assertEqual('workers = 1\n', worker.read_text())
+        self.assertEqual('limit = 4\n', (active / 'implementations/model.toml').read_text())
+        self.settings.unlink()
+        self.settings.write_bytes(previous)
+        self.commit_settings()
+        self.settings.chmod(0o664)
+        self.assertEqual(original, self.capture())
+        self.assertEqual(first_generation, active.stat().st_ino)
+        self.assertEqual(0o644, worker.stat().st_mode & 0o777)
+
+    def test_damaged_generation_cannot_be_repaired_under_a_live_mount(self) -> None:
+        original = self.capture()
+        active = Path(original['services']['provider']['volumes'][0]['source'])
+        (active / 'provider.toml').write_text('workers = 999\n')
+        with self.assertRaisesRegex(ValueError, 'configuration'):
+            self.capture()
+        self.assertEqual('workers = 999\n', (active / 'provider.toml').read_text())
+
+    def test_untracked_override_cannot_disappear_from_a_directory_grant(self) -> None:
+        (self.source / 'local.toml').write_text('workers = 77\n')
+        with self.assertRaisesRegex(ValueError, 'differ from Git'):
+            self.capture()

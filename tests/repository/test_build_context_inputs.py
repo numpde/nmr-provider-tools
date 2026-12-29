@@ -9,7 +9,7 @@ from tools.container_guard import require_container
 
 require_container()
 
-from hub import image_build  # ruffer: ignore[ruff-E402] -- Container admission.
+from hub import artifacts, image_build  # ruffer: ignore[ruff-E402] -- Container admission.
 
 
 class BuildContextInputsTests(unittest.TestCase):
@@ -20,20 +20,20 @@ class BuildContextInputsTests(unittest.TestCase):
 
             source.write_text('SOURCE = True\n')
             source.chmod(0o644)
-            original = image_build._build_context_inputs(context)
+            original = artifacts.tree_inputs(context)
 
             source.chmod(0o600)
 
-            self.assertNotEqual(original, image_build._build_context_inputs(context))
+            self.assertNotEqual(original, artifacts.tree_inputs(context))
             source.chmod(0o644)
             empty = context / 'empty'
 
             empty.mkdir()
-            with_empty = image_build._build_context_inputs(context)
+            with_empty = artifacts.tree_inputs(context)
 
             self.assertNotEqual(original, with_empty)
             empty.chmod(0o700 if (empty.stat().st_mode & 0o777) != 0o700 else 0o755)
-            self.assertNotEqual(with_empty, image_build._build_context_inputs(context))
+            self.assertNotEqual(with_empty, artifacts.tree_inputs(context))
 
     def test_links_and_unreadable_directory_inventories_fail_at_their_owner(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -49,19 +49,19 @@ class BuildContextInputsTests(unittest.TestCase):
             link.symlink_to(outside, target_is_directory=True)
 
             with self.assertRaisesRegex(ValueError, 'links are not captured inputs'):
-                image_build._build_context_inputs(context)
+                artifacts.tree_inputs(context)
 
             link.unlink()
             failure = PermissionError('Cannot enumerate this context.')
 
-            with patch.object(image_build.os, 'scandir', autospec=True, side_effect=failure):
+            with patch.object(artifacts.os, 'scandir', autospec=True, side_effect=failure):
                 with self.assertRaises(PermissionError) as refused:
-                    image_build._build_context_inputs(context)
+                    artifacts.tree_inputs(context)
 
             self.assertIs(failure, refused.exception)
 
             with self.assertRaises(FileNotFoundError):
-                image_build._build_context_inputs(root / 'absent')
+                artifacts.tree_inputs(root / 'absent')
 
     def test_authenticated_sdk_contexts_reject_escape_and_keep_subtree_identity(self) -> None:
         with TemporaryDirectory() as temporary:

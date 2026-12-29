@@ -126,7 +126,7 @@ def inspected_containers(*, inventory: str, observations: str, id_field: str) ->
     return observed_containers
 
 
-def _service_file_binding(rendered, role, container_path):
+def service_file_binding(rendered, role, container_path):
     """Map one container file to its unique, declared read-only host source.
 
     This only projects rendered Compose grants. It does not inspect host files,
@@ -222,7 +222,7 @@ def _service_file_binding(rendered, role, container_path):
 
 def resolve_service_file(rendered, role, container_path):
     """Project the unique host path without inspecting or following host files."""
-    (source, suffix) = _service_file_binding(rendered, role, container_path)
+    (source, suffix) = service_file_binding(rendered, role, container_path)
 
     return source / suffix if suffix is not None else source
 
@@ -242,7 +242,7 @@ def read_service_file(rendered, role, container_path, *, maximum_bytes):
     if maximum_bytes < 1:
         raise ValueError(f'{context}: {maximum_bytes=} must be positive to bound captured bytes')
 
-    (source, suffix) = _service_file_binding(rendered, role, container_path)
+    (source, suffix) = service_file_binding(rendered, role, container_path)
 
     try:
         with ExitStack() as directories:

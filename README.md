@@ -485,6 +485,20 @@ and startup files match. It checks declared healthchecks. `make status` checks
 API connectivity and worker readiness separately, so a transient remote
 outage alone cannot trigger a deployment restart.
 
+Commit public deployment settings before `make qualify` or `make up`.
+Both commands probe the committed provider configuration directory and
+checkout-backed Compose configs from a private, content-addressed copy in
+`${XDG_DATA_HOME:-$HOME/.local/share}/hub/configurations/`. Keep credentials
+and local CA files in their separate grants. Uncommitted settings or extra
+files in that directory stop admission before any service is drained.
+
+After the first successful `up` with this tooling, pulling changes leaves
+those mounts unchanged, including on container restart. To roll back, restore
+the previous settings in Git and repeat `make up`. Retain the snapshot store
+while containers reference it. Identical settings reuse the same files.
+After a partial Compose failure inspect `make status` before retrying or
+restoring the previous revision. Compose can replace services individually.
+
 Startup identities run offline under the service's ordinary UID and file grants;
 they retain hashes, never credential contents. The configuration snapshot owns
 its backend revision. Unsupported fingerprint grants disable the shortcut and

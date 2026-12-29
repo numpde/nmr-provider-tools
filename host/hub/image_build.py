@@ -11,7 +11,6 @@ import os
 import re
 import reprlib
 import shlex
-import stat
 import sys
 from copy import deepcopy
 from pathlib import Path, PurePosixPath
@@ -42,7 +41,6 @@ from acquisition_tool.context import (
     materialize_git,
     materialize_gitlink,
     materialize_checkout,
-    open_regular_file,
     read_regular_file,
     resolve_context_path,
     source_git,
@@ -1078,44 +1076,6 @@ def _rebase_build_target(
     return semantic_target
 
 
-def _build_context_inputs(directory: Path) -> dict[str, dict[str, str | int]]:
-    """Inventory every context node without following links or hiding walk errors."""
-    inventory = {}
-    pending_directories = [directory]
-
-    while pending_directories:
-        parent = pending_directories.pop()
-        parent_metadata = parent.lstat()
-
-        if not stat.S_ISDIR(parent_metadata.st_mode):
-            raise ValueError(f'Cannot compare build context {parent=}: it must be a real directory')
-
-        inventory[parent.relative_to(directory).as_posix()] = {
-            'kind': 'directory',
-            'mode': stat.S_IMODE(parent_metadata.st_mode),
-        }
-
-        with os.scandir(parent) as entries:
-            for entry in entries:
-                path = Path(entry.path)
-
-                if entry.is_symlink():
-                    raise ValueError(f'Cannot compare build context {path=}: links are not captured inputs')
-
-                if entry.is_dir(follow_symlinks=False):
-                    pending_directories.append(path)
-                    continue
-
-                with open_regular_file(path) as stream:
-                    inventory[path.relative_to(directory).as_posix()] = {
-                        'kind': 'file',
-                        'sha256': hashlib.file_digest(stream, 'sha256').hexdigest(),
-                        'mode': stat.S_IMODE(os.fstat(stream.fileno()).st_mode),
-                    }
-
-    return inventory
-
-
 def _shared_build_inputs(
     plan_inputs: Path,
     targets: dict[str, Any],
@@ -1153,7 +1113,7 @@ def _shared_build_inputs(
 
             if context.is_relative_to(plan_inputs / 'hub'):
                 relative_context = resolve_context_path(hub_inputs, context.relative_to(plan_inputs / 'hub').as_posix())
-                contexts.setdefault(name, {})[context_name] = _build_context_inputs(hub_inputs / relative_context)
+                contexts.setdefault(name, {})[context_name] = artifacts.tree_inputs(hub_inputs / relative_context)
 
     shared_inputs = {'recipes': recipes, 'contexts': contexts}
 
@@ -1298,7 +1258,7 @@ def _replay_producer_inputs(
         if not (current_borrowed.is_dir() and prior_borrowed.is_dir()):
             raise ValueError(f'Cannot select borrowed build context {context_name}: its retained producer directory is absent')
 
-        if _build_context_inputs(current_borrowed) != _build_context_inputs(prior_borrowed):
+        if artifacts.tree_inputs(current_borrowed) != artifacts.tree_inputs(prior_borrowed):
             return False
 
         replayed_target['contexts'][context_name] = str(prior_borrowed)
