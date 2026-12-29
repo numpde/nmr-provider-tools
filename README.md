@@ -479,6 +479,11 @@ under `tmp/` and stops before service inventory or changes. Its offline probes
 publish no Hello and run no Jobs. Model correctness and live API acceptance
 require separate checks. `make config` only renders Compose.
 
+If qualification fails, open the printed operation directory. Look in
+`logs/<probe>.stderr` for Docker errors, including missing device grants.
+These can occur before a container produces any `logs/worker-N/` output.
+The arguments and logs are private to the operation.
+
 To drain one provider, run `make down DEPLOYMENT=<name> DOCKER_CONTEXT=<context>`
 in its checkout. A replacement through `make up` drains it automatically.
 With separate admission and execution events, SIGTERM stops new claims and
@@ -491,7 +496,9 @@ profile. The operation keeps this report in `logs/image-selection.log`.
 Repeat the deployment build above, then retry the original command.
 Older bootstraps require one `make build PROFILE=<profile>` per miss.
 A matching record still needs engine inspection and startup checks.
-Unreadable inputs or corrupt evidence stop selection immediately.
+Unreadable inputs or corrupt evidence stop selection immediately. If the
+selector reports a SHA-256 mismatch, preserve the named file and the
+same build's `inputs/request.json` together for diagnosis.
 
 If a project includes an undeclared service, both `up` and `down` stop
 before draining the provider. Use `make status` to identify the container

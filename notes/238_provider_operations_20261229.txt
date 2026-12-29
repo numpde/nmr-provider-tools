@@ -5,11 +5,14 @@ Build the profiles selected by the deployment. Keep network acquisition
 and service activation explicit. Let the existing selector decide which
 images are current, using the same inputs it checks before deployment.
 
-Implemented in nmr-provider-tools from 54cc064b through 625cce24.
-This records source changes and local checks. No release or rollout
-was performed. A checkout needs updated host tools and bootstrap to
-use the deployment build. The Hello observation also needs an updated
-runtime. See README.md for current commands and note 237 for enrollment.
+Published provider-core 0.17.66 and host tools through 0.17.68.
+All seven provider repositories pin those versions. The production
+containers are still on earlier versions. See the final section for
+per-provider results and remaining checks. README.md has current
+commands and note 237 covers enrollment.
+
+The initial implementation ran from 54cc064b through 625cce24.
+The checks below are historical at the stated revisions.
 
 Operator workflow
 -----------------
@@ -133,9 +136,9 @@ the generated manifest. Version metadata alone was excluded. Reusing the
 previous equivalent wheel reproduced the 36 archive payloads. Seven older
 bootstraps accepted a reduced release record in an isolated transport
 trial. All 28 damaged or incomplete cases preserved the previous pin.
-A missing archive entry surfaced a raw KeyError. The producer still
-publishes paired releases. A host-only producer needs a separately proven
-clean build, explicit qualified wheel identity and compatible publication.
+A missing archive entry surfaced a raw KeyError. At that point the
+producer always published paired releases. See 5eccdae2 and 7874794e
+below for the fixes.
 
 Retain complete image acquisition records. In a retention replay a later
 benchmark-only receipt displaced protection of the previous full batch.
@@ -149,8 +152,8 @@ pinned sources, model assets and device checks. Of 212 distinct wheel
 digests across 691 references, one required the NMRNet++ local UniCore
 artifact. A shared wheel pool alone could not reproduce all seven builds.
 
-Configuration deserves separate care. All seven deployments mount a
-checkout directory and reporting can read a replacement before activation.
+At the baseline all seven deployments mounted a checkout directory.
+Reporting could read a replacement before activation. See bbe1d9e2 below.
 In disposable Git updates, umask 002 produced mode 0664, rejected by the
 SDK. With 022 the same updates produced 0644. An already-current pull
 left an existing 0664 unchanged. Verify modes and ownership. See note 217.
@@ -271,3 +274,234 @@ output, synthetic disclosure canaries and process launches. The status
 file lives in the provider's private mount. Checks cover ownership,
 permissions, type, link count, size and process identity. The CLI keeps
 raw exceptions out of public output.
+
+Provider operations after 9d811581
+---------------------------------
+
+Five decisions and their tests
+
+1. A checkout update must leave the active settings unchanged, including on
+   restart. A bind mount of a live directory fails this test. From bbe1d9e2,
+   qualification and activation use the same private snapshot of committed
+   public settings and Compose config files. Credentials stay separate.
+   A disposable container saw A after the checkout changed to B, still saw A
+   after restart, saw B after activation and returned to A after rollback.
+   A dirty source failed admission. The seven production Compose projections
+   preserved the declared grants and restart policies across 20 services.
+   Retain the store while any engine can reference it. Identical inventories
+   share files. There is no automatic deletion of older distinct snapshots.
+
+2. A host-only release must leave the published SDK listing and consumer
+   locks alone. At 7874794e the release lane rebuilds the wheel and compares
+   its listing, including both hashes, with the published one. A changed SDK
+   failed preparation. An unchanged SDK produced three host assets, which a
+   second worker reproduced and qualified. All seven existing bootstraps
+   selected those bytes in disposable checkouts using local download fixtures.
+   A retry preserved the draft and prior assets after a partial upload
+   in a separate publication fixture. The 0.17.66 release included runtime
+   changes. Source 42e694a8 passed the installed unit, integration,
+   contract and native checks. The publisher read back all nine artifacts
+   and both logs from the draft. The immutable package listing is at
+   3aabbf37. The repository release lane passed 194 tests.
+   Missing release hashes now identify the record and archive, preserve the
+   underlying error and leave the prior selection in place (5eccdae2).
+
+3. Build selection must use one engine and one coherent retained history.
+   At c6eacbb5 the selector rejects disagreement with the recorded endpoint
+   and resolves each profile's base, contexts and candidates in one locked
+   snapshot. A cross-engine example failed before the repair. Keep per-profile
+   completion and retry, checkout exclusion, cancellation and the final check.
+   Removing those steps could lose evidence or report a disappeared image
+   as current.
+
+4. Avoid repeating a decision across the shell and Python. Package selection
+   captures its own host pin. Test selection uses the captured endpoint.
+   From acda8720 each startup probe uses the IDs already inspected for that
+   deployment. A moved tag still selected the original ID. An unknown image
+   stopped before container creation. Multiple reviewed locks failed with the
+   intended error before application. Checks included 59 checker operations,
+   11 package applications, 6 deployment builds, 24 test operations, 33
+   deployments, 8 image selections and 14 bundle cases.
+
+5. Require the exact host and runtime pins, complete locks, offline build
+   and admission before service changes. Confirm active images, mounts,
+   restart policy and fresh Hello acceptance on the target after activation.
+   An offline check alone cannot establish API acceptance.
+
+Independent review
+
+The scale distinguishes absent evidence (0), happy path with a material gap
+(5), common failures exercised with limits (8) and the full scope proven (10).
+Mandatory failures block acceptance regardless of a rating.
+
+At 9d811581 the settings reviewer gave 4 for live mounts, release 5 for
+coupling, build 8 for repeated work and incomplete proof, and interface 7
+for engine and arity risks. Rollout scored 8 for the shared path and 4 for
+actual adoption. Settings at bbe1d9e2 scored 8. Snapshot retention and
+filesystem failures remain limits. Release at 7874794e scored 8. Host-only
+publication recovery was tested with fixtures, not a live interrupted draft.
+The build and interface reviewers initially scored 8 and 7 after reading
+the comparison backwards. Both checked the newer acda8720 tree and scored
+9 each. The recorded engine check, coherent selection and probe cases had
+been added. The reviews lacked real multi-client and power-loss evidence.
+
+Follow-up on a real refusal
+----------------------------
+
+The released MolDeTr build on the local engine reused the provider, built
+the CPU worker and passed the final selection. A second build without a pool
+started no profile builds. Qualification then tried a credential bind that
+exists only on the deployment host. Docker refused creation. The original
+message alleged different IDs even though neither receipt established an ID.
+The operation retained two successful probes and an unfinished inspection.
+The exact two labelled probes were verified exited and removed. The command
+for interrupted operations initially rejected the inspection.
+
+The inspection reviewer gave 5 because that recovery path was unavailable.
+At d94509b1 an absent required bind fails before the first probe. This
+checks existence at admission time. A later filesystem race can still fail.
+At 83b7f1f4 recorded containers carry ownership even if they only mount
+external files. Recovery of an inspection requires a qualification request,
+the selected engine, an exclusive lease, stable inventory and no borrowers.
+The reviewer gave 8 each for activation and recovery. A labelled probe in a
+test fixture prevented closure. After retirement, the test recorded an
+unknown original outcome and no admission. All 52 scope tests passed,
+including privacy cases.
+
+That change also exposed stranded probes on lost stop or up acknowledgements.
+The original host blocked dispatch after an uncertain service change, even
+for cleanup. Three deployment retry cases failed. Retaining those labels
+and moving verified probe removal before service mutation (40256004) restored
+all three. A separate reviewer scored retirement 8, limited by fixture-based
+lost acknowledgements and unavailable production admission. The isolated
+Compose trial also exposed two concatenated CLI reports fixed in f4dfa0ac.
+
+The full deployment suite passed all 33 cases. Publication of 0.17.67
+from f4dfa0ac qualified three host assets. The rebuilt wheel matched the
+0.17.66 artifact byte for byte. Repeating publication confirmed the same
+public release. The listing stayed unchanged. Release review scored 8
+because the reviewer examined the retained files and readback results
+without independent network access.
+
+The original inspection was reconciled with 0.17.67. The first attempt
+stopped when the engine inventory changed. With a stable inventory the
+record closed as abandoned. Its exit status and original effect remain
+unknown. No deployed service changed.
+
+Provider migration
+------------------
+
+The 0.17.66 host archive matched the qualified bytes in each
+checkout. Runtime changes came from the immutable package listing. Each
+lock comparison checked all other package selections, the requested groups,
+target, wheel hash, metadata hash and the complete inputs. The NMRPeak
+installation check failed on a pre-existing 0.17.56 CPU lock. Both runners
+use that lock. Aligning it with the installed SDK preserved its other 50
+package selections and the original test. Full rerun passed.
+
+Local provider checks against 0.17.66
+
+    Provider     Runtime commit    Cases   Scope
+    Simply2D         fd7f749          24   Provider composition
+    ChefNMR2         f0fd534          39   Provider normative and adversarial
+    MolDeTr          ad99f76          10   Provider normative and adversarial
+    SECS             3c01a5a         104   Provider
+    NMRNet++         e05fde6           3   Installed provider runtime
+    NMRPeak          92613a1         273   Full test-runner suite
+    Magnet           fb44e26          53   Unit and contract
+
+NMRNet++ also passed the checker and CPU import probes, 300 SDK integration
+cases and 58 RDKit runtime cases. The provider suites exercise different
+interfaces. They do not measure scientific accuracy, GPU execution or
+acceptance of a live Job.
+
+Ruffer checked the changed sources. The remaining reports include generic
+local names, spacing, guard and import conventions, and complexity in grant
+resolution. The SQL warning refers to a selection error message. The password
+warning covers a synthetic disclosure canary. The SDK import guard must run
+before importing the release implementation. Keep the qualification receipts
+on stdout. The installation test callbacks flagged for late binding run
+under scoped patches within each iteration. None outlives its case.
+No finding was suppressed for the release.
+
+Retained build integrity and host 0.17.68
+----------------------------------------
+
+A build already recorded the SHA-256 of sources.json and bake.json.
+Replacing either record to agree with a later checkout could qualify the
+old image. Both regression cases reproduced this. An earlier trial that
+changed the Dockerfile stage failed on a missing context instead. Changing
+one build argument isolated the actual defect.
+
+At d01e1ff1 the selector checks the same operator-owned bytes it parses
+against the original request. A mismatch stops the operation before
+rebuilding or service changes. Preserve the affected build directory for
+diagnosis. A changed checkout with intact evidence still follows normal
+selection and retry. The review scored 8 before and 8 after the change.
+Both substitutions now fail. The guarantee depends on an intact request
+and covers these two records.
+
+The checker suite passed 61 cases, deployment builds 6, operation logging
+24, recovery 16, deployment intent 20 and release 194. A mistyped logging
+suite name selected nothing and was corrected. The installed bootstrap
+also passed 22 installation and 16 recovery cases. All 42 repository
+quality checks passed with privacy tests enabled.
+
+Release source 168cf403 retained the published 0.17.66 wheel. In a separate
+MolDeTr checkout the packaged selector rejected a copied Bake plan with
+an out-of-date hash before starting any build. The isolated Compose test
+repeated qualification, initial activation, no-op, restart after a checkout
+change, new activation, rollback and cooperative stop. The test service
+had networking and automatic restart disabled.
+
+Local acceptance at the published pins
+--------------------------------------
+
+    Provider     Host commit    Isolated admission
+    Simply2D         79fa31d    2 probes
+    ChefNMR2         765942d    2 probes
+    MolDeTr          08390df    4 probes
+    SECS             21aadc2    6 probes on localhost CPU only
+    NMRNet++         90c4466    6 probes
+    NMRPeak          cf62ea2    4 probes
+    Magnet           0adc3a86   6 probes
+
+In each real checkout the host archive matched the qualified bytes.
+The final commits changed only the host files. Builds selected all
+production images again without a wheel pool or any profile rebuild.
+Across 43 retained eligible builds the two recorded hashes matched.
+All seven production configurations refused unavailable local grants
+with zero workers and a terminal failed inspection. The first SECS
+evidence scan confused a captured worker script with a worker log.
+Checking the operation receipt and actual log directory removed that
+false alarm.
+
+For positive admission the disposable checkouts used synthetic credentials
+and the existing local images. The fixture regenerated absolute Bake paths
+and their request hashes only in its private copies. These tests exercise
+the provider adapters. Evidence for genuine reuse comes from the original
+checkouts. NMRNet++ needed its pinned local UniCore wheel. NMRNet++ and
+Simply2D needed their local model directories. SECS needed a retained
+frontend producer receipt referenced by an older build.
+
+The SECS production worker requires an NVIDIA device unavailable on the
+local engine. Its projection, native and provider probes passed. Docker
+refused the worker and recorded the device error in logs/worker.stderr.
+The localhost configuration passed separately with a test CA. The GPU
+image remained current after that CPU build. Neither result proves GPU
+admission on the deployment host.
+
+Local adoption scored 8, then 7 when the reviewer mistook one module
+for the whole NMRPeak rerun. Checking all 42 module results, including the
+installation case, confirmed 273 passing tests and restored the score to 8.
+The CPU lock change at 92613a1 explains the result.
+All seven pushed branch tips matched the verified commits. Temporary
+checkouts and synthetic credentials were removed after confirming there
+were no remaining trial services or mounts.
+
+The production review scored 2 in all three assessments. All seven
+existing provider containers were running with automatic restart and
+zero recorded restarts. The deployment checkouts still selected 0.17.57
+or 0.17.61. No production checkout, service or credential was changed.
+Qualification with actual grants and devices, activation and subsequent
+image, grant, restart and Hello checks remain outstanding.
