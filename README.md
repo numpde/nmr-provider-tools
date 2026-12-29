@@ -230,10 +230,13 @@ copies for diagnosis and recovery.
 Scheduled BuildKit collection logs a skip in the user journal when the
 selected engine socket is absent. A successful timer run alone does not
 prove that Docker pruned anything. Manual collection requires the socket.
-If a collection is interrupted, restore the original engine and run
+If cache collection or an offline `packages/check` is interrupted, check
+the reported containers on the original engine. Once the clients and
+workers have stopped, run
 `make operations/reconcile DOCKER_CONTEXT=<context> RUN=<dated .in-progress name>`.
 The context must still select the original socket path. Reconciliation
-checks owners and borrowers, keeps the logs and leaves the prune result unknown.
+checks owners and borrowers, keeps the logs and leaves the original
+outcome unknown. Repeat `packages/check` to verify the artifacts.
 
 For builds using the repository root, the SDK records the Dockerfile and
 its active ignore file. A Dockerfile-specific ignore file takes precedence.
@@ -295,7 +298,7 @@ make publish/prepare TAG=v0.6.8 DOCKER_CONTEXT=science \
   OUTPUT="$PWD/release-artifacts/v0.6.8"
 ```
 
-The output contains `artifacts/` (the nine qualified release inputs),
+The output contains `artifacts/` (the qualified release inputs),
 `release-build.log`, `release-test.log`, and `release-notes.md`. Inspect
 them before publishing with
 `make publish/release TAG=v0.6.8 ARTIFACTS="$PWD/release-artifacts/v0.6.8"`.

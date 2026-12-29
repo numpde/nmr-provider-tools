@@ -49,15 +49,27 @@ class RunRecoveryTests(unittest.TestCase):
             recovery_run=self.recovery,
         )
 
-    def test_abandoned_cache_collection_unblocks_retirement_without_claiming_a_prune(self) -> None:
-        """A failed cache client can leave its effect unknown after all borrowers retire."""
+    def test_recovery_unblocks_retirement_without_claiming_a_prune_or_package_check(self) -> None:
+        """A lost client cannot certify cached artifacts or a completed prune."""
         self.abandon()
-        self.original = self.allocate('cache-gc', 'result.json')
-        with self.assertRaisesRegex(RuntimeError, 'unfinished'):
-            work.require_settled_engine_runs(self.checkout, self.endpoint, retirement_run=self.recovery)
-        closed = self.abandon()
-        self.assertEqual('unknown', work.read_record(closed / 'result.json')['original_effect_outcome'])
-        work.require_settled_engine_runs(self.checkout, self.endpoint, retirement_run=self.recovery)
+
+        for interrupted_operation in ('cache-gc', 'check'):
+            with self.subTest(operation=interrupted_operation):
+                self.original = self.allocate(interrupted_operation, 'result.json')
+
+                with self.assertRaisesRegex(RuntimeError, 'unfinished'):
+                    work.require_settled_engine_runs(self.checkout, self.endpoint, retirement_run=self.recovery)
+
+                failed_run = self.abandon()
+
+                self.assertEqual('unknown', work.read_record(failed_run / 'result.json')['original_effect_outcome'])
+                self.assertEqual([], work.successful_requests(self.checkout))
+                work.require_settled_engine_runs(self.checkout, self.endpoint, retirement_run=self.recovery)
+
+        self.original = self.allocate('acquire', 'result.json')
+
+        with self.assertRaisesRegex(ValueError, 'Cannot reconcile'):
+            self.abandon()
 
     def test_abandoned_build_keeps_admitted_image_for_retirement_only(self) -> None:
         """Interruption after admission grants cleanup authority but never deployment approval."""
