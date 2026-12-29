@@ -1,8 +1,10 @@
 # Provider examples
 
-Each child directory is a standalone provider project with its own package and
-tests. Examples consume the installed `provider_core` interface; they are not
-modules inside the shared runtime package.
+Each provider example is a separate package that uses the installed
+`provider_core` interface. Start with its scientific tests. For the complete
+suite, use this repository's integration workflow. Several tests import
+`tests.fakes` from the SDK test tree and start an isolated interpreter that
+needs the example package installed. The runtime wheel excludes those fixtures.
 
 `make tests/integration/provider-core` qualifies the current SDK candidate
 against these projects. It copies them into private scratch and substitutes

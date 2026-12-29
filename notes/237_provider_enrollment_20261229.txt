@@ -69,6 +69,15 @@ The four examples specify 0.11.0. The lane substituted 0.17.65
 in scratch, preserving the API extra where declared. It tested installed
 examples against the candidate. Copying the files leaves the original pins.
 
+Ten of the fourteen example test modules import tests.fakes from the SDK
+test tree. The released wheel contains none of those fixtures. Copying
+Reference Match's four modules to a separate test checkout ran six science
+tests and failed to import the other three modules. Adding its configuration
+and both fixture modules let all 17 tests start. Five still failed because
+the example code on the image path lacked installed distribution metadata
+or could not be imported by an isolated child interpreter. The SDK lane
+builds and installs each example before exercising it. Keep that proof here.
+
 The second trial connected the reference matcher to JobService. It used
 the real process supervisor, SDK discovery, Attempt lifecycle and scientific
 operation. JobApi and RecordingDelivery stood in for the remote API and
@@ -90,6 +99,30 @@ teach this distinction where the example first meets the service.
 
 The trial used no production credentials. A scripted receipt cannot prove
 authorization, database admission, durable delivery or a user-visible result.
+
+Loss of the local acknowledgement
+---------------------------------
+
+A private SDK clone installed Reference Match with the API extra through
+the existing integration lane. A temporary test reused make_scientific_session,
+JobApi and CausalDelivery. The first Job failed preparation. For the next
+Job the relay first returned a retryable 503. Both submissions had identical
+bytes and the matcher ran once. Acknowledging the second submission allowed
+normal withdrawal and retirement.
+
+Then the relay recorded the second submission and lost its reply. A task
+timeout could not make shutdown finish. After stopping the disposable
+worker, the same case ran inside a subprocess with a 15 s external limit.
+After ControllerFailed, work had settled but one claim retained the exact
+unacknowledged report. The lifetime lock still excluded a successor. There
+was no further handoff or science call during observation. The child exited
+after checking ownership. This establishes retention in memory only.
+
+The recorded Hello sizes were [1]. JobService.serve stops discovery and
+waits in drain_attempts before it calls publisher.withdraw. An unresolved
+delivery can leave a stopped consumer advertised. At API c89776a1,
+AnalysisProviderDirectorySettings.load selects 48 hours of freshness
+from acceptance. No live outage or 48-hour observation is implied.
 
 Where real enrollments needed correction
 ---------------------------------------

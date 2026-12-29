@@ -67,23 +67,21 @@ capture settings and bookkeeping; `close` also supports retirement before use.
 
 ## Starting another provider
 
-Copy this project into a new provider repository, rename the distribution and
-import package, implement its scientific functions, and construct your scientific
-objects in the installed constructor. `open_provider()` reads the deployment
-configuration and initializes its selected weighted model before yielding a
-`Provider`. The provider exposes the hosted contribution, execution host and
-operation policy. Callers open an analysis and use `hosted.call(...)` with SDK
-`Submission.from_call(...)` for both backends. Keep the returned submission and
-operation to resume observation; a new submission requests new scientific work.
-For this toy example,
-install `mocks/mock_numpy` first; a real provider replaces the stand-in with its
-actual scientific dependency. Test scientific behavior directly; test the production binding
-through the execution backend that the provider actually uses.
+Use this project to see how a scientific function connects to the SDK.
+Choose the released SDK version in your own dependency declaration. The
+integration workflow substitutes the candidate version only in its private
+copy. Keep this example's mock library and SDK test fixtures here.
 
-Keep the shared allocation, dispatch, ownership and retirement rules tested in
-`provider-core`; extend a provider's existing worker and service tests for its
-real native protocol and resource behavior. No test-only scenario description
-or interpreter is needed.
+See `process_factory.construct()` for the worker's scientific objects.
+`open_provider()` reads the deployment configuration and initializes the
+weighted model before yielding a `Provider`. On either backend, callers use
+`hosted.call(...)` with `Submission.from_call(...)`. Keep the submission and
+operation to resume observation. A new submission requests new scientific work.
+
+For a manual install of this example, install `mocks/mock_numpy` first.
+In your project, declare the actual scientific dependency. Test the science
+directly and its binding on the intended backend. Keep shared dispatch and
+retirement tests in `provider-core`.
 
 ## Installed integration check
 
