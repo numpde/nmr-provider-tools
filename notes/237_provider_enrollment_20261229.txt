@@ -55,8 +55,8 @@ The release selectors matched the original trial. Using the SDK's Python
 base and resolver and a different project name produced the same resolution,
 target and metadata. Only the project input digest changed.
 
-A fresh clone with private host tools and wheel cache ran the two commands
-under “Build a clean checkout” in 77 s total. The engine already had layers.
+A fresh clone with private host tools and wheel cache ran the cold and warm
+commands under “Lock and test” in 77 s total. The engine already had layers.
 All six Reference Match science tests passed twice. Bare make and make help
 printed the same README without installing tools. Borrowing a help recipe
 that scans the Make source had listed six unavailable deployment commands.
@@ -111,8 +111,35 @@ worker liveness through observe_exit, which InProcessExecutionHost lacks.
 JobOffering declares ProcessExecutionHost. Preserve worker monitoring and
 teach this distinction where the example first meets the service.
 
-The trial used no production credentials. A scripted receipt cannot prove
-authorization, database admission, durable delivery or a user-visible result.
+Delivery across restarts
+------------------------
+
+The next trial kept the scripted API and replaced both client doubles.
+It ran unmodified provider-core 0.17.65 in the installed integration lane.
+To repeat the experiment, run api_tls_peer behind ServiceProxyServer,
+verify each signature with the test key and serve the two Jobs above.
+Point ProviderClients at that proxy and a SharedDeliveryInbox with its
+publisher stopped. Use separate processes for the provider and publisher.
+
+After both submissions entered the queue, SIGTERM stopped the provider.
+The peer saw an empty Hello and no terminal requests. The worker exited
+cleanly. We closed the inbox and database, removed the provider's test
+key and CA files and started SharedDeliveryService. Both terminal bodies
+arrived byte for byte. The publisher drained the queue using the material
+retained with the submissions. Protect the store accordingly.
+
+Two changes to the peer distinguished recovery from reconciliation.
+
+* Record the first COMPLETE and close without replying. The publisher
+  reported one retry with ExchangeFailed and sent the same bytes with a
+  fresh nonce. The matcher ran once.
+* Also change the failure code in the FAIL receipt. That row remained
+  held with its original digest after reopening the database. COMPLETE
+  still delivered. A successful HTTP status alone cannot clear a row.
+
+These temporary cases exercised local persistence, signing and recovery.
+The peer cannot prove API authorization, a database commit or a result
+visible to the project.
 
 Loss of the local acknowledgement
 ---------------------------------

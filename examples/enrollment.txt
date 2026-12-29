@@ -97,8 +97,9 @@ With unchanged build inputs, repeat only the tests.
     make test PROFILE=provider TEST_SUITE=provider DOCKER_CONTEXT="$engine"
 
 Test at the work limit and one over, a bad Job followed by a good one,
-and shutdown during delivery. A safe handoff retry preserves the exact
-bytes. A missing acknowledgement never authorizes repeating science.
+and shutdown during delivery. Lose an API reply after durable handoff.
+Check for identical result bytes, a fresh signature and one scientific
+execution. A mismatched receipt must leave the item held.
 
 First installation
 ------------------
@@ -111,7 +112,8 @@ deployment. The catalog issues one initial credential.
 Parallel installations require distinct signing credentials.
 
 Mount this installation's signing file, API trust and the shared proxy
-and outbox sockets. Keep secrets out of Git and images. Check file
+and outbox sockets. Protect the outbox store. It retains signing material
+for pending deliveries. Keep secrets out of Git and images. Check file
 ownership as the runtime user. Signing files require 0400 or 0600. Config
 files must forbid group and other writes.
 
