@@ -1525,6 +1525,17 @@ current bounded page while capacity is full. `maximum_preparations` separately
 bounds concurrent session preparation (one by default). Model execution and
 result delivery can wait while other admitted jobs prepare.
 
+Before the first Job, check two constraints that startup in 0.17.65 can miss.
+
+* Use a stable `consumer_id` of 1–63 ASCII letters, digits or `._:-`.
+  `JobService` prefixes the START key with this label and a colon. The
+  remaining 64 characters carry the random token. Keep the label public.
+  Use `generation` to distinguish incompatible model or settings revisions.
+* Set `service.limits.maximum_input_bytes` to at least `MAX_INPUT_BYTES`
+  from `provider_core.validation.upstream.nmr.v1.job_input`. Admission
+  must fit one full Job specification before `prepare` can reject excessive
+  scientific work.
+
 For parallel installations, use one provider identity and a different signing
 credential per installation. Each Hello replaces that credential's offerings.
 This requires an API that scopes Hello by credential and serializes automatic

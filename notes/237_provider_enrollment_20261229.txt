@@ -17,11 +17,12 @@ Next work in order of risk
 1. Withdraw Hello when admission stops. Preserve unacknowledged reports
    and isolate withdrawal failure from accepted work.
 2. Reject input capacity below the API maximum before opening the host.
-3. Report the rejecting field or last connection error at startup. Keep
+3. Keep local consumer names out of new START keys.
+4. Report the rejecting field or last connection error at startup. Keep
    one bounded report at the command boundary, including --check-config.
-4. Extend Reference Match with one installed Job example. Keep the API
+5. Extend Reference Match with one installed Job example. Keep the API
    and relay fixtures outside provider implementations.
-5. If the pinned Wheelhouse executable is missing, name the cache and
+6. If the pinned Wheelhouse executable is missing, name the cache and
    packages/tool remedy. Keep network acquisition explicit.
 
 Signed acceptance against PostgreSQL
@@ -51,7 +52,8 @@ produced 401, resolved by using the same application for both signers.
   requests through the pipe. In separate cases, accept either outcome,
   stop the provider, verify withdrawal and close the queue. Remove the
   test signing and CA files before starting a fresh SharedDeliveryService.
-  The publisher used the retained material. Protect that store.
+  The publisher used the retained material. Protect that store. The
+  JobOffering in the guide ran in both cases.
 * Drop the first reply after observing the terminal database state.
   The publisher reported ExchangeFailed, signed the same bytes again and
   cleared the row on a matching replay receipt. Both cases kept exactly
@@ -142,10 +144,15 @@ was unnecessary.
   the sum of input, result and state capacities. Retire HF, run CHF twice
   and check both workers released scratch.
 
-Both shapes shared 90 lines of test setup and teardown. Simply2D, Magnet,
-MolDeTr, NMRPeak and SECS also start runners in tests. Before publishing
-a test helper, check which need custom environments, worker commands or
-fault injection. Keep science assertions with the consumer.
+Both shapes shared 90 lines of test setup and teardown. Replacing those
+with RunningSupervisor from the matching source release took 36 lines.
+All eight tests still passed, including scratch and exit checks. It also
+required copying 189 lines of internal fixtures into the consumer.
+
+Do not vendor the fixture. For a shared helper, first isolate disposable
+runner startup and cleanup from fault injection. Simply2D uses deployment
+settings, Magnet and NMRPeak supply worker environments, and MolDeTr and
+SECS also exercise source caching. Keep science assertions in the provider.
 
 Admission of the largest input
 ------------------------------
@@ -165,7 +172,31 @@ A private check in ServiceAdmissionSettings rejected the smaller budget
 before starting resources. All seven consumers use that decoder. Placing
 the check in require_admission_capacity also covers direct JobService
 construction. Use the existing protocol bound and keep smaller synthetic
-limits available to lower-level ownership tests.
+limits available to lower-level ownership tests. The shared check passed
+1,522 unit, 343 native and 475 integration tests after adjusting undersized
+fixtures. Capacity tests filled a whole reservation to preserve pressure.
+
+From local identity to START
+----------------------------
+
+RecoveryScope accepts a consumer_id of up to 1,024 Unicode scalar values.
+JobService adds a colon and 64 random hexadecimal characters to that name
+for START. require_provider_attempt_key accepts only 128 ASCII characters
+from a restricted alphabet. All seven providers use compatible names.
+
+In the two signed cases, 63 letters succeeded. At 64 letters the SDK
+announced, discovered the Job and raised ValueRejected before START.
+A private change in JobService.start_job used secrets.token_hex(32) alone.
+A longer label containing spaces, a slash and a Greek letter then worked
+in both cases. The variant passed 1,521 unit, 343 native and 475 integration
+tests. Keep the name and generation in RecoveryScope. Generate
+the key once and retain the exact StartPending body for every retry.
+
+Separately drop the first committed START reply on 0.17.65. The same
+request body got replayed=true. JobService stopped with ActiveStartReplayHeld
+and withdrew. The one Attempt stayed in_progress with no progress phase,
+publication or result. An active receipt alone cannot establish whether
+science already ran. Never resolve this by inventing a fresh key.
 
 Shutdown with pending work
 --------------------------
@@ -204,6 +235,14 @@ with privacy enabled. One temporary unit case lost the withdrawal reply
 while preparing. One execution and handoff finished and the error
 survived. Two installed examples required an acknowledged empty Hello
 during an outstanding submission and after a lost local reply.
+
+For a signed check, delay the local reply after the outbox SQLite commit.
+Signal the producer and read the project directory on withdrawal or after
+one second. The provider stayed visible on 0.17.65. With withdrawal
+inside the task group it disappeared while still waiting, for both Jobs.
+Release the reply. A fresh publisher delivered each outcome and recovered
+the lost terminal reply. Two shorter variants disturbed cancellation or
+wrapped an original startup error, breaking existing failure tests.
 
 Offline admission and diagnostics
 ----------------------------------
