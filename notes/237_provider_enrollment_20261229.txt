@@ -353,6 +353,26 @@ Shutdown
     3a7f33e4 clarified the ordering in comments. All 48 service module
     cases passed again. No release or deployment.
 
+    Startup follow-up
+
+    None of the seven provider entrypoints catches ApiFailure specifically.
+    Moving startup into the TaskGroup still broke two tests. The caller
+    would receive ExceptionGroup for a single ApiFailure or RuntimeError.
+    AsyncExitStack preserved those types but added a second context manager
+    without eliminating work.
+
+    At 711cb99f a stop during the first Hello skips discovery and worker
+    watchers. Only the publisher's withdrawal_required flag decides whether
+    to schedule withdrawal. A lost initial reply still leaves that duty.
+    The acceptance callback test added in 8211f40d failed on 88558eea because
+    jobs() ran once. All 49 service tests passed on the revised SDK.
+
+    The two guards scored 8/10 for compatibility and 8/10 for simplicity
+    in the prototype, then 9 and 9 at 711cb99f. The permanent test raised
+    the simplicity assessment to 10. Local checks covered 1,524 unit and
+    343 native tests before the test addition, 13 JobService integration
+    tests and 170 controlled race cases including SIGTERM. No live trial.
+
 Admission
 
     nmr_api/job_specification.py and job_input.MAX_INPUT_BYTES agree on
