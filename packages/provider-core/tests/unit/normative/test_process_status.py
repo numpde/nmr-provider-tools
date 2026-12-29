@@ -1,12 +1,11 @@
 """Readiness identifies a fresh observation of the current process, not a Job outcome."""
 
-import json
 import io
-import os
+import json
+import pathlib
 import tempfile
 import unittest
-import pathlib
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from provider_core.process_status import ProcessStatus, check_status, main
@@ -41,7 +40,7 @@ class ProcessStatusTests(unittest.TestCase):
 
             with patch("provider_core.process_status.time.monotonic", return_value=written + 3):
                 status.refresh("ready", details={"queue": None, "queue_observation_age_seconds": 0})
-                self.assertEqual((root / "status.json").read_bytes(), before)
+                self.assertEqual(before, (root / "status.json").read_bytes())
                 output = io.StringIO()
 
                 with patch("sys.argv", ["status", str(root / "status.json"), "delivery", "--details"]), redirect_stdout(output):
@@ -95,8 +94,8 @@ class ProcessStatusTests(unittest.TestCase):
                 check_status(status_path, "provider")
 
     def test_status_writer_does_not_follow_a_stale_temporary_symlink(self):
-        with tempfile.TemporaryDirectory() as root:
-            root = pathlib.Path(root)
+        with tempfile.TemporaryDirectory() as status_directory:
+            root = pathlib.Path(status_directory)
             victim = root / "victim"
 
             victim.write_text("unchanged")
@@ -105,26 +104,27 @@ class ProcessStatusTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 ProcessStatus(root, "proxy").refresh("ready")
 
-            self.assertEqual(victim.read_text(), "unchanged")
+            self.assertEqual("unchanged", victim.read_text())
 
     def test_pending_hard_link_cannot_overwrite_the_published_observation(self) -> None:
         """Check the opened file before truncation, even when owner and mode match."""
-        with tempfile.TemporaryDirectory() as status_directory:
-            directory = pathlib.Path(status_directory)
-            publisher = ProcessStatus(directory, "reader")
-            publisher.refresh("ready")
-            published = directory / "status.json"
-            previous = published.read_bytes()
-            (directory / ".status.pending").hardlink_to(published)
+        status_directory = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        reader_status = ProcessStatus(status_directory, "reader")
 
-            with self.assertRaises(PermissionError):
-                publisher.refresh("stopping")
+        reader_status.refresh("ready")
+        published_status = status_directory / "status.json"
+        ready_snapshot = published_status.read_bytes()
 
-            self.assertEqual(previous, published.read_bytes())
+        (status_directory / ".status.pending").hardlink_to(published_status)
+
+        with self.assertRaises(PermissionError):
+            reader_status.refresh("stopping")
+
+        self.assertEqual(ready_snapshot, published_status.read_bytes())
 
     def test_failed_replacement_leaves_previous_observation_only_until_expiry(self):
-        with tempfile.TemporaryDirectory() as root:
-            root = pathlib.Path(root)
+        with tempfile.TemporaryDirectory() as status_directory:
+            root = pathlib.Path(status_directory)
             status = ProcessStatus(root, "reader")
 
             status.refresh("ready")
@@ -134,7 +134,7 @@ class ProcessStatusTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     status.refresh("stopping")
 
-            self.assertEqual((root / "status.json").read_bytes(), before)
+            self.assertEqual(before, (root / "status.json").read_bytes())
             check_status(root / "status.json", "reader")
 
             with patch("provider_core.process_status.time.monotonic", return_value=json.loads(before)["updated_monotonic"] + 31):

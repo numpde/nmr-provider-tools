@@ -1248,7 +1248,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         head.write_text('e' * 40 + '\n')
         pinned_revision = 'd' * 40
         pinned_bytes = b'PINNED_MODEL = True\n'
-        pinned_blob = hashlib.sha1(b'blob ' + str(len(pinned_bytes)).encode() + b'\0' + pinned_bytes).hexdigest()
+        pinned_blob = hashlib.sha1(b'blob ' + str(len(pinned_bytes)).encode() + b'\0' + pinned_bytes, usedforsecurity=False).hexdigest()
         parent_git = image_build.source_git
         initialized = False
 
@@ -1579,28 +1579,28 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                 image_build.current_build_image(project, 'worker', engine, selection_run=selection()),
             )
 
-    def test_current_image_rejects_changed_installation_projection_without_payloads(self):
+    def test_current_image_rejects_changed_installation_projection_without_payloads(self) -> None:
+        """Replay both file content and mode after the installed payload has been compacted."""
         (project, engine, _expected, published_run, selection) = self.current_image_fixture()
+        request_path = published_run / 'inputs/request.json'
+        original_request = request_path.read_bytes()
 
         self.assertFalse((published_run / 'inputs/installation').exists())
-        original_plan = image_build.complete_environment.installation_plan
 
-        for context in ('portable', 'os_packages'):
-            with self.subTest(context=context):
+        for layer_name in ('portable', 'os_packages'):
+            with self.subTest(layer=layer_name):
+                prior_request = json.loads(original_request)
+                prior_files = prior_request['shared_inputs']['environment'][layer_name]['files']
 
-                def changed_plan(*arguments, **options):
-                    plan = original_plan(*arguments, **options)
+                if layer_name == 'portable':
+                    prior_files['install.txt']['text'] += '# Prior installation output\n'
+                else:
+                    prior_files['fixture.deb']['mode'] = 0o600
 
-                    if context == 'portable':
-                        plan[context]['files']['install.txt']['text'] += '# Changed installation output\n'
-                    else:
-                        plan[context]['files']['fixture.deb']['mode'] = 0o600
+                write_record(request_path, prior_request)
 
-                    return plan
-
-                with patch.object(image_build.complete_environment, 'installation_plan', side_effect=changed_plan):
-                    with self.assertRaisesRegex(ValueError, 'SDK build inputs'):
-                        image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+                with self.assertRaisesRegex(image_build.NoMatchingBuildError, 'SDK build inputs'):
+                    image_build.current_build_image(project, 'worker', engine, selection_run=selection())
 
     def test_current_image_keeps_conservative_builder_check_for_legacy_records(self):
         (project, engine, expected, published_run, selection) = self.current_image_fixture()
