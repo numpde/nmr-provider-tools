@@ -84,7 +84,24 @@ acquisition=acquisition-owner-$version.tar.gz
 metadata=$wheel.metadata
 listing=$distribution-$version-simple.html
 names=("$wheel" "$metadata" "$listing" "$sdist" "$record" "$manifest")
-if [[ $package == provider-core ]]; then names+=("$lock" "$native_lock" "$acquisition"); fi
+title="$package $version"
+host_only=false
+if [[ $package == provider-core ]]; then
+    sdk_version=$(python3 -I -S -B -c 'import tomllib; print(tomllib.load(open("packages/provider-core/pyproject.toml", "rb"))["project"]["version"])')
+    if [[ $sdk_version == "$version" ]]; then
+        names+=("$lock" "$native_lock" "$acquisition")
+    else
+        host_only=true
+        title="NMR provider host tools $version"
+        names=("$acquisition" "$record" "$manifest")
+    fi
+fi
+
+host_artifacts() {
+    local sdk_artifacts_readonly=false
+    if [[ $1 == qualify ]]; then sdk_artifacts_readonly=true; fi
+    sdk_worker backend -m operations.release.host "$1" --version "$version" --revision "$sdk_revision"
+}
 
 if [[ $action == prepare ]]; then
     if [[ ! -v OUTPUT_INPUT_ORIGIN || $OUTPUT_INPUT_ORIGIN != 'command line' || ! -v OUTPUT_INPUT || -z $OUTPUT_INPUT ]]; then
@@ -99,21 +116,29 @@ if [[ $action == prepare ]]; then
     [[ -z $(find "$OUTPUT_INPUT" -mindepth 1 -maxdepth 1 -print -quit) ]] || fail 'OUTPUT must be empty; no files were written. Preserve previous evidence and use another empty directory with mode 0700.'
     scratch=$OUTPUT_INPUT
     roles=(backend native api qualification acquisition-bootstrap)
-    if [[ $package == nmr-diagnostics ]]; then roles=(diagnostics-backend); fi
+    build=(sdk_build_artifacts)
+    qualify=(sdk_qualify_artifacts)
+    if "$host_only"; then
+        roles=(backend acquisition-bootstrap)
+        build=(host_artifacts build)
+        qualify=(host_artifacts qualify)
+    elif [[ $package == nmr-diagnostics ]]; then
+        roles=(diagnostics-backend)
+    fi
     sdk_begin release-prepare "$package" "$package" "${roles[@]}"
     [[ $sdk_revision == "$commit" ]] || fail 'Source changed before release capture; prepare the intended committed revision.'
     mkdir -m 700 -- "$scratch/artifacts"
     cp -- "${notes[0]}" "$scratch/release-notes.md"
     sdk_artifacts=$scratch/artifacts
-    if sdk_build_artifacts > "$scratch/release-build.log" 2>&1; then
+    if "${build[@]}" > "$scratch/release-build.log" 2>&1; then
         :
     else
         status=$?
         report_preparation_failure build "$status" "$scratch/release-build.log"
         exit "$status"
     fi
-    [[ -f $scratch/artifacts/$wheel && -f $scratch/artifacts/$sdist ]] || fail 'TAG must match the built package version.'
-    if sdk_qualify_artifacts > "$scratch/release-test.log" 2>&1; then
+    "$host_only" || [[ -f $scratch/artifacts/$wheel && -f $scratch/artifacts/$sdist ]] || fail 'TAG must match the built package version.'
+    if "${qualify[@]}" > "$scratch/release-test.log" 2>&1; then
         :
     else
         status=$?
@@ -212,7 +237,7 @@ case "$(python3 -I -S -B "$github_validation" lookup "$resource_status" "$scratc
         existing_asset_action=inspect-draft-assets
         if [[ $release_state == published ]]; then existing_asset_action=download-published; fi
         operation_call 'inspect existing GitHub release assets' 120 stdio bash "$github_publication" "$existing_asset_action" "$github_validation" \
-            "$repository" "$draft_id" "$tag" "$package $version" "$scratch/release-notes.md" \
+            "$repository" "$draft_id" "$tag" "$title" "$scratch/release-notes.md" \
             "$scratch/existing-assets" "${names[@]}" release-build.log release-test.log
         for name in "${names[@]}" release-build.log release-test.log; do
             qualified_file=$scratch/assets/$name
@@ -233,13 +258,13 @@ else
     if git show-ref --verify --quiet "refs/tags/$tag"; then
         [[ $(git rev-parse "$tag^{}") == "$commit" ]] || fail 'The existing local tag identifies another source commit.'
     else
-        git tag -a "$tag" "$commit" -m "Release $package $version"
+        git tag -a "$tag" "$commit" -m "Release $title"
     fi
     require_unchanged_source
     operation_call --effect 'release tag push' 120 stdio bash "$github_publication" push-tag "$push_url" "refs/tags/$tag:refs/tags/$tag"
     operation_effect_pending=false
     if [[ -z $draft_id ]]; then
-        operation_call --effect 'draft release creation' 120 stdio bash "$github_publication" create-draft "$repository" "$tag" "$package $version" \
+        operation_call --effect 'draft release creation' 120 stdio bash "$github_publication" create-draft "$repository" "$tag" "$title" \
             "$scratch/release-notes.md" "$scratch/assets/"* "$scratch/release-build.log" "$scratch/release-test.log"
         operation_effect_pending=false
         operation_call 'created draft inspection' 30 stdio bash "$github_publication" inspect-release "$repository" "$tag" > "$scratch/draft-release"
@@ -257,7 +282,7 @@ else
             operation_effect_pending=false
         done
     fi
-    operation_call 'uploaded draft acquisition' 120 stdio bash "$github_publication" download-draft "$github_validation" "$repository" "$draft_id" "$tag" "$package $version" "$scratch/release-notes.md" \
+    operation_call 'uploaded draft acquisition' 120 stdio bash "$github_publication" download-draft "$github_validation" "$repository" "$draft_id" "$tag" "$title" "$scratch/release-notes.md" \
         "$scratch/downloaded" "${names[@]}" release-build.log release-test.log
     downloaded=("$scratch/downloaded/"*)
     [[ ${#downloaded[@]} == $((${#names[@]} + 2)) ]] || fail 'Downloaded draft asset set differs from the qualified public files.'
@@ -276,6 +301,11 @@ else
         || fail 'Cannot confirm the verified draft became public; inspect the captured response. The checkout listing was not changed.'
     operation_effect_pending=false
     printf 'Published %s\n' "$(github_release_url "$repository" "$tag")"
+fi
+if "$host_only"; then
+    printf 'Host tools %s retain the published provider-core %s. The SDK listing is unchanged.\n' "$version" "$sdk_version"
+    printf 'To adopt this host release, run make hub/update VERSION=%s NETWORK_INTERFACE=<host-network-device>\n' "$version"
+    exit 0
 fi
 # Source qualification is finished. The subsequent index commit pins these published bytes.
 update_listing() (

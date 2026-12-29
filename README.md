@@ -327,7 +327,16 @@ execute its admitted bytes and reject unavailable, corrupt, empty, truncated or
 JSON-wrapped responses before policy execution or release writes. Run
 `make tests/repository DOCKER_CONTEXT=<context> TEST_PATTERN=test_publish.py`.
 
-The release includes the wheel's exact `.metadata` sidecar and a generated
+For a host-only change, leave the SDK version unchanged and use the next
+release tag with the same `publish/prepare` and `publish/release` commands.
+Preparation rebuilds the wheel offline and requires its bytes and metadata
+to match the committed package listing. It then rebuilds and checks the
+host archive independently. Only the archive, release record, checksums
+and logs are published. The SDK listing stays unchanged.
+
+When the runtime SDK changes, update its project version to match the
+new tag. This also applies to changes in the wheel's packaged metadata.
+The full release includes the wheel's exact `.metadata` sidecar and a generated
 `provider_core-VERSION-simple.html` listing with wheel and metadata hashes.
 After verified publication, the publisher copies that listing into
 `simple/provider-core.html`. Commit and push this generated file as a separate

@@ -414,36 +414,34 @@ def release(
     sidecar.write_bytes(metadata)
     page.write_bytes(listing)
     release_files = (wheel, sdist, api_constraints, native_constraints, bundle, sidecar, page)
-    record = output / (prefix + '-release.json')
-
-    record.write_text(
-        json.dumps(
-            {
-                'source_revision': revision,
-                'dependency_inputs': dependencies,
-                'source_files': inventory,
-                'acquisition_source_files': acquisition['source_files'],
-                'acquisition_dependency_inputs': acquisition['dependency_inputs'],
-                'files': {
-                    artifact.name: digest(artifact)
-                    for artifact in release_files
-                },
-            },
-            sort_keys=True,
-            indent=2,
-        )
-        + '\n'
+    write_release_inventory(
+        output,
+        version=version,
+        release_files=release_files,
+        metadata={
+            'source_revision': revision,
+            'dependency_inputs': dependencies,
+            'source_files': inventory,
+            'acquisition_source_files': acquisition['source_files'],
+            'acquisition_dependency_inputs': acquisition['dependency_inputs'],
+        },
     )
 
-    manifest = output / (prefix + '-sha256.json')
 
-    manifest.write_text(
-        json.dumps({
-            artifact.name: digest(artifact)
-            for artifact in (*release_files, record)
-        }, sort_keys=True, indent=2)
-        + '\n'
-    )
+def write_release_inventory(
+    output: pathlib.Path,
+    *,
+    version: str,
+    release_files: tuple[pathlib.Path, ...],
+    metadata: dict[str, Any],
+) -> None:
+    """Retain the filenames read by existing host bootstraps for both release shapes."""
+    record = output / f'provider_core-{version}-release.json'
+    manifest = output / f'provider_core-{version}-sha256.json'
+    hashes = {artifact.name: digest(artifact) for artifact in release_files}
+
+    record.write_text(json.dumps(metadata | {'files': hashes}, sort_keys=True, indent=2) + '\n')
+    manifest.write_text(json.dumps(hashes | {record.name: digest(record)}, sort_keys=True, indent=2) + '\n')
 
     for artifact in (*release_files, record, manifest):
         with regular_file(artifact) as artifact_stream:

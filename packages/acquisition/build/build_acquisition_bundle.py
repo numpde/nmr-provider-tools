@@ -151,7 +151,8 @@ def contents(
     repository_root: Path,
     core_wheel: Path,
     bootstrap_selection: Path,
-    source_revision: str
+    source_revision: str,
+    host_version: str | None = None,
 ) -> tuple[dict[str, bytes], dict[str, Any]]:
     """Assemble the source payload and its published inventory without writing it."""
     expected_revision_pattern = r"[0-9a-f]{40}"
@@ -165,6 +166,12 @@ def contents(
 
     if not re.fullmatch(expected_version_pattern, release_version):
         raise ValueError(f"{reprlib.repr(release_version)=} should match {expected_version_pattern=} for {reprlib.repr(core_wheel.name)=}")
+
+    if host_version is not None:
+        if not re.fullmatch(expected_version_pattern, host_version):
+            raise ValueError(f"{host_version=} should be a stable host release version")
+
+        release_version = host_version
 
     with regular_file(bootstrap_selection) as selection_stream:
         checked_selection = json.load(selection_stream)
@@ -356,6 +363,7 @@ def build(
     core_wheel: Path,
     bootstrap_selection: Path,
     source_revision: str,
+    host_version: str | None = None,
 ) -> dict[str, Any]:
     """Publish the deterministic archive only after tar/gzip closure and file fsync."""
 
@@ -365,6 +373,7 @@ def build(
         core_wheel=core_wheel,
         bootstrap_selection=bootstrap_selection,
         source_revision=source_revision,
+        host_version=host_version,
     )
 
     return write_archive(archive_path, archive_members, source_record)

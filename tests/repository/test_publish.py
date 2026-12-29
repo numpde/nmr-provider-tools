@@ -115,6 +115,9 @@ class PublicationTests(unittest.TestCase):
 
         sdk_recipe = self.root / "packages/provider-core/sdk_build/provider_core.sh"
 
+        self.sdk_project = sdk_recipe.parents[1] / "pyproject.toml"
+        self.sdk_project.write_text('[project]\nversion = "0.2.0"\n')
+
         with sdk_recipe.open("a") as recipe:
             recipe.write(
                 """
@@ -233,6 +236,35 @@ sdk_qualify_artifacts() {
         self.assertEqual(self.note.read_bytes(), (self.root / "prepared/release-notes.md").read_bytes())
         self.assertEqual(9, len(list((self.root / "prepared/artifacts").iterdir())))
         self.assertNotIn("gh ", self.trace.read_text())
+
+    def test_host_publication_retains_the_existing_sdk_listing_and_uploads_no_package(self) -> None:
+        """Exercise draft, readback and publication with only the host inventory."""
+        self.sdk_project.write_text('[project]\nversion = "0.1.9"\n')
+        listing = self.root / 'simple/provider-core.html'
+        listing.parent.mkdir()
+        listing.write_bytes(b'previous SDK')
+        artifacts = self.inputs / 'artifacts'
+        host_files = {
+            'acquisition-owner-0.2.0.tar.gz',
+            'provider_core-0.2.0-release.json',
+            'provider_core-0.2.0-sha256.json',
+        }
+
+        for path in artifacts.iterdir():
+            if path.name not in host_files:
+                path.unlink()
+
+        (self.inputs / 'release-test.log').write_text(''.join(
+            f'QUALIFIED_SHA256 {hashlib.sha256((artifacts / name).read_bytes()).hexdigest()} {name}\n'
+            for name in sorted(host_files)
+        ))
+        published = self.run_publisher('publish', 'release')
+
+        self.assertEqual(0, published.returncode, published.stderr)
+        self.assertEqual(b'previous SDK', listing.read_bytes())
+        self.assertIn('hub/update VERSION=0.2.0', published.stdout)
+        self.assertNotIn('.whl', self.trace.read_text())
+        self.assertNotIn('commit and push', published.stdout.lower())
 
     def test_prepare_requires_nonempty_authored_release_notes(self) -> None:
         self.note.write_text("")
