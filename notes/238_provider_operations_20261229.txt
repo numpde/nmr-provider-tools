@@ -206,3 +206,68 @@ Round 8 included the pool fix and MolDeTr build. NMRNet++ finished after
 review. The final scores remain below 9.5. The remaining costs are the
 profile handoffs, cross-version adoption and incomplete real deployment
 coverage. Keep these limits explicit when considering a broader rollout.
+
+Follow-up review through b1713db4
+--------------------------------
+
+Image reuse (c1eb99e6). Removing the project digest from a retained
+build record allowed reuse after a project change. Omitting the Debian
+lock field hid an OS lock change too. Both cases failed regression tests
+before the fix. Selection now checks declared lock paths and verifies
+the full set of input hashes and requested groups against the same lock
+bytes it hashed. Capture and reuse share that comparison. Contradictory
+records stop selection. Changed inputs can still request a rebuild.
+
+Status reporting (9bbf84f7, f4d73f56). When the inventory GET and
+exchange cleanup both failed, the cleanup exception left the GET failure
+as implicit context. The SDK now preserves both causes in order. A
+single failure keeps its original type. The host also reports probe
+failure, restart policy drift and poor health together without exposing
+the probe body.
+
+Status publication (cbed6850). A pending hard link passed owner and mode
+checks and allowed truncation of the published file. The writer now
+checks the opened descriptor for multiple links before truncating.
+A reader holding a replaced inode with zero links can still finish.
+
+Regression coverage
+
+  * cb54b886. The deployment fixture accepted a later Compose override
+    that changed the image. Optimized Python skipped the assertions.
+    The fixture now checks the merged result against the admitted image.
+    Both interpreter modes rejected a wrong first image and a later
+    replacement in local trials.
+  * 022ed192, c72a66a9 and b1713db4. Each retry case owns its callbacks.
+    No live retry defect was demonstrated. Installation replay varies
+    one prior record at a time and runs the real planner. Status tests
+    report expected values first on mismatch.
+
+Local validation
+
+  * All 18 production profiles matched their checked-in dependency locks
+    during capture. A separate comparison of 31 retained package records
+    across seven repositories found nine matches and 22 changed locks.
+    It used the recorded base IDs. It did not check engine state or
+    establish how many production images needed rebuilding.
+  * During the fixes, 122 repository tests passed across checker
+    operations (57), packages (11), contexts (3), deployment builds (6),
+    deployment (32) and status (13). Focused reruns included 15 image
+    selection cases and one Git link case after fixture changes.
+  * With privacy checks enabled, 1,530 SDK unit tests, 343 native tests
+    and 475 integration tests passed. All seven process status tests
+    passed again after the final assertion edits. No release or rollout.
+
+Ruffer 3a6be0f4 still fails. The original 18 files have 1,138 findings.
+Of 706 marked high priority, 702 concern generic names. Three flag the
+same 56-branch command dispatcher. Its size is a maintenance cost, but
+the explicit cases keep each accepted argument list visible. The fourth
+flags ten keyword-only snapshot arguments that identify the source,
+destination, selected files and evidence of retirement. The three extra
+files have 577 findings, including 322 high-priority naming suggestions.
+No checker rules were disabled.
+
+Other retained findings include imports after container checks, CLI
+output, synthetic disclosure canaries and process launches. The status
+file lives in the provider's private mount. Checks cover ownership,
+permissions, type, link count, size and process identity. The CLI keeps
+raw exceptions out of public output.
