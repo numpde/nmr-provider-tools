@@ -30,7 +30,7 @@ from provider_core.process_host import ProcessExecutionHost
 from provider_core.process_wire import RemoteScienceError
 from provider_core.scientific import Contribution, operation
 from provider_core.scientific_call import ErrorPolicy, ScientificCall
-from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
+from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering, HelloAccepted
 from tests.fakes.checkpoint_execution import RecordingDelivery
 from tests.fakes.job_service import JobApi, job_service
 from tests.fakes.runner import RunningSupervisor
@@ -192,6 +192,16 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
         (stopping, report_entered, release_report) = (asyncio.Event(), asyncio.Event(), asyncio.Event())
         outcomes = []
         preceding_results = asyncio.Event()
+        healthy_only = asyncio.Event()
+        withdrawn = asyncio.Event()
+
+        def hello_accepted(_receipt: HelloAccepted) -> None:
+            kinds = {item["analysis_kind_ref"] for item in jobs.announcements[-1]}
+
+            if kinds == {"healthy"}:
+                healthy_only.set()
+            elif stopping.is_set() and (not kinds):
+                withdrawn.set()
 
         class Delivery(RecordingDelivery):
             async def submit(self, item):
@@ -221,6 +231,7 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
             condition_recovery=ConditionRecovery(1, 0.02, JobService.retry_notice, JobService.recovery_notice),
             new_api=jobs.new_api,
             new_delivery=Delivery,
+            on_hello_accepted=hello_accepted,
             stopping=stopping,
             execution_stopping=stopping,
         )
@@ -239,10 +250,7 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
             self.killed_host = shared
 
             await asyncio.wait_for(report_entered.wait(), 10)
-
-            async with asyncio.timeout(5):
-                while {item["analysis_kind_ref"] for item in jobs.announcements[-1]} != {"healthy"}:
-                    await asyncio.sleep(0.01)
+            await asyncio.wait_for(healthy_only.wait(), 5)
 
             self.assertEqual(["runtime", "calculate:2", "calculate:-1"], (root / "shared/calls").read_text().splitlines())
             self.assertEqual(["calculate:3"], (root / "healthy/calls").read_text().splitlines())
@@ -266,29 +274,23 @@ class JobServiceHostTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(release_report.is_set())
 
             stopping.set()
-            await asyncio.sleep(0)
+            await asyncio.wait_for(withdrawn.wait(), 5)
             self.assertFalse(task.done())
-            release_report.set()
-
-            with self.assertRaises(ControllerFailed) as caught:
-                await asyncio.wait_for(task, 10)
-
-            (held,) = service.claims.live_owners()
-
-            self.assertIs(held.last_failure, caught.exception)
-            self.assertIs(caught.exception, original_failure.exception)
-            self.assertIsInstance(caught.exception.cause.cause, AnalysisOutcomeUnresolved)
-            self.assertEqual(["job:runtime", "job:calculate", "job:healthy"], [item.job_ref for item in outcomes])
-            self.assertEqual(1, len(service.claims.live_owners()))
-            self.assertTrue(service.shutdown_ready)
-            self.assertEqual([], jobs.announcements[-1])
+            self.assertFalse(service.shutdown_ready)
         finally:
             (root / "shared/release").touch()
             release_report.set()
             stopping.set()
 
-            if not task.done():
-                await asyncio.wait_for(task, 10)
+            # The expected host failure must not mask an earlier timing or custody failure.
+            (service_failure,) = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 10)
+
+        (held,) = service.claims.live_owners()
+        self.assertIs(service_failure, original_failure.exception)
+        self.assertIs(held.last_failure, service_failure)
+        self.assertEqual(["job:runtime", "job:calculate", "job:healthy"], [item.job_ref for item in outcomes])
+        self.assertTrue(service.shutdown_ready)
+        self.assertEqual([], jobs.announcements[-1])
 
     async def two_offering_service(self, directory):
         (host, science) = await self.host(directory)
