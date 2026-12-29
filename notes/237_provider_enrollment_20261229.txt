@@ -60,8 +60,12 @@ Three negative controls used the clone and a private copy of its cache.
 What the examples prove
 -----------------------
 
-At 7933a438 the integration lane ran 475 tests with 30 privacy tests
-disabled. The four examples specify 0.11.0. The lane substituted 0.17.65
+At 85373ef3 all 475 integration tests passed with privacy checks enabled.
+
+    make tests/integration/provider-core DOCKER_CONTEXT="$engine" \
+        WHEELHOUSE="$pool" PRIVACY_TESTS=1
+
+The four examples specify 0.11.0. The lane substituted 0.17.65
 in scratch, preserving the API extra where declared. It tested installed
 examples against the candidate. Copying the files leaves the original pins.
 
@@ -113,3 +117,78 @@ Magnet, NMRPeak, NMRNet and SECS each handle failures at their outer command.
 The useful common boundary is the terminal report for configuration and
 startup failures. Reuse the SDK's emergency and configured projections,
 keep original causes, and avoid reporting one failure twice.
+
+What qualifies offline
+----------------------
+
+The first trial reused Simply2D's main.py, --check-config, model release,
+service settings and deployment callbacks. Only the provider ran for this
+check. The trial omitted the inference layer and runtime volumes. It used
+an SDK test credential, a dummy interpreter key and reserved example hosts.
+The image ran without network access. No signing material went into Git.
+
+make config rendered the deployment even with a stale model context.
+make qualify refused that image. Rebuilding let the configuration and
+startup digest probes run. The record showed mutation_attempted=false.
+Changing one value at a time and repeating qualify gave these results.
+
+    Change                                    Result
+    provider:example to provider:wrong        credential mismatch
+    maximum_attempts from 4 to 0              rejected
+    allowed_job_states from open to opne      rejected
+    peaks_from_mol to nmr_from_smiles         passed
+    restored original settings                passed
+
+For a failed application probe, read logs/config.stderr in the operation
+record. The failed probes retained the cause without either test key marker.
+The API owns kind membership. At nmr-api-v1 c89776a1 the Hello route test
+for an unknown kind expects HTTP 404 and preservation of the previous
+snapshot. Seeing an old entry in the directory cannot prove a new Hello.
+
+Enrollment already included in deployment
+------------------------------------------
+
+At that API revision, tools/host/make/integration-targets.mk issues missing
+managed credentials and applies the catalog during integration/LANE/up
+for dev-local, dev and web. Web selects run. Separate credential creation
+and catalog application would repeat work. Applying the catalog disables
+selected providers before admitting active registrations. Review the whole
+profile. A web deployment stops services. These facts come from the recipes,
+which were not run in this trial.
+
+The profile catalog selects one initial credential per principal. The
+convergence command rejects two registrations for one principal. Parallel
+Hello and START handling in the protocol therefore do not by themselves
+give an operator a way to enroll a second installation. Keep that separate
+from the first-install recipe.
+
+What to borrow
+--------------
+
+Intersecting git ls-tree -r HEAD by path across these seven revisions
+found 45 shared paths. Of 29 with identical blob IDs, 28 were under hub/
+and the last was builds/wheelhouse-release.json. All 29 are generated.
+All seven API environments requested provider-core[api]==0.17.62.
+Host selections varied between 0.17.57 and 0.17.65.
+
+    Repository       Revision   Keep this decision with the provider
+    simply2d-repro   d84652e    One provider config probe, separate worker
+    chefnmr2-repro   1d6660b    Model probes and manual mode
+    moldetr-repro    0aec4ea    Native source capacity
+    secs-repro       88da437    Optional worker, open and closed Jobs
+    nmrnet-repro     6dbec86    Four roles, two require the same image
+    nmrpeak-repro    5e8359e    Runner contracts and partial withdrawal
+    magnet-deploy    1f5a0e05   Installed model contracts across offerings
+
+Compare make/deploy.sh and make/deployment.py at those revisions.
+Simply2D's 44 lines select the Compose layers and invoke the existing
+provider probe. The other six have additional obligations. A default
+probe silently substituted for a missing callback would lose checks.
+Keep the callbacks until another ordinary case justifies sharing that
+selection. All seven already delegate the deployment lifecycle.
+
+Simply2D, ChefNMR2, MolDeTr and Magnet use prepare_job_service and
+serve_provider. SECS uses the latter with a custom Hello retry policy.
+NMRNet and NMRPeak construct JobService directly. Their initial delivery
+retry follows the feed interval and they explicitly check shutdown_ready
+before releasing resources. A migration needs to preserve those choices.
