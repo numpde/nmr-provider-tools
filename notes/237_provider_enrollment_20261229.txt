@@ -87,29 +87,32 @@ Docker had cached layers. Bare make and make help worked before setup.
                                      Log named file, URL and both digests.
                                      Isolate bad copy and reacquire
 
-A clean clone included both guide excerpts, Session and Simply2D's probe
-with inference=False. With warm caches the guide commands built the
-provider image, ran eight tests and qualified its configuration. The signed
-cases below used this entry point with a supervised worker in the test
-container.
-
-Then restore both Simply2D callbacks unchanged, including inference=True.
-Add compose/inference.yaml and a worker image using the shared runner
+The first provider-only check used inference=False. The two-image trial
+used both Simply2D callbacks unchanged, including inference=True.
+It added compose/inference.yaml and a worker using the shared runner
 target, model=./model, upstream=./containers/provider and
-UPSTREAM_PACKAGE=reference_provider. This CPU test reused the provider
-lock. With the same engine, device, wheel pool and DEPLOYMENT=trial, run
+UPSTREAM_PACKAGE=reference_provider. Both CPU images shared one lock.
 
-    make build PROFILE=worker
-    make test PROFILE=worker TEST_SUITE=worker TEST_PATTERN=test_scientific_session.py
-    make -j1 build test qualify PROFILE=provider TEST_SUITE=provider
+Two networkless provider containers took turns using this worker through
+a read-only /run/runner volume. Each matched pattern-a and pattern-b in
+one scientific process, retired it and released scratch. The second
+acquired the same private lease.
 
-Both builds, the worker process test, eight provider tests and offline
-qualification passed. Separately, start the runner with the rendered
-worker command and a fresh /run/runner volume. Run the guide's ProcessCall
-twice from separate networkless provider containers mounting it read-only.
-Each matched pattern-a and pattern-b in one process, released scratch and
-exited cleanly. The second acquired the same private lease. This exercised
-the image boundary without running make up or attaching an API.
+One method
+----------
+
+Keep only the four reference_provider files listed in the guide.
+Use the first excerpt in one function shared by main.py and its installed
+process test. Use the second in the service factory. The test reads the
+deployment TOML and substitutes only private socket and lease paths.
+This removes the example CLI, provider.py, application.py and the second
+configuration. The separate Session still owns Job semantics.
+
+Pass the context, device and wheel pool as make arguments. Exporting
+DOCKER_CONTEXT alone failed in the unattended run. On this clean checkout
+the guide's provider command ran one process test. The worker command ran
+six unchanged test_reference_science.py cases. Neither needed TEST_PATTERN
+or a second acquisition. Offline qualification passed with both images.
 
 Examples and worker tests
 -------------------------
@@ -117,14 +120,14 @@ Examples and worker tests
     make tests/integration/provider-core DOCKER_CONTEXT="$engine" \
         WHEELHOUSE="$pool" PRIVACY_TESTS=1
 
-At 85373ef3 all 475 tests passed. This lane substituted 0.17.65 for
+At 315b9eb2 all 475 tests passed. This lane substituted 0.17.65 for
 0.11.0 in four example packages, preserving each API extra. Ten of
 fourteen test modules import tests.fakes. Those helpers ship in the
 source archive only. Copying Reference Match's tests ran six science
 tests and lost three modules to import errors. Adding fixtures still
 left five of seventeen tests needing installation or child imports.
 
-For independent tests copy the two example packages into containers/provider.
+For the two-model comparison we included both packages in containers/provider/.
 Launch provider_core.runner with a private lease. RunnerSession.from_config
 checks the lease and connect waits for the socket. Run the process_worker
 module with -PsB and only the trusted /opt/provider on PYTHONPATH.
@@ -147,8 +150,13 @@ At nmr-api-v1 c89776a1 all 1,602 ordinary PostgreSQL tests passed.
 
     make test/postgres-integration DOCKER_CONTEXT="$engine"
 
-The extra cases below ran in a temporary copy of that lane. The standard
+The extra cases below used temporary copies of that lane. The standard
 command alone does not reproduce them.
+
+For the one-method run, copy /usr/local and /opt/provider from the
+built provider image into the isolated API test image. Use a separate
+Python interpreter for the provider. Remove unused test imports of the
+example adapter. Importing provider.py failed before the first exchange.
 
 1. In ProviderExecutionAttemptRouteTests create a selected Job. Replace
    the direct provider key fixture with a one-entry dev-local catalog as
@@ -156,9 +164,9 @@ command alone does not reproduce them.
    converge_managed_providers for disabled then active entries. Import
    only registration.json. Repeat and require one credential. Mount or
    move signing.private.json unchanged with mode 0600.
-2. Run the guide's main.py with Python 3.14, SDK 0.17.65, SharedGrants,
-   a supervised worker, local proxy and SharedDeliveryInbox. Give both
-   socket directories mode 0710 and the configured group. Use socket_grant
+2. Run the trial main.py with Python 3.14, SDK 0.17.65, SharedGrants,
+   a supervised worker, local proxy and SharedDeliveryInbox. Give the proxy
+   and outbox directories mode 0710 and the configured group. Use socket_grant
    for the proxy. Opening the server directly left a stale socket.
 3. Forward signed loopback TLS requests over a private pipe to the Python
    3.13 API's call_asgi_app. Keep EdgeRuntimeApplication, authentication,
@@ -182,6 +190,12 @@ command alone does not reproduce them.
     {"values":[0,0,0,0]} rejected by science   no_match
     one channel too many                       invalid_input
     2,049 channels                             invalid_input
+
+All five passed with a local worker. We replaced the test supervisor
+with the rendered worker service, no network and a fresh runner volume.
+The API test container checked its read-only mount and the owner and
+0600 mode of .owner-session.lock. Omitting the mount failed before any
+exchange. With it all five passed again.
 
 Without the width check five channels reached science. The larger Job
 exceeded the 4,096-byte operation budget. The trial adapter classified

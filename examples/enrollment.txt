@@ -9,15 +9,25 @@ already has a contract. For a new kind see nmr-api-v1's catalog migration
 Bind the calculation
 --------------------
 
-Start with reference-match-provider for one method or nmrpeak-mock-provider
-for independent models. Keep the scientific tests. Run the full examples
-in the SDK's tests/integration/provider-core suite. Leave SDK fixtures
-and installation checks there.
+For one supervised method, start in examples/reference-match-provider/.
+Adapt four files from src/reference_provider/ in your own package under
+containers/provider/. Keep direct scientific tests like
+tests/test_reference_science.py.
 
-For Reference Match, import ReferenceMatcher from reference_provider.binding
-and construct from reference_provider.process_factory. Read settings from
-one ConfigurationSnapshot. Check the announcement with hello_body and the
-service table with prepare_job_service before opening the worker.
+    __init__.py          Package marker
+    science.py           Input, model, calculation and result
+    binding.py           ReferenceMatcher and its typed operation
+    process_factory.py   construct for worker startup
+
+For independent models see examples/nmrpeak-mock-provider/. Run the full
+examples with make tests/integration/provider-core in the SDK checkout.
+Leave SDK fixtures there.
+
+Use one ConfigurationSnapshot. Check the announcement with hello_body
+and the service table with prepare_job_service. Use the same binding in
+the service and its installed process test. For Reference Match import
+ReferenceMatcher from reference_provider.binding and construct from
+reference_provider.process_factory.
 
     matching = settings["science"]["matching"]
     call = ExecutionSettings(settings["execution"]).open_process_call(
@@ -101,8 +111,8 @@ and pins.
 Lock and test
 -------------
 
-For published wheels choose a Docker context, network device name and
-absolute wheel cache. Resolve once and commit the reviewed lock.
+Pass the Docker context, network device name and absolute wheel cache
+on the make command line. Resolve once and commit the reviewed lock.
 
     make -j1 hub/setup images/acquire packages/tool packages/lock PROFILE=provider \
         DOCKER_CONTEXT="$engine" NETWORK_INTERFACE="$device" WHEELHOUSE="$pool"
@@ -115,7 +125,11 @@ packages/acquire. Build verifies locked inputs offline.
         NETWORK_INTERFACE="$device" WHEELHOUSE="$pool"
 
 Build and test each additional image with its own PROFILE and TEST_SUITE.
-Resolve and acquire each distinct package selection once.
+Resolve and acquire each distinct package selection once. For a worker
+sharing the provider lock and base, run
+
+    make -j1 build test PROFILE=worker TEST_SUITE=worker \
+        DOCKER_CONTEXT="$engine" WHEELHOUSE="$pool"
 
 With unchanged build inputs, repeat only the tests.
 
@@ -128,8 +142,9 @@ bytes and a fresh signature. A mismatched receipt must leave the item held.
 First installation
 ------------------
 
-The API owner adds the principal under nmr_api/provider/managed_providers/
-using providers.toml.example. Review the whole profile, including disables.
+The API owner adds the principal to the profile TOML next to
+nmr_api/provider/managed_providers/providers.toml.example.
+Review the whole profile, including disables.
 For a catalog-only change see provider-credential-files/create-if-absent
 and providers/apply-catalog-enables-and-disables in the API README.
 The run profile needs the matching image and current database schema.
@@ -145,8 +160,8 @@ store, which retains signing material. Keep secrets out of Git and images.
 Put shared settings in compose/provider.yaml. Under deployments/$deployment/
 supply compose.yaml, provider.yaml and config/. Set resource limits,
 shutdown grace, lifetime storage and the SDK status label. Use the same
-settings file for startup, --check-config and status. Ordinary config
-must forbid group and other writes. Clone with umask 022.
+settings file for startup, --check-config and status. Disallow group
+and other writes to config files. A clone under umask 022 works.
 
 Declare the worker in compose/inference.yaml. The runner image seeds
 /run/runner/.owner-session.lock. Give the worker write access to the
