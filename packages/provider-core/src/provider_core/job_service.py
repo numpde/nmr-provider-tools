@@ -42,6 +42,7 @@ from provider_core.execution import (
 from provider_core.delivery_worker import require_delivery_retry_settings
 from provider_core.failure_collection import FailureCollector
 from provider_core.hello_publisher import HelloPublisher, fixed_hello_retry_policy
+from provider_core.hosting import _join_settlement, _start_owned_task
 from provider_core.lifetime import ProviderLifetime
 from provider_core.ownership import AttemptClaims, LiveAttemptLimits, LiveCapacityFull, require_terminal_allowance
 from provider_core.policy_defaults import policy_default
@@ -401,7 +402,7 @@ class JobService:
         self._held_controllers = set()
         self.admitting = None
 
-    async def serve(self):
+    async def serve(self) -> None:
         """Announce loaded science, consume jobs, then settle every acquired owner."""
         failures = FailureCollector(message="Provider service and shutdown failed")
         announcement = None
@@ -413,6 +414,8 @@ class JobService:
                 await asyncio.gather(*(self.observe_worker(host) for host in self.hosts))
 
                 announcement = await self.publisher.refresh()
+
+        withdrawal = None
 
         with failures.capture():
             async with asyncio.TaskGroup() as tasks:
@@ -430,10 +433,13 @@ class JobService:
                 finally:
                     self.stopping.set()
 
-                    # Withdraw before the group joins Jobs waiting for delivery.
-                    # A failed withdrawal must not cancel work already admitted.
-                    with failures.capture():
-                        await self.publisher.withdraw()
+                    # Start before joining Jobs blocked on delivery. Keep this exchange
+                    # outside their cancellation scope so neither failure cancels the other.
+                    withdrawal = _start_owned_task(self.publisher.withdraw)
+
+        if withdrawal is not None:
+            with failures.capture():
+                await _join_settlement(task=withdrawal)
 
         controllers = dict.fromkeys(self.claims.live_owners())
 

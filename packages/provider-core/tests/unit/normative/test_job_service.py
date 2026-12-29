@@ -4,12 +4,12 @@ import asyncio
 from dataclasses import asdict, replace
 import json
 from itertools import chain, repeat
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Never
 import unittest
 from unittest.mock import patch, AsyncMock
 from nmr_diagnostics import DiagnosticError, Sensitivity, sensitivity
 
-from provider_core.analysis import AnalysisFailure, AnalysisOutcomeUnresolved
+from provider_core.analysis import AnalysisFailure, AnalysisOutcomeUnresolved, PreparedAnalysis
 from provider_core.attempt_record import TerminalOperation
 from provider_core.validation.upstream.nmr.v1.attempt_request import read_complete_body, read_fail_body
 from tests.fakes.outcomes import FailureCode
@@ -967,14 +967,15 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(service.publisher.withdrawal_required)
         self.assertEqual(2, len(hello.calls))
 
-    async def test_stop_while_delivery_is_full_keeps_the_original_result(self):
+    async def test_stop_while_delivery_is_full_keeps_the_original_result(self) -> None:
+        """Withdraw before handoff and deliver the selected bytes without repeating science."""
         stopping = asyncio.Event()
         session = LiveSession()
         delivery = CausalDelivery()
         withdrawn = asyncio.Event()
 
-        def accepted(_receipt):
-            if not json.loads(hello.calls[-1][0].content)["analysis_offerings"]:
+        def accepted(_receipt) -> None:
+            if stopping.is_set():
                 withdrawn.set()
 
         (service, hello) = self.service(
@@ -988,6 +989,7 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
 
             stopping.set()
             await asyncio.wait_for(withdrawn.wait(), timeout=2)
+            self.assertEqual([], json.loads(hello.calls[-1][0].content)["analysis_offerings"])
             self.assertFalse(service.shutdown_ready)
             self.assertTrue(delivery.awaiting_answer)
             delivery.answer('full')
@@ -1007,19 +1009,21 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             if not task.done():
                 await asyncio.wait_for(task, timeout=3)
 
-    async def test_lost_withdrawal_reply_does_not_cancel_admitted_preparation(self):
+    async def test_lost_withdrawal_reply_does_not_cancel_admitted_preparation(self) -> None:
+        """Admitted work retains permission even when withdrawal cannot be confirmed."""
         stopping = asyncio.Event()
-        (preparing, release, refused) = (asyncio.Event(), asyncio.Event(), asyncio.Event())
+        refused = asyncio.Event()
         lost = ExchangeFailed("Withdrawal reply lost")
 
         class HeldPreparation(LiveSession):
-            async def prepare(self, acknowledged, instructions, *, report_condition):
-                preparing.set()
-                await release.wait()
+            async def prepare(self, acknowledged, instructions, *, report_condition) -> PreparedAnalysis:
+                stopping.set()
+                await asyncio.wait_for(refused.wait(), 2)
                 report_condition.require_execution()
+
                 return await super().prepare(acknowledged, instructions, report_condition=report_condition)
 
-        def reject(failure):
+        def reject(failure: ApiFailure) -> Never:
             refused.set()
             raise failure
 
@@ -1033,28 +1037,52 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
             new_hello_retry_policy=lambda _api: reject,
         )
         hello.replies = iter((api_reply(receipt()), lost))
-        task = asyncio.create_task(service.serve())
 
-        try:
-            await asyncio.wait_for(preparing.wait(), 2)
+        with self.assertRaises(ApiFailure) as raised:
+            await asyncio.wait_for(service.serve(), 3)
+
+        self.assertIs(lost, raised.exception.cause)
+        self.assertEqual(["prepare", "execute", "retire"], session.events)
+        self.assertEqual(1, len(delivery.delivery_outcomes))
+        self.assertTrue(service.publisher.withdrawal_required)
+        self.assertFalse(service.shutdown_ready)
+
+    async def test_late_discovery_failure_preserves_the_outstanding_withdrawal(self) -> None:
+        """A final feed error must not interrupt the empty Hello or hide its failure."""
+        stopping = asyncio.Event()
+        (withdrawing, failed) = (asyncio.Event(), asyncio.Event())
+        discovery_error = RuntimeError("Last page failed")
+        lost = ExchangeFailed("Withdrawal reply lost")
+        (service, hello) = self.service(session=LiveSession(), delivery=RecordingDelivery(), stopping=stopping)
+
+        async def last_poll(**_query) -> Never:
+            asyncio.current_task().add_done_callback(lambda _task: failed.set())
             stopping.set()
-            await asyncio.wait_for(refused.wait(), 2)
-            self.assertEqual([], json.loads(hello.calls[-1][0].content)["analysis_offerings"])
-            self.assertFalse(task.done())
-            release.set()
+            await withdrawing.wait()
+            raise discovery_error
 
-            with self.assertRaises(ApiFailure) as raised:
-                await asyncio.wait_for(task, 3)
+        exchange = hello.exchange
 
-            self.assertIs(lost, raised.exception.cause)
-            self.assertEqual(["prepare", "execute", "retire"], session.events)
-            self.assertEqual(1, len(delivery.delivery_outcomes))
-            self.assertTrue(service.publisher.withdrawal_required)
-            self.assertFalse(service.shutdown_ready)
-        finally:
-            stopping.set()
-            release.set()
-            await asyncio.gather(task, return_exceptions=True)
+        async def delayed_reply(request, **kwargs) -> HttpResponse:
+            if not json.loads(request.content)["analysis_offerings"]:
+                withdrawing.set()
+                await asyncio.wait_for(failed.wait(), 2)
+
+            return await exchange(request, **kwargs)
+
+        hello.exchange = delayed_reply
+        hello.replies = iter((api_reply(receipt()), lost))
+        service.api.jobs = last_poll
+
+        with self.assertRaises(ExceptionGroup) as raised:
+            await asyncio.wait_for(service.serve(), timeout=3)
+
+        self.assertIsNotNone(raised.exception.subgroup(lambda error: error is discovery_error))
+        self.assertIsNotNone(raised.exception.subgroup(
+            lambda error: isinstance(error, ApiFailure) and error.cause is lost
+        ))
+        self.assertTrue(service.publisher.withdrawal_required)
+        self.assertFalse(service.shutdown_ready)
 
     async def test_unknown_scientific_failure_never_becomes_a_public_fail(self):
         stopping = asyncio.Event()
