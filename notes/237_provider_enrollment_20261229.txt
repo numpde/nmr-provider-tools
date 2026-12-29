@@ -1,10 +1,21 @@
 Provider enrollment trials, 2026-12-29
 ======================================
 
-The missing link is a working example from scientific call to Hub Job.
-Keep the existing service loop and installation tools. Start with an
-enrollment recipe that a maintainer can follow without cloning an unrelated
-provider. Use the experiments below to decide which remaining steps to remove.
+Use examples/enrollment.txt for the procedure. These trials used temporary
+checkouts and synthetic data. Only documentation changed in the shared
+repository. No provider, API or host release was deployed.
+
+Next work in order of risk
+--------------------------
+
+1. Withdraw Hello when admission stops, even while an Attempt holds a
+   report. Preserve that report and isolate failures from accepted work.
+2. Classify startup failures at the rejecting field. Keep a single bounded
+   report at the command boundary, including --check-config.
+3. Show one installed example connecting science to a Job in the existing
+   SDK integration lane. Keep the relay and API fixtures in that lane.
+4. When the pinned Wheelhouse executable is missing, name the cache and
+   packages/tool remedy. Keep network acquisition explicit.
 
 From empty checkout to installed code
 ------------------------------------
@@ -27,9 +38,9 @@ Two dependencies of a cold build were easy to miss.
   record. The refusal named the image, engine and images/acquire remedy.
 * A Wheelhouse release declaration selects the tool. The executable must
   also be in the chosen cache. On an empty cache, packages/lock ended in
-  FileNotFoundError for wheelhouse-0.3.3.pyz. Running packages/tool once
-  and retrying worked. This diagnostic should identify the selected cache
-  and recovery command. Preserve digest verification on reuse.
+  FileNotFoundError for wheelhouse-0.3.3.pyz. packages/acquire also failed
+  with all 18 wheels present but no tool. Running packages/tool and
+  retrying worked.
 
 One fresh Python 3.14.10 environment with provider-core[api]==0.17.65 as
 its only direct dependency resolved 18 wheels. Both first-party package
@@ -37,15 +48,18 @@ pages were pinned to c0dbe27d. The SDK wheel hash matched the local release
 artifact. The ordinary offline build checked the lock before installation.
 The separate packages/check command is useful for a cache audit.
 
-A clone with its own image name, empty tool store and empty wheel cache
-ran setup through test in 66 s. The engine already had base layers.
-Both tests passed. Repeating just the last step took 10 s without a
-wheelhouse or worker count argument. These are observations on one host.
+The guide rehearsal began with git init. The trusted Make fragment worked
+before the first commit. Image acquisition refused an uncommitted Compose
+declaration. After committing, the guide's combined lock command succeeded.
+The release selectors matched the original trial. Using the SDK's Python
+base and resolver and a different project name produced the same resolution,
+target and metadata. Only the project input digest changed.
 
-    make -j1 hub/setup images/acquire packages/tool packages/acquire build test \
-        DOCKER_CONTEXT="$engine" NETWORK_INTERFACE="$device" WHEELHOUSE="$pool" \
-        PROFILE=provider TEST_SUITE=provider TEST_WORKERS=1
-    make test DOCKER_CONTEXT="$engine" PROFILE=provider TEST_SUITE=provider
+A fresh clone with private host tools and wheel cache ran the two commands
+under “Build a clean checkout” in 77 s total. The engine already had layers.
+All six Reference Match science tests passed twice. Bare make and make help
+printed the same README without installing tools. Borrowing a help recipe
+that scans the Make source had listed six unavailable deployment commands.
 
 Three negative controls used the clone and a private copy of its cache.
 
@@ -118,11 +132,36 @@ unacknowledged report. The lifetime lock still excluded a successor. There
 was no further handoff or science call during observation. The child exited
 after checking ownership. This establishes retention in memory only.
 
-The recorded Hello sizes were [1]. JobService.serve stops discovery and
-waits in drain_attempts before it calls publisher.withdraw. An unresolved
-delivery can leave a stopped consumer advertised. At API c89776a1,
-AnalysisProviderDirectorySettings.load selects 48 hours of freshness
-from acceptance. No live outage or 48-hour observation is implied.
+The API fixture saw one offering and no withdrawal. JobService.serve
+waits for Job tasks and drain_attempts before publisher.withdraw in both
+0.17.62 and 0.17.65. An unresolved delivery can leave a stopped consumer
+advertised. At API c89776a1, AnalysisProviderDirectorySettings.load
+selects 48 hours of freshness from acceptance. The trial ran offline.
+
+The private clone compared three alternatives with the same matcher.
+
+    Change                            Result
+    Withdraw before drain_attempts    Fixed the lost reply. Still waited for
+                                      a pending handoff on cooperative stop.
+    Await standalone HelloService     Withdrew in both cases. Losing the
+                                      withdrawal reply cancelled accepted
+                                      preparation before execution.
+    End publication inside the group  Withdrew in both cases and preserved
+                                      work through a failed withdrawal.
+
+For the third case, run the publisher in the Job task group's body. When
+it exits, stop admission and attempt withdrawal before joining children.
+Collect withdrawal failure separately so it cannot cancel healthy siblings.
+Keep the original drain, retirement, failure propagation and lifetime lock.
+A failed withdrawal must leave shutdown unconfirmed.
+
+The last variant passed 1,522 unit, 343 native and 477 integration tests
+with privacy enabled in the clone. These counts include one temporary unit
+case and two installed example cases. The new unit case holds preparation,
+stops admission and loses the empty Hello reply. Verify one execution and
+handoff, a retained withdrawal error and no shutdown clearance. The example
+cases require an acknowledged empty Hello while a handoff is pending or its
+reply is lost. No provider-side workaround was needed.
 
 Where real enrollments needed correction
 ---------------------------------------
@@ -147,9 +186,23 @@ KeyError: 'logging'. No credential exposure was demonstrated.
 Simply2D, ChefNMR2 and MolDeTr configure logging and call serve_provider
 after loading settings. Earlier failures can escape the reporting policy.
 Magnet, NMRPeak, NMRNet and SECS each handle failures at their outer command.
-The useful common boundary is the terminal report for configuration and
-startup failures. Reuse the SDK's emergency and configured projections,
-keep original causes, and avoid reporting one failure twice.
+In a networkless copy of the Simply2D image, failure_evidence_json gave
+only the error type for missing [logging] under emergency policy. Even
+the example operator policy omitted the zero-slot ValueError message.
+The command boundary alone cannot supply the missing field names.
+
+The second diagnostic trial mounted edited copies of ownership.py,
+execution.py and diagnostic_reporting.py from provider-core 0.17.62.
+ValueRejected kept “maximum_attempts=0 should be positive” for operators.
+The emergency projection withheld the number and kept the field and rule.
+A missing [logging] named the section and retained the KeyError cause.
+Neither projection exposed the dummy interpreter key or a private key
+header. The operator projection included the missing path as authorized.
+
+Use the original cause and classify approved fields at their source.
+Keep emergency settings until startup reporting is available. Preserve
+existing exception contracts when adopting this approach. Let one owner
+report each failure. serve_provider already reports resource startup errors.
 
 What qualifies offline
 ----------------------
