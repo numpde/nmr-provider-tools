@@ -65,12 +65,33 @@ class OperationalStatusTests(unittest.IsolatedAsyncioTestCase):
         transport.retire = AsyncMock(wraps=transport.retire)
         clients = SimpleNamespace(new_api=lambda: client, provider_ref='provider:example')
 
-        with patch('provider_core.operational_status.provider_clients', autospec=True, return_value=clients):
-            with self.assertRaises(ApiFailure):
-                await provider_status({'config': '/config.toml'})
+        with (
+            patch('provider_core.operational_status.provider_clients', autospec=True, return_value=clients),
+            self.assertRaises(ApiFailure),
+        ):
+            await provider_status({'config': '/config.toml'})
 
         transport.retire.assert_awaited_once_with(owner=client)
         self.assertEqual(['GET'], [request.method for (request, _maximum) in transport.calls])
+
+    async def test_inventory_and_retirement_failures_preserve_both_causes(self) -> None:
+        """A cleanup failure must not replace the original probe failure."""
+        inventory_error = TimeoutError('inventory timed out')
+        retirement_error = OSError('exchange retirement failed')
+        probe_api = SimpleNamespace(
+            execution_attempts=AsyncMock(side_effect=inventory_error),
+            retire=AsyncMock(side_effect=retirement_error),
+        )
+        probe_clients = SimpleNamespace(new_api=lambda: probe_api)
+
+        with (
+            patch('provider_core.operational_status.provider_clients', autospec=True, return_value=probe_clients),
+            self.assertRaises(ExceptionGroup) as probe_errors,
+        ):
+            await provider_status({'config': '/config.toml'})
+
+        self.assertEqual((inventory_error, retirement_error), probe_errors.exception.exceptions)
+        probe_api.retire.assert_awaited_once_with(owner=probe_api)
 
     def test_worker_status_is_correlated_and_excludes_private_details(self) -> None:
         with TemporaryDirectory() as directory:

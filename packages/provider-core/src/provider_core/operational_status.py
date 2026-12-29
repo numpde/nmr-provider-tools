@@ -14,6 +14,7 @@ import time
 from typing import TYPE_CHECKING
 
 from provider_core.container_guard import require_container
+from provider_core.failure_collection import FailureCollector
 
 if TYPE_CHECKING:
     from provider_core.provider_clients import ProviderClients
@@ -83,25 +84,26 @@ def provider_clients(request: dict[str, object]) -> 'ProviderClients':
 
 async def provider_status(request: dict[str, object]) -> dict[str, object]:
     """Read one authenticated inventory page and retire its original exchange."""
-    clients = provider_clients(request)
-    api = clients.new_api()
+    probe_clients = provider_clients(request)
+    failures = FailureCollector(message='Provider inventory and exchange retirement failed')
+    probe_api = probe_clients.new_api()
 
-    try:
-        # Inventory GET observes authentication and transport without claiming
-        # Jobs, submitting Hello or entering scientific application resources.
+    with failures.capture():
         # configuration-invariant: Readiness requests one row and never consumes or pages through work.
-        await api.execution_attempts(state='in_progress', limit=1, cursor=None, owner=api)
+        await probe_api.execution_attempts(state='in_progress', limit=1, cursor=None, owner=probe_api)
 
-        observed = {'status': 'connected', 'provider_ref': clients.provider_ref}
+    with failures.capture():
+        await probe_api.retire(owner=probe_api)
 
-        if request.get('include_last_hello') is True:
-            from provider_core.process_status import last_accepted_hello
+    failures.raise_if_any()
+    observation = {'status': 'connected', 'provider_ref': probe_clients.provider_ref}
 
-            observed['last_accepted_hello'] = last_accepted_hello(clients.provider_ref)
+    if request.get('include_last_hello') is True:
+        from provider_core.process_status import last_accepted_hello
 
-        return observed
-    finally:
-        await api.retire(owner=api)
+        observation['last_accepted_hello'] = last_accepted_hello(probe_clients.provider_ref)
+
+    return observation
 
 
 def main() -> int:
