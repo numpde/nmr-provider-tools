@@ -107,6 +107,21 @@ class ProcessStatusTests(unittest.TestCase):
 
             self.assertEqual(victim.read_text(), "unchanged")
 
+    def test_pending_hard_link_cannot_overwrite_the_published_observation(self) -> None:
+        """Check the opened file before truncation, even when owner and mode match."""
+        with tempfile.TemporaryDirectory() as status_directory:
+            directory = pathlib.Path(status_directory)
+            publisher = ProcessStatus(directory, "reader")
+            publisher.refresh("ready")
+            published = directory / "status.json"
+            previous = published.read_bytes()
+            (directory / ".status.pending").hardlink_to(published)
+
+            with self.assertRaises(PermissionError):
+                publisher.refresh("stopping")
+
+            self.assertEqual(previous, published.read_bytes())
+
     def test_failed_replacement_leaves_previous_observation_only_until_expiry(self):
         with tempfile.TemporaryDirectory() as root:
             root = pathlib.Path(root)

@@ -43,11 +43,16 @@ def _start_ticks(pid):
     return int(proc_stat_fields[19])
 
 
-def _private_file(status_fd):
+def _private_file(status_fd: int) -> None:
     status_stat = os.fstat(status_fd)
 
     if not stat.S_ISREG(file_mode := status_stat.st_mode):
         raise PermissionError(f"{status_fd=} has bad {file_mode=}")
+
+    # A reader can still hold a replaced inode with zero links. Multiple
+    # names would let truncating the pending file modify a published one.
+    if not (status_stat.st_nlink <= 1):
+        raise PermissionError(f"{status_fd=} has {status_stat.st_nlink=} hard links, expected at most one")
 
     effective_uid = os.geteuid()
 
