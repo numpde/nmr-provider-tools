@@ -245,6 +245,12 @@ deployment_run() {
             operation_success='Offline deployment admission passed; no deployed services were changed.'
             exit 0
         fi
+        # A lost stop or up acknowledgement can block further dispatch.
+        # Release completed probes while their removal is still provable.
+        local probe_container
+        for probe_container in "${operation_created_containers[@]}"; do
+            operation_remove "$probe_container" > /dev/null
+        done
         _deployment_intent prepare
         compose+=(-f "$run/inputs/images.override.json" -f "$run/inputs/configuration.override.json" -f "$run/inputs/intent.override.json")
     fi

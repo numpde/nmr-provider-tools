@@ -255,6 +255,12 @@ printf 'unreachable\n' > "$root/after-owner"
         failed = self.execute(TEST_FAILURE='compose-ack-lost')
 
         self.assertEqual(7, failed.returncode, failed.stderr)
+        engine_commands = self.commands()
+        removals = [position for (position, invocation) in enumerate(engine_commands) if 'rm' in invocation]
+        first_stop = next(position for (position, invocation) in enumerate(engine_commands) if 'stop' in invocation)
+
+        self.assertEqual(sum(('create' in invocation) for invocation in engine_commands), len(removals))
+        self.assertLess(max(removals), first_stop)
         old = self.run_directory()
 
         self.assertTrue(old.name.endswith('.in-progress'))
