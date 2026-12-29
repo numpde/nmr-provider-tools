@@ -1,0 +1,88 @@
+Provider enrollment trials, 2026-12-29
+======================================
+
+The missing link is a working example from scientific call to Hub Job.
+Keep the existing service loop and installation tools. Start with an
+enrollment recipe that a maintainer can follow without cloning an unrelated
+provider. Use the experiments below to decide which remaining steps to remove.
+
+From empty checkout to installed code
+------------------------------------
+
+Two isolated Git repositories used independent host tool stores. The first
+imported the archive selected by this repository at 77791afa. A deliberately
+truncated archive failed the hash check. Verification found no installation.
+Importing the correct archive then worked, as did offline reuse.
+
+The second started with no hub directory. Invoking the trusted SDK Make
+fragment with the new checkout as REPOSITORY_ROOT generated hub/release.json
+and hub/bootstrap together. The tool update generated the Wheelhouse pin.
+The two trees matched the first trial byte for byte. No provider checkout
+was needed. Read the pin itself. At tag v0.17.65 the repository still used
+host tools 0.17.64. Commit 77791afa adopted 0.17.65 after publication.
+
+Two dependencies of a cold build were easy to miss.
+
+* A base image present in Docker did not supply the new checkout's acquisition
+  record. The refusal named the image, engine and images/acquire remedy.
+* A Wheelhouse release declaration selects the tool. The executable must
+  also be in the chosen cache. On an empty cache, packages/lock ended in
+  FileNotFoundError for wheelhouse-0.3.3.pyz. Running packages/tool once
+  and retrying worked. This diagnostic should identify the selected cache
+  and recovery command. Preserve digest verification on reuse.
+
+One fresh Python 3.14.10 environment with provider-core[api]==0.17.65 as
+its only direct dependency resolved 18 wheels. Both first-party package
+pages were pinned to c0dbe27d. The SDK wheel hash matched the local release
+artifact. The ordinary offline build checked the lock before installation.
+The separate packages/check command is useful for a cache audit.
+
+What the examples prove
+-----------------------
+
+At 7933a438 the integration lane ran 475 tests with 30 privacy tests
+disabled. The four examples specify 0.11.0. The lane substituted 0.17.65
+in scratch, preserving the API extra where declared. It tested installed
+examples against the candidate. Copying the files leaves the original pins.
+
+The second trial connected the reference matcher to JobService. It used
+the real process supervisor, SDK discovery, Attempt lifecycle and scientific
+operation. JobApi and RecordingDelivery stood in for the remote API and
+local outbox. The input [3,4,0,0] produced pattern-a in the encoded COMPLETE
+body. The service withdrew its offering, settled and released the claim.
+
+The same matcher can run direct calls on its default thread backend.
+Passing that host to JobOffering failed before Hello. JobService checks
+worker liveness through observe_exit, which InProcessExecutionHost lacks.
+JobOffering declares ProcessExecutionHost. Preserve worker monitoring and
+teach this distinction where the example first meets the service.
+
+The trial used no production credentials. A scripted receipt cannot prove
+authorization, database admission, durable delivery or a user-visible result.
+
+Where real enrollments needed correction
+---------------------------------------
+
+Simply2D changed nmr_from_smiles to peaks_from_mol in 0091461. Both pass
+SDK syntax checks. Only the API can confirm registration. The public list
+is project-scoped. Treat it as evidence for that project. Offline qualify
+checks deployment inputs. Status reads an authenticated Attempt inventory
+page. Neither demonstrates that the API accepted the intended offering.
+
+Simply2D also aligned its mounted release and CPU test configuration in
+78b96a8. Exercise the actual deployment configuration alongside scientific
+tests. In the first trial all 24 Simply2D adapter tests from d84652e passed
+using the locked 0.17.62 API environment and 0.17.65 host tools. The tests
+control the scientific call and do not establish model accuracy.
+
+The built image rejected malformed TOML, a missing release and incomplete
+settings with exit status 1. All three printed a Python traceback. The path
+of the missing release was withheld. Incomplete settings ended in
+KeyError: 'logging'. No credential exposure was demonstrated.
+
+Simply2D, ChefNMR2 and MolDeTr configure logging and call serve_provider
+after loading settings. Earlier failures can escape the reporting policy.
+Magnet, NMRPeak, NMRNet and SECS each handle failures at their outer command.
+The useful common boundary is the terminal report for configuration and
+startup failures. Reuse the SDK's emergency and configured projections,
+keep original causes, and avoid reporting one failure twice.
