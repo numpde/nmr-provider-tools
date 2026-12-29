@@ -1155,6 +1155,31 @@ class JobServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], session.events)
         self.assertEqual([], hello.calls)
 
+    async def test_stop_on_initial_hello_withdraws_without_starting_discovery_or_watchers(self) -> None:
+        """An acceptance callback can stop admission before the first service tasks start."""
+        stopping = asyncio.Event()
+
+        (service, hello) = self.service(
+            session=LiveSession(),
+            delivery=RecordingDelivery(),
+            stopping=stopping,
+            on_hello_accepted=lambda _receipt: stopping.set(),
+        )
+
+        with (
+            patch.object(service, "jobs", wraps=service.jobs) as discovery,
+            patch.object(service, "watch_worker", wraps=service.watch_worker) as watch_worker,
+        ):
+            await asyncio.wait_for(service.serve(), timeout=3)
+
+        discovery.assert_not_called()
+        watch_worker.assert_not_called()
+        (announcement, withdrawal) = hello.calls
+
+        self.assertTrue(json.loads(announcement[0].content)["analysis_offerings"])
+        self.assertEqual([], json.loads(withdrawal[0].content)["analysis_offerings"])
+        self.assertTrue(service.shutdown_ready)
+
     async def test_lost_initial_hello_reply_still_withdraws_availability(self):
         stopping = asyncio.Event()
         session = LiveSession()
