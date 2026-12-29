@@ -48,9 +48,9 @@ class ProcessStatusTests(unittest.TestCase):
 
                 status_report = json.loads(output.getvalue())
 
-                self.assertEqual(status_report["observation_age_seconds"], 3)
-                self.assertEqual(status_report["queue_observation_age_seconds"], 5)
-                self.assertEqual(status_report["queue"]["oldest_pending_age_seconds"], 13)
+                self.assertEqual(3, status_report["observation_age_seconds"])
+                self.assertEqual(5, status_report["queue_observation_age_seconds"])
+                self.assertEqual(13, status_report["queue"]["oldest_pending_age_seconds"])
                 status.refresh("ready")
                 self.assertNotIn("details", check_status(root / "status.json", "delivery"))
 
@@ -72,7 +72,7 @@ class ProcessStatusTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "stopping"):
                 check_status(pathlib.Path(root) / "status.json", "reader")
 
-            self.assertEqual((pathlib.Path(root) / "status.json").stat().st_mode & 0o777, 0o600)
+            self.assertEqual(0o600, (pathlib.Path(root) / "status.json").stat().st_mode & 0o777)
 
     def test_stale_observation_and_reused_pid_are_not_ready(self):
         with tempfile.TemporaryDirectory() as root:
