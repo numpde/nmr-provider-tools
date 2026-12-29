@@ -103,15 +103,16 @@ printf 'unreachable\n' > "$root/after-owner"
         for name in ('git', 'docker', 'rm'):
             (self.root / 'bin' / name).symlink_to(ROOT / 'tests/repository/fixtures/deployment_engine.py')
 
+        self.published_image = 'sha256:' + 'b' * 64
         self.environment = dict(
             os.environ | self.hub_environment,
             TEST_ROOT=str(self.root),
+            TEST_PUBLISHED_IMAGE=self.published_image,
             TEST_ROLES=json.dumps({PROVIDER_ID: 'provider', WORKER_ID: 'input-worker'}),
             TEST_AFTER_CONTAINERS=DEPLOYED_IDS,
             PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'],
         )
 
-        self.published_image = 'sha256:' + 'b' * 64
         self.bake_target = {'context': 'provider', 'dockerfile': 'Dockerfile', 'tags': ['provider:fixture']}
 
         declaration = {'image': 'provider:fixture', 'build': {'context': 'provider', 'dockerfile': 'Dockerfile'}}

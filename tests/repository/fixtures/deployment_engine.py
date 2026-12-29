@@ -16,22 +16,28 @@ if port == 'git':
     arguments = sys.argv[1:]
 
     if arguments == ['-C', str(root), 'rev-parse', '--verify', 'HEAD']:
-        assert not any(name.startswith('GIT_') for name in os.environ)
+        if any(variable.startswith('GIT_') for variable in os.environ):
+            sys.exit('Revision lookup inherited Git environment overrides')
+
         print('0' * 40)
         sys.exit(0)
 
     prefix = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', str(root)]
 
-    assert arguments[:6] == prefix
-    assert not any((name in os.environ) for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_CONFIG_COUNT'))
-    arguments = arguments[6:]
+    if not (arguments[:len(prefix)] == prefix):
+        sys.exit('Expected a checkout-scoped Git command with hooks and fsmonitor disabled')
+
+    if any((variable in os.environ) for variable in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_CONFIG_COUNT')):
+        sys.exit('Source capture inherited Git environment overrides')
+
+    arguments = arguments[len(prefix):]
     sources = json.loads(os.environ['TEST_SOURCES'])
 
     for name in ('compose/images.yaml', 'hub/release.json'):
         sources.setdefault(name, (root / name).read_text())
 
     blobs = {
-        hashlib.sha1(b'blob ' + str(len(content.encode())).encode() + b'\0' + content.encode()).hexdigest(): (
+        hashlib.sha1(b'blob ' + str(len(content.encode())).encode() + b'\0' + content.encode(), usedforsecurity=False).hexdigest(): (
             name,
             content,
         )
@@ -47,7 +53,9 @@ if port == 'git':
             if any(((name == selected) or name.startswith(selected + '/')) for selected in arguments[5:]):
                 sys.stdout.buffer.write(f'100644 blob {identity}\t{name}\0'.encode())
     else:
-        assert arguments[:2] == ['cat-file', 'blob']
+        if not (arguments[:2] == ['cat-file', 'blob']):
+            sys.exit('Expected Git blob lookup after source selection')
+
         sys.stdout.write(blobs[arguments[2]][1])
 
     sys.exit(0)
@@ -167,13 +175,15 @@ elif args[0] in ('inspect', 'logs', 'kill', 'wait'):
     record = json.loads(path.read_text())
 
     if args[0] == 'inspect':
-        assert args[1] == '--format'
+        if not (args[1] == '--format'):
+            sys.exit('Expected a formatted container inspection')
 
         if args[2] == '{{.State.Running}} {{.State.ExitCode}}':
             print(str(record['running']).lower(), record['exit'])
-        else:
-            assert args[2] == '{{index .Config.Labels "org.nmr-provider-tools.operation"}}'
+        elif args[2] == '{{index .Config.Labels "org.nmr-provider-tools.operation"}}':
             print(record['label'].removeprefix('org.nmr-provider-tools.operation='))
+        else:
+            sys.exit('Expected container state or the operation ownership label')
     elif args[0] == 'kill':
         record.update(running=False, exit=137)
         path.write_text(json.dumps(record))
@@ -192,7 +202,8 @@ elif args[0] == 'ps':
 
     selected = args[args.index('--filter') + 1]
 
-    assert selected.startswith(('label=org.nmr-provider-tools.operation=', 'id='))
+    if not selected.startswith(('label=org.nmr-provider-tools.operation=', 'id=')):
+        sys.exit('Expected a container ID or an operation label filter')
 
     for path in sorted(workers.glob('*.json')):
         if (
@@ -241,14 +252,9 @@ if args[0] == 'compose':
             sys.exit(7)
 
         if 'up' in args:
-            override = json.loads(pathlib.Path(args[args.index('-f') + 1]).read_text())
+            if os.environ.get('TEST_MOVE_ALIAS') and not (root / 'alias-moved').exists():
+                sys.exit('Compose started before the admission probe moved the image alias')
 
-            assert override['services']['provider']['image'] == ('sha256:' + 'b' * 64)
-
-            if os.environ.get('TEST_MOVE_ALIAS'):
-                assert (root / 'alias-moved').exists()
-
-        if 'up' in args:
             applied = json.loads((root / 'rendered.json').read_text())
 
             for (index, argument) in enumerate(args):
@@ -261,6 +267,12 @@ if args[0] == 'compose':
                                 applied['services'][role].setdefault(key, {}).update(value)
                             else:
                                 applied['services'][role][key] = value
+
+            applied_image = applied['services']['provider']['image']
+            admitted_image = os.environ['TEST_PUBLISHED_IMAGE']
+
+            if not (applied_image == admitted_image):
+                sys.exit(f'Compose selected {applied_image=} after all overrides, expected {admitted_image=}')
 
             (root / 'project.applied.json').write_text(json.dumps(applied))
             (root / 'compose.provenance').write_text(args[len(args) - 1 - args[::-1].index('-f') + 1])
@@ -350,8 +362,12 @@ elif args[0] == 'stop':
     if failure == 'stop':
         sys.exit(7)
 elif args[0] == 'exec':
-    assert args[2:7] == ['python', '-I', '-B', '-m', 'provider_core.operational_status']
-    assert sys.stdin.read() == ''
+    if not (args[2:7] == ['python', '-I', '-B', '-m', 'provider_core.operational_status']):
+        sys.exit('Expected the isolated installed operational status probe')
+
+    if sys.stdin.read(1):
+        sys.exit('The status probe received unexpected input on stdin')
+
     request = json.loads(args[7])
 
     if 'TEST_STATUS_OUTPUT' in os.environ:
