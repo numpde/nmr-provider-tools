@@ -28,6 +28,7 @@ from hub.artifacts import copy_input as copy_input, digest as digest
 from hub.complete_environment import export_wheels as export_wheels, wheel_destinations as wheel_destinations
 
 from hub.work import (
+    RetainedRun,
     latest_success,
     read_image_id,
     read_record,
@@ -990,6 +991,32 @@ def select_test_image(*, repository_root: Path, operation_run: Path, profile_nam
         )
 
 
+def _published_image_id(
+    build_facts: dict[str, Any],
+    *,
+    profile_name: str,
+    build_directory: Path,
+    provenance_path: Path | None,
+) -> str:
+    """Aliases must identify one immutable output before recording provenance."""
+    selected_ids = {image_identity.image_id(output['id']) for output in build_facts['images']}
+
+    if not (len(selected_ids) == 1):
+        raise ValueError(f'Cannot select {profile_name}: its build output must name exactly one image')
+
+    selected_id = next(iter(selected_ids))
+
+    if provenance_path is not None:
+        build_request = read_record(build_directory / 'inputs/request.json')
+
+        write_record(
+            provenance_path,
+            {'run': build_directory.name, 'revision': build_request['revision'], 'image': selected_id},
+        )
+
+    return selected_id
+
+
 def selected_build_image(
     repository_root: Path,
     profile_name: str,
@@ -1000,24 +1027,12 @@ def selected_build_image(
     """Select the single immutable image published for the requested environment."""
 
     with selected_output(repository_root, 'build', engine_endpoint, profile_name) as (record_path, build_facts):
-        selected_ids = {image_identity.image_id(build_output['id']) for build_output in build_facts['images']}
-
-        if len(selected_ids) != 1:
-            raise ValueError(f'Cannot select {profile_name}: its build output must name exactly one image')
-
-        if provenance_path is not None:
-            build_request = read_record(record_path.parent / 'inputs/request.json')
-
-            write_record(
-                provenance_path,
-                {
-                    'run': record_path.parent.name,
-                    'revision': build_request['revision'],
-                    'image': next(iter(selected_ids)),
-                },
-            )
-
-        return next(iter(selected_ids))
+        return _published_image_id(
+            build_facts,
+            profile_name=profile_name,
+            build_directory=record_path.parent,
+            provenance_path=provenance_path,
+        )
 
 
 def _resolve_image_contexts(target: dict[str, Any], repository_root: Path, engine_endpoint: str) -> None:
@@ -1201,6 +1216,99 @@ def _selection_directory(operation_run: Path, profile_name: str) -> Path:
     return profile_directory
 
 
+def _package_mismatch(
+    repository_root: Path,
+    *,
+    declared_package: dict[str, Any],
+    retained_package: dict[str, Any],
+    current_base: str,
+    retained_os_digest: str | None,
+) -> str | None:
+    """Report changes to valid inputs. Contradictory evidence is a hard failure."""
+    if retained_package['base-id'] != current_base:
+        return 'base image'
+
+    lock_path = repository_root / declared_package['lock']
+
+    if not (retained_package['lock'] == declared_package['lock']):
+        raise ValueError(f'Cannot verify {lock_path}: the retained build names a different lock')
+
+    declared_os_lock = declared_package.get('os-packages')
+    retained_os_lock = retained_package.get('os-packages')
+
+    if not (retained_os_lock == declared_os_lock):
+        raise ValueError(f'Cannot verify OS package lock: {retained_os_lock=} disagrees with {declared_os_lock=}')
+
+    # Check and parse the same bytes. A changed lock is a normal cache miss.
+    lock_bytes = read_regular_file(lock_path)[0]
+
+    if hashlib.sha256(lock_bytes).hexdigest() != retained_package['previous_lock_sha256']:
+        return 'complete environment lock'
+
+    input_hashes = retained_package['input_hashes']
+
+    if not complete_environment.lock_matches_inputs(
+        json.loads(lock_bytes),
+        input_hashes=input_hashes,
+        dependency_groups=declared_package['groups'],
+    ):
+        raise ValueError(
+            f"Cannot verify retained inputs for {declared_package['project']}: "
+            f"the dependency hashes or groups disagree with {lock_path}"
+        )
+
+    for (dependency_path, expected_digest) in input_hashes.items():
+        if artifacts.digest(repository_root / dependency_path) != expected_digest:
+            return f'dependency inputs ({dependency_path=})'
+
+    if (declared_os_lock is not None) and (artifacts.digest(repository_root / declared_os_lock) != retained_os_digest):
+        return 'OS package lock'
+
+    return None
+
+
+def _replay_producer_inputs(
+    producer_inputs: dict[str, Any],
+    *,
+    retained_runs: dict[str, RetainedRun],
+    engine_endpoint: str,
+    prior_captured: dict[str, Any],
+    replayed_target: dict[str, Any],
+) -> bool:
+    """Compare borrowed bytes, then replay consumed facts against the prior context paths."""
+    for (context_name, producer_input) in producer_inputs.items():
+        selected_producer_run = latest_success(
+            retained_runs,
+            operation_name=producer_input['operation'],
+            engine_endpoint=engine_endpoint,
+            profile_name=producer_input['profile'],
+        )
+
+        if selected_producer_run is None:
+            return False
+
+        producer_path = PurePosixPath(producer_input['path'])
+
+        if producer_path.is_absolute() or ('..' in producer_path.parts):
+            raise ValueError(f'Cannot select borrowed build context {context_name}: its path escapes the producing run')
+
+        current_borrowed = selected_producer_run.run_directory / producer_path
+        prior_borrowed = Path(prior_captured['contexts'][context_name])
+
+        if not (current_borrowed.is_dir() and prior_borrowed.is_dir()):
+            raise ValueError(f'Cannot select borrowed build context {context_name}: its retained producer directory is absent')
+
+        if _build_context_inputs(current_borrowed) != _build_context_inputs(prior_borrowed):
+            return False
+
+        replayed_target['contexts'][context_name] = str(prior_borrowed)
+
+        for (build_argument, output_field) in producer_input.get('args', {}).items():
+            replayed_target.setdefault('args', {})[build_argument] = str(selected_producer_run.output_facts[output_field])
+
+    return True
+
+
 def current_build_image(
     repository_root: Path,
     profile_name: str,
@@ -1325,35 +1433,20 @@ def current_build_image(
 
             recorded_inputs = build_directory.with_name(build_directory.name + '.in-progress') / 'inputs'
 
-            if package_inputs is not None:
-                if package_inputs['base-id'] != current_base:
-                    rejected_inputs.add('base image')
-                    continue
+            if (package_inputs is None) != (current_package is None):
+                raise ValueError(f'Cannot select {profile_name}: {build_inputs / "package.json"} contradicts its package declaration')
 
-                changed_dependency = next(
-                    (
-                        dependency_path
-                        for (dependency_path, expected_digest) in package_inputs['input_hashes'].items()
-                        if artifacts.digest(repository_root / dependency_path) != expected_digest
-                    ),
-                    None,
+            if current_package is not None:
+                mismatch = _package_mismatch(
+                    repository_root,
+                    declared_package=current_package,
+                    retained_package=package_inputs,
+                    current_base=current_base,
+                    retained_os_digest=prior_os_packages,
                 )
 
-                if changed_dependency is not None:
-                    rejected_inputs.add(f'dependency inputs ({changed_dependency=})')
-                    continue
-
-                if artifacts.digest(repository_root / package_inputs['lock']) != package_inputs['previous_lock_sha256']:
-                    rejected_inputs.add('complete environment lock')
-                    continue
-
-                if (
-                    ('os-packages' in package_inputs) and
-                    (
-                        artifacts.digest(repository_root / package_inputs['os-packages']) != prior_os_packages
-                    )
-                ):
-                    rejected_inputs.add('OS package lock')
+                if mismatch is not None:
+                    rejected_inputs.add(mismatch)
                     continue
 
             replayed_target = _rebase_build_target(
@@ -1363,43 +1456,13 @@ def current_build_image(
                 recorded_inputs,
             )
 
-            borrowed_matches = True
-
-            for (name, producer) in current_service.get('x-build-inputs', {}).items():
-                selected_producer_run = latest_success(
-                    retained_runs,
-                    operation_name=producer['operation'],
-                    engine_endpoint=engine_endpoint,
-                    profile_name=producer['profile'],
-                )
-
-                if selected_producer_run is None:
-                    borrowed_matches = False
-
-                    break
-
-                producer_path = PurePosixPath(producer['path'])
-
-                if producer_path.is_absolute() or ('..' in producer_path.parts):
-                    raise ValueError(f'Cannot select borrowed build context {name}: its path escapes the producing run')
-
-                current_borrowed = selected_producer_run.run_directory / producer_path
-                prior_borrowed = Path(prior_captured['contexts'][name])
-
-                if not (current_borrowed.is_dir() and prior_borrowed.is_dir()):
-                    raise ValueError(f'Cannot select borrowed build context {name}: its retained producer directory is absent')
-
-                if _build_context_inputs(current_borrowed) != _build_context_inputs(prior_borrowed):
-                    borrowed_matches = False
-
-                    break
-
-                replayed_target['contexts'][name] = str(prior_borrowed)
-
-                for (argument, fact) in producer.get('args', {}).items():
-                    replayed_target.setdefault('args', {})[argument] = str(selected_producer_run.output_facts[fact])
-
-            if not borrowed_matches:
+            if not _replay_producer_inputs(
+                current_service.get('x-build-inputs', {}),
+                retained_runs=retained_runs,
+                engine_endpoint=engine_endpoint,
+                prior_captured=prior_captured,
+                replayed_target=replayed_target,
+            ):
                 rejected_inputs.add('producer outputs')
                 continue
 
@@ -1426,20 +1489,12 @@ def current_build_image(
                 rejected_inputs.add('SDK build inputs')
                 continue
 
-            selected_ids = {image_identity.image_id(output['id']) for output in build_facts['images']}
-
-            if len(selected_ids) != 1:
-                raise ValueError(f'Cannot select {profile_name}: its build output must name exactly one image')
-
-            selected_id = next(iter(selected_ids))
-
-            if provenance_path is not None:
-                write_record(
-                    provenance_path,
-                    {'run': build_directory.name, 'revision': build_request['revision'], 'image': selected_id},
-                )
-
-            return selected_id
+            return _published_image_id(
+                build_facts,
+                profile_name=profile_name,
+                build_directory=build_directory,
+                provenance_path=provenance_path,
+            )
 
     candidate_count = len(build_candidates)
     host_release = current_hub['version']

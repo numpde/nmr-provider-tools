@@ -374,6 +374,19 @@ def _capture_package_workers(
     environment_inputs['tool_sha256'] = tool_sha256
 
 
+def lock_matches_inputs(
+    locked_environment: dict[str, Any],
+    *,
+    input_hashes: dict[str, str],
+    dependency_groups: list[str],
+) -> bool:
+    """Use the same complete input inventory for capture and retained image selection."""
+    return (
+        (locked_environment.get('inputs') == input_hashes) and
+        (locked_environment.get('requested-groups', []) == dependency_groups)
+    )
+
+
 def capture_package(*, repository_root: Path, operation_run: Path, wheel_pool: Path, package_action: str) -> None:
     """Capture dependency intent; applying a reviewed lock needs no package workers."""
     captured_inputs = operation_run / 'inputs'
@@ -421,9 +434,10 @@ def capture_package(*, repository_root: Path, operation_run: Path, wheel_pool: P
 
         locked_environment = json.loads((captured_inputs / 'previous.lock').read_text())
 
-        if not (
-            (locked_environment.get('inputs') == input_hashes) and
-            (locked_environment.get('requested-groups', []) == environment_inputs['groups'])
+        if not lock_matches_inputs(
+            locked_environment,
+            input_hashes=input_hashes,
+            dependency_groups=environment_inputs['groups'],
         ):
             raise ValueError(f'Cannot {package_action}: {lock_path} does not describe the captured project, groups and constraints; resolve it again')
 

@@ -1333,7 +1333,12 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         service = {
             'image': 'fixture:worker',
             'build': {'context': bake_target['context']},
-            'x-package': {'project': '../pyproject.toml', 'lock': '../pylock.toml', 'base': 'sha256:' + 'c' * 64},
+            'x-package': {
+                'project': '../pyproject.toml',
+                'lock': '../pylock.toml',
+                'base': 'sha256:' + 'c' * 64,
+                'os-packages': {'lock': '../os-packages.lock', 'packages': ['libexample']},
+            },
         }
 
         write_record(build_run / 'inputs/compose.json', {'x-build-targets': {'worker': service}})
@@ -1780,6 +1785,31 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         with self.assertRaises(FileNotFoundError):
             image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+
+    def test_incomplete_receipt_cannot_hide_changed_package_inputs(self) -> None:
+        """Incomplete evidence must block selection and automatic rebuilding."""
+        (project, engine, _expected, published, selection) = self.current_image_fixture()
+        package_path = published / 'inputs/package.json'
+        receipt = read_record(package_path)
+
+        for (dependency, omitted) in (
+            ('pyproject.toml', receipt | {'input_hashes': {}}),
+            ('os-packages.lock', {key: value for (key, value) in receipt.items() if key != 'os-packages'}),
+        ):
+            with self.subTest(dependency=dependency):
+                write_record(package_path, omitted)
+                dependency_file = project / dependency
+                original_bytes = dependency_file.read_bytes()
+                dependency_file.write_bytes(original_bytes + b'\n')
+
+                try:
+                    with self.assertRaises(ValueError) as rejected:
+                        image_build.current_build_image(project, 'worker', engine, selection_run=selection())
+                finally:
+                    dependency_file.write_bytes(original_bytes)
+
+                self.assertNotIsInstance(rejected.exception, image_build.NoMatchingBuildError)
+                self.assertIn(dependency, str(rejected.exception))
 
     def test_current_image_explains_changed_source_dependency_recipe_and_hub(self):
         (project, engine, _expected, _published_run, selection) = self.current_image_fixture()
