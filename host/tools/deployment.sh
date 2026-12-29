@@ -242,7 +242,7 @@ deployment_run() {
         for probe in "${startup_probes[@]}"; do deployment_probe "$probe"; done
         if [[ $operation == qualify ]]; then
             printf '%s\n' '{"operation":"qualify","admitted":true,"mutation_attempted":false}' > "$run/deployment.json"
-            operation_success='Offline deployment admission passed; no deployed services were changed.'
+            operation_success=$'Offline deployment admission passed. No deployed services changed.\n'
             exit 0
         fi
         # A lost stop or up acknowledgement can block further dispatch.
@@ -264,7 +264,7 @@ deployment_run() {
     case ${retirement[0]} in
         converged)
             printf '%s\n' '{"operation":"up","converged":true,"mutation_attempted":false}' > "$run/deployment.json"
-            operation_success='Deployment already matches its declared images and startup inputs; no stop or Compose up was repeated.'
+            operation_success=$'Deployment already matches its declared images and startup inputs. No services changed.\n'
             exit 0 ;;
         resume)
             _deployment_client --effect start "${retirement[1]}" > "$run/logs/start.log" 2>&1
@@ -281,7 +281,7 @@ deployment_run() {
             fi
             _deployment_snapshot after --resumed-provider "${retirement[1]}"
             printf '%s\n' '{"operation":"up","provider_resumed":true,"mutation_attempted":true}' > "$run/deployment.json"
-            operation_success='Restarted the exited provider without replacing any service. Check make status for readiness.'
+            operation_success=$'Restarted the exited provider without replacing any service. Check make status for readiness.\n'
             exit 0 ;;
         empty) ;;
         stop|verify)
