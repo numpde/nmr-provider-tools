@@ -5,11 +5,11 @@ Build the profiles selected by the deployment. Keep network acquisition
 and service activation explicit. Let the existing selector decide which
 images are current, using the same inputs it checks before deployment.
 
-Published provider-core 0.17.66 and host tools through 0.17.68.
-All seven provider repositories pin those versions. The production
-containers are still on earlier versions. See the final section for
-per-provider results and remaining checks. README.md has current
-commands and note 237 covers enrollment.
+Published provider-core 0.17.66 and host tools through 0.17.69.
+All seven provider repositories pin those versions. Production
+still runs earlier versions. See Publication and adoption for the
+verified commits and Final local verification for outstanding checks.
+README.md has current commands and note 237 covers enrollment.
 
 The initial implementation ran from 54cc064b through 625cce24.
 The checks below are historical at the stated revisions.
@@ -454,8 +454,8 @@ repeated qualification, initial activation, no-op, restart after a checkout
 change, new activation, rollback and cooperative stop. The test service
 had networking and automatic restart disabled.
 
-Local acceptance at the published pins
---------------------------------------
+Local acceptance at host 0.17.68
+--------------------------------
 
     Provider     Host commit    Isolated admission
     Simply2D         79fa31d    2 probes
@@ -505,3 +505,168 @@ zero recorded restarts. The deployment checkouts still selected 0.17.57
 or 0.17.61. No production checkout, service or credential was changed.
 Qualification with actual grants and devices, activation and subsequent
 image, grant, restart and Hello checks remain outstanding.
+
+Worker adoption and scope correction
+------------------------------------
+
+The previous table proved host and provider updates. Five deployments
+still selected worker images with provider-core 0.17.56. The first
+worker review scored that baseline 8. It identified the MolDeTr input
+reader and SECS launcher, but missed inherited image entrypoints and a
+supervisor import. The corrected baseline scored 7.
+
+In ChefNMR2 and MolDeTr the shared runner image supplies the entrypoint.
+Simply2D sets it in its own Dockerfile. SECS runs it from a shell
+launcher and Magnet calls it from its supervisor. All five reach
+ProcessStatus. A pending hard link could truncate the last published
+observation. Private directories alone do not exclude another process
+running under the same UID. The fix at cbed6850 is in 0.17.66.
+The runner protocol itself did not require a coordinated upgrade.
+
+    Worker family   Commit     Regenerated locks
+    Simply2D         acf1abb    CUDA
+    ChefNMR2         f9d118e    CPU, CUDA
+    MolDeTr          be915a3    CPU, CUDA
+    SECS             e0ca3b1    CPU, GPU, input test
+    Magnet           6bca9bc8   E01, E02, G01 on CPU and CUDA 13
+
+All 14 regenerated locks passed offline checks. The comparison covered
+815 other package entries, including wheel and metadata hashes. Only
+the SDK and corresponding input fingerprints changed. Magnet also
+uses the issued native installation lock. NMRNet++ and NMRPeak had
+already updated their workers.
+
+Against the running checkouts, every one of the 18 selected local
+profiles changed exactly one wheel, provider-core. The 20 roles use
+691 wheel references and 211 distinct digests. The extra old SDK wheel
+in the intermediate selection accounted for the earlier total of 212.
+In all 18 local images, the installed version and process_status.py
+digest matched the release. All seven status tests passed inside each
+selected image under the service UID without network or host grants.
+This checks the installed module independently of startup qualification.
+
+MolDeTr fixture at 21b4279
+--------------------------
+
+The service conformance test failed after durable local acceptance of
+the refusal. The nested diagnostic showed the real reader exceeded a
+200 ms scientific retirement budget in the unit fixture. The input
+region refusal was intentional. Production allows 30 seconds.
+
+Ordinary reader retirement now gets the same five seconds as fixture
+startup. The separate blocked-reader expiry case keeps its short
+deadline. Two complete runs passed all 82 cases each with four workers,
+including acceptance before the following Job starts. No production
+deadline changed. Simply2D passed 28 unit cases. ChefNMR2 passed 12
+in the selected CUDA image without a GPU workload.
+
+Offline package check recovery, host 0.17.69
+--------------------------------------------
+
+During overlapping local builds, the SECS identity probe and its cleanup
+timed out. The machine was under I/O pressure. The logs do not establish
+why Docker missed either deadline. The owner kept the operation open.
+A later offline check succeeded, but automatic retirement after the next
+GPU build failed on the earlier unfinished check. The separate recovery
+command in 0.17.68 rejected it.
+
+The outer operation label cannot establish identity probe ownership.
+The initial label lookup used the outer key. A second inspection used the
+probe's actual linux-idmap.token, full container ID and the outer run's
+own label. All were absent. This probe has no host mounts. An unrelated
+identity projection need not block wrapper recovery.
+
+The first review scored a check-specific change 8 and an unrestricted
+package change 2. At e0001476 the only new eligible operation is
+an offline check whose output is result.json. The independent
+review scored safety and workflow fit 9 each, simplicity 8 and evidence 7.
+Both reviewers initially proposed requiring profile "package". That is
+the initial placeholder. complete_environment.py records the actual
+selection, packages-gpu in the interrupted request. Requiring the initial
+value would exclude the real failure. Acquisition remains excluded.
+
+The regression reproduced the refusal before the change. Three existing
+wrong-scope tests caught a changed diagnostic. The revised error preserves
+the exact engine requirement and identifies both the selected and recorded
+endpoints. All 16 recovery, 24 retirement, 23 package artifact and 61
+checker operation cases passed. A first retirement invocation targeted a
+nonexistent test module. The counts here use the corrected commands.
+
+A disposable checkout used the interrupted request and a real read-only
+container mount. Recovery refused the active borrower. A first incomplete
+fixture omitted the logs directory and failed closed even after shutdown.
+With that directory present, recovery succeeded only after the mount went
+away. The printed result ran into the following command. The shared reporter
+at 88c52455 ends nonempty success messages once and keeps empty messages
+silent. The earlier preparation stayed unpublished. All 24 operation log,
+24 retirement and 16 recovery cases passed on the revised source.
+
+Publication and adoption
+------------------------
+
+Host tools 0.17.69 were published from 88c52455. The three release assets
+matched qualification. Both SDK rebuilds matched provider-core 0.17.66.
+The package listing did not change. Seven isolated updates verified the
+release. The repeated live borrower case confirmed exclusion and the output
+boundary. All eight real local updates then verified the same archive.
+Only the bootstrap, its manifest and the host pin changed.
+
+    Repository          Host commit    Isolated startup probes
+    nmr-provider-tools  ef9c4dcb       release owner
+    simply2d-repro      043503e        2
+    chefnmr2-repro      aa0cada        2
+    moldetr-repro       a216075        4
+    secs-repro          21cf2a7        6 on localhost CPU
+    nmrnet-repro        50d484a        6
+    nmrpeak-repro       08a7cc6        4
+    magnet-deploy       b13dd246       6
+
+With the released host, the actual interrupted SECS request survived
+byte for byte. Its record closed as failed with unknown original effects
+and no original exit status. The new offline package check and guarded
+image retirement completed. CPU and GPU selections both remained current.
+The recovery review scored scope 9, safety 9.5, simplicity 9, operator
+recovery 9 and evidence 8.5. It covered a single real incident on one
+local engine. At 69651f29 the existing CLI tests also verify a
+single trailing newline and silence without a success report. Both
+suites passed again, 48 cases in total.
+
+Ruffer still reports findings. The changes addressed spacing, string
+assembly and new generic test names. The remaining warnings on the
+changed error and reporter lines concern inline exception text and
+printing a CLI result. The reporter still carries the branches that
+preserve private diagnostics and delivery failures. The MolDeTr fixture
+starts a fixed argument list without a shell and registers cleanup
+before the first await. Its 53 findings include naming, annotations,
+subprocess use, an unused import and import ordering. Only the time
+budget changed. No lint suppressions were added.
+
+Final local verification and production limits
+----------------------------------------------
+
+All seven pushed tips matched their remote branches. Each production
+configuration selected the same tested images without a wheel pool or
+a new build. All 44 eligible retained builds had matching source and
+Bake hashes. Every real checkout refused the absent host grants before
+starting workers. Separate disposable checkouts used synthetic grants.
+Six production configurations passed offline admission. SECS reached
+three successful probes before Docker refused the GPU on this machine.
+The CPU result above is separate. The disposable checkouts and test
+credentials were removed after checking for live borrowers.
+
+Independent local acceptance scored 8. Production scored 2. At 22:32 UTC
+the deployment checkouts were clean and unchanged, five on host 0.17.57
+and two on 0.17.61. All seven provider containers were running with
+unless-stopped and zero restarts. The host release was absent from the
+installation store and the SDK wheel was absent from the wheel pool.
+Earlier read-only checks verified the other 210 wheel digests, nine
+Debian archives, submodules and selected base image IDs. The configured
+GPU was present and requested by the running SECS worker. None of that
+proves admission of the new images.
+
+The deployment host was inspected read-only. After transfer
+authorization, refresh the target state before adopting the commits.
+Qualify one installation at a time with its real grants and hardware.
+After activation check the selected image IDs, snapshot mounts, restart
+policy, health and a new accepted Hello before moving to the next.
+No live scientific Job was submitted.
