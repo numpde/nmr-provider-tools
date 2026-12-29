@@ -55,7 +55,10 @@ def main() -> None:
             diagnostic = retained
 
     sys.stderr.write(diagnostic)
-    sys.stdout.write(success)
+
+    if success:
+        print(success.rstrip("\n"))
+
     raise SystemExit(status)
 
 
