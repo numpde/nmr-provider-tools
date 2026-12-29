@@ -1,27 +1,23 @@
 Enroll one NMR provider
 =======================
 
-Start with one analysis kind and one installation. Agree on the
-analysis_kind_ref, Job input, known result, public rejection and work limit.
-For an existing kind, keep its input and result contract. A new kind
-needs a catalog migration in nmr-api-v1 and inclusion in the active
-defaults. Check existing project access separately. See the API's
-notes/024_analysis_kind_catalog_seed_20260708.txt.
+Start with one installation and one analysis_kind_ref. Agree on the Job
+format, work limit, known result and public rejection. An existing kind
+already has a contract. For a new kind see nmr-api-v1's catalog migration
+0033 and default_authority_policy.py. Check project access separately.
 
-From science to Job
--------------------
+Bind the calculation
+--------------------
 
-Follow examples/reference-match-provider for one calculation or
-examples/nmrpeak-mock-provider for independent models. Keep direct science
-tests. Run the complete examples here with tests/integration/provider-core.
-Leave their installation and SDK fixture tests in this repository.
+Start with reference-match-provider for one method or nmrpeak-mock-provider
+for independent models. Keep the scientific tests. Run the full examples
+in the SDK's tests/integration/provider-core suite. Leave SDK fixtures
+and installation checks there.
 
-For one supervised method, use the binding and process_factory modules
-from Reference Match. Read settings from one ConfigurationSnapshot.
-Use prepare_job_service to admit the service table and hello_body to
-check the announcement before opening the host. Check the input budget
-and START key limits in “Bounded API job services” in
-packages/provider-core/README.md.
+For Reference Match, import ReferenceMatcher from reference_provider.binding
+and construct from reference_provider.process_factory. Read settings from
+one ConfigurationSnapshot. Check the announcement with hello_body and the
+service table with prepare_job_service before opening the worker.
 
     matching = settings["science"]["matching"]
     call = ExecutionSettings(settings["execution"]).open_process_call(
@@ -33,9 +29,8 @@ packages/provider-core/README.md.
     )
 
 Pass resources=call to serve_provider. Its new_service callback receives
-the started call as matcher. Use the common width of the validated
-references. Set generation from the settings and model revision. Bind a
-fresh Session to each Attempt using functools.partial.
+the started call as matcher. Derive generation from the settings and model
+revision. Use functools.partial to create a fresh Session per Attempt.
 
     channel_count = len(matching["references"][0]["values"])
     offering = JobOffering(
@@ -47,41 +42,37 @@ fresh Session to each Attempt using functools.partial.
         maximum_terminal_bytes=admission.maximum_terminal_bytes,
     )
 
-Session implements AnalysisSession for one Attempt.
+Session implements AnalysisSession.
 
-    prepare   Reject the wrong channel count before dispatch. Bind one
+    prepare   Decode the Job and reject the wrong channel count. Bind one
               handle to the Attempt, generation and exact input.
-    execute   Consume it once. Pass report_condition.require_execution
-              to matcher. Return AnalysisSuccess or a reviewed
-              AnalysisFailure. Raise AnalysisOutcomeUnresolved with the
-              original cause when you cannot establish an outcome.
-    retire    Confirm work stopped and resources were released, including
-              after partial preparation.
+    execute   Consume it once. Pass report_condition.require_execution to
+              matcher. Return AnalysisSuccess or a reviewed AnalysisFailure.
+              Raise AnalysisOutcomeUnresolved with the original cause when
+              you cannot establish an outcome.
+    retire    Confirm cleanup even after partial preparation.
 
-When the Job and public result use the scientific formats, reuse
-matcher.binding.input_codec.decode and give matcher.binding.result_codec
-to EncodedPayload. Keep a separate projection for private model outputs.
+If the public and scientific formats agree, use matcher.binding.input_codec
+to decode and matcher.binding.result_codec with EncodedPayload. Project
+private model outputs separately.
 
-Use ProviderClients for independent API and outbox clients. The SDK owns
-Hello, discovery, claims, observation and handoff. Choose STOP for a
-required host and WITHDRAW for independent offerings that can continue
-alone. See simply2d-repro/containers/provider/main.py for the full wiring.
+Use ProviderClients for independent API and outbox clients. Choose STOP
+for a required host or WITHDRAW for independent offerings. See
+main.py and application.py in simply2d-repro/containers/provider/ for
+the wiring and Session. Check the START key and input budget constraints
+in “Bounded API job services” in packages/provider-core/README.md.
 
 First commit
 ------------
 
-In an empty Git repository, ignore /tmp/. Choose a trusted checkout of
-nmr-provider-tools ($sdk) and a reviewed commit ($revision) whose host
-and Wheelhouse pins you accept. Import both together in Bash.
+In an empty Git repository, ignore /tmp/. Import the host tools and
+Wheelhouse pins together from a trusted SDK checkout and reviewed revision.
 
     set -o pipefail
     git -C "$sdk" archive "$revision" hub builds/wheelhouse-release.json | tar -xk
 
-For later version changes use hub/update and packages/tool/update as
-described in the SDK README.
-
-Keep provider commands in a short README.md. This root Makefile shows
-them offline by default. Use a tab before @cat.
+Use hub/update and packages/tool/update for later changes. This Makefile
+shows README.md offline. Use a tab before @cat.
 
 .PHONY: help
 help:
@@ -90,97 +81,93 @@ help:
 override REPOSITORY_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(REPOSITORY_ROOT)/hub/bootstrap/tools/hub.mk
 
-Compare these files in simply2d-repro. Keep only the roles you need.
+Adapt these declarations from simply2d-repro. Keep only required roles.
 
     compose/images.yaml            Share x-build-targets with services.
                                    Pin base and resolver by digest.
-                                   x-package selects the project and lock.
-    builds/provider/pyproject.toml Pin provider-core[api] by version and the
-                                   provider-core and nmr-diagnostics pages
-                                   by the commit publishing each index.
+                                   x-package selects project and lock.
+    builds/provider/pyproject.toml Pin provider-core[api] by version and
+                                   the provider-core and nmr-diagnostics
+                                   index pages by publishing commit.
     compose/test.yml               Share x-test-suites with services.
                                    Test the installed image offline.
 
 The shared Python provider target copies model/*.py and containers/provider
-into /opt/provider and runs main.py. Commit source, declarations, hub/ and
-the Wheelhouse selector before acquisition.
+into /opt/provider and runs main.py. For a separate worker use the runner
+target with model and upstream contexts and UPSTREAM_PACKAGE. Share
+x-package only for identical environments. Commit source, declarations
+and pins.
 
 Lock and test
 -------------
 
-Choose a Docker context ($engine), network device ($device) and absolute
-wheel cache ($pool). images/acquire requires an actual interface name.
-For one provider profile using published wheels, resolve once.
+For published wheels choose a Docker context, network device name and
+absolute wheel cache. Resolve once and commit the reviewed lock.
 
     make -j1 hub/setup images/acquire packages/tool packages/lock PROFILE=provider \
         DOCKER_CONTEXT="$engine" NETWORK_INTERFACE="$device" WHEELHOUSE="$pool"
 
-Review and commit the lock. Use the following command on a clean clone.
-In the original checkout start at packages/acquire. Build verifies the
-locked inputs offline. Build and test each required runtime.
+On a clean clone run the following. In the original checkout start at
+packages/acquire. Build verifies locked inputs offline.
 
     make -j1 hub/setup images/acquire packages/tool packages/acquire build test \
         PROFILE=provider TEST_SUITE=provider DOCKER_CONTEXT="$engine" \
         NETWORK_INTERFACE="$device" WHEELHOUSE="$pool"
 
+Build and test each additional image with its own PROFILE and TEST_SUITE.
+Resolve and acquire each distinct package selection once.
+
 With unchanged build inputs, repeat only the tests.
 
     make test PROFILE=provider TEST_SUITE=provider DOCKER_CONTEXT="$engine"
 
-Test at the work limit and one over, a bad Job followed by a good one,
-and shutdown during delivery. Lose an API reply after durable handoff.
-Check for identical result bytes, a fresh signature and one scientific
-execution. A mismatched receipt must leave the item held.
+Test the limit and one over, a bad Job followed by a good one and shutdown
+during delivery. Lose a terminal API reply. Check one execution, identical
+bytes and a fresh signature. A mismatched receipt must leave the item held.
 
 First installation
 ------------------
 
-In nmr-api-v1 the API owner adds a principal to the target profile under
-nmr_api/provider/managed_providers/. Follow providers.toml.example. Review
-the entire profile, including disables. For a catalog-only change see the
-API README's provider-credential-files/create-if-absent and
-providers/apply-catalog-enables-and-disables targets. The run profile
-needs the matching built image and current database schema.
-
+The API owner adds the principal under nmr_api/provider/managed_providers/
+using providers.toml.example. Review the whole profile, including disables.
+For a catalog-only change see provider-credential-files/create-if-absent
+and providers/apply-catalog-enables-and-disables in the API README.
+The run profile needs the matching image and current database schema.
 A planned integration/LANE/up already does both steps. The web lane uses
-run and interrupts that deployment. The catalog selects one initial
-credential per principal. Parallel installations need distinct credentials.
+run and interrupts the deployment.
 
 The API imports registration.json. Mount signing.private.json unchanged
-for this installation, readable by its runtime user with mode 0400 or
-0600. Mount API trust and the shared proxy and outbox sockets. Protect
-the outbox store, which retains signing material for pending deliveries.
-Keep secrets out of Git and images.
+for the runtime user with mode 0400 or 0600. The catalog selects one
+credential per principal. Parallel installations need separate credentials.
+Mount API trust and shared proxy and outbox sockets. Protect the outbox
+store, which retains signing material. Keep secrets out of Git and images.
 
-Mounted config must forbid group and other writes. Use umask 022 when
-cloning ordinary configuration. Git does not preserve mode 0644.
+Put shared settings in compose/provider.yaml. Under deployments/$deployment/
+supply compose.yaml, provider.yaml and config/. Set resource limits,
+shutdown grace, lifetime storage and the SDK status label. Use the same
+settings file for startup, --check-config and status. Ordinary config
+must forbid group and other writes. Clone with umask 022.
 
-Use compose/provider.yaml for shared settings. Set deployment to the name
-under deployments/ containing compose.yaml, provider.yaml and config/.
-Declare resource bounds, shutdown grace, lifetime storage and the SDK
-status label. Use one settings path for startup, --check-config and status.
+Declare the worker in compose/inference.yaml. The runner image seeds
+/run/runner/.owner-session.lock. Give the worker write access to the
+runner volume and mount it read-only on the provider. Match the role,
+socket and lease_file in the provider settings.
 
-make/deploy.sh enables deployment commands. See it and make/deployment.py
-in simply2d-repro for layer selection and probes. Include checks for model
-identity, device access and input capacity where applicable.
-
-Use qualify for an offline check. Verify the runner role, socket,
-lease_file and positive timeouts too. SDK 0.17.65 can defer these checks
-until worker startup.
+Adapt make/deploy.sh and make/deployment.py from Simply2D. Check model,
+device, capacity and runner settings. SDK 0.17.65 can miss an absent
+lease_file or zero startup timeout offline.
 
     make qualify DEPLOYMENT="$deployment" DOCKER_CONTEXT="$engine"
 
-For an authorized deployment, use make up with the same arguments. It
-runs the checks and can start consuming Jobs. Use those arguments for
-make status and make logs.
+An authorized make up already runs qualification and can consume Jobs.
+Use the same arguments for make status and make logs.
 
-Verify with a signed project client. GET /v1/analysis-kinds takes
-project_ref. GET /v1/providers also takes analysis_kind_ref. For a single
-installation, match last_hello_at to the new Hello receipt's accepted_at.
-The SDK logs “API accepted Hello” at INFO with the offering count.
-A rejected Hello can leave the previous entry visible.
+Verify with a signed project client. GET /v1/analysis-kinds takes project_ref.
+GET /v1/providers also takes analysis_kind_ref. For one installation match
+last_hello_at to accepted_at in the new “API accepted Hello” INFO message.
+An older announcement can survive a rejected Hello.
 
-Submit an authorized synthetic Job. Find its Attempt and result under
+Submit an authorized synthetic Job. Match execution_attempt_ref under
 /v1/jobs/{job_ref}/execution-attempts and /v1/jobs/{job_ref}/analysis-results.
-Match execution_attempt_ref. Read and decode the result and compare it
-with the known answer. Local outbox acceptance only confirms handoff.
+Decode the result and compare it with the known answer. Local outbox
+acceptance only confirms handoff.

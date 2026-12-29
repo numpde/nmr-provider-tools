@@ -1,324 +1,284 @@
 Provider enrollment trials, 2026-12-29
 ======================================
 
-Use examples/enrollment.txt to start a provider. The SDK can run the
-whole Job lifecycle today. The missing example is the connection between
-the provider's scientific call and an AnalysisSession. Demonstrate that
-once in the installed SDK suite. A generator would have to guess model
-selection, capacity, isolation and partial failure policy.
+Use examples/enrollment.txt. One supervised method needs one ProcessCall
+and one AnalysisSession per Attempt. The SDK already owns the Job lifecycle.
+The missing example is the connection between these two interfaces.
 
-These trials used temporary checkouts, synthetic credentials and synthetic
-Jobs. Only documentation changed in the shared repository. No release,
-production access, GPU work or live project was involved.
+All code experiments used temporary checkouts, synthetic credentials and
+synthetic Jobs. Only documentation changed in the shared repository.
+No release, production access, GPU work or live project was involved.
 
-The combined private SDK trial covered withdrawal, input capacity, START
-keys, runner settings and socket failure evidence. It passed 1,523 unit,
-343 native and 477 integration tests with privacy enabled. The additional
-tests and runtime changes were confined to that checkout.
+Next work, in order
+-------------------
 
-Next work in order of risk
---------------------------
-
-1. Withdraw Hello when admission stops. Preserve unacknowledged reports
-   and isolate withdrawal failure from accepted work.
-2. At startup require room for one full Job and validate the runner
-   settings without accessing live sockets or leases.
+1. Withdraw Hello when admission stops. Isolate withdrawal failure from
+   accepted work and keep the lifetime lock through settlement.
+2. Before opening a host, require room for a full API Job and validate
+   static runner settings. Recheck the live lease on each worker start.
 3. Keep local consumer names out of new START keys.
-4. Report the rejecting field or last connection error at startup. Keep
-   one bounded report at the command boundary, including --check-config.
-5. Extend Reference Match with one installed Job example. Keep the API
-   and relay fixtures outside provider implementations.
-6. If the pinned Wheelhouse executable is missing, name the cache and
-   packages/tool remedy. Keep network acquisition explicit.
+4. At startup report the rejecting field or last socket error once,
+   including in --check-config. Preserve the cause and disclosure policy.
+5. Extend Reference Match with one installed Job example. Keep API and
+   relay fixtures outside providers.
+6. For a missing Wheelhouse executable name the cache and packages/tool.
+   Keep network acquisition explicit.
 
-Signed acceptance against PostgreSQL
-------------------------------------
+The private SDK trial combined withdrawal, input capacity, runner settings,
+START keys and socket diagnostics. It passed 1,523 unit, 343 native and
+477 integration tests with privacy enabled. The released SDK still has
+the gaps below.
 
-With nmr-api-v1 c89776a1 the unmodified suite passed all 1,602 tests.
+What to borrow from seven providers
+-----------------------------------
 
-    make test/postgres-integration DOCKER_CONTEXT="$engine"
+Intersecting git ls-tree -r HEAD by path across these seven revisions
+found 45 shared paths. Of 29 with identical blob IDs, 28 were under hub/
+and the last was builds/wheelhouse-release.json. All 29 are generated.
+All seven API environments requested provider-core[api]==0.17.62.
+Host selections varied between 0.17.57 and 0.17.65.
 
-The following extra cases used a temporary version of that lane. Running
-the standard command alone does not include them.
+    Repository       Revision   Keep this decision with the provider
+    simply2d-repro   d84652e    One provider config probe, separate worker
+    chefnmr2-repro   1d6660b    Model probes and manual mode
+    moldetr-repro    0aec4ea    Native source capacity
+    secs-repro       88da437    Optional worker, open and closed Jobs
+    nmrnet-repro     6dbec86    Four roles, two require the same image
+    nmrpeak-repro    5e8359e    Runner contracts and partial withdrawal
+    magnet-deploy    1f5a0e05   Installed model contracts across offerings
 
-Use ProviderExecutionAttemptRouteTests to create a selected Job and a
-fresh test key. Run the locked 0.17.65 SDK in its Python 3.14 interpreter
-and the API in 3.13. Pass the signed requests and actual responses through
-a private pipe to call_asgi_app. Keep EdgeRuntimeApplication and the
-provider application, authentication, replay ledger and database intact.
-Bind both interpreters to the test authority. One mismatched authority
-produced 401, resolved by using the same application for both signers.
+All seven delegate the deployment lifecycle. The trial CPU provider
+reused Simply2D's 44 lines in make/deploy.sh and make/deployment.py for
+layer selection and the configuration probe. The other six have additional
+obligations. A default probe for a missing callback would lose checks.
+A generator cannot infer model choice, limits or partial failure policy.
 
-* With ProviderAPI, publish Hello, read the Job and input, START and send
-  COMPLETE or FAIL twice. Require replayed=false then true, read the
-  Attempt and withdraw. [3,4,0,0] produced one stored pattern-a result.
-  Malformed input produced preparation_failed and no result.
-* With JobService and serve_provider, use the SDK runner, a local proxy,
-  loopback TLS and SharedDeliveryInbox. Forward the TLS peer's HTTP
-  requests through the pipe. In separate cases, accept either outcome,
-  stop the provider, verify withdrawal and close the queue. Remove the
-  test signing and CA files before starting a fresh SharedDeliveryService.
-  The publisher used the retained material. Protect that store.
-* Drop the first reply after observing the terminal database state.
-  The publisher reported ExchangeFailed, signed the same bytes again and
-  cleared the row on a matching replay receipt. Both cases kept exactly
-  one Attempt. The separate signing fixture checked distinct nonces.
-* Use the signed project scopes in test_public_api_composition.py.
-  Verify the kind, then check the directory before Hello, after acceptance
-  and after withdrawal. The provider appeared only in the middle, with
-  last_hello_at equal to accepted_at. The project read the same Attempt,
-  decoded pattern-a on success and saw no result on failure.
-* In one provider lifetime, let a second credential for the same principal
-  announce and win the first START. Finish its Attempt with a signed FAIL.
-  The SDK got job_already_attempted_by_provider (409), reported an
-  unexpected JSON decoding error on the next Job and completed a third.
-  The matcher ran once. Withdrawing left the sibling visible. Replaying
-  COMPLETE after losing its reply left three Attempts and one result.
+Simply2D, ChefNMR2, MolDeTr and Magnet use prepare_job_service and
+serve_provider. SECS uses the latter with a custom Hello retry policy.
+NMRNet and NMRPeak construct JobService directly. Their initial delivery
+retry follows the feed interval and they explicitly check shutdown_ready
+before releasing resources. A migration needs to preserve those choices.
 
-The TLS peer and pipe replaced the deployed network path. The API tests
-exercise signed routes and persistence. They do not exercise public DNS,
-a deployed proxy, project invitations or browser display.
+Clean checkout
+--------------
 
-Two boundaries were easier to isolate with a scripted peer. A changed
-failure code in a successful FAIL receipt left just that row held with
-its original digest after reopening the database. The next result still
-delivered. A thread host worked for direct calls but JobOffering rejected
-it before Hello. Keep ProcessExecutionHost for worker exit observation.
+Run the guide from git init. At 45c9cf3b the archive step produced the
+same hub tree and Wheelhouse selector as hub/update and packages/tool/update.
+tar -xk refused a second import. Read the pins. The v0.17.65 tag selected
+host tools 0.17.64 until 77791afa adopted 0.17.65.
 
-A first installation with the managed issuer
----------------------------------------------
+Use the SDK Python base and resolver, Python 3.14.10, provider-core[api]
+0.17.65 and both first-party index pages at c0dbe27d. Empty host and wheel
+stores reproduced the same 18-wheel lock byte for byte. Resolution left
+zero wheels in the pool. Acquisition, offline build and eight tests passed.
+Docker had cached layers. Bare make and make help worked before setup.
 
-Replace the route's provider key fixture with a one-entry dev-local
-catalog as in test_managed_provider_credential_commands.py. Run the
-managed artifact entrypoint and converge_managed_providers for disabled
-then active entries. Only registration.json went to the command.
-Repeating both steps left one credential. Check mode 0600 and move the
-issued signing.private.json unchanged to the SDK's configured location.
+    Change one input                 Observed result
+    Truncate host archive            Hash refusal, no installation
+    Omit hub/setup on cold host      Host tools missing
+    Leave declarations uncommitted   Image acquisition refused
+    Skip images/acquire on clone     Cached base lacked acquisition record
+    NETWORK_INTERFACE=system         images/acquire required a device name
+    Omit wheelhouse-0.3.3.pyz        Lock and acquisition failed even with
+                                     cached wheels. packages/tool fixed both
+    Stale lock                       Build refused
+    Change SDK pin or main.py        Test refused old image
+    Append bytes to cached SDK wheel Build stopped before image ID changed.
+                                     Log named file, URL and both digests.
+                                     Isolate bad copy and reacquire
 
-Use the guide's open_process_call and JobOffering in main.py. The
-ReferenceMatcher and construct functions already belong to the example.
-The started call supplies the host and both codecs. The adapter needs
-neither a new provider wrapper nor a callback collecting encoded bytes.
+A clean clone included both guide excerpts, Session and Simply2D's probe
+with inference=False. With warm caches the guide commands built the
+provider image, ran eight tests and qualified its configuration. The signed
+cases below used this entry point with a supervised worker in the test
+container.
 
-Run that entry point with the installed SDK, SharedGrants, a real runner,
-proxy and inbox. Give the two socket directories mode 0710 and the
-configured group. Acquire the proxy socket through socket_grant. Opening
-the server directly left a stale socket on the second run. All five cases
-passed with the issued credential, signed project readback and dropped
-terminal reply. Each had one Attempt.
+Then restore both Simply2D callbacks unchanged, including inference=True.
+Add compose/inference.yaml and a worker image using the shared runner
+target, model=./model, upstream=./containers/provider and
+UPSTREAM_PACKAGE=reference_provider. This CPU test reused the provider
+lock. With the same engine, device, wheel pool and DEPLOYMENT=trial, run
 
-    Job specification                         Terminal outcome
-    {"values":[3,4,0,0]} padded to 65536      pattern-a
-    malformed JSON caught by input_codec      invalid_input
-    {"values":[0,0,0,0]} rejected by science  no_match
-    one channel too many                      invalid_input
-    2,049 channels                            invalid_input
+    make build PROFILE=worker
+    make test PROFILE=worker TEST_SUITE=worker TEST_PATTERN=test_scientific_session.py
+    make -j1 build test qualify PROFILE=provider TEST_SUITE=provider
 
-Before the width check, five channels reached the matcher. The larger
-input exceeded the 4,096-byte operation budget. The trial adapter treated
-AdmissionRejected as an unresolved outcome and stopped without publishing.
-Reject the wrong width in prepare using the validated references. All
-five cases passed again after changing the library and valid input to
-five channels. No second setting was needed.
+Both builds, the worker process test, eight provider tests and offline
+qualification passed. Separately, start the runner with the rendered
+worker command and a fresh /run/runner volume. Run the guide's ProcessCall
+twice from separate networkless provider containers mounting it read-only.
+Each matched pattern-a and pattern-b in one process, released scratch and
+exited cleanly. The second acquired the same private lease. This exercised
+the image boundary without running make up or attaching an API.
 
-The earlier bare-array cases deliberately used a different input format
-and let a decoding exception escape preparation. Keep an unexpected
-preparation failure distinct from a reviewed input rejection.
-
-From empty checkout to installed code
--------------------------------------
-
-Start with git init and the instructions in examples/enrollment.txt.
-At 45c9cf3b, git archive produced the same hub tree and Wheelhouse blob
-as hub/update and packages/tool/update. Repeating the export with tar -xk
-refused to overwrite them. Read the pins themselves. The v0.17.65 tag
-selected host tools 0.17.64 until commit 77791afa adopted 0.17.65.
-
-Use the SDK's Python base and resolver, provider-core[api]==0.17.65 on
-Python 3.14.10 and both first-party index pages at c0dbe27d. The lock
-selected 18 wheels. The SDK wheel matched the release artifact. With
-empty host and wheel stores, the shorter setup reproduced the same lock
-byte for byte. Resolution left zero wheels in the pool. After acquisition,
-the offline image build and eight tests passed. Docker had cached layers.
-Bare make and make help both showed the README without installing tools.
-
-A final clone included the guide's two Python excerpts, the Session and
-the offline deployment probe. images/acquire refused NETWORK_INTERFACE=system.
-Selecting a device let the documented build, eight tests and qualification
-finish with warm caches. The five signed cases above used that clone's
-entry point and unmodified SDK 0.17.65 in the separate API test lane.
-
-The following controls changed one input at a time.
-
-* A truncated host archive failed its hash check and left no installation.
-  A correct import allowed offline reuse. A cold clone required hub/setup.
-* Image acquisition required committed declarations. A cached base alone
-  lacked this checkout's acquisition record. Run images/acquire once.
-* Without wheelhouse-0.3.3.pyz, packages/lock raised FileNotFoundError.
-  packages/acquire also failed with all wheels present. packages/tool fixed
-  both. Neither the pin nor a wheel cache by itself supplied the executable.
-* A stale lock blocked build. Changing the SDK version or editing
-  model/main.py caused test to refuse the old image. Appending bytes to a
-  cached SDK wheel stopped build before the image ID changed. The check
-  log gave its filename, URL and both digests. Isolating that one copy
-  and running packages/acquire restored the locked bytes.
-
-What the SDK examples prove-
---------------------------
-
-At 85373ef3 the installed suite passed 475 tests with privacy enabled.
+Examples and worker tests
+-------------------------
 
     make tests/integration/provider-core DOCKER_CONTEXT="$engine" \
         WHEELHOUSE="$pool" PRIVACY_TESTS=1
 
-The four examples specify 0.11.0. This lane substituted 0.17.65 in scratch,
-preserving each declared API extra. Ten of fourteen test modules import
-SDK tests.fakes. The 0.17.65 source archive contains these helpers. The
-runtime wheel excludes them.
+At 85373ef3 all 475 tests passed. This lane substituted 0.17.65 for
+0.11.0 in four example packages, preserving each API extra. Ten of
+fourteen test modules import tests.fakes. Those helpers ship in the
+source archive only. Copying Reference Match's tests ran six science
+tests and lost three modules to import errors. Adding fixtures still
+left five of seventeen tests needing installation or child imports.
 
-Copying Reference Match's tests ran six science tests and failed to import
-three modules. Adding the fixtures let all 17 tests start but five needed
-package metadata or an import from an isolated child. Keep the installed
-package checks in the SDK.
+For independent tests copy the two example packages into containers/provider.
+Launch provider_core.runner with a private lease. RunnerSession.from_config
+checks the lease and connect waits for the socket. Run the process_worker
+module with -PsB and only the trusted /opt/provider on PYTHONPATH.
+With -IB the child could not import the copied package.
 
-A separate checkout copied the two example packages into containers/provider
-and used the SDK wheel without its test tree. The test launched
-provider_core.runner and used RunnerSession.from_config with a private
-lease. The session already waits for the socket. A second polling loop
-was unnecessary.
+* Reference Match reused one worker for pattern-a and pattern-b.
+* NMRPeak Mock used separate processes. Verify total input, result and
+  state capacity. Retire HF, run CHF twice and check scratch release.
 
-* Run provider_core.process_worker with -PsB and only the trusted image
-  directory /opt/provider on PYTHONPATH. Reference Match reused one worker
-  for pattern-a and pattern-b and released scratch. With -IB the child
-  could not import the copied package.
-* Give NMRPeak Mock one session per model. Verify distinct processes and
-  the sum of input, result and state capacities. Retire HF, run CHF twice
-  and check both workers released scratch.
+RunningSupervisor from the matching source archive cut 90 lines of test
+setup to 36. The eight tests still passed, but copying the helper added
+189 lines. Before sharing it, separate startup and cleanup from fault
+injection. Magnet and NMRPeak supply worker environments. MolDeTr and
+SECS also exercise source caching.
 
-Both shapes shared 90 lines of test setup and teardown. Replacing those
-with RunningSupervisor from the matching source release took 36 lines.
-All eight tests still passed, including scratch and exit checks. It also
-required copying 189 lines of internal fixtures into the consumer.
+One installation through the managed issuer
+-------------------------------------------
 
-Do not vendor the fixture. For a shared helper, first isolate disposable
-runner startup and cleanup from fault injection. Simply2D uses deployment
-settings, Magnet and NMRPeak supply worker environments, and MolDeTr and
-SECS also exercise source caching. Keep science assertions in the provider.
+At nmr-api-v1 c89776a1 all 1,602 ordinary PostgreSQL tests passed.
 
-Admission of the largest input
-------------------------------
+    make test/postgres-integration DOCKER_CONTEXT="$engine"
 
-nmr_api/job_specification.py and the SDK's job_input.MAX_INPUT_BYTES agree
-on 65,536 UTF-8 bytes. All fourteen checked-in deployments can hold at
-least one such input. This limit covers the specification. Uploads and
-scientific work have their own budgets.
+The extra cases below ran in a temporary copy of that lane. The standard
+command alone does not reproduce them.
 
-Pad [3,4,0,0] with spaces to 65,536 bytes. The signed service case above
-succeeded with that exact maximum_input_bytes. At 65,535, startup and
-Hello succeeded, then JobService discovery raised LiveCapacityFull before
-START. With no owner to release capacity, waiting cannot help. Repeating
-the same startup can encounter the same Job.
+1. In ProviderExecutionAttemptRouteTests create a selected Job. Replace
+   the direct provider key fixture with a one-entry dev-local catalog as
+   in test_managed_provider_credential_commands.py. Run the issuer and
+   converge_managed_providers for disabled then active entries. Import
+   only registration.json. Repeat and require one credential. Mount or
+   move signing.private.json unchanged with mode 0600.
+2. Run the guide's main.py with Python 3.14, SDK 0.17.65, SharedGrants,
+   a supervised worker, local proxy and SharedDeliveryInbox. Give both
+   socket directories mode 0710 and the configured group. Use socket_grant
+   for the proxy. Opening the server directly left a stale socket.
+3. Forward signed loopback TLS requests over a private pipe to the Python
+   3.13 API's call_asgi_app. Keep EdgeRuntimeApplication, authentication,
+   replay ledger and database. Use one test authority throughout. A
+   mismatch produced 401.
+4. Use the signed project scopes in test_public_api_composition.py. Check
+   the kind and directory before Hello, after it and after withdrawal.
+   Only the middle read found the provider. last_hello_at matched accepted_at.
+5. Stop after local handoff. Close the queue and remove the temporary
+   signing and CA files. Start a fresh SharedDeliveryService. It used
+   retained material, so protect the store. Drop the first terminal reply
+   after database commit. ExchangeFailed led to identical bytes signed
+   again. Require replayed=false then true and a cleared row. A separate
+   signing fixture checked distinct nonces.
+6. Read the Attempt and result as the project. Each case left one Attempt.
+   Decode the actual result on success. Require zero results on failure.
 
-A private check in ServiceAdmissionSettings rejected the smaller budget
-before starting resources. All seven consumers use that decoder. Placing
-the check in require_admission_capacity also covers direct JobService
-construction. Use the existing protocol bound and keep smaller synthetic
-limits available to lower-level ownership tests. The shared check passed
-1,522 unit, 343 native and 475 integration tests after adjusting undersized
-fixtures. Capacity tests filled a whole reservation to preserve pressure.
+    Job specification                          Outcome
+    {"values":[3,4,0,0]} padded to 65536       pattern-a
+    malformed JSON caught by input_codec       invalid_input
+    {"values":[0,0,0,0]} rejected by science   no_match
+    one channel too many                       invalid_input
+    2,049 channels                             invalid_input
 
-From local identity to START
-----------------------------
+Without the width check five channels reached science. The larger Job
+exceeded the 4,096-byte operation budget. The trial adapter classified
+AdmissionRejected as unresolved and stopped without publishing. Derive
+width from the references and reject in prepare. All five cases passed
+again with five-channel references and corresponding inputs.
 
-RecoveryScope accepts a consumer_id of up to 1,024 Unicode scalar values.
-JobService adds a colon and 64 random hexadecimal characters to that name
-for START. require_provider_attempt_key accepts only 128 ASCII characters
-from a restricted alphabet. All seven providers use compatible names.
+In a separate sequence a second credential won START for the same
+principal and sent FAIL. The losing SDK handled 409
+job_already_attempted_by_provider, reported an unexpected JSON error as
+preparation_failed on the next Job and completed a third. One calculation,
+three Attempts, one result. Withdrawal left the sibling visible.
 
-In the two signed cases, 63 letters succeeded. At 64 letters the SDK
-announced, discovered the Job and raised ValueRejected before START.
-A private change in JobService.start_job used secrets.token_hex(32) alone.
-A longer label containing spaces, a slash and a Greek letter then worked
-in both cases. The variant passed 1,521 unit, 343 native and 475 integration
-tests. Keep the name and generation in RecoveryScope. Generate
-the key once and retain the exact StartPending body for every retry.
+A scripted peer changed the failure code in a FAIL receipt. Only that
+row stayed held with its original digest after reopening. The next result
+delivered. These tests bypassed public DNS and the deployed network.
+Invitations, browsers and scientific accuracy were outside the trial.
 
-Separately drop the first committed START reply on 0.17.65. The same
-request body got replayed=true. JobService stopped with ActiveStartReplayHeld
-and withdrew. The one Attempt stayed in_progress with no progress phase,
-publication or result. An active receipt alone cannot establish whether
-science already ran. Never resolve this by inventing a fresh key.
+Where the SDK falls short
+-------------------------
 
-Shutdown with pending work
---------------------------
+Shutdown
 
-The two lost replies have different consequences. After the outbox confirms
-intake it owns API publication. Until then the provider owns its report.
+    After a retryable local 503, JobApi and CausalDelivery saw two
+    identical submissions and one calculation. Losing the second local
+    reply left one unacknowledged report in memory and the lifetime lock
+    held. A successor was excluded. Bound this test with a subprocess.
+    A task timeout alone could not end shutdown.
 
-In the SDK integration lane, install Reference Match with the API extra.
-Use JobApi and CausalDelivery. A retryable local 503 led to two identical
-submissions and one calculation. Losing the second local reply left a
-ControllerFailed with one unacknowledged report and a lifetime lock that
-excluded a successor. No further submission occurred during observation.
-Retention here was in memory. Bound this experiment with a subprocess.
-A task timeout alone could not end shutdown.
+    The provider remained advertised. JobService.serve in 0.17.62 and
+    0.17.65 waits for children and drain_attempts before withdrawal.
+    API freshness at c89776a1 was 48 hours from acceptance.
 
-The API fixture saw one offering and no withdrawal. JobService.serve
-waits for tasks and drain_attempts before publisher.withdraw in both
-0.17.62 and 0.17.65. A stopped consumer can remain advertised. The API
-freshness setting at c89776a1 was 48 hours from acceptance.
+    Moving withdrawal just ahead of drain still waited for handoff.
+    A standalone HelloService cancelled preparation on withdrawal failure.
+    Running the publisher in the task group body and collecting withdrawal
+    errors before joining children preserved the work and the error.
+    Two shorter variants broke cancellation or startup failure tests.
 
-    Private variant                   Observed effect
-    Withdraw before drain_attempts    Still waited for an active handoff
-                                      during cooperative stop.
-    Await standalone HelloService     Lost withdrawal reply cancelled
-                                      accepted preparation.
-    Withdraw inside the task group    Preserved accepted work and withdrew
-                                      before waiting for handoff.
+    Delay the local reply after the SQLite commit. Signal the producer
+    and read the project directory on withdrawal or after one second.
+    The released provider stayed visible. The private variant disappeared
+    while still awaiting acknowledgement. Release the reply and verify
+    publication. The combined variant passed all five signed cases with
+    this delay and a long Unicode consumer name.
 
-In the last variant the publisher runs in the Job task group's body.
-Stop admission and attempt withdrawal before joining children. Collect
-withdrawal failure separately. Preserve drain, retirement, original errors
-and the lifetime lock. A failed withdrawal leaves shutdown unconfirmed.
+Admission
 
-The last variant passed 1,522 unit, 343 native and 477 integration tests
-with privacy enabled. One temporary unit case lost the withdrawal reply
-while preparing. One execution and handoff finished and the error
-survived. Two installed examples required an acknowledged empty Hello
-during an outstanding submission and after a lost local reply.
+    nmr_api/job_specification.py and job_input.MAX_INPUT_BYTES agree on
+    65,536 UTF-8 bytes. All fourteen deployments fit one such Job. Pad
+    [3,4,0,0] with spaces to that size. A 65,536-byte budget passed.
+    At 65,535 Hello succeeded and discovery raised LiveCapacityFull
+    before START. Waiting cannot free a slot that never fit.
 
-For a signed check, delay the local reply after the outbox SQLite commit.
-Signal the producer and read the project directory on withdrawal or after
-one second. The provider stayed visible on 0.17.65. With withdrawal
-inside the task group it disappeared while still waiting, for both Jobs.
-Release the reply. A fresh publisher delivered each outcome and recovered
-the lost terminal reply. Two shorter variants disturbed cancellation or
-wrapped an original startup error, breaking existing failure tests.
+    All seven use ServiceAdmissionSettings. Checking the protocol bound
+    in require_admission_capacity also covers direct JobService callers.
+    Keep smaller limits for low-level ownership tests. The private variant
+    adjusted undersized fixtures, filling a whole reservation to preserve
+    pressure.
 
-Offline admission and diagnostics
+    Removing runner.lease_file or setting runner.startup_seconds to zero
+    passed make qualify in both the trial provider and Simply2D. Each
+    failed real trial startup before Hello. ProcessCall postpones these
+    checks until RunnerSession.from_config opens the lease. Checking the
+    captured settings caught both offline and kept the original live
+    lease and cleanup checks. A separate factory broke a cleanup test.
+
+START keys and recovery
+
+    RecoveryScope accepts 1,024 Unicode scalar values for consumer_id.
+    JobService adds a colon and 64 hexadecimal characters. The START
+    validator permits 128 restricted ASCII characters. All seven providers
+    use compatible names. In signed tests 63 letters worked. At 64 the
+    SDK announced and discovered the Job then raised ValueRejected.
+    Using secrets.token_hex(32) alone in start_job admitted a longer label
+    containing spaces, a slash and a Greek letter. Keep local identity in
+    RecoveryScope and retain the original StartPending body for retries.
+
+    Drop the first committed START reply on 0.17.65. The identical request
+    got replayed=true. JobService stopped with ActiveStartReplayHeld and
+    withdrew. One Attempt remained in_progress with no progress phase or
+    result. The receipt cannot establish whether science already ran.
+    Never retry with a fresh key to clear the hold.
+
+Offline checks and error reporting
 ----------------------------------
-
-The new CPU provider reused Simply2D's two deployment callbacks unchanged.
-Its build and eight tests passed. make qualify rejected mode 0664 on
-provider.toml. Two clean clones under umask 002 and 022 gave 0664 and
-0644 respectively. Removing group write allowed admission. A matching
-threshold of 2 still failed the scientific constructor check.
-
-Removing runner.lease_file or setting runner.startup_seconds to zero
-passed make qualify for both this provider and Simply2D. With the new
-provider each passed --check-config then failed startup before Hello.
-ProcessCall retains an unchecked mapping until RunnerSession.from_config
-reads the live lease. A private check on the captured mapping caught both
-errors offline, kept the live lease check and passed the 25 native
-scientific call tests and all three signed cases. A separate session
-factory would add a second construction path.
 
 Simply2D changed nmr_from_smiles to peaks_from_mol in 0091461 and aligned
 its mounted release and CPU test configuration in 78b96a8. At d84652e its
 24 adapter tests passed with the locked 0.17.62 API environment and 0.17.65
 host tools. They control the scientific call and do not prove accuracy.
 
-Run the provider image without network access using main.py, --check-config,
+For the trial provider, cloning under umask 002 and 022 gave provider.toml
+modes 0664 and 0644. Only the latter passed qualify. A matching threshold
+of 2 still failed the scientific constructor check.
+
+Run the Simply2D image without network access using main.py, --check-config,
 the model release and deployment callbacks. Use an SDK test credential,
 dummy interpreter key and reserved example hosts. Omit the inference layer
 and runtime volumes. make config rendered a stale image. make qualify
@@ -389,34 +349,3 @@ convergence command rejects two registrations for one principal. Parallel
 Hello and START handling in the protocol therefore do not by themselves
 give an operator a way to enroll a second installation. Keep that separate
 from the first-install recipe.
-
-What to borrow
---------------
-
-Intersecting git ls-tree -r HEAD by path across these seven revisions
-found 45 shared paths. Of 29 with identical blob IDs, 28 were under hub/
-and the last was builds/wheelhouse-release.json. All 29 are generated.
-All seven API environments requested provider-core[api]==0.17.62.
-Host selections varied between 0.17.57 and 0.17.65.
-
-    Repository       Revision   Keep this decision with the provider
-    simply2d-repro   d84652e    One provider config probe, separate worker
-    chefnmr2-repro   1d6660b    Model probes and manual mode
-    moldetr-repro    0aec4ea    Native source capacity
-    secs-repro       88da437    Optional worker, open and closed Jobs
-    nmrnet-repro     6dbec86    Four roles, two require the same image
-    nmrpeak-repro    5e8359e    Runner contracts and partial withdrawal
-    magnet-deploy    1f5a0e05   Installed model contracts across offerings
-
-Compare make/deploy.sh and make/deployment.py at those revisions.
-Simply2D's 44 lines select the Compose layers and invoke the existing
-provider probe. The other six have additional obligations. A default
-probe silently substituted for a missing callback would lose checks.
-Keep the callbacks until another ordinary case justifies sharing that
-selection. All seven already delegate the deployment lifecycle.
-
-Simply2D, ChefNMR2, MolDeTr and Magnet use prepare_job_service and
-serve_provider. SECS uses the latter with a custom Hello retry policy.
-NMRNet and NMRPeak construct JobService directly. Their initial delivery
-retry follows the feed interval and they explicitly check shutdown_ready
-before releasing resources. A migration needs to preserve those choices.
