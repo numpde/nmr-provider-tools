@@ -820,6 +820,10 @@ exec bash "$@"
                     self.addCleanup(shutil.rmtree, retained_path, ignore_errors=True)
 
             self.assertEqual(expected_exit_status, retirement_process.returncode, msg=retirement_process.stderr)
+
+            if expected_exit_status == 0:
+                self.assertRegex(retirement_process.stdout, r'[^\n]\n\Z')
+
             engine_calls = [json.loads(call_line) for call_line in call_path.read_text().splitlines()]
 
             self.assertEqual(1, sum((arguments[:1] == ['compose']) for arguments in engine_calls))

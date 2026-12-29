@@ -486,7 +486,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         (lane_process_result, test_run) = self.run_probe("success")
 
         self.assertEqual(0, lane_process_result.returncode, lane_process_result.stderr)
-        self.assertIn("worker stdout\n", lane_process_result.stdout)
+        self.assertEqual("worker stdout\n", lane_process_result.stdout)
         self.assertIn("worker stderr\n", lane_process_result.stderr)
         self.assertFalse(test_run.name.endswith((".failed", ".in-progress")))
 
