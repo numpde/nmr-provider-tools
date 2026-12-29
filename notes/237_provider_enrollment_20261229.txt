@@ -48,7 +48,7 @@ pages were pinned to c0dbe27d. The SDK wheel hash matched the local release
 artifact. The ordinary offline build checked the lock before installation.
 The separate packages/check command is useful for a cache audit.
 
-The guide rehearsal began with git init. The trusted Make fragment worked
+The first rehearsal began with git init. The trusted Make fragment worked
 before the first commit. Image acquisition refused an uncommitted Compose
 declaration. After committing, the guide's combined lock command succeeded.
 The release selectors matched the original trial. Using the SDK's Python
@@ -71,6 +71,15 @@ Three negative controls used the clone and a private copy of its cache.
   Acquisition refused the same file. After isolating that one damaged
   copy, packages/acquire restored the locked bytes and build passed.
 
+The shorter path in the guide imports the already reviewed pins from
+one SDK commit. At 45c9cf3b, git archive produced the same hub Git tree
+and Wheelhouse blob as both update commands. Repeating the export with
+tar -xk refused to overwrite them. With empty host and wheel stores,
+test refused to run until hub/setup. The combined lock command reproduced
+the original lock byte for byte and left zero wheels in the pool.
+packages/acquire was still necessary. The offline build and eight tests
+passed, including both process cases below.
+
 What the examples prove
 -----------------------
 
@@ -92,11 +101,31 @@ the example code on the image path lacked installed distribution metadata
 or could not be imported by an isolated child interpreter. The SDK lane
 builds and installs each example before exercising it. Keep that proof here.
 
-The second trial connected the reference matcher to JobService. It used
-the real process supervisor, SDK discovery, Attempt lifecycle and scientific
-operation. JobApi and RecordingDelivery stood in for the remote API and
-local outbox. The input [3,4,0,0] produced pattern-a in the encoded COMPLETE
-body. The service withdrew its offering, settled and released the claim.
+An independent checkout then exercised two shapes with the released SDK.
+It copied the example packages into containers/provider, mounted tests
+read-only and used the provider image's /opt/provider on PYTHONPATH.
+One test helper created a private lease, launched provider_core.runner
+and supplied RunnerSession.from_config. The SDK already waits for the
+socket. Removing a second polling loop kept both cases passing.
+
+* Run provider_core.process_worker with -PsB and only the trusted image
+  path on PYTHONPATH. Reference Match reused one worker for pattern-a and
+  pattern-b and released scratch. With -IB the same child could no longer
+  import reference_provider. Isolated mode needs an installed package.
+* Give NMRPeak Mock one session per model. Check distinct workers and the
+  sum of assigned input bytes, result bytes and state capacity. Retire HF,
+  run CHF twice and check both workers released scratch. The model and
+  interpretation were synthetic.
+
+This used no SDK test imports. The shared launcher still took 90 lines in
+the formatted trial. Simply2D, Magnet, MolDeTr, NMRPeak and SECS also start
+the runner in tests. The useful common part is test setup and teardown.
+Keep scientific assertions and the choice of import paths with each test.
+
+The JobService trial used the real supervisor, SDK discovery, Attempt
+lifecycle and reference matcher. JobApi and RecordingDelivery stood in
+for the remote API and local outbox. The encoded COMPLETE for [3,4,0,0]
+contained pattern-a. The service withdrew, settled and released the claim.
 
 Then prepare_job_service and serve_provider ran with one Attempt slot.
 An injected JSON decoding exception produced preparation_failed without
@@ -230,6 +259,14 @@ Use the original cause and classify approved fields at their source.
 Keep emergency settings until startup reporting is available. Preserve
 existing exception contracts when adopting this approach. Let one owner
 report each failure. serve_provider already reports resource startup errors.
+
+A missing worker socket produced only the negative time remaining at
+expiry. In test_runner_startup.py, require the last connect error as the
+cause of RunnerStartupUnavailable and no cause for an already expired
+deadline. The missing and refused socket cases both failed on 0.17.65.
+Chaining the last OS error in the private clone let failure_evidence
+distinguish FileNotFoundError from ConnectionRefusedError without the
+socket path. All 13 startup and 343 native tests passed.
 
 What qualifies offline
 ----------------------

@@ -39,13 +39,15 @@ result handoff.
 First commit
 ------------
 
-In a new Git repository, choose a trusted SDK checkout ($sdk), network
-interface ($device), Docker context ($engine) and absolute wheel cache
-($pool). Set host_version and tool_version to reviewed published versions
-of the host tools and Wheelhouse. Ignore /tmp/ in Git.
+In an empty Git repository, ignore /tmp/. Choose a trusted checkout of
+nmr-provider-tools ($sdk) and a reviewed commit ($revision) whose host
+and Wheelhouse pins you accept. Import both together in Bash.
 
-    make -f "$sdk/hub/bootstrap/tools/hub.mk" REPOSITORY_ROOT="$PWD" \
-        hub/update VERSION="$host_version" NETWORK_INTERFACE="$device"
+    set -o pipefail
+    git -C "$sdk" archive "$revision" hub builds/wheelhouse-release.json | tar -xk
+
+For later version changes use hub/update and packages/tool/update as
+described in the SDK README.
 
 Keep provider commands in a short README.md. This root Makefile shows
 them offline by default. Use a tab before @cat.
@@ -56,10 +58,6 @@ help:
 
 override REPOSITORY_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 include $(REPOSITORY_ROOT)/hub/bootstrap/tools/hub.mk
-
-Generate the Wheelhouse selector.
-
-    make packages/tool/update VERSION="$tool_version" NETWORK_INTERFACE="$device"
 
 Compare these files in simply2d-repro. Keep only the roles you need.
 
@@ -79,9 +77,11 @@ the Wheelhouse selector before acquisition.
 Lock and test
 -------------
 
-For one provider profile using published wheels, resolve once.
+Choose a network interface ($device), Docker context ($engine) and
+absolute wheel cache ($pool). For one provider profile using published
+wheels, resolve once.
 
-    make -j1 images/acquire packages/tool packages/lock PROFILE=provider \
+    make -j1 hub/setup images/acquire packages/tool packages/lock PROFILE=provider \
         DOCKER_CONTEXT="$engine" NETWORK_INTERFACE="$device" WHEELHOUSE="$pool"
 
 Review and commit the lock. Use the following command on a clean clone.
