@@ -1717,16 +1717,17 @@ failure can keep shutdown pending. The relay's intake acknowledgement does not
 claim remote API acceptance. Held failures are surfaced after settlement, even
 when another host continued serving successfully.
 
-When admission stops, the service finishes the original Hello exchange and
-attempts to withdraw availability before waiting for admitted Jobs. This also
-applies if the initial announcement reply was lost. A failed withdrawal stays
-unconfirmed and is reported after settlement. It does not cancel admitted
-work or release provider exclusion. The configured Hello recovery policy may
-authorize one fresh empty announcement after the failed exchange retires. This
-single retry waits for the existing policy delay, independently of the stop
-event. A longer server Retry-After prevents the retry instead of extending that
-wait. Failure or refusal preserves withdrawal duty. These request and pacing
-bounds do not introduce an overall process-shutdown deadline.
+When admission stops, the service settles any in-flight Hello and starts
+withdrawal before waiting for admitted Jobs, even if the initial Hello reply
+was lost. A refusal can leave the installation visible. A lost reply can
+follow a successful withdrawal. In either case the SDK retains withdrawal
+duty and provider exclusion while admitted work settles.
+
+The Hello recovery policy may authorize one fresh empty announcement after
+the failed exchange retires. It waits the configured delay even during stop.
+A longer server Retry-After prevents that retry. If withdrawal remains
+unconfirmed, the service reports the failure after settlement and retains
+exclusion until process exit. There is no overall shutdown deadline.
 
 Pass `report_condition.require_execution` to `ScientificCall(require_execution=...)`
 from an API session. The SDK checks it before each attempt, including after retry
