@@ -33,6 +33,7 @@ from hub.work import (
     latest_success,
     read_image_id,
     read_record,
+    read_record_bytes,
     run_lock,
     run_snapshot,
     selected_output,
@@ -1164,6 +1165,17 @@ class NoMatchingBuildError(ValueError):
         super().__init__(f'{reason} {recovery}' if recovery else reason)
 
 
+def _verified_build_record(record_path: Path, *, expected_sha256: object) -> dict:
+    """Reject a substituted plan or inventory before it can qualify an earlier image."""
+    record_bytes = read_record_bytes(record_path)
+    observed_sha256 = hashlib.sha256(record_bytes).hexdigest()
+
+    if not (observed_sha256 == expected_sha256):
+        raise ValueError(f'Cannot reuse {record_path}. SHA-256 {observed_sha256} does not match the build request. Check the retained build records.')
+
+    return json.loads(record_bytes.decode())
+
+
 def _selection_directory(operation_run: Path, profile_name: str) -> Path:
     if not (profile_name and (Path(profile_name).name == profile_name) and (profile_name not in ('.', '..'))):
         raise ValueError(f'Cannot select {profile_name=}: expected one local profile name')
@@ -1359,8 +1371,8 @@ def current_build_image(
             # still fails at its normal reader.
             try:
                 prior_service = read_record(build_inputs / 'compose.json')['x-build-targets'][profile_name]
-                prior_sources = read_record(build_inputs / 'sources.json')
-                prior_targets = read_record(build_inputs / 'bake.json')['target']
+                prior_sources = _verified_build_record(build_inputs / 'sources.json', expected_sha256=build_request.get('source_sha256'))
+                prior_targets = _verified_build_record(build_inputs / 'bake.json', expected_sha256=build_request.get('bake_sha256'))['target']
                 prior_captured = prior_targets[profile_name]
                 package_inputs = read_record(build_inputs / 'package.json')
                 observed_base = read_record(build_inputs / 'base-observed') if package_inputs is not None else None

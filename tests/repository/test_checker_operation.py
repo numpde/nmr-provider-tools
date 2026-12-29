@@ -1546,6 +1546,9 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         plan['target']['worker-environment']['args']['PYTHON_BASE'] = 'sha256:' + 'd' * 64
 
         write_record(plan_path, plan)
+        request_path = published_run / 'inputs/request.json'
+
+        write_record(request_path, read_record(request_path) | {'bake_sha256': artifacts.digest(plan_path)})
 
         with self.assertRaisesRegex(ValueError, 'effective build plan'):
             image_build.current_build_image(project, 'worker', engine, selection_run=selection())
@@ -1755,7 +1758,12 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         )
 
         shutil.copytree(historical_run / 'inputs', newer_run / 'inputs', dirs_exist_ok=True)
-        write_record(newer_run / 'inputs/sources.json', {'contexts': []})
+        inventory_path = newer_run / 'inputs/sources.json'
+
+        write_record(inventory_path, {'contexts': []})
+        request_path = newer_run / 'inputs/request.json'
+
+        write_record(request_path, read_record(request_path) | {'source_sha256': artifacts.digest(inventory_path)})
         receipt = newer_run / 'inputs/image.id'
 
         receipt.write_text('sha256:' + 'c' * 64 + '\n')
@@ -1882,6 +1890,42 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         with self.assertRaisesRegex(ValueError, 'source contexts'):
             image_build.current_build_image(project, 'worker', engine, selection_run=selection())
 
+    def test_later_source_inventory_cannot_qualify_an_older_image(self) -> None:
+        """An inventory from a later commit can agree with the checkout while naming the wrong image."""
+        (checkout, docker_endpoint, _image_id, published_build, begin_selection) = self.current_image_fixture()
+        source_name = 'model/binding.py'
+
+        self.commit_fixture_source(checkout, filename=source_name, contents='MODEL = "later"\n')
+        inventory_path = published_build / 'inputs/sources.json'
+        source_inventory = read_record(inventory_path)
+        model_binding = next(entry for entry in source_inventory['contexts'] if entry['path'] == source_name)
+        model_binding['sha256'] = artifacts.digest(checkout / source_name)
+
+        write_record(inventory_path, source_inventory)
+
+        with self.assertRaisesRegex(ValueError, 'sources.json.*SHA-256') as integrity_error:
+            image_build.current_build_image(checkout, 'worker', docker_endpoint, selection_run=begin_selection())
+
+        self.assertNotIsInstance(integrity_error.exception, image_build.NoMatchingBuildError)
+
+    def test_later_build_target_cannot_qualify_an_older_image(self) -> None:
+        """A matching Bake argument can conceal that the original build used a different package."""
+        (checkout, docker_endpoint, _image_id, published_build, begin_selection) = self.current_image_fixture()
+        selection_run = begin_selection()
+        prior_plan = published_build / 'inputs/bake.json'
+        current_plan = selection_run / 'inputs/image-selection/worker/target.json'
+
+        for plan_path in (prior_plan, current_plan):
+            bake_plan = read_record(plan_path)
+            bake_plan['target']['worker'].setdefault('args', {})['UPSTREAM_PACKAGE'] = 'another_package'
+
+            write_record(plan_path, bake_plan)
+
+        with self.assertRaisesRegex(ValueError, 'bake.json.*SHA-256') as integrity_error:
+            image_build.current_build_image(checkout, 'worker', docker_endpoint, selection_run=selection_run)
+
+        self.assertNotIsInstance(integrity_error.exception, image_build.NoMatchingBuildError)
+
     def test_selection_cannot_borrow_a_matching_build_from_another_engine(self) -> None:
         """A valid image on the caller's engine cannot override the recorded operation."""
         (project, engine, _expected, _published, selection) = self.current_image_fixture()
@@ -1960,6 +2004,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         build_request = read_record(build_request_path)
         build_request['dependencies'] = [original.parent.parent.name]
+        build_request['bake_sha256'] = artifacts.digest(bake_path)
 
         write_record(build_request_path, build_request)
 
