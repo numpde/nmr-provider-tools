@@ -113,6 +113,23 @@ def _configuration_snapshot(checkout_root: Path, revision: str, selectors: set[s
 
 def capture_configuration(rendered: dict, *, checkout_root: Path, revision: str) -> dict:
     """Give admission and Compose the same public settings. Keep external grants in place."""
+
+    # Docker rejects a missing required bind at create time, when the
+    # caller may already have launched other probes and cannot prove that
+    # the failed create left no resource. Check metadata before any probe.
+    for (role, service) in rendered['services'].items():
+        for mount in service.get('volumes', []):
+            if (mount.get('type') != 'bind') or (mount.get('bind', {}).get('create_host_path') is not False):
+                continue
+
+            try:
+                Path(mount['source']).stat()
+            except OSError as cause:
+                raise ValueError(
+                    f"Cannot admit {role!r}. Check the required host bind for {mount['target']!r} "
+                    f"on the deployment host before retrying. {cause.strerror}"
+                ) from cause
+
     provider = rendered['services'].get('provider', {})
     descriptor = status_request(service_labels(provider).get(STATUS_LABEL))
     config_path = descriptor.get('provider', {}).get('config')

@@ -393,6 +393,20 @@ class ConfigurationActivationTests(unittest.TestCase):
         self.assertEqual(rendered['configs'], overrides['configs'])
         return overrides
 
+    def test_required_external_mount_must_exist_before_probes_are_created(self) -> None:
+        """Check the deployment host without reading or copying credential bytes."""
+        credential = self.store / 'missing'
+        mount = self.grants['services']['provider']['volumes'][1]
+
+        mount.update(source=str(credential), bind={'create_host_path': False})
+
+        with self.assertRaisesRegex(ValueError, 'provider.*?/run/private') as failure:
+            self.capture()
+
+        self.assertIsInstance(failure.exception.__cause__, FileNotFoundError)
+        credential.touch(mode=0o600)
+        self.capture()
+
     def test_pull_and_rollback_preserve_the_mount_used_by_running_and_restarted_roles(self) -> None:
         original = self.capture()
         active = Path(original['services']['provider']['volumes'][0]['source'])
