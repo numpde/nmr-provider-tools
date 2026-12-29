@@ -1,0 +1,208 @@
+Provider operations, 2026-12-29
+================================
+
+Build the profiles selected by the deployment. Keep network acquisition
+and service activation explicit. Let the existing selector decide which
+images are current, using the same inputs it checks before deployment.
+
+Implemented in nmr-provider-tools from 54cc064b through 625cce24.
+This records source changes and local checks. No release or rollout
+was performed. A checkout needs updated host tools and bootstrap to
+use the deployment build. The Hello observation also needs an updated
+runtime. See README.md for current commands and note 237 for enrollment.
+
+Operator workflow
+-----------------
+
+With source links, images, wheels and scientific assets provisioned, run
+
+    make build DEPLOYMENT="$deployment" DOCKER_CONTEXT="$context" WHEELHOUSE="$pool"
+    make up DEPLOYMENT="$deployment" DOCKER_CONTEXT="$context"
+    make status DEPLOYMENT="$deployment" DOCKER_CONTEXT="$context"
+
+Use PROFILE alone for an individual build. A warm deployment build can
+omit WHEELHOUSE. A failed batch leaves each successful profile usable.
+Fix the reported cause and repeat the same command. Building never
+starts, stops or drains services. Use qualify separately when a decision
+depends on preflight. Up performs admission again before changing services.
+
+Why deployment selection matters
+--------------------------------
+
+The production overlays selected 18 distinct build profiles for 20 roles
+from 35 declared profiles. The revisions below precede the restart moves.
+
+    Repository       Revision   Roles   Selected   Declared   Restart change
+    simply2d-repro   d84652e2       2          2          2   already separate
+    chefnmr2-repro   1d6660bf       2          2          4   already separate
+    moldetr-repro    0aec4ea8       3          2          4   already separate
+    secs-repro       88da437a       2          2          6   207c901
+    nmrnet-repro     6dbec868       4          3          4   57f28fe
+    nmrpeak-repro    5e8359ee       3          3          5   876647e
+    magnet-deploy    1f5a0e05       4          4         10   e9ea28fc
+
+MolDeTr's workers share an image. Two NMRNet++ roles share geometry.
+The NMRPeak runners share a lock but produce distinct images. ChefNMR2
+selects different workers locally and in production. The rendered service
+images and x-build-targets already express these differences.
+
+For each checkout, compare each first-parent revision since December 16
+UTC with its parent through the revision above. Use the pinned gitlinks,
+render Compose and Bake, then compare captured source inventories, package
+inputs, base references, effective targets and selected shared recipes.
+Ignore tag-only differences. For host versions 0.17.50 through 0.17.56,
+the missing installed recipe subset was checked against tagged source
+and the identical 0.17.57 files. This models inputs using the current
+capture logic. It cannot reconstruct historical caches or build times.
+
+    Revisions examined                                     215
+    Revisions with no modeled image input change            123
+    Profile comparisons                                     578
+    Changed profiles                                        212
+    Changed despite identical package inputs                 91
+        Source alone                                         76
+        Plan or recipe alone                                 12
+        Both                                                  3
+
+In a separate replay of two retained NMRPeak runner builds, changing
+the HF argument invalidated only HF. Changing the shared wheel lock,
+Debian lock or SDK install recipe invalidated both. Restoring the inputs
+restored both matches. A wrong engine, inconsistent host pin or malformed
+receipt prevented selection. No partial deployment override was published.
+
+Ownership and recovery
+----------------------
+
+186588ca and 625cce24. The deployment adapter renders Compose. The image
+selector in host/hub/image_build.py groups roles by profile and compares
+current inputs with retained builds. A known miss or confirmed absence
+on the selected engine can request a build. Failure to inspect the engine,
+invalid evidence or changed inputs must stop the operation.
+
+A nested exclusive checkout lease failed with status 75. The deployment
+therefore closes its inspection before each ordinary build acquires its
+own lease. Each profile publishes independently. Recheck the revision
+and rendered deployment across handoffs and verify every image at the end.
+The repeated setup buys independent evidence and safe retry. A shared
+batch owner would need to preserve both when interrupted.
+
+Two reproduced failures determined the final sequence.
+
+  * A nonexistent pool for a later packaged profile let an earlier reader
+    build first. Resolve and check the pool directory before any build.
+    Individual package capture still validates each locked artifact.
+  * SIGTERM during automatic image retirement could be ignored and the
+    next build started. Remember cancellation through cleanup. The first
+    result survives. Make reports failure. Retry builds only the remainder.
+
+f836c6fd. A running or exited undeclared Compose service could cause a
+healthy provider to drain repeatedly. The post-apply check still failed
+because Compose left the extra service in place. Both up and down now
+refuse before retirement. Inspect status and resolve ownership explicitly.
+A missing declared worker remains repairable. Do not hide possible image
+borrowers by filtering the inventory.
+
+Restart belongs to production overlays. At the same project path, compare
+Compose config JSON and config --hash '*' before and after the four moves.
+All 20 production hashes stayed identical. Only restart changed for 17
+of 24 local roles across ten variants. Existing containers retain their
+policy until recreated or explicitly changed. No reboot was tested.
+
+5bcac71d. A successful inventory GET proves API access. A recent contact
+for the provider principal may come from a sibling or a withdrawal.
+The provider now records a verified Hello locally for the live publisher.
+Status can report its UTC acceptance time and offering count without an
+extra request. Zero means withdrawal. Check the timestamp because failed
+refreshes or local writes can leave an earlier receipt. A missing or
+unverifiable record returns null. Old runtimes omit the field. The host
+requests the field explicitly so older readers keep their original shape.
+This observation does not prove current discovery or scientific readiness.
+
+Release and acquisition decisions
+---------------------------------
+
+3d1d8d49. Adopt host updates when needed. Of 60 bootstrap or pin-only
+updates in the replay, 57 left production inputs unchanged. Three affected
+them. A host update can change a recipe. Keep security and recovery fixes
+prompt and check image inputs on each adoption.
+
+Of 56 adjacent release comparisons with verified artifacts, 36 changed
+only the host payload, six only the SDK and 14 both. The comparison used
+SDK package files and dependency fields, and host bytes and modes excluding
+the generated manifest. Version metadata alone was excluded. Reusing the
+previous equivalent wheel reproduced the 36 archive payloads. Seven older
+bootstraps accepted a reduced release record in an isolated transport
+trial. All 28 damaged or incomplete cases preserved the previous pin.
+A missing archive entry surfaced a raw KeyError. The producer still
+publishes paired releases. A host-only producer needs a separately proven
+clean build, explicit qualified wheel identity and compatible publication.
+
+Retain complete image acquisition records. In a retention replay a later
+benchmark-only receipt displaced protection of the previous full batch.
+On day 30 the base receipt became unavailable. A full second batch kept
+both runner matches through day 65. Missing evidence says nothing about
+bytes still on the engine. Revalidate reused IDs before publishing any
+future optimized acquisition. See note 029.
+
+A second installation also needs its own authorization, grants and state,
+pinned sources, model assets and device checks. Of 212 distinct wheel
+digests across 691 references, one required the NMRNet++ local UniCore
+artifact. A shared wheel pool alone could not reproduce all seven builds.
+
+Configuration deserves separate care. All seven deployments mount a
+checkout directory and reporting can read a replacement before activation.
+In disposable Git updates, umask 002 produced mode 0664, rejected by the
+SDK. With 022 the same updates produced 0644. An already-current pull
+left an existing 0664 unchanged. Verify modes and ownership. See note 217.
+
+Verification and limits at 625cce24
+------------------------------------
+
+  * Rendered seven production configurations. Synthetic snapshots covered
+    28 undeclared-service refusals across up and down, running and exited.
+    All seven local checkout copies reached build selection and refused
+    a deliberately missing wheel pool.
+  * Built MolDeTr and NMRNet++ offline on a local Docker engine using
+    isolated tags, private host tooling and existing runtime locks.
+    Both warm repeats reused every profile without a pool. A small real
+    BuildKit fixture also covered a missing wheel, failed COPY, retry
+    at the same revision and a warm repeat. No live science was run.
+  * Passed 1,871 SDK unit and native tests and 475 integration tests
+    with privacy enabled. The final focused repository runs covered
+    deployment builds (6), package application (11) and status (12).
+    Cleanup, logging and checker operation suites passed 4, 24 and 56
+    tests respectively. These runs overlap earlier checks.
+  * Ruffer reported 1,178 findings across the 18 checked files, compared
+    with 1,102 on the 17 files present at 54cc064b. This is a net change
+    of 76. The new build test contributed 23. The check failed. Review
+    decision-heavy selection code and late-bound callbacks separately
+    from generic-name suggestions and launcher-required import ordering.
+
+Panel record
+------------
+
+Scores out of ten. The initial safety review
+scored the up-only guard 7 overall and 8 for up. After including down,
+safety and convergence scored 9 and portability 10. The first build
+review scored simplicity 7, authority 6, effort 8, execution 9, evidence
+7, transparency 8 and maintainability 8.
+
+    Combined review        3     5     6     7     8
+    Simplicity             8     8     8     5     8
+    Single authority       9     9     9     6     8
+    Operator effort        8     8     8     7     9
+    Minimal execution      8     8     9     5     8
+    Safety                 9     9     9     8     8
+    Convergence            9     9     8   7.5     8
+    Transparency           9     8     9     8     8
+    Maintainability        8     8     8     7     8
+    Portability            8     7     8     7     8
+    Evidence               8     7     9     7     8
+
+Round 3 revised convergence from 8 to 9 on engine evidence. Round 5
+exposed missing Git blobs in the first trial. Round 6 challenged
+cancellation. Round 7 questioned repeated leases and synthetic evidence.
+Round 8 included the pool fix and MolDeTr build. NMRNet++ finished after
+review. The final scores remain below 9.5. The remaining costs are the
+profile handoffs, cross-version adoption and incomplete real deployment
+coverage. Keep these limits explicit when considering a broader rollout.
