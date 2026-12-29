@@ -278,6 +278,81 @@ Shutdown
         make tests/unit/provider-core TEST_PATTERN=test_job_service.py \
             DOCKER_CONTEXT="$engine" WHEELHOUSE="$pool" PRIVACY_TESTS=1
 
+    At 79c6a02c the shared-host test waits for two accepted snapshots.
+    Losing the shared worker leaves one healthy offering. Stopping then
+    withdraws it while its delivery is held. Cleanup collects the expected
+    worker failure so a missed withdrawal shows the original timeout.
+    The aced18f8 wheel timed out at withdrawn.wait(). The new wheel passed.
+
+        make tests/integration/provider-core TEST_PATTERN=test_job_service_hosts.py \
+            DOCKER_CONTEXT="$engine" WHEELHOUSE="$pool" PRIVACY_TESTS=1
+
+    Further scores for availability, custody, interruptions and simplicity
+
+        79c6a02c       9           9                9                 8
+        3a7f33e4       8           8                9                 8
+        c8002da4       9           9               10                 9
+
+    The last review found no further SDK defect or smaller equivalent.
+    Three scores remain below 9.5. The trials used controlled local
+    timing and signed test routes. They cannot establish live deployment
+    behavior or cover every transport failure.
+
+    Reviewers questioned process loss, transport stalls, concurrent
+    interruption and the separate withdrawal task. An early trial omitted
+    the API topology marker. Its failure preceded handoff and says nothing
+    about the old SDK. Use the matched control below.
+
+    Local PostgreSQL cases used the signed route setup above, with
+    a synthetic session, serve_provider and SharedDeliveryInbox. Hold the
+    local reply after SQLite commit, send SIGTERM and read the directory
+    as the project. The Attempt must still be open with no result.
+
+        Case                               Visible while held
+        aced18f8                           Yes
+        79c6a02c                           No
+        Lost withdrawal reply              No, SDK retained uncertainty
+        Second signing credential          Only the sibling offering
+        Kill producer before local reply   No, after withdrawal
+        Stall first withdrawal reply       No, one timeout and one retry
+
+    The last two ran prepare_job_service in a separate process. Probe
+    ProviderLifetime from another process during the hold. Restart the
+    relay from disk and lose the first completion reply after API commit.
+    All six produced identical retry bytes, one successful Attempt, one
+    result and an empty queue. Abrupt death before withdrawal or durable
+    handoff is outside this proof. These were temporary cross-repository
+    trials. The maintained Make tests use scripted API replies.
+
+    Two further cases filled a one-slot SQLite queue. Hold the 429 reply
+    before local acceptance. On normal withdrawal the directory emptied.
+    For refusal, move the Hello clock back as in test_provider_hello_route.
+    The API returned 503 provider_directory_clock_behind. With retries
+    disabled the original snapshot remained visible and the SDK retained
+    exclusion and reported the failure. Free the slot in both cases.
+    The producer retried identical bytes. The same replay checks passed.
+
+    Cancel during worker observation, initial Hello or initial Hello with
+    withdrawal reply loss. Ten runs each started no Jobs and left no tasks.
+    Only a possibly sent Hello required withdrawal. In 20 runs with delivery
+    held, interrupt group exit and twice interrupt the protected join.
+    All three interruptions survived settlement, along with the original
+    withdrawal error in the ten lost-reply cases. Cancellation requests
+    at the same wait can coalesce.
+
+    Five smaller variants each failed at least one of 26 JobServiceTests.
+    Moving startup into the group wrapped single errors. Starting after
+    group exit waited on delivery. Giving withdrawal to the group exposed
+    it to sibling cancellation. Awaiting inside the group either lost the
+    exchange or, with shielding, reported the group's internal cancellation
+    as a caller interruption. Keep the separate join.
+
+    Local checks passed 1,524 unit, 343 native and 475 integration cases.
+    The full integration run preceded the host test cleanup change. Both
+    host cases passed again at 79c6a02c. The runtime matched across runs.
+    3a7f33e4 clarified the ordering in comments. All 48 service module
+    cases passed again. No release or deployment.
+
 Admission
 
     nmr_api/job_specification.py and job_input.MAX_INPUT_BYTES agree on
