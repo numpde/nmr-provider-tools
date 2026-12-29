@@ -1882,6 +1882,21 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         with self.assertRaisesRegex(ValueError, 'source contexts'):
             image_build.current_build_image(project, 'worker', engine, selection_run=selection())
 
+    def test_selection_cannot_borrow_a_matching_build_from_another_engine(self) -> None:
+        """A valid image on the caller's engine cannot override the recorded operation."""
+        (project, engine, _expected, _published, selection) = self.current_image_fixture()
+        selection_run = selection()
+        request_path = selection_run / 'inputs/request.json'
+
+        write_record(request_path, read_record(request_path) | {'engine': 'unix:///another.sock'})
+
+        with self.assertRaisesRegex(ValueError, 'recorded engine'):
+            image_build.current_build_image(project, 'worker', engine, selection_run=selection_run)
+
+    def test_multiple_lock_selections_are_rejected_before_application(self) -> None:
+        with self.assertRaisesRegex(ValueError, 'at most one'):
+            image_build.main(['apply', 'checkout', 'operation', 'first', 'second'])
+
     def test_current_image_reports_no_successful_candidates_without_claiming_changed_inputs(self):
         (project, engine, _expected, published_run, selection) = self.current_image_fixture()
 

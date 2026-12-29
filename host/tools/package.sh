@@ -45,7 +45,6 @@ package_capture() {
     shift 3
     package_run=$operation_record_run
     package_stage=$package_run/inputs
-    package_project hub-source "$package_root" "$package_run"
     for selection_argument in "$@"; do
         [[ $selection_argument == --profile || $selection_argument == --profile=* ]] || continue
         package_project declaration "$package_root" "$package_run" "$package_action"

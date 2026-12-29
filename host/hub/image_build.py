@@ -12,7 +12,9 @@ import re
 import reprlib
 import shlex
 import sys
+from collections.abc import Callable
 from copy import deepcopy
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -537,7 +539,7 @@ def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name
 
     artifacts.write_arguments(captured_inputs / 'borrowed-contexts.argv', borrowed_contexts)
 
-    _resolve_image_contexts(captured_target, repository_root, build_request['engine'])
+    _resolve_image_contexts(captured_target, partial(image_identity.acquired_image, repository_root, build_request['engine']))
 
     source_inventory = json.loads((captured_inputs / 'sources.json').read_text())
     source_inventory['contexts'] = context_inventory
@@ -965,10 +967,11 @@ def _builds_test_environment(service: dict[str, Any]) -> bool:
     return ('x-package' in service) and ('build' not in service)
 
 
-def select_test_image(*, repository_root: Path, operation_run: Path, profile_name: str, engine_endpoint: str) -> None:
+def select_test_image(*, repository_root: Path, operation_run: Path, profile_name: str) -> None:
     """Use the published application image or build the declared library environment."""
     captured_inputs = operation_run / 'inputs'
     selected_service = read_record(captured_inputs / 'images.json')['x-build-targets'][profile_name]
+    engine_endpoint = read_record(captured_inputs / 'request.json')['engine']
 
     if _builds_test_environment(selected_service):
         (captured_inputs / 'test-environment.profile').write_text(profile_name + '\n')
@@ -1033,16 +1036,12 @@ def selected_build_image(
         )
 
 
-def _resolve_image_contexts(target: dict[str, Any], repository_root: Path, engine_endpoint: str) -> None:
+def _resolve_image_contexts(target: dict[str, Any], resolve: Callable[[str], str]) -> None:
     """Bind immutable named contexts through the acquisition owner once."""
 
     for (context_name, reference) in target.get('contexts', {}).items():
         if reference.startswith('docker-image://'):
-            target['contexts'][context_name] = 'docker-image://' + image_identity.acquired_image(
-                repository_root,
-                engine_endpoint,
-                reference.removeprefix('docker-image://')
-            )
+            target['contexts'][context_name] = 'docker-image://' + resolve(reference.removeprefix('docker-image://'))
 
 
 def _rebase_build_target(
@@ -1296,6 +1295,11 @@ def current_build_image(
     current_request = read_record(selection_inputs / 'request.json')
     current_hub = read_pin(repository_root / 'hub/release.json')
 
+    recorded_engine = current_request['engine']
+
+    if not (engine_endpoint == recorded_engine):
+        raise ValueError(f'Cannot select {profile_name=}: {engine_endpoint=} differs from the recorded engine {recorded_engine!r}')
+
     if current_request['hub'] != current_hub:
         raise ValueError('Cannot select a current build: this operation captured a different hub release')
 
@@ -1310,17 +1314,14 @@ def current_build_image(
         hub_inputs=selection_inputs / 'hub',
     )
 
-    _resolve_image_contexts(captured_target, repository_root, engine_endpoint)
     current_package = _package_image_inputs(repository_root, current_service)
-
-    current_base = (
-        image_identity.acquired_image(repository_root, engine_endpoint, current_package['base'])
-        if current_package is not None
-        else None
-    )
 
     with run_lock(repository_root) as retained_parent:
         (retained_runs, protected_runs) = run_snapshot(retained_parent)
+        resolve_image = partial(image_identity.retained_image, retained_runs, recorded_engine)
+
+        _resolve_image_contexts(captured_target, resolve_image)
+        current_base = resolve_image(current_package['base']) if current_package is not None else None
 
         build_candidates = sorted(
             (
@@ -1840,12 +1841,11 @@ def main(phase_arguments: list[str]) -> None:
                 repository_root=Path(repository_directory),
                 operation_run=Path(operation_directory),
             )
-        case ['test-selection', repository_directory, operation_directory, profile_name, endpoint]:
+        case ['test-selection', repository_directory, operation_directory, profile_name]:
             select_test_image(
                 repository_root=Path(repository_directory),
                 operation_run=Path(operation_directory),
                 profile_name=profile_name,
-                engine_endpoint=endpoint,
             )
         case ['test-image', operation_directory]:
             record_test_image(Path(operation_directory))
@@ -1995,6 +1995,7 @@ def main(phase_arguments: list[str]) -> None:
         case ['build-aliases', operation_directory, plan_filename, profile_name]:
             prepare_build_aliases(Path(operation_directory), plan_filename, profile_name)
         case ['select', repository_directory, operation_directory, *selection_arguments]:
+            capture_hub(repository_root=Path(repository_directory), operation_run=Path(operation_directory))
             complete_environment.package_selection(
                 repository_root=Path(repository_directory),
                 operation_run=Path(operation_directory),
@@ -2026,7 +2027,10 @@ def main(phase_arguments: list[str]) -> None:
                 )
             )
         case ['apply', repository_directory, operation_directory, *reviewed_selection]:
-            (selected_run,) = reviewed_selection or [None]
+            if not (len(reviewed_selection) <= 1):
+                raise ValueError(f'Cannot apply a lock: expected at most one reviewed run, received {len(reviewed_selection)}')
+
+            selected_run = reviewed_selection[0] if reviewed_selection else None
 
             complete_environment.apply_lock(
                 repository_root=Path(repository_directory),

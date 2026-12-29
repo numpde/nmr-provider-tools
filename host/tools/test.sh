@@ -5,7 +5,7 @@ test_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
 test_capture() {
     # Domain fixtures reuse this capture/image admission before their own topology.
-    local image_profile=$1 repository_root=$operation_project_root endpoint=$NMR_SELECTED_DOCKER_ENDPOINT
+    local image_profile=$1 repository_root=$operation_project_root
     local test_run=$operation_record_run test_image
     # Capture may run Git children. Let that existing synchronous tree finish on
     # cancellation; the controller then returns the signal before any test starts.
@@ -17,7 +17,7 @@ test_capture() {
     source "$test_tools/image_build.sh"
     image_current_inputs "$image_profile" "$test_run/inputs/repository"
     operation_call 'select test environment' 30 stdio python3 -I -S -B \
-        "$test_tools/../hub/image_build.py" test-selection "$repository_root" "$test_run" "$image_profile" "$endpoint"
+        "$test_tools/../hub/image_build.py" test-selection "$repository_root" "$test_run" "$image_profile"
     if [[ -f $test_run/inputs/test-environment.profile ]]; then
         package_capture check "$test_run/inputs/repository" "$REPRO_WHEELHOUSE" --profile "$image_profile"
         image_environment "$image_profile"
