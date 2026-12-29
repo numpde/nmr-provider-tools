@@ -243,7 +243,25 @@ class StructuredStatusTests(unittest.TestCase):
     def execute(self, **changes: str) -> subprocess.CompletedProcess[str]:
         return self.fixture.execute(TEST_CONTAINERS=test_deployment.DEPLOYED_IDS, **changes)
 
-    def test_good_probe_cannot_hide_policy_drift_or_unhealthy_container(self):
+    def test_probe_failure_preserves_restart_and_health_diagnostics(self) -> None:
+        """An invalid response cannot hide independent engine failures or leak its body."""
+        compose_path = self.fixture.root / 'rendered.json'
+        deployment = json.loads(compose_path.read_text())
+        deployment['services']['provider']['restart'] = 'unless-stopped'
+        compose_path.write_text(json.dumps(deployment))
+
+        probe_run = self.execute(TEST_FAILURE='unhealthy', TEST_STATUS_OUTPUT='private-probe-body')
+
+        self.assertNotEqual(0, probe_run.returncode)
+        self.assertNotIn('private-probe-body', probe_run.stdout)
+        provider_status = json.loads(probe_run.stdout)['services']['provider']
+
+        self.assertEqual('invalid-probe-output', provider_status['failure'])
+        self.assertIn('probe output', provider_status['failure_detail'])
+        self.assertIn('unless-stopped', provider_status['failure_detail'])
+        self.assertIn('healthy', provider_status['failure_detail'])
+
+    def test_good_probe_cannot_hide_policy_drift_or_unhealthy_container(self) -> None:
         for fault in ('drift', 'unhealthy'):
             with self.subTest(fault=fault):
                 result = self.execute(TEST_FAILURE=fault)

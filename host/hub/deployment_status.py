@@ -157,12 +157,17 @@ def prepare(rendered: dict, observations: list[dict], directory: Path, *, checko
 
         if (len(members) == 1) and members[0]['running']:
             member = members[0]
-            failure = supervision_failure(member, declared_restart(declaration))
-            if not service_ready(member, health_required=requires_health(declaration)):
-                failure = f"Docker has not confirmed {service} is running and healthy. Inspect make logs."
+            engine_failures = []
+            restart_failure = supervision_failure(member, declared_restart(declaration))
 
-            if failure:
-                planned['engine_failure'] = failure
+            if restart_failure:
+                engine_failures.append(restart_failure)
+
+            if not service_ready(member, health_required=requires_health(declaration)):
+                engine_failures.append(f"Docker has not confirmed {service} is running and healthy. Inspect make logs.")
+
+            if engine_failures:
+                planned['engine_failure'] = ' '.join(engine_failures)
 
         if 'provider' in request:
             # Older SDKs ignore this nested option. A new SDK keeps the old
@@ -367,7 +372,11 @@ def report(rendered: dict, directory: Path) -> dict:
         if 'engine_failure' in planned:
             observation['status'] = 'failed'
             observation.setdefault('failure', 'engine-state')
-            observation.setdefault('failure_detail', planned['engine_failure'])
+
+            if 'failure_detail' in observation:
+                observation['failure_detail'] += ' ' + planned['engine_failure']
+            else:
+                observation['failure_detail'] = planned['engine_failure']
 
         services[service] = observation
 
