@@ -1,0 +1,103 @@
+Idle provider polling, 2026-12-29
+=================================
+
+Discovery used an estimated 14% of one VPS CPU with no scientific work
+starting. The seven provider containers together used about 1% of one CPU
+on the worker host. The first change worth testing is a longer pause after
+empty discovery rounds. Keep the current protocol until the cost and pickup
+delay of that simpler option have been compared.
+
+What ran
+--------
+
+Seven installations advertised ten offerings. Magnet had three, NMRPeak
+two and the other five one each. The SDK checks available offerings in
+sequence. After an empty round it waits five seconds plus up to one second
+of jitter. Network time adds to the round. Each check opens a fresh
+connection and signs a GET to /provider/v1/jobs for one analysis kind.
+
+From 00:15:17 to 00:20:17 UTC the edge saw 482 requests, all successful
+feed reads. No Attempt started. The rate was 1.61 reads/s, consistent
+with the preceding seven days' 971,429 successful reads. Edge duration
+was 78 ms at the median and 169 ms at the 95th percentile. This excludes
+connection setup and is distinct from how long a new Job waits for pickup.
+
+Five-minute measurements
+------------------------
+
+Component                        CPU seconds    Share of one logical CPU
+VPS provider API                       19.89                       6.63%
+VPS PostgreSQL                         18.75                       6.25%
+VPS Traefik                             8.79                       2.93%
+Worker host, seven providers            2.98                       0.99%
+Worker host, shared proxy               3.64                       1.21%
+Worker host, delivery service          11.88                       3.96%
+
+These are whole-container deltas from cgroup v2 cpu.stat. The VPS has
+one logical CPU and the worker host has 24. Health checks, maintenance and
+other background work contribute. In particular, delivery and proxy totals
+cannot all be charged to discovery.
+
+We grouped Traefik request starts and CPU deltas by second to estimate
+marginal cost. In 179 aligned seconds, the three VPS services averaged 16 ms
+of CPU in 45 seconds with no polls and 108 ms in 42 seconds with one poll.
+Across all 290 polls in that interval, a linear fit with an intercept gave
+86 ms of CPU per additional poll, or about 14% at the observed rate.
+Two-second grouping gave 88 ms. The seven provider containers added about
+5 ms per poll. Requests cross bucket boundaries. This was an observational
+comparison with normal traffic, without pausing services.
+
+The edge received 1.27 MB and sent 3.65 MB. That is 10.2 kB per read
+including transport overhead, or 1.42 GB/day in both directions combined.
+Response bodies totalled 77,635 bytes, just 161 bytes per read. A separate
+minute gave 969 kB at the edge for 95 polls. The worker host's wireless
+interface saw 892 kB in a slightly offset minute, including unrelated
+traffic. The two measurements overlap and should not be added.
+
+Traefik emitted 295,122 bytes of access logs, equivalent to 85 MB/day
+before Docker framing and rotation. The provider API and worker host
+containers logged no lines. Daily figures use decimal units.
+
+PostgreSQL counters over the same interval showed the following.
+
+* The replay ledger gained 482 nonces and shed 483 older ones. Every
+  signed read requires a durable insertion. Cleanup runs separately.
+* The database recorded 1,496 sessions and 4,578 commits, including
+  maintenance and measurement queries.
+* The cluster generated 727,927 bytes of write-ahead log with 65 full-page
+  images and 520 syncs. The PostgreSQL cgroup recorded 11.61 MB of block
+  writes. Checkpoints and deferred writes can cross sample boundaries.
+
+The VPS exposed no energy meter. On the worker host, the AMD PPT sensor
+averaged 28.0 W over 300 one-second samples. The two NVIDIA devices averaged
+5.72 W and 7.41 W at 0% reported utilization over 60 samples each. The CPU
+energy counter required privileges unavailable to the operator. None of
+these readings establishes wall power or watts attributable to polling.
+
+Why long polling needs a design change
+--------------------------------------
+
+With long polling the API returns eligible Jobs immediately. If the feed is
+empty, the API holds the request open. For example, with a 20-second wait,
+a Job submitted two seconds later can wake the request at second two. If
+nothing arrives, the API returns an empty page at second 20 and the provider
+issues a fresh signed request.
+
+A notification only prompts a fresh authorized feed query. START still
+arbitrates claims. A missed wake-up must recover on a bounded recheck.
+Waiting must release database resources and end on disconnect or shutdown.
+
+The current API admits eight simultaneous provider exchanges. Ten open
+feed waits exceed that budget. Seven per-installation waits would leave
+one slot for START, results, cancellation checks and Hello. Waiting inline
+on Magnet's first feed would delay its other two. Three installations also
+have a ten-second API exchange timeout. A useful long poll needs a way to
+wait across offerings, reserved capacity for other work and aligned deadlines.
+
+First compare the current cadence with a longer idle-only delay under
+the same workload. Measure submission-to-START latency for the first Job
+after silence and for a burst. Keep page draining, active Attempt observation,
+delivery, shutdown and server retry floors intact. The SDK also uses
+feed_seconds outside idle discovery, so changing it globally would
+confound this comparison. Revisit long polling if acceptable pickup latency
+and idle cost cannot both be achieved with the simpler approach.
