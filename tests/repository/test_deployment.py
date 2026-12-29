@@ -632,6 +632,21 @@ printf 'unreachable\n' > "$root/after-owner"
                 self.assertNotEqual(0, result.returncode)
                 self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
 
+    def test_undeclared_service_blocks_changes_before_provider_retirement(self) -> None:
+        extra = '3' * 64
+        roles = json.loads(self.environment['TEST_ROLES']) | {extra: 'former-runner'}
+
+        for action in ('up', 'down'):
+            with self.subTest(action=action):
+                self.command[2] = action
+
+                self.reset_commands()
+                result = self.execute(TEST_CONTAINERS=DEPLOYED_IDS + extra + '\n', TEST_ROLES=json.dumps(roles))
+
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn('former-runner', result.stderr)
+                self.assertFalse(any((set(command) & {'stop', 'up', 'down'}) for command in self.commands()))
+
     def test_failed_planning_cannot_authorize_service_changes(self) -> None:
         """A failed comparison, incomplete inventory or unknown state cannot justify a restart."""
         self.enable_declared_recovery()

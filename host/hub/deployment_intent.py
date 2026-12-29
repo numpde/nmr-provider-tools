@@ -317,23 +317,28 @@ def publish_snapshot(operation_run: Path, phase: str) -> list[dict]:
     return containers
 
 
-def require_ownership(containers: list[dict], checkout_root: Path, project: str) -> None:
-    """Apply the same checkout and project boundary to both observations."""
+def require_ownership(containers: list[dict], checkout_root: Path, rendered: dict) -> None:
+    """Require the checkout, project and service to agree before and after mutation."""
     working_dir = str(checkout_root.resolve(strict=True))
 
     for container in containers:
         container_id = container['id']
 
-        if not ((container['working_dir'] == working_dir) and (container['project'] == project)):
+        if not ((container['working_dir'] == working_dir) and (container['project'] == rendered['name'])):
             raise ValueError(f'Cannot change deployment: {container_id=} belongs to another checkout or project')
+
+        role = container['service']
+
+        if not (role in rendered['services']):
+            raise ValueError(f'Cannot change deployment with undeclared service {role!r} ({container_id=}). Run make status and resolve its ownership before retrying.')
 
 
 def retirement_plan(*, operation_run: Path, checkout_root: Path, starting: bool) -> list[str]:
     """Choose the next effect only after admitting one complete Compose snapshot."""
     inputs = operation_run / 'inputs'
     containers = publish_snapshot(operation_run, 'before')
-    project = read_record(inputs / 'rendered.json')['name']
-    require_ownership(containers, checkout_root, project)
+
+    require_ownership(containers, checkout_root, read_record(inputs / 'rendered.json'))
 
     providers = [container for container in containers if container['service'] == 'provider']
 
@@ -424,10 +429,11 @@ def main() -> None:
             observed = publish_snapshot(arguments.run, arguments.action)
             if arguments.action == 'after':
                 rendered = read_record(arguments.run / 'inputs/rendered.json')
-                require_ownership(observed, arguments.root, rendered['name'])
+
+                require_ownership(observed, arguments.root, rendered)
 
                 if arguments.completed == 'down':
-                    retained = sorted({item['service'] for item in observed}.intersection(rendered['services']))
+                    retained = sorted({item['service'] for item in observed})
                     if retained:
                         raise RuntimeError(f'Declared services still present after Compose down: {retained}. Inspect make status.')
 
