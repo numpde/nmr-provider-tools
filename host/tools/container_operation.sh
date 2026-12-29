@@ -147,6 +147,9 @@ operation_begin() {
         operation_record_run=$(python3 -I -S -B "$operation_tools/../hub/work.py" --root "$operation_project_root" begin \
             --operation "$record_operation" --profile "$record_profile" --engine "$record_engine" \
             --revision "$revision" --output "$record_output") || return "$?"
+        # Reconciliation must find probes that only mount external grants.
+        # Keep the random scope for teardown and add the retained run name.
+        operation_label+=.${operation_record_run##*/}
         operation_log_root=$operation_record_run/logs
         printf '%s: %s\n' "$operation_record_label" "$operation_record_run" >&2
         operation_call --controller 'capture shared tools' untimed stdio \
@@ -388,7 +391,7 @@ operation_create() {
     # container. Only cancellation permits absent or empty stdout recovery.
     if "$inference_retirement_confirmed" && operation_admit_pending_container false; then :; else
         retain_operation=true
-        operation_diagnostic+=$'Cannot admit container creation: stdout and private CID disagree; retained inputs require inspection.\n'
+        operation_diagnostic+=$'Cannot confirm container creation. Expected the same container ID in Docker stdout and its private CID file. Inspect the retained operation before retrying.\n'
         printf -v operation_diagnostic '%sPrivate engine stderr path: %q.\n' \
             "$operation_diagnostic" "$creation_receipt.stderr"
         if [[ $create_status == 0 ]]; then create_status=2; fi

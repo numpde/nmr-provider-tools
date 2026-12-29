@@ -462,6 +462,15 @@ produce a degraded report and a nonzero exit status; raw configuration, API
 bodies and arbitrary probe output never enter the public report. Their bounded
 diagnostics stay with the operation record.
 
+Run qualification on the deployment host. Required bind sources must
+already exist there. The host checks these paths before launching probes.
+If a qualification is interrupted, inspect the retained operation and its
+Docker label on the same engine. After its probes retire, close the
+unfinished record with
+`make operations/reconcile DOCKER_CONTEXT=<context> RUN=<dated .in-progress name>`.
+This preserves the original outcome as unknown. Repeat qualification to
+establish readiness.
+
 Run `make up` and check `make status`. Before changing services, `up` checks
 configuration, filesystem grants and startup probes. The SDK and provider
 share one inspection of each immutable image. For just those checks, use

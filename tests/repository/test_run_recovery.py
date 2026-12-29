@@ -32,11 +32,12 @@ class RunRecoveryTests(unittest.TestCase):
         self.original = self.allocate('build', 'images.json')
         self.recovery = self.allocate('reconcile', 'reconciliation.json')
 
-    def allocate(self, operation: str, output: str) -> Path:
+    def allocate(self, operation: str, output: str, *, profile: str = 'fixture') -> Path:
+        """Allocate a real operation on the selected test engine."""
         return work.allocate_run(
             self.checkout,
             operation,
-            {'engine': self.endpoint, 'profile': 'fixture', 'dependencies': []},
+            {'engine': self.endpoint, 'profile': profile, 'dependencies': []},
             output,
         )
 
@@ -215,6 +216,46 @@ class RunRecoveryTests(unittest.TestCase):
         retained = work.run_snapshot(self.checkout / 'tmp')[0][published.name]
 
         self.assertEqual(set(), work.unretired_image_facts(retained))
+
+    def test_recover_qualification_only_after_the_last_probe_retires(self) -> None:
+        """A credential-only probe can own the run without mounting its inputs."""
+        pending = self.allocate('inspection', 'deployment.json', profile='local/qualify')
+        evidence = self.recovery / 'inputs'
+        probe_id = 'e' * 64
+        owner = {'org.nmr-provider-tools.operation': f'temporary.{pending.name}'}
+
+        for receipt in ('container-ids', 'container-ids-after'):
+            (evidence / receipt).write_text(probe_id + '\n')
+
+        work.write_record(evidence / 'containers.jsonl', {'Id': probe_id, 'Labels': owner, 'Mounts': []})
+
+        with self.assertRaisesRegex(RuntimeError, 'still labels'):
+            run_recovery.reconcile(
+                recovery_run=self.recovery,
+                checkout_root=self.checkout,
+                engine_endpoint=self.endpoint,
+                run_name=pending.name,
+            )
+
+        for receipt in ('container-ids', 'container-ids-after', 'containers.jsonl'):
+            (evidence / receipt).write_text('')
+
+        closed = run_recovery.reconcile(
+            recovery_run=self.recovery,
+            checkout_root=self.checkout,
+            engine_endpoint=self.endpoint,
+            run_name=pending.name,
+        )
+
+        outcome = work.read_record(closed / 'deployment.json')
+
+        self.assertEqual('unknown', outcome['original_effect_outcome'])
+        self.assertIsNone(outcome['original_exit_status'])
+        self.assertNotIn('admitted', outcome)
+        self.original = self.allocate('inspection', 'deployment.json', profile='local/status')
+
+        with self.assertRaisesRegex(ValueError, 'Cannot reconcile'):
+            self.abandon()
 
     def test_test_wrapper_recovery_preserves_uncertainty_and_input_capture(self) -> None:
         """A dead test wrapper can retire without inventing a test result."""

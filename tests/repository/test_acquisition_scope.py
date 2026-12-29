@@ -1014,7 +1014,7 @@ printf '%s %s %s\\n' "$status" "$create_pending" "${#operation_created_container
                 self.addCleanup(shutil.rmtree, private_client, ignore_errors=True)
                 self.assertEqual(2, caller_process.returncode, msg=(stdout, stderr))
                 self.assertEqual(b'', stdout)
-                self.assertIn(b'Cannot admit container creation: stdout and private CID disagree;', stderr)
+                self.assertIn(b'Cannot confirm container creation', stderr)
                 self.assertIn(b'Operation effects or resource retirement could not be confirmed.', stderr)
                 self.assertEqual(['2 no'], (root / 'caller-exit').read_text().splitlines())
                 self.assertFalse((root / 'retired').exists())

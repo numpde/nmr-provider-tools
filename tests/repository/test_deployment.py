@@ -588,6 +588,7 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertEqual('[provider]\n', admitted.read_text())
 
         for worker in workers:
+            self.assertIn(qualification_run.name + '.in-progress', worker[worker.index('--label') + 1])
             self.assertIn(self.published_image, worker)
             self.assertEqual('none', worker[worker.index('--network') + 1])
             self.assertEqual('65532:65532', worker[worker.index('--user') + 1])
