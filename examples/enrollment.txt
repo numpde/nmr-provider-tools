@@ -31,6 +31,10 @@ clients. Validate the service table with prepare_job_service before opening
 hosts. Bind each JobOffering to a supervised ProcessExecutionHost, session
 factory and admitted report budget. The thread demo supports direct calls.
 
+Give service.limits.maximum_input_bytes room for one full API Job
+specification. See MAX_INPUT_BYTES in the SDK's job_input.py. Enforce
+scientific work limits separately in prepare.
+
 Use serve_provider for the lifetime, resource context and service loop.
 Choose STOP for a required host. Choose WITHDRAW when other offerings can
 continue alone. The SDK owns Hello, discovery, claims, observation and
@@ -104,11 +108,12 @@ execution. A mismatched receipt must leave the item held.
 First installation
 ------------------
 
-In nmr-api-v1 the API owner adds the principal to the target profile under
-nmr_api/provider/managed_providers/. Review the whole profile. The normal
-integration/LANE/up workflow issues missing credentials and applies
-both enables and disables. The web lane interrupts the persistent run
-deployment. The catalog issues one initial credential.
+In nmr-api-v1 the API owner adds a principal to the target profile under
+nmr_api/provider/managed_providers/. Follow providers.toml.example. Review
+the whole profile. The normal integration/LANE/up workflow issues missing
+credentials and applies both enables and disables. The web lane uses the
+run profile and interrupts that deployment. The catalog selects one
+initial credential per principal.
 Parallel installations require distinct signing credentials.
 
 Mount this installation's signing file, API trust and the shared proxy
@@ -130,9 +135,15 @@ identity, device access and input capacity where applicable.
 
 Use qualify for offline admission. An authorized make up runs the same
 checks and can start consuming Jobs. Use the same arguments for make status
-and make logs. Verify a fresh accepted Hello and the offering in the target
-project. A rejected Hello can leave the previous directory entry visible.
+and make logs.
 
-Submit an authorized synthetic Job. Check its API terminal state and
-decoded result against the known answer. Local outbox acceptance only
-confirms handoff.
+Verify with a signed project client. GET /v1/analysis-kinds takes
+project_ref. GET /v1/providers also takes analysis_kind_ref. For a single
+installation, match last_hello_at to the new Hello receipt's accepted_at.
+The SDK logs “API accepted Hello” at INFO with the offering count.
+A rejected Hello can leave the previous entry visible.
+
+Submit an authorized synthetic Job. Find its Attempt and result under
+/v1/jobs/{job_ref}/execution-attempts and /v1/jobs/{job_ref}/analysis-results.
+Match execution_attempt_ref. Read and decode the result and compare it
+with the known answer. Local outbox acceptance only confirms handoff.
