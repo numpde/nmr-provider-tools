@@ -405,12 +405,13 @@ class JobService:
     async def serve(self) -> None:
         """Announce loaded science, consume jobs, then settle every acquired owner."""
         failures = FailureCollector(message="Provider service and shutdown failed")
+
+        # Startup runs separately so the TaskGroup cannot wrap a lone startup failure.
         announcement = None
 
         with failures.capture():
             if not self.stopping.is_set():
-                # Observe each original host before the first availability snapshot.
-                # This detects an already lost worker; later exits are watched below.
+                # Exclude already lost workers from the first snapshot.
                 await asyncio.gather(*(self.observe_worker(host) for host in self.hosts))
 
                 announcement = await self.publisher.refresh()
@@ -433,10 +434,12 @@ class JobService:
                 finally:
                     self.stopping.set()
 
-                    # Start before joining Jobs blocked on delivery. Keep this exchange
-                    # outside their cancellation scope so neither failure cancels the other.
+                    # Start before the group waits for delivery. An independent task
+                    # keeps a failed withdrawal from cancelling admitted Jobs.
                     withdrawal = _start_owned_task(self.publisher.withdraw)
 
+        # Let the group consume its own cancellation from a failing child first.
+        # Otherwise the protected join reports it as a caller interruption.
         if withdrawal is not None:
             with failures.capture():
                 await _join_settlement(task=withdrawal)
