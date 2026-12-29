@@ -5,15 +5,15 @@ Use examples/enrollment.txt. One supervised method needs one ProcessCall
 and one AnalysisSession per Attempt. The SDK already owns the Job lifecycle.
 The missing example is the connection between these two interfaces.
 
-All code experiments used temporary checkouts, synthetic credentials and
-synthetic Jobs. Only documentation changed in the shared repository.
+The original trials used temporary checkouts, synthetic credentials and
+synthetic Jobs. The shutdown follow-up below changed the shared SDK.
 No release, production access, GPU work or live project was involved.
 
-Next work, in order
--------------------
+Priorities and status
+---------------------
 
-1. Withdraw Hello when admission stops. Isolate withdrawal failure from
-   accepted work and keep the lifetime lock through settlement.
+1. Implemented in SDK source at e3c28d01. Withdraw Hello when admission
+   stops and keep accepted work and provider exclusion through settlement.
 2. Before opening a host, require room for a full API Job and validate
    static runner settings. Recheck the live lease on each worker start.
 3. Keep local consumer names out of new START keys.
@@ -241,6 +241,42 @@ Shutdown
     while still awaiting acknowledgement. Release the reply and verify
     publication. The combined variant passed all five signed cases with
     this delay and a long Unicode consumer name.
+
+    SDK follow-up
+
+    JobService.serve starts withdrawal when the publisher loop ends,
+    before it waits for admitted Jobs. A separate task prevents a final
+    discovery error from cancelling the empty Hello and a failed Hello
+    from cancelling preparation. The service joins the original task
+    before retiring the publisher. No policy or deployment change.
+
+    Review scores out of ten
+                  Availability  Custody  Interruption and errors  Simplicity
+        b64e6b09       9           9                8                 8
+        e3c28d01       8.5         8                8                 8
+
+    The first review questioned the two run records and concurrent errors.
+    Both runs started at aced18f8. The failing capture contained its old
+    service and the passing wheel contained b64e6b09. A gated final feed
+    failure exposed cancellation in place of the lost withdrawal reply.
+    e3c28d01 retained both original errors.
+
+    The second review flagged reliance on a temporary interruption probe
+    and local API fixtures. b67a55c4 added a permanent cancellation case.
+    Its separate review scored interruption 10 and simplicity 9. The four
+    shutdown cases passed ten repetitions each. Replacing the protected
+    join with a direct await in memory failed both cancellation controls.
+
+    Local Make checks on e3c28d01 passed 1,523 unit, 343 native and
+    475 integration cases with privacy checks enabled. The test-only
+    follow-up passed all 48 cases in the module below. Both full runs
+    used the same JobService code as the final focused run. These checks
+    used local fixtures. Live rollout and directory checks remain separate.
+
+    Run packages/provider-core/tests/unit/normative/test_job_service.py
+
+        make tests/unit/provider-core TEST_PATTERN=test_job_service.py \
+            DOCKER_CONTEXT="$engine" WHEELHOUSE="$pool" PRIVACY_TESTS=1
 
 Admission
 
