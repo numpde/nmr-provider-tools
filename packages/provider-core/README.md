@@ -1715,9 +1715,13 @@ scientific outcomes. Shutdown retains every acquired Attempt and selected result
 until original work settles and delivery intake is confirmed; persistent delivery
 failure can keep shutdown pending. The relay's intake acknowledgement does not
 claim remote API acceptance. Held failures are surfaced after settlement, even
-when another host continued serving successfully. Availability withdrawal is
-attempted even when the initial announcement reply was lost. An unavailable API
-can prevent confirmed withdrawal. The configured Hello recovery policy may
+when another host continued serving successfully.
+
+When admission stops, the service finishes the original Hello exchange and
+attempts to withdraw availability before waiting for admitted Jobs. This also
+applies if the initial announcement reply was lost. A failed withdrawal stays
+unconfirmed and is reported after settlement. It does not cancel admitted
+work or release provider exclusion. The configured Hello recovery policy may
 authorize one fresh empty announcement after the failed exchange retires. This
 single retry waits for the existing policy delay, independently of the stop
 event. A longer server Retry-After prevents the retry instead of extending that

@@ -404,6 +404,7 @@ class JobService:
     async def serve(self):
         """Announce loaded science, consume jobs, then settle every acquired owner."""
         failures = FailureCollector(message="Provider service and shutdown failed")
+        announcement = None
 
         with failures.capture():
             if not self.stopping.is_set():
@@ -411,22 +412,29 @@ class JobService:
                 # This detects an already lost worker; later exits are watched below.
                 await asyncio.gather(*(self.observe_worker(host) for host in self.hosts))
 
-                await self.publisher.refresh()
+                announcement = await self.publisher.refresh()
 
-                async with asyncio.TaskGroup() as tasks:
-                    tasks.create_task(self.jobs())
+        with failures.capture():
+            async with asyncio.TaskGroup() as tasks:
+                try:
+                    if announcement is not None:
+                        tasks.create_task(self.jobs())
 
-                    tasks.create_task(
-                        self.publisher.run(
+                        for host in self.hosts:
+                            tasks.create_task(self.watch_worker(host))
+
+                        await self.publisher.run(
                             refresh_seconds=self.policy.hello_seconds,
                             poll_seconds=self.policy.feed_seconds,
-                        ),
-                    )
+                        )
+                finally:
+                    self.stopping.set()
 
-                    for host in self.hosts:
-                        tasks.create_task(self.watch_worker(host))
+                    # Withdraw before the group joins Jobs waiting for delivery.
+                    # A failed withdrawal must not cancel work already admitted.
+                    with failures.capture():
+                        await self.publisher.withdraw()
 
-        self.stopping.set()
         controllers = dict.fromkeys(self.claims.live_owners())
 
         if self.admitting is not None:
@@ -441,9 +449,6 @@ class JobService:
 
         with failures.capture():
             await self.api.retire(owner=self)
-
-        with failures.capture():
-            await self.publisher.withdraw()
 
         with failures.capture():
             await self.publisher.retire()
