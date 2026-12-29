@@ -3,7 +3,10 @@ Enroll one NMR provider
 
 Start with one analysis kind and one installation. Agree on the
 analysis_kind_ref, Job input, known result, public rejection and work limit.
-A new kind needs API registration and project access.
+For an existing kind, keep its input and result contract. A new kind
+needs a catalog migration in nmr-api-v1 and inclusion in the active
+defaults. Check existing project access separately. See the API's
+notes/024_analysis_kind_catalog_seed_20260708.txt.
 
 From science to Job
 -------------------
@@ -11,46 +14,58 @@ From science to Job
 Follow examples/reference-match-provider for one calculation or
 examples/nmrpeak-mock-provider for independent models. Keep direct science
 tests. Run the complete examples here with tests/integration/provider-core.
-Their tests need installed packages and the SDK's own fixtures.
+Leave their installation and SDK fixture tests in this repository.
 
-Give each Attempt an AnalysisSession.
+For one supervised method, use the binding and process_factory modules
+from Reference Match. Read settings from one ConfigurationSnapshot.
+Use prepare_job_service to admit the service table and hello_body to
+check the announcement before opening the host. Check the input budget
+and START key limits in “Bounded API job services” in
+packages/provider-core/README.md.
 
-    prepare   Check input and work limits before allocating resources.
-              Bind one handle to the Attempt, generation and exact input.
-    execute   Consume that handle once. Pass report_condition.require_execution
-              to the scientific call. Return a result or reviewed failure.
-              Raise AnalysisOutcomeUnresolved with the original cause when
-              you cannot establish an outcome.
-    retire    Confirm work stopped and resources were released, including
-              after partial preparation.
+    matching = settings["science"]["matching"]
+    call = ExecutionSettings(settings["execution"]).open_process_call(
+        runner=settings["runner"],
+        contribution_type=ReferenceMatcher,
+        constructor=construct,
+        method=ReferenceMatcher.match,
+        startup=matching,
+    )
 
-For service startup, see simply2d-repro/containers/provider/main.py and
-“Bounded API job services” in packages/provider-core/README.md. Load one
-ConfigurationSnapshot. Use ProviderClients for independent API and outbox
-clients. Validate the service table with prepare_job_service before opening
-hosts. For Reference Match, use a supervised process and a fresh session
-per Attempt. With your session class, kind and release identity in scope,
-build the offering before calling the bound service constructor.
+Pass resources=call to serve_provider. Its new_service callback receives
+the started call as matcher. Use the common width of the validated
+references. Set generation from the settings and model revision. Bind a
+fresh Session to each Attempt using functools.partial.
 
-    from functools import partial
-
+    channel_count = len(matching["references"][0]["values"])
     offering = JobOffering(
-        announcement=AnalysisOffering(kind, "Match a synthetic reference"),
-        host=matcher.execution_host,
+        announcement=announcement,
+        host=matcher.host,
         consumer_id="reference",
         generation=generation,
-        new_session=partial(Session, matcher),
+        new_session=partial(Session, matcher, channel_count=channel_count),
         maximum_terminal_bytes=admission.maximum_terminal_bytes,
     )
 
-Use a short stable consumer_id. Check the SDK's START key restriction
-and input budget in “Bounded API job services”. Enforce scientific work
-limits separately in prepare.
+Session implements AnalysisSession for one Attempt.
 
-Use serve_provider for the lifetime, resource context and service loop.
-Choose STOP for a required host. Choose WITHDRAW when other offerings can
-continue alone. The SDK owns Hello, discovery, claims, observation and
-result handoff.
+    prepare   Reject the wrong channel count before dispatch. Bind one
+              handle to the Attempt, generation and exact input.
+    execute   Consume it once. Pass report_condition.require_execution
+              to matcher. Return AnalysisSuccess or a reviewed
+              AnalysisFailure. Raise AnalysisOutcomeUnresolved with the
+              original cause when you cannot establish an outcome.
+    retire    Confirm work stopped and resources were released, including
+              after partial preparation.
+
+When the Job and public result use the scientific formats, reuse
+matcher.binding.input_codec.decode and give matcher.binding.result_codec
+to EncodedPayload. Keep a separate projection for private model outputs.
+
+Use ProviderClients for independent API and outbox clients. The SDK owns
+Hello, discovery, claims, observation and handoff. Choose STOP for a
+required host and WITHDRAW for independent offerings that can continue
+alone. See simply2d-repro/containers/provider/main.py for the full wiring.
 
 First commit
 ------------
@@ -93,9 +108,9 @@ the Wheelhouse selector before acquisition.
 Lock and test
 -------------
 
-Choose a network interface ($device), Docker context ($engine) and
-absolute wheel cache ($pool). For one provider profile using published
-wheels, resolve once.
+Choose a Docker context ($engine), network device ($device) and absolute
+wheel cache ($pool). images/acquire requires an actual interface name.
+For one provider profile using published wheels, resolve once.
 
     make -j1 hub/setup images/acquire packages/tool packages/lock PROFILE=provider \
         DOCKER_CONTEXT="$engine" NETWORK_INTERFACE="$device" WHEELHOUSE="$pool"
@@ -122,17 +137,23 @@ First installation
 
 In nmr-api-v1 the API owner adds a principal to the target profile under
 nmr_api/provider/managed_providers/. Follow providers.toml.example. Review
-the whole profile. The normal integration/LANE/up workflow issues missing
-credentials and applies both enables and disables. The web lane uses the
-run profile and interrupts that deployment. The catalog selects one
-initial credential per principal.
-Parallel installations require distinct signing credentials.
+the entire profile, including disables. For a catalog-only change see the
+API README's provider-credential-files/create-if-absent and
+providers/apply-catalog-enables-and-disables targets. The run profile
+needs the matching built image and current database schema.
 
-Mount this installation's signing file, API trust and the shared proxy
-and outbox sockets. Protect the outbox store. It retains signing material
-for pending deliveries. Keep secrets out of Git and images. Check file
-ownership as the runtime user. Signing files require 0400 or 0600. Config
-files must forbid group and other writes.
+A planned integration/LANE/up already does both steps. The web lane uses
+run and interrupts that deployment. The catalog selects one initial
+credential per principal. Parallel installations need distinct credentials.
+
+The API imports registration.json. Mount signing.private.json unchanged
+for this installation, readable by its runtime user with mode 0400 or
+0600. Mount API trust and the shared proxy and outbox sockets. Protect
+the outbox store, which retains signing material for pending deliveries.
+Keep secrets out of Git and images.
+
+Mounted config must forbid group and other writes. Use umask 022 when
+cloning ordinary configuration. Git does not preserve mode 0644.
 
 Use compose/provider.yaml for shared settings. Set deployment to the name
 under deployments/ containing compose.yaml, provider.yaml and config/.
@@ -143,7 +164,9 @@ make/deploy.sh enables deployment commands. See it and make/deployment.py
 in simply2d-repro for layer selection and probes. Include checks for model
 identity, device access and input capacity where applicable.
 
-Use qualify for an offline check without starting the provider.
+Use qualify for an offline check. Verify the runner role, socket,
+lease_file and positive timeouts too. SDK 0.17.65 can defer these checks
+until worker startup.
 
     make qualify DEPLOYMENT="$deployment" DOCKER_CONTEXT="$engine"
 

@@ -11,12 +11,18 @@ These trials used temporary checkouts, synthetic credentials and synthetic
 Jobs. Only documentation changed in the shared repository. No release,
 production access, GPU work or live project was involved.
 
+The combined private SDK trial covered withdrawal, input capacity, START
+keys, runner settings and socket failure evidence. It passed 1,523 unit,
+343 native and 477 integration tests with privacy enabled. The additional
+tests and runtime changes were confined to that checkout.
+
 Next work in order of risk
 --------------------------
 
 1. Withdraw Hello when admission stops. Preserve unacknowledged reports
    and isolate withdrawal failure from accepted work.
-2. Reject input capacity below the API maximum before opening the host.
+2. At startup require room for one full Job and validate the runner
+   settings without accessing live sockets or leases.
 3. Keep local consumer names out of new START keys.
 4. Report the rejecting field or last connection error at startup. Keep
    one bounded report at the command boundary, including --check-config.
@@ -52,8 +58,7 @@ produced 401, resolved by using the same application for both signers.
   requests through the pipe. In separate cases, accept either outcome,
   stop the provider, verify withdrawal and close the queue. Remove the
   test signing and CA files before starting a fresh SharedDeliveryService.
-  The publisher used the retained material. Protect that store. The
-  JobOffering in the guide ran in both cases.
+  The publisher used the retained material. Protect that store.
 * Drop the first reply after observing the terminal database state.
   The publisher reported ExchangeFailed, signed the same bytes again and
   cleared the row on a matching replay receipt. Both cases kept exactly
@@ -80,6 +85,46 @@ its original digest after reopening the database. The next result still
 delivered. A thread host worked for direct calls but JobOffering rejected
 it before Hello. Keep ProcessExecutionHost for worker exit observation.
 
+A first installation with the managed issuer
+---------------------------------------------
+
+Replace the route's provider key fixture with a one-entry dev-local
+catalog as in test_managed_provider_credential_commands.py. Run the
+managed artifact entrypoint and converge_managed_providers for disabled
+then active entries. Only registration.json went to the command.
+Repeating both steps left one credential. Check mode 0600 and move the
+issued signing.private.json unchanged to the SDK's configured location.
+
+Use the guide's open_process_call and JobOffering in main.py. The
+ReferenceMatcher and construct functions already belong to the example.
+The started call supplies the host and both codecs. The adapter needs
+neither a new provider wrapper nor a callback collecting encoded bytes.
+
+Run that entry point with the installed SDK, SharedGrants, a real runner,
+proxy and inbox. Give the two socket directories mode 0710 and the
+configured group. Acquire the proxy socket through socket_grant. Opening
+the server directly left a stale socket on the second run. All five cases
+passed with the issued credential, signed project readback and dropped
+terminal reply. Each had one Attempt.
+
+    Job specification                         Terminal outcome
+    {"values":[3,4,0,0]} padded to 65536      pattern-a
+    malformed JSON caught by input_codec      invalid_input
+    {"values":[0,0,0,0]} rejected by science  no_match
+    one channel too many                      invalid_input
+    2,049 channels                            invalid_input
+
+Before the width check, five channels reached the matcher. The larger
+input exceeded the 4,096-byte operation budget. The trial adapter treated
+AdmissionRejected as an unresolved outcome and stopped without publishing.
+Reject the wrong width in prepare using the validated references. All
+five cases passed again after changing the library and valid input to
+five channels. No second setting was needed.
+
+The earlier bare-array cases deliberately used a different input format
+and let a decoding exception escape preparation. Keep an unexpected
+preparation failure distinct from a reviewed input rejection.
+
 From empty checkout to installed code
 -------------------------------------
 
@@ -96,6 +141,12 @@ empty host and wheel stores, the shorter setup reproduced the same lock
 byte for byte. Resolution left zero wheels in the pool. After acquisition,
 the offline image build and eight tests passed. Docker had cached layers.
 Bare make and make help both showed the README without installing tools.
+
+A final clone included the guide's two Python excerpts, the Session and
+the offline deployment probe. images/acquire refused NETWORK_INTERFACE=system.
+Selecting a device let the documented build, eight tests and qualification
+finish with warm caches. The five signed cases above used that clone's
+entry point and unmodified SDK 0.17.65 in the separate API test lane.
 
 The following controls changed one input at a time.
 
@@ -247,6 +298,21 @@ wrapped an original startup error, breaking existing failure tests.
 Offline admission and diagnostics
 ----------------------------------
 
+The new CPU provider reused Simply2D's two deployment callbacks unchanged.
+Its build and eight tests passed. make qualify rejected mode 0664 on
+provider.toml. Two clean clones under umask 002 and 022 gave 0664 and
+0644 respectively. Removing group write allowed admission. A matching
+threshold of 2 still failed the scientific constructor check.
+
+Removing runner.lease_file or setting runner.startup_seconds to zero
+passed make qualify for both this provider and Simply2D. With the new
+provider each passed --check-config then failed startup before Hello.
+ProcessCall retains an unchecked mapping until RunnerSession.from_config
+reads the live lease. A private check on the captured mapping caught both
+errors offline, kept the live lease check and passed the 25 native
+scientific call tests and all three signed cases. A separate session
+factory would add a second construction path.
+
 Simply2D changed nmr_from_smiles to peaks_from_mol in 0091461 and aligned
 its mounted release and CPU test configuration in 78b96a8. At d84652e its
 24 adapter tests passed with the locked 0.17.62 API environment and 0.17.65
@@ -293,8 +359,14 @@ last OS error let failure_evidence distinguish FileNotFoundError from
 ConnectionRefusedError without the socket path. All 13 startup and 343
 native tests passed in that private trial.
 
-Enrollment already included in deployment
-------------------------------------------
+API registration
+----------------
+
+The new kind in API commit a2f02154 used migration 0033 and
+test_analysis_kind_seed_migration.py. At c89776a1 also check
+nmr_api/security/default_authority_policy.py. New registration defaults
+do not grant access to existing projects. A credential's API actions
+and a project's analyses are separate permissions.
 
 At c89776a1, tools/host/make/integration-targets.mk issues missing
 managed credentials and applies the catalog during integration/LANE/up
@@ -303,6 +375,14 @@ and catalog application would repeat work. Applying the catalog disables
 selected providers before admitting active registrations. Review the whole
 profile. A web deployment stops services. These facts come from the recipes,
 which were not run in this trial.
+
+For a catalog-only change, credential-targets.mk also has standalone
+create-if-absent and apply-catalog-enables-and-disables targets. Under
+run, use a clean matching checkout and image (run/build-image if needed).
+Apply starts PostgreSQL if necessary with --no-recreate, checks migrations
+and invokes one-off tools. The recipe has no application stop or restart.
+It applies the whole profile and leaves the running application revision
+unchanged. A new analysis kind may require an API deployment.
 
 The profile catalog selects one initial credential per principal. The
 convergence command rejects two registrations for one principal. Parallel
