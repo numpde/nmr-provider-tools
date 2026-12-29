@@ -42,6 +42,23 @@ class OperationalStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Signature', request.headers)
         transport.retire.assert_awaited_once_with(owner=client)
 
+    async def test_only_an_opted_in_host_receives_the_recorded_hello(self) -> None:
+        """The optional observation adds no authenticated request."""
+        client = SimpleNamespace(execution_attempts=AsyncMock(), retire=AsyncMock())
+        clients = SimpleNamespace(new_api=lambda: client, provider_ref='provider:example')
+        receipt = {'accepted_at': '2026-12-29T00:00:00+00:00', 'offering_count': 0}
+
+        with (
+            patch('provider_core.operational_status.provider_clients', autospec=True, return_value=clients),
+            patch('provider_core.process_status.last_accepted_hello', autospec=True, return_value=receipt) as read,
+        ):
+            observed = await provider_status({'config': '/config.toml', 'include_last_hello': True})
+
+        self.assertEqual(receipt, observed['last_accepted_hello'])
+        read.assert_called_once_with(clients.provider_ref)
+        client.execution_attempts.assert_awaited_once()
+        client.retire.assert_awaited_once_with(owner=client)
+
     async def test_rejected_inventory_still_retires_the_original_exchange(self) -> None:
         transport = Transport(reply(b'private rejected response'))
         client = api(transport, 'https://api.example')

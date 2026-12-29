@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -9,6 +11,7 @@ import httpcore
 
 from provider_core.api_errors import ApiFailure
 from provider_core.hello_publisher import HelloPublisher, fixed_hello_retry_policy
+from provider_core.process_status import last_accepted_hello
 from provider_core.transport import ExchangeFailed
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from tests.fakes.api import Transport, api, reply, response_headers
@@ -55,6 +58,65 @@ class HelloPublisherTests(unittest.IsolatedAsyncioTestCase):
             ]
             for (request, _maximum_bytes) in transport.calls
         ]
+
+    async def test_last_accepted_inventory_survives_failed_refresh_and_tracks_immediate_withdrawal(self) -> None:
+        """A retained acceptance is evidence only for this process and principal."""
+        advertised = (AnalysisOffering("first", "PRIVATE"), AnalysisOffering("second", "PRIVATE"))
+        transport = Transport(reply(receipt()), reply(receipt()), reply(b"invalid"), reply(receipt()))
+        publisher = self.publisher(transport, lambda: advertised, asyncio.Event())
+        directory = Path(self.enterContext(TemporaryDirectory())) / "observations"
+
+        with patch("provider_core.process_status.HELLO_DIRECTORY", directory):
+            self.assertIsNone(last_accepted_hello(publisher.provider_ref))
+            accepted = await publisher.refresh()
+            expected = {"accepted_at": accepted.accepted_at.isoformat(), "offering_count": 2}
+
+            self.assertEqual(expected, last_accepted_hello(publisher.provider_ref))
+            self.assertIsNone(last_accepted_hello("provider:other"))
+            advertised = advertised[:1]
+
+            await publisher.refresh()
+            expected["offering_count"] = 1
+
+            with self.assertRaises(ApiFailure):
+                await publisher.refresh()
+
+            self.assertEqual(expected, last_accepted_hello(publisher.provider_ref))
+            await publisher.withdraw()
+
+            self.assertEqual(0, last_accepted_hello(publisher.provider_ref)["offering_count"])
+            path = directory / "status.json"
+
+            self.assertNotIn("PRIVATE", path.read_text())
+            stale = json.loads(path.read_bytes())
+            stale["start_ticks"] += 1
+
+            path.write_text(json.dumps(stale))
+
+            with self.assertLogs("provider_core.process_status", level="WARNING"):
+                self.assertIsNone(last_accepted_hello(publisher.provider_ref))
+
+    async def test_unwritable_observation_cannot_disrupt_acceptance_or_withdrawal(self) -> None:
+        """The API receipt and the callback still establish the correct withdrawal duty."""
+        advertised = (AnalysisOffering("first", "PRIVATE"),)
+        transport = Transport(reply(receipt()), reply(receipt()))
+        receipts = []
+        publisher = self.publisher(transport, lambda: advertised, asyncio.Event(), on_accepted=receipts.append)
+        blocked = Path(self.enterContext(TemporaryDirectory())) / "blocked"
+
+        blocked.write_text("untouched")
+
+        with (
+            patch("provider_core.process_status.HELLO_DIRECTORY", blocked),
+            self.assertLogs("provider_core.process_status", level="WARNING"),
+        ):
+            await publisher.refresh()
+            self.assertTrue(publisher.withdrawal_required)
+            await publisher.withdraw()
+
+        self.assertFalse(publisher.withdrawal_required)
+        self.assertEqual(2, len(receipts))
+        self.assertEqual("untouched", blocked.read_text())
 
     async def test_licensing_advisory_follows_newly_accepted_offerings(self) -> None:
         """Only uncovered offerings warrant a reminder, even across heartbeats."""

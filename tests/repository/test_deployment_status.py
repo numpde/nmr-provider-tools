@@ -56,6 +56,32 @@ class StatusDiagnosticTests(unittest.TestCase):
 
         return report(self.rendered, self.directory)
 
+    def test_hello_summary_accepts_withdrawal_and_rejects_arbitrary_public_fields(self) -> None:
+        """Old SDKs omit the field. A missing observation and zero offerings are distinct."""
+        provider = {'status': 'connected', 'provider_ref': 'provider:fixture'}
+        receipt = {'accepted_at': '2026-12-29T12:00:00+00:00', 'offering_count': 0}
+        self.plan['services']['provider'] = self.plan['services'].pop('worker')
+        self.plan['services']['provider']['request'] = {'provider': {'config': '/config.toml'}}
+
+        (self.directory / 'plan.json').write_text(json.dumps(self.plan))
+
+        for fields in ({}, {'last_accepted_hello': None}, {'last_accepted_hello': receipt}):
+            observed = self.observe({'sdk': self.sdk, 'provider': provider | fields})
+
+            self.assertEqual(provider | fields, observed['services']['provider']['probe']['provider'])
+
+        for invalid in (
+            {'accepted_at': 'PRIVATE'},
+            {'accepted_at': '2026-01-01T01:00:00+01:00'},
+            {'offering_count': True},
+            {'offering_count': 65},
+            {'description': 'PRIVATE'},
+        ):
+            observed = self.observe({'sdk': self.sdk, 'provider': provider | {'last_accepted_hello': receipt | invalid}})
+
+            self.assertEqual('degraded', observed['status'])
+            self.assertNotIn('PRIVATE', json.dumps(observed))
+
     def test_rejections_name_the_field_without_echoing_untrusted_probe_values(self) -> None:
         secret = 'PRIVATE-PROBE-PAYLOAD-CANARY'
 
@@ -251,6 +277,9 @@ class StructuredStatusTests(unittest.TestCase):
         commands = self.fixture.commands()
 
         self.assertEqual(2, sum(('exec' in command) for command in commands))
+        probes = [json.loads(command[-1]) for command in commands if 'exec' in command]
+
+        self.assertIn({'provider': {'config': '/config.toml', 'include_last_hello': True}}, probes)
 
         self.assertFalse(
             any(

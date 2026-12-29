@@ -92,7 +92,14 @@ async def provider_status(request: dict[str, object]) -> dict[str, object]:
         # configuration-invariant: Readiness requests one row and never consumes or pages through work.
         await api.execution_attempts(state='in_progress', limit=1, cursor=None, owner=api)
 
-        return {'status': 'connected', 'provider_ref': clients.provider_ref}
+        observed = {'status': 'connected', 'provider_ref': clients.provider_ref}
+
+        if request.get('include_last_hello') is True:
+            from provider_core.process_status import last_accepted_hello
+
+            observed['last_accepted_hello'] = last_accepted_hello(clients.provider_ref)
+
+        return observed
     finally:
         await api.retire(owner=api)
 

@@ -432,6 +432,20 @@ PID/start-time and freshness checks. Provider probes make one authenticated
 inventory GET through the configured route and retire that exchange; they do
 not publish Hello, claim Jobs or initialize science.
 
+When both host and runtime support it, the provider probe includes
+`last_accepted_hello`. It gives the API's UTC acceptance time and the
+number of offerings in the last receipt recorded locally. Zero means
+withdrawal. A failed refresh or local write can leave an earlier
+receipt visible. Check the time before
+using the count. This history cannot establish current availability or
+successful science.
+
+Each provider container runs one aggregate publisher. Its private
+`/tmp` holds one small receipt. The probe checks the provider reference,
+PID and process start time. A missing or unverifiable receipt gives
+`null`. Older SDKs omit the field. Recording problems are logged and do
+not prevent withdrawal. Status sends no extra API request for this field.
+
 The installed operational probe is available from provider-core 0.17.23. Older
 or unrelated services without a declaration retain image/process observations
 and explicitly unsupported readiness. Failed or unavailable declared checks

@@ -1,25 +1,34 @@
-"""One private, expiring process observation for read-only container health checks.
+"""Private process observations for container health checks and Hello receipts.
 
 The caller already owns its directory exclusively. This snapshot neither admits
 scientific operations nor proves their completion; those owners keep their own
 protocols. Linux process start ticks prevent a recycled PID accepting stale state.
 """
 
+from __future__ import annotations
+
 from provider_core.container_guard import require_container
 
 require_container()
 
 import argparse
+from datetime import UTC, datetime
 import json
+import logging
 import os
+import pathlib
 import reprlib
 import stat
 import time
-import pathlib
+from typing import TYPE_CHECKING
 
 from provider_core.tools import require_nonnegative_number
 from provider_core.type_requirements import require_type
 from provider_core.diagnostics import failure_evidence, failure_evidence_json
+
+
+if TYPE_CHECKING:
+    from provider_core.validation.upstream.nmr.v1.hello import HelloAccepted
 
 
 def _start_ticks(pid):
@@ -76,25 +85,29 @@ class ProcessStatus:
         if details is not None:
             status_record["details"] = details
 
-        content = json.dumps(status_record, allow_nan=False, separators=(",", ":")).encode()
-        pending = self.directory / ".status.pending"
-        descriptor = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-
-        try:
-            _private_file(descriptor)
-            os.ftruncate(descriptor, 0)
-
-            with os.fdopen(descriptor, "wb", closefd=False) as output:
-                output.write(content)
-        finally:
-            os.close(descriptor)
-
-        os.replace(pending, self.directory / "status.json")
+        _write_record(self.directory, status_record)
         (self.phase, self.details, self.updated) = (phase, details, now)
 
 
-def read_status(path, role):
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+def _write_record(directory: pathlib.Path, status_record: dict) -> None:
+    content = json.dumps(status_record, allow_nan=False, separators=(",", ":")).encode()
+    pending = directory / ".status.pending"
+    descriptor = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+
+    try:
+        _private_file(descriptor)
+        os.ftruncate(descriptor, 0)
+
+        with os.fdopen(descriptor, "wb", closefd=False) as output:
+            output.write(content)
+    finally:
+        os.close(descriptor)
+
+    os.replace(pending, directory / "status.json")
+
+
+def _read_record(path: pathlib.Path) -> dict:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
 
     try:
         _private_file(descriptor)
@@ -106,23 +119,12 @@ def read_status(path, role):
         if not (len(status_bytes) <= max_status_bytes):
             raise ValueError(f"{len(status_bytes)=} should not exceed {max_status_bytes=}")
 
-        status_record = json.loads(status_bytes)
+        return json.loads(status_bytes)
     finally:
         os.close(descriptor)
 
-    required_status_fields = { "role", "pid", "start_ticks", "updated_monotonic", "phase" }
 
-    require_type(status_record, dict)
-
-    if not (set(status_record) in (required_status_fields, required_status_fields | { "details" })):
-        raise ValueError(f"{reprlib.repr(set(status_record))=} should contain only {required_status_fields=} and optional 'details'")
-
-    if "details" in status_record:
-        require_type(status_record["details"], dict)
-
-    if not (status_record["role"] == role):
-        raise ValueError(f"{reprlib.repr(status_record['role'])=} ≠ {reprlib.repr(role)=}")
-
+def _require_live_owner(status_record: dict) -> None:
     status_pid = status_record['pid']
 
     require_type(status_pid, int)
@@ -137,19 +139,105 @@ def read_status(path, role):
     if not (0 < status_start_ticks):
         raise ValueError(f"{status_start_ticks=} should be positive")
 
-    status_updated_at = status_record["updated_monotonic"]
-
-    require_nonnegative_number(status_updated_at)
-
     observed_start_ticks = _start_ticks(status_pid)
 
     if not (observed_start_ticks == status_start_ticks):
         raise ValueError(f"{status_pid=}; {observed_start_ticks=} ≠ {status_start_ticks=}")
 
+
+def read_status(path: pathlib.Path, role: str) -> dict:
+    """Validate a process observation before any worker-specific freshness test."""
+    status_record = _read_record(path)
+    required_status_fields = { "role", "pid", "start_ticks", "updated_monotonic", "phase" }
+
+    require_type(status_record, dict)
+
+    if not (set(status_record) in (required_status_fields, required_status_fields | { "details" })):
+        raise ValueError(f"{reprlib.repr(set(status_record))=} should contain only {required_status_fields=} and optional 'details'")
+
+    if "details" in status_record:
+        require_type(status_record["details"], dict)
+
+    if not (status_record["role"] == role):
+        raise ValueError(f"{reprlib.repr(status_record['role'])=} ≠ {reprlib.repr(role)=}")
+
+    _require_live_owner(status_record)
+    require_nonnegative_number(status_record["updated_monotonic"])
+
     if not (status_record["phase"] in (phases := ("ready", "working", "starting", "stopping", "held", "api-unconfirmed"))):
         raise ValueError(f"{status_record['phase']=} ∉ {phases=}")
 
     return status_record
+
+
+# Each provider container has one aggregate Hello publisher and a private /tmp.
+# repo-check: allow-module-constant
+HELLO_DIRECTORY = pathlib.Path("/tmp/.provider-core-hello")
+
+
+def _hello_directory() -> pathlib.Path:
+    directory = HELLO_DIRECTORY
+    metadata = directory.lstat()
+
+    if not ((metadata.st_uid == os.geteuid()) and (metadata.st_mode == (stat.S_IFDIR | 0o700))):
+        raise PermissionError(f"Cannot observe Hello: {directory} must be a private directory owned by the provider")
+
+    return directory
+
+
+def record_accepted_hello(accepted: HelloAccepted, offering_count: int) -> None:
+    """Persist one verified receipt immediately, including rapid replacements and withdrawal."""
+
+    try:
+        HELLO_DIRECTORY.mkdir(mode=0o700, exist_ok=True)
+        pid = os.getpid()
+
+        _write_record(
+            _hello_directory(),
+            {
+                "pid": pid,
+                "start_ticks": _start_ticks(pid),
+                "provider_ref": accepted.provider_ref,
+                "accepted_at": accepted.accepted_at.isoformat(),
+                "offering_count": offering_count,
+            },
+        )
+    except (OSError, ValueError, IndexError) as cause:
+        # A local observation failure cannot undo remote acceptance or prevent withdrawal.
+        logging.getLogger(__name__).warning("Cannot record accepted Hello: %s (errno=%s)", type(cause).__name__, getattr(cause, "errno", None))
+
+
+def last_accepted_hello(provider_ref: str) -> dict | None:
+    """Read a live publisher's historical receipt independently of worker readiness."""
+
+    try:
+        record = _read_record(_hello_directory() / "status.json")
+
+        if not (isinstance(record, dict) and (record.keys() == {"pid", "start_ticks", "provider_ref", "accepted_at", "offering_count"})):
+            raise ValueError("Unexpected fields in the private Hello observation")
+
+        _require_live_owner(record)
+
+        if record["provider_ref"] == provider_ref:
+            accepted_at = datetime.fromisoformat(record["accepted_at"])
+            offering_count = record["offering_count"]
+            max_offerings = 64
+
+            if not (
+                (accepted_at.tzinfo is UTC) and
+                (accepted_at.isoformat() == record["accepted_at"]) and
+                (type(offering_count) is int) and
+                (0 <= offering_count <= max_offerings)
+            ):
+                raise ValueError("Cannot confirm a UTC Hello receipt with a valid offering count")
+
+            return {"accepted_at": accepted_at.isoformat(), "offering_count": offering_count}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError) as cause:
+        logging.getLogger(__name__).warning("Cannot verify accepted Hello: %s (errno=%s)", type(cause).__name__, getattr(cause, "errno", None))
+
+    return None
 
 
 def check_status(path, role):

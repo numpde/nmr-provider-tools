@@ -164,6 +164,11 @@ def prepare(rendered: dict, observations: list[dict], directory: Path, *, checko
             if failure:
                 planned['engine_failure'] = failure
 
+        if 'provider' in request:
+            # Older SDKs ignore this nested option. A new SDK keeps the old
+            # output shape until the host explicitly requests the receipt.
+            request['provider']['include_last_hello'] = True
+
         planned['request'] = request
         planned['readiness'] = 'declared' if request else 'unsupported'
 
@@ -226,8 +231,10 @@ def _public_worker(worker: object, expected_role: str) -> dict:
 
 
 def _public_provider(provider: object) -> dict:
-    if not isinstance(provider, dict) or (set(provider) != {'status', 'provider_ref'}):
-        raise StatusRejectedError('Cannot admit provider observation: status and provider_ref must be the only fields')
+    required = {'status', 'provider_ref'}
+
+    if not (isinstance(provider, dict) and (set(provider) in (required, required | {'last_accepted_hello'}))):
+        raise StatusRejectedError('Cannot admit provider observation: expected status, provider_ref and optional last_accepted_hello')
 
     if (
         (provider['status'] != 'connected') or
@@ -235,6 +242,27 @@ def _public_provider(provider: object) -> dict:
         (re.fullmatch(r'provider:[A-Za-z0-9_.:-]{1,128}', provider['provider_ref']) is None)
     ):
         raise StatusRejectedError('Cannot admit provider identity: status must be connected and provider_ref must be a provider: identity token')
+
+    receipt = provider.get('last_accepted_hello')
+
+    if receipt is not None:
+        if not (isinstance(receipt, dict) and (set(receipt) == {'accepted_at', 'offering_count'})):
+            raise StatusRejectedError('Cannot admit Hello observation: expected only accepted_at and offering_count')
+
+        accepted_at = receipt['accepted_at']
+        offering_count = receipt['offering_count']
+        max_offerings = 64
+
+        if not ((type(offering_count) is int) and (0 <= offering_count <= max_offerings)):
+            raise StatusRejectedError(f'Cannot admit Hello observation: offering_count must be an integer from 0 through {max_offerings}')
+
+        try:
+            timestamp = datetime.fromisoformat(accepted_at)
+        except (ValueError, TypeError) as cause:
+            raise StatusRejectedError('Cannot admit Hello observation: expected an ISO 8601 accepted_at') from cause
+
+        if not ((timestamp.tzinfo is UTC) and (timestamp.isoformat() == accepted_at)):
+            raise StatusRejectedError('Cannot admit Hello observation: expected a canonical UTC accepted_at')
 
     return provider
 

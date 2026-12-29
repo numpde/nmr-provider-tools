@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from provider_core.api_errors import ApiFailure, ApiRetryWarnings
 from provider_core.failure_collection import FailureCollector
+from provider_core.process_status import record_accepted_hello
 from provider_core.time_limits import require_positive_seconds
 
 if TYPE_CHECKING:
@@ -120,6 +121,7 @@ class HelloPublisher:
         self._announced = offerings
         self.withdrawal_required = bool(offerings)
 
+        record_accepted_hello(accepted, len(offerings))
         log.info("API accepted Hello at %s with %d offerings", accepted.accepted_at, len(offerings))
 
         if self.on_accepted is not None:
