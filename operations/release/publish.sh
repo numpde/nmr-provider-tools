@@ -292,5 +292,6 @@ if ! update_listing; then
 fi
 printf 'Generated simple/%s.html from the published wheel. Commit and push this file, then pin that commit in the raw package-page URL.\n' "$package"
 if [[ $package == provider-core ]]; then
-    printf 'Adopt the published host tools: make hub/update VERSION=%s NETWORK_INTERFACE=<host-network-device>\n' "$version"
+    printf '%s\n' 'Keep existing host pins unless a checkout needs this release. Prioritize security and recovery fixes.'
+    printf 'To adopt host tools independently of the runtime SDK, run make hub/update VERSION=%s NETWORK_INTERFACE=<host-network-device>\n' "$version"
 fi
