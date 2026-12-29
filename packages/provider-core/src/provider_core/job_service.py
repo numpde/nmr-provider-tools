@@ -421,7 +421,7 @@ class JobService:
         with failures.capture():
             async with asyncio.TaskGroup() as tasks:
                 try:
-                    if announcement is not None:
+                    if (announcement is not None) and (not self.stopping.is_set()):
                         tasks.create_task(self.jobs())
 
                         for host in self.hosts:
@@ -436,7 +436,8 @@ class JobService:
 
                     # Start before the group waits for delivery. An independent task
                     # keeps a failed withdrawal from cancelling admitted Jobs.
-                    withdrawal = _start_owned_task(self.publisher.withdraw)
+                    if self.publisher.withdrawal_required:
+                        withdrawal = _start_owned_task(self.publisher.withdraw)
 
         # Let the group consume its own cancellation from a failing child first.
         # Otherwise the protected join reports it as a caller interruption.
