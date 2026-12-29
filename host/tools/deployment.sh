@@ -38,14 +38,25 @@ deployment_probe() {
     mapfile -d '' -t grants < "$prefix.grants"
     mapfile -d '' -t application < "$prefix.application"
     mapfile -d '' -t volumes < "$prefix.volumes"
-    [[ ${#images[@]} == 1 && -n ${images[0]} ]] || return 2
-    deployment_plan python3 -I -S -B "$run/inputs/hub/hub/image_build.py" \
-        deployment-inspection-images "$run" "$prefix.admitted-image" "${images[@]}"
-    mapfile -d '' -t images < "$prefix.admitted-image"
+    # Resolve either a declared reference or a projected ID from the one
+    # verified inspection. Never resolve a mutable tag again between probes.
+    local index probe_image=
+    if (("${#images[@]}" == 1)); then
+        for index in "${!references[@]}"; do
+            if [[ ${images[0]} == "${references[index]}" || ${images[0]} == "${inspected_ids[index]}" ]]; then
+                probe_image=${inspected_ids[index]}
+                break
+            fi
+        done
+    fi
+    if [[ -z $probe_image ]]; then
+        printf 'Cannot run deployment probe %q: expected one image from this deployment inspection.\n' "$name" >&2
+        return 2
+    fi
     if [[ ${#options[@]} == 0 ]]; then
         # Private capacity request files must be readable as their host owner.
         # The common identity operation owns mapping and its exact scope receipt.
-        operation_host_identity "$run/inputs/hub" "${images[0]}" /usr/local/bin/python "$(id -u)" "$(id -g)" || return "$?"
+        operation_host_identity "$run/inputs/hub" "$probe_image" /usr/local/bin/python "$(id -u)" "$(id -g)" || return "$?"
         user=$operation_host_uid:$operation_host_gid
     elif [[ ${#options[@]} == 2 && ${options[0]} == --container-user && ${options[1]} =~ ^[0-9]+:[0-9]+$ ]]; then
         user=${options[1]}
@@ -59,7 +70,7 @@ deployment_probe() {
     # One operation owns worker creation, attachment, logs and retirement.
     # This preserves the projected offline grants without another worker scope.
     operation_run untimed --pull never --network none --user "$user" "${grants[@]}" \
-        "${images[0]}" "${application[@]}" \
+        "$probe_image" "${application[@]}" \
         > "$run/logs/$name.stdout" 2> "$run/logs/$name.stderr"
 }
 
@@ -190,7 +201,7 @@ deployment_run() {
     set -euo pipefail
     umask 077
     local root operation endpoint deployment run revision
-    local -a compose=() retirement=() references=() startup_probes=()
+    local -a compose=() retirement=() references=() inspected_ids=() startup_probes=()
     local probe wait_seconds=150 deadline
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
@@ -224,6 +235,7 @@ deployment_run() {
         image_select_deployment
         mapfile -d '' -t references < "$run/inputs/deployment-images.argv"
         deployment_images "$run/inputs/image-facts.json" "${references[@]}"
+        mapfile -d '' -t inspected_ids < "$run/inputs/image-facts.json.argv"
         _deployment_intent startup-probes --root "$root"
         deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
         mapfile -d '' -t startup_probes < "$run/inputs/startup-probes.argv"

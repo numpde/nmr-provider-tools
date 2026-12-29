@@ -724,7 +724,7 @@ operation_run untimed --network none fixture-image
 
             (deployment / "inputs").mkdir(parents=True)
             (deployment / "logs").mkdir()
-            (deployment / "inputs/rendered.json").write_text(json.dumps({"name": "selected-project"}))
+            (deployment / "inputs/rendered.json").write_text(json.dumps({"name": "selected-project", "services": {"provider": {}}}))
             (deployment / "logs/containers.before.ids").write_text(provider_id + "\n")
 
             (deployment / "logs/containers.before.jsonl.partial").write_text(

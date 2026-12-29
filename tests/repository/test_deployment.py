@@ -65,6 +65,8 @@ deployment.service_probe(rendered, "provider", image, sys.argv[2], [sys.argv[3]]
 ' "$2" "$3/inputs/$name" "$name" "$3/inputs/image-facts.json"
     done
     if [[ ${TEST_FAILURE-} == volume ]]; then printf 'missing-checkpoint\0' > "$3/inputs/config.volumes"; fi
+    if [[ ${TEST_FAILURE-} == outside-image ]]; then printf 'unselected:image\0' > "$3/inputs/projection.image"; fi
+    if [[ ${TEST_PROBE_REFERENCE-} ]]; then printf '%s\0' "$TEST_PROBE_REFERENCE" > "$3/inputs/projection.image"; fi
     deployment_probe projection
     deployment_probe native
     deployment_probe config
@@ -466,6 +468,22 @@ printf 'unreachable\n' > "$root/after-owner"
 
         self.assertFalse((self.run_directory() / 'inputs/containers.jsonl').exists())
         self.assertFalse(any((self.run_directory() / 'logs').glob('containers.*.partial')))
+
+    def test_probe_requires_an_inspected_image_even_after_admission(self) -> None:
+        """A projected reference must use its inspected ID or stop before creation."""
+        refused = self.execute(TEST_FAILURE='outside-image')
+        self.assertNotEqual(0, refused.returncode)
+        self.assertIn('expected one image from this deployment inspection', refused.stderr)
+        self.assertFalse(any('create' in command or 'stop' in command or 'up' in command for command in self.commands()))
+
+        self.reset_commands()
+        accepted = self.execute(TEST_PROBE_REFERENCE='provider:fixture', TEST_MOVE_ALIAS='1')
+        self.assertEqual(0, accepted.returncode, accepted.stderr)
+        probes = [command for command in self.commands() if 'create' in command]
+        self.assertEqual(3, len(probes))
+        for probe in probes:
+            self.assertIn(self.published_image, probe)
+            self.assertNotIn('provider:fixture', probe)
 
     def test_wrong_engine_image_blocks_probes_and_mutation_until_retry(self) -> None:
         """Reject mismatched IDs before probing, then retry without manual cleanup."""
