@@ -202,6 +202,22 @@ class HubInstallationTests(unittest.TestCase):
         ):
             downloader.update(run=run, network_interface='wlan0')
 
+    def test_missing_release_hash_identifies_the_public_asset_before_switching(self) -> None:
+        """Preserve the previous selection and identify the incomplete release."""
+        pin_path = self.checkout / 'hub/release.json'
+        previous_pin = pin_path.read_bytes()
+        run = self.owner.begin_update(self.checkout, self.update_version)
+        incomplete_record = self.public_release_record | {'files': {}}
+
+        with self.assertRaises(ValueError) as failure:
+            self.update_from_public_release(run, release_record_bytes=json.dumps(incomplete_record).encode())
+
+        self.assertIn(self.update_archive.name, str(failure.exception))
+        self.assertIn(f'provider_core-{self.update_version}-release.json', str(failure.exception))
+        self.assertIsInstance(failure.exception.__cause__, KeyError)
+        self.assertFalse((run / 'inputs/selector.json').exists())
+        self.assertEqual(previous_pin, pin_path.read_bytes())
+
     def test_selected_public_version_updates_pin_only_after_verified_install(self) -> None:
         """One explicit version choice installs exact published bytes then refreshes cold files."""
         hub_directory = self.checkout / 'hub'
