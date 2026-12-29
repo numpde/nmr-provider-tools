@@ -500,8 +500,8 @@ printf 'unreachable\n' > "$root/after-owner"
             ),
         )
 
-    def test_missing_builds_are_reported_together_before_deployment_effects(self) -> None:
-        """Keep a valid selection private when other profiles need a build."""
+    def add_missing_builds(self) -> None:
+        """Two missing profiles supply three services alongside the current provider."""
         image_declarations = read_record(self.root / 'compose/images.yaml')
         service_graph = read_record(self.root / 'rendered.json')
 
@@ -510,7 +510,7 @@ printf 'unreachable\n' > "$root/after-owner"
 
             image_declarations['x-build-targets'][missing_profile] = {
                 'image': image_reference,
-                'build': self.bake_target | {'args': {'ROLE': missing_profile}},
+                'build': dict(self.bake_target, args={'ROLE': missing_profile}),
             }
 
             service_graph['services'][missing_profile] = {'image': image_reference}
@@ -520,6 +520,9 @@ printf 'unreachable\n' > "$root/after-owner"
         write_record(self.root / 'compose/images.yaml', image_declarations)
         write_record(self.root / 'rendered.json', service_graph)
 
+    def test_missing_builds_are_reported_together_before_deployment_effects(self) -> None:
+        """Keep a valid selection private when other profiles need a build."""
+        self.add_missing_builds()
         deployment_attempt = self.execute(TEST_CONTAINERS=DEPLOYED_IDS)
 
         self.assertNotEqual(0, deployment_attempt.returncode)
@@ -528,9 +531,9 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertIn(report, deployment_attempt.stderr)
         self.assertIn("matched_profiles=['provider']", report)
         self.assertIn("affected_services=['reader', 'second-reader']", report)
-        self.assertIn('make build PROFILE=reader', report)
-        self.assertIn('make build PROFILE=worker', report)
-        self.assertNotIn('make build PROFILE=provider', report)
+        self.assertIn("affected_services=['worker']", report)
+        self.assertIn('make build DEPLOYMENT=local', report)
+        self.assertEqual(1, report.count('make build '))
         deployment_inputs = self.run_directory() / 'inputs'
 
         self.assertFalse((deployment_inputs / 'images.override.json').exists())
@@ -633,6 +636,7 @@ printf 'unreachable\n' > "$root/after-owner"
                 self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
 
     def test_undeclared_service_blocks_changes_before_provider_retirement(self) -> None:
+        """An unrecognized project member can still depend on the running provider."""
         extra = '3' * 64
         roles = json.loads(self.environment['TEST_ROLES']) | {extra: 'former-runner'}
 

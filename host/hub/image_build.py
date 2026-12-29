@@ -1183,6 +1183,12 @@ def _package_image_inputs(repository_root: Path, service: dict[str, Any]) -> dic
 class NoMatchingBuildError(ValueError):
     """No retained build matches the current inputs of a declared profile."""
 
+    def __init__(self, reason: str, *, recovery: str = '') -> None:
+        """Keep the input diagnosis reusable when a deployment supplies one recovery command."""
+        self.reason = reason
+
+        super().__init__(f'{reason} {recovery}' if recovery else reason)
+
 
 def _selection_directory(operation_run: Path, profile_name: str) -> Path:
     if not (profile_name and (Path(profile_name).name == profile_name) and (profile_name not in ('.', '..'))):
@@ -1447,9 +1453,11 @@ def current_build_image(
 
     raise NoMatchingBuildError(
         f'Cannot select {profile_name=}: no successful retained image matches the current inputs. '
-        f'{candidate_count=}, {host_release=}. {diagnosis} '
-        f'Run make build PROFILE={shlex.quote(profile_name)} with the same DOCKER_CONTEXT'
-        + (' and a complete WHEELHOUSE.' if current_package is not None else '.')
+        f'{candidate_count=}, {host_release=}. {diagnosis}',
+        recovery=(
+            f'Run make build PROFILE={shlex.quote(profile_name)} with the same DOCKER_CONTEXT'
+            + (' and a complete WHEELHOUSE.' if current_package is not None else '.')
+        ),
     )
 
 
@@ -1498,22 +1506,23 @@ def _deployment_selection_profiles(operation_run: Path) -> None:
     artifacts.write_arguments(selection / 'profiles.argv', list(dict.fromkeys(profiles.values())))
 
 
-def _deployment_selection_override(operation_run: Path) -> None:
-    """Use the same selected IDs for preflight inspection and Compose mutation."""
-    inputs = operation_run / 'inputs'
-    selection = inputs / 'image-selection'
-    services = read_record(selection / 'services.json')
-
+def _deployment_images(
+    operation_run: Path,
+    services: dict[str, str],
+    present: set[str] | None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Only known mismatches and confirmed engine absence authorize a rebuild."""
     profile_images = {}
-    misses = []
+    misses = {}
+    inputs = operation_run / 'inputs'
 
     if services:
         engine_endpoint = read_record(inputs / 'request.json')['engine']
-        bake_targets = read_record(selection / 'target.json')['target']
+        bake_targets = read_record(inputs / 'image-selection/target.json')['target']
 
         for profile_name in dict.fromkeys(services.values()):
             try:
-                profile_images[profile_name] = current_build_image(
+                selected_id = current_build_image(
                     operation_run.parent.parent,
                     profile_name,
                     engine_endpoint,
@@ -1521,17 +1530,55 @@ def _deployment_selection_override(operation_run: Path) -> None:
                     bake_targets=bake_targets,
                 )
             except NoMatchingBuildError as missing_build:
-                affected_services = [
-                    service_name
-                    for (service_name, build_profile) in services.items()
-                    if build_profile == profile_name
-                ]
+                misses[profile_name] = missing_build.reason
 
-                misses.append(f'{affected_services=}. {missing_build}')
+                continue
+
+            if (present is not None) and (selected_id not in present):
+                misses[profile_name] = f'Image {selected_id} is absent from the selected engine.'
+            else:
+                profile_images[profile_name] = selected_id
+
+    return (profile_images, misses)
+
+
+def _deployment_selection_override(operation_run: Path, *, plan_build: bool = False) -> None:
+    """Select once for either offline construction or strict deployment admission."""
+    inputs = operation_run / 'inputs'
+    selection = inputs / 'image-selection'
+    services = read_record(selection / 'services.json')
+
+    present = None
+
+    if plan_build:
+        present = {image_identity.image_id(line) for line in (selection / 'engine.ids').read_text().splitlines()}
+
+    (profile_images, misses) = _deployment_images(operation_run, services, present)
+
+    if plan_build:
+        targets = read_record(inputs / 'images.json')['x-build-targets']
+
+        if any(('x-package' in targets[profile_name]) for profile_name in misses):
+            (selection / 'pool-required').touch()
+
+        artifacts.write_arguments(selection / 'missing.argv', list(misses))
+        write_record(operation_run / 'deployment.json', {'matched': profile_images, 'missing': misses})
+
+        return
 
     if misses:
         matched_profiles = list(profile_images)
-        report = f'Cannot select deployment images. Input checks passed for {matched_profiles=}.\n' + '\n'.join(misses)
+        lines = [f'Cannot select deployment images. Input checks passed for {matched_profiles=}.']
+
+        for (profile_name, reason) in misses.items():
+            affected_services = [service for (service, profile) in services.items() if profile == profile_name]
+
+            lines.append(f'{affected_services=}. {reason}')
+
+        deployment = read_record(inputs / 'request.json')['profile'].rsplit('/', 1)[0]
+
+        lines.append(f'Run make build DEPLOYMENT={shlex.quote(deployment)} with the same DOCKER_CONTEXT and a complete WHEELHOUSE for packaged images.')
+        report = '\n'.join(lines)
         selection_error = NoMatchingBuildError(report)
 
         try:
@@ -1924,6 +1971,8 @@ def main(phase_arguments: list[str]) -> None:
             _deployment_selection_profiles(Path(operation_directory))
         case ['deployment-image-override', operation_directory]:
             _deployment_selection_override(Path(operation_directory))
+        case ['deployment-image-override', operation_directory, '--build']:
+            _deployment_selection_override(Path(operation_directory), plan_build=True)
         case ['deployment-inspection-images', operation_directory, output_path, *references]:
             _deployment_inspection_images(Path(operation_directory), Path(output_path), references)
         case ['deployment-inspection-facts', operation_directory, output_path, *references]:

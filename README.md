@@ -342,9 +342,11 @@ previous selection until they update their pinned page URL and SDK version.
 
 Publication reports the `hub/update VERSION=...` command. The updater derives
 the pin directly from the published release record, without another seed file.
-As with other cold commands, its first delivery requires the generated
-`hub/bootstrap` changes to reach a checkout through Git; an old bootstrap cannot
-invoke a command it does not contain.
+Adopt a host release when the checkout needs a fix or capability. Group
+compatible updates and prioritize security and recovery fixes. Changing the
+host pin can change build recipes. It does not require updating the runtime
+SDK or refreshing environment locks. Check in the generated bootstrap with
+the pin so a fresh checkout and an existing installation use the same commands.
 
 SDK unit tests run by module with four workers by default on
 `tests/unit/provider-core`, `tests/package`, or `publish/prepare`.
@@ -398,6 +400,28 @@ targets and arguments.
 
 Builds, tests and deployments use Docker on Linux/amd64.
 
+In a provisioned provider checkout, select the same deployment and Docker
+context throughout. With the deployment build command in the checkout's
+generated bootstrap, the normal sequence is
+
+```sh
+make build DEPLOYMENT="$deployment" DOCKER_CONTEXT="$context" WHEELHOUSE="$pool"
+make up DEPLOYMENT="$deployment" DOCKER_CONTEXT="$context"
+make status DEPLOYMENT="$deployment" DOCKER_CONTEXT="$context"
+```
+
+Build reads the deployment's Compose services and the image declarations.
+It builds each missing or outdated profile once, offline. A current image
+must match the recorded inputs and still exist on that engine. Shared roles
+reuse one build. Supply `WHEELHOUSE` only when a missing profile needs
+packages. Acquisition stays explicit. For a single image, use `PROFILE`
+instead of `DEPLOYMENT`.
+
+Keep the checkout stable through the command. Each successful build keeps
+its own evidence. Correct a failure and repeat the same command to reuse
+current results. A final inspection checks all selected profiles before
+success. Building never starts or drains services.
+
 Provider checkouts use `make status DEPLOYMENT=<name> DOCKER_CONTEXT=<context>`
 for a structured, read-only operational report. The shared owner joins exact
 container images to the installed SDK version/content identity, fresh worker
@@ -432,10 +456,15 @@ provider exit before stopping workers. Unsettled work can keep it waiting.
 If a retained build is missing or out of date, `qualify` and `up` list the
 affected services and the first failed input checks for each unmatched
 profile. The operation keeps this report in `logs/image-selection.log`.
-Run `make build` once per unmatched profile with the same Docker
-context. Supply `WHEELHOUSE` for profiles with a package environment. Then
-retry the original command. A matching record still needs engine inspection and
-startup checks. Unreadable inputs or corrupt evidence stop selection immediately.
+Repeat the deployment build above, then retry the original command.
+Older bootstraps require one `make build PROFILE=<profile>` per miss.
+A matching record still needs engine inspection and startup checks.
+Unreadable inputs or corrupt evidence stop selection immediately.
+
+If a project includes an undeclared service, both `up` and `down` stop
+before draining the provider. Use `make status` to identify the container
+and resolve its ownership. Keep automatic restart in the production overlay
+so development containers stay down when the engine starts.
 
 `make up` leaves healthy services running when membership, images, declarations
 and startup files match. It checks declared healthchecks. `make status` checks

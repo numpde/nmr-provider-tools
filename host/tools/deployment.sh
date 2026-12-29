@@ -114,6 +114,71 @@ _deployment_status() {
     return "$report_status"
 }
 
+_deployment_open() {
+    case "$operation" in
+        up|down) operation_begin --exclusive "$root" deployment "$deployment/$operation" deployment.json ;;
+        qualify) operation_begin --exclusive "$root" inspection "$deployment/$operation" deployment.json ;;
+        *) operation_begin "$root" inspection "$deployment/$operation" deployment.json ;;
+    esac
+    _deployment_compose
+}
+
+_deployment_compose() {
+    run=$operation_record_run revision=$operation_source_revision
+    export PYTHONPATH=$root:$run/inputs/hub
+    deployment_compose_argv "$root" "$deployment" "$run/inputs/compose.argv"
+    mapfile -d '' -t compose < "$run/inputs/compose.argv"
+}
+
+_deployment_build_inputs() {
+    local current_config
+    _deployment_client "${compose[@]}" config --format json > "$run/inputs/rendered.json"
+    current_config=$(sha256sum < "$run/inputs/rendered.json")
+    if [[ -n $selected_revision && ( $revision != "$selected_revision" || $current_config != "$selected_config" ) ]]; then
+        printf 'Deployment %q or its checkout changed during the build. Retry from stable inputs.\n' "$deployment" >&2
+        return 2
+    fi
+    selected_revision=$revision selected_config=$current_config
+}
+
+_deployment_build() {
+    local profile pool=- selected_revision= selected_config=
+    local -a missing=()
+    source "$HUB_RELEASE_ROOT/tools/image_build.sh"
+    _deployment_build_inputs
+    image_select_deployment --build
+    mapfile -d '' -t missing < "$run/inputs/image-selection/missing.argv"
+    if [[ -e $run/inputs/image-selection/pool-required ]]; then
+        source "$HUB_RELEASE_ROOT/tools/operator.sh" "$root"
+        pool=$(choose WHEELHOUSE)
+    fi
+
+    if ((${#missing[@]})); then
+        # Close each operation before the next takes the checkout lease.
+        # package_begin verifies committed declarations and the executing pin.
+        for profile in "${missing[@]}"; do
+            operation_finish 0
+            operation_restore_traps
+            printf 'Building %q for deployment %q.\n' "$profile" "$deployment" >&2
+            package_begin build "$root" "$endpoint" "$pool" --profile "$profile"
+            _deployment_compose
+            _deployment_build_inputs
+            image_build_profile "$profile"
+        done
+        operation_finish 0
+        operation_restore_traps
+        _deployment_open
+        _deployment_build_inputs
+        image_select_deployment --build
+        mapfile -d '' -t missing < "$run/inputs/image-selection/missing.argv"
+        if ((${#missing[@]})); then
+            printf 'Deployment %q still lacks current images for %s. Inspect %s/deployment.json before retrying.\n' "$deployment" "${missing[*]}" "${run%.in-progress}.failed" >&2
+            return 2
+        fi
+    fi
+    printf -v operation_success 'All build targets for %q are current on the selected engine.\n' "$deployment"
+}
+
 # Read-only commands:
 #   Select the deployment through its existing Compose callback.
 #   Record config, status or recent logs using the shared command owner.
@@ -129,21 +194,13 @@ deployment_run() {
     local probe wait_seconds=150 deadline
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
-    case "$operation" in up|down|qualify|config|status|logs) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
+    case "$operation" in build|up|down|qualify|config|status|logs) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
     cd -- "$root"
     export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
     source "${HUB_RELEASE_ROOT:?Run through make}/tools/container_operation.sh"
+    _deployment_open
     case "$operation" in
-        up|down) operation_begin --exclusive "$root" deployment "$deployment/$operation" deployment.json ;;
-        qualify) operation_begin --exclusive "$root" inspection "$deployment/$operation" deployment.json ;;
-        *) operation_begin "$root" inspection "$deployment/$operation" deployment.json ;;
-    esac
-    # operation_begin authenticates and retains the pinned SDK for this run.
-    run=$operation_record_run revision=$operation_source_revision
-    export PYTHONPATH=$root:$run/inputs/hub
-    deployment_compose_argv "$root" "$deployment" "$run/inputs/compose.argv"
-    mapfile -d '' -t compose < "$run/inputs/compose.argv"
-    case "$operation" in
+        build) _deployment_build; exit 0 ;;
         config)
             _deployment_client "${compose[@]}" config --format json > "$run/logs/config.json"
             operation_call 'show deployment config' untimed stdio cat -- "$run/logs/config.json"

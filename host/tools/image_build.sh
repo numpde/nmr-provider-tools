@@ -39,7 +39,11 @@ image_select_deployment() {
     image_capture_declaration "$root" || return "$?"
     package_project deployment-profiles "$run" || return "$?"
     image_render_targets "$root" "$run/inputs/image-selection" || return "$?"
-    package_project deployment-image-override "$run"
+    if [[ ${1-} == --build ]]; then
+        operation_read 'inventory deployment images' "${engine[@]}" image ls --all --quiet --no-trunc \
+            > "$run/inputs/image-selection/engine.ids" || return "$?"
+    fi
+    package_project deployment-image-override "$run" "$@"
 }
 
 image_build_run() {
@@ -96,6 +100,8 @@ image_build_run() {
         --set '*.network=none' --set '*.pull=false' --provenance=false \
         --load --metadata-file "$build_stage/scratch/build-result.json" > "$operation_record_run/logs/build.log" 2>&1 || build_status=$?
     if [[ $build_status != 0 ]]; then
+        printf -v operation_diagnostic '%sOffline build of %q failed (status %s). See logs/build.log in the operation record.\n' \
+            "$operation_diagnostic" "$image_profile" "$build_status"
         if "$operation_effect_pending" && "$inference_retirement_confirmed" \
             && package_project failed-build-refs "$operation_record_run" "$image_profile" "${prior_native_groups[@]}" \
                 > "$build_stage/scratch/failed-build.refs" 2> "$operation_record_run/logs/build-reconciliation.log"; then
@@ -143,6 +149,11 @@ image_build_main() {
     [[ $# == 4 ]] || { printf '%s\n' 'Usage: image_build.sh ROOT ENDPOINT PROFILE WHEELHOUSE' >&2; return 2; }
     local checkout_root=$1 engine_endpoint=$2 image_profile=$3 wheel_pool=$4
     package_begin build "$checkout_root" "$engine_endpoint" "$wheel_pool" --profile "$image_profile"
+    image_build_profile "$image_profile"
+}
+
+image_build_profile() {
+    local image_profile=$1
     if [[ -e $package_stage/environment-only ]]; then
         image_environment "$image_profile"
         return

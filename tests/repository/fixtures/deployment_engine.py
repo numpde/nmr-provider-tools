@@ -26,6 +26,9 @@ if port == 'git':
     arguments = arguments[6:]
     sources = json.loads(os.environ['TEST_SOURCES'])
 
+    for name in ('compose/images.yaml', 'hub/release.json'):
+        sources.setdefault(name, (root / name).read_text())
+
     blobs = {
         hashlib.sha1(b'blob ' + str(len(content.encode())).encode() + b'\0' + content.encode()).hexdigest(): (
             name,
@@ -38,9 +41,10 @@ if port == 'git':
         print('040000 tree ' + 'd' * 40 + '\tprovider')
     elif arguments == ['ls-tree', '0' * 40, '--', 'provider/Dockerfile.dockerignore']:
         pass
-    elif arguments == ['ls-tree', '-r', '-z', '0' * 40, '--', 'provider', 'provider/Dockerfile']:
+    elif arguments[:5] == ['ls-tree', '-r', '-z', '0' * 40, '--']:
         for (identity, (name, _content)) in sorted(blobs.items(), key=lambda item: item[1][0]):
-            sys.stdout.buffer.write(f'100644 blob {identity}\t{name}\0'.encode())
+            if any(((name == selected) or name.startswith(selected + '/')) for selected in arguments[5:]):
+                sys.stdout.buffer.write(f'100644 blob {identity}\t{name}\0'.encode())
     else:
         assert arguments[:2] == ['cat-file', 'blob']
         sys.stdout.write(blobs[arguments[2]][1])
@@ -217,9 +221,9 @@ if (args[:2] == ['volume', 'inspect']) and (failure == 'volume'):
 
 if args[0] == 'compose':
     if 'config' in args:
-        declarations = root / 'compose/images.yaml'
+        declarations = next((pathlib.Path(arg) for arg in args if arg.endswith('/compose/images.yaml')), None)
 
-        print((declarations if str(declarations) in args else root / 'rendered.json').read_text())
+        sys.stdout.write((declarations or (root / 'rendered.json')).read_text())
     elif 'ps' in args:
         if failure == 'lost-intent':
             override_path = pathlib.Path(args[args.index('-f') + 1])
@@ -266,8 +270,22 @@ if args[0] == 'compose':
         if failure == 'compose-ack-lost':
             sys.exit(7)
 elif args[:2] == ['buildx', 'bake']:
-    assert '--print' in args
-    requested_profiles = args[args.index('--') + 1 :]
+    if '--metadata-file' in args:
+        profile = args[args.index('-f') + 2]
+        built = {'containerimage.digest': 'sha256:' + hashlib.sha256(profile.encode()).hexdigest()}
+
+        pathlib.Path(args[args.index('--metadata-file') + 1]).write_text(json.dumps({profile: built}))
+        (root / (profile + '.built')).write_text(built['containerimage.digest'])
+        sys.exit(0)
+
+    if '--' in args:
+        requested_profiles = args[args.index('--') + 1 :]
+    else:
+        requested_profiles = [args[-1]]
+
+        if args[-1] == os.environ.get('TEST_REJECT_TARGET'):
+            sys.exit('Bake rejected ' + args[-1])
+
     build_declarations = json.loads(pathlib.Path(args[args.index('-f') + 1]).read_text())['x-build-targets']
 
     bake_targets = {
@@ -279,9 +297,36 @@ elif args[:2] == ['buildx', 'bake']:
 
     print(json.dumps({'target': bake_targets}))
 elif args[:2] == ['image', 'ls']:
+    if '--digests' in args:
+        sys.exit(0)
+
+    match failure:
+        case 'inventory':
+            sys.exit('Image inventory unavailable')
+        case 'invalid-id':
+            sys.stdout.write('truncated-id\n')
+        case 'config-drift':
+            project_path = root / 'rendered.json'
+            project = json.loads(project_path.read_text())
+
+            project['services'].pop('reader', None)
+            project_path.write_text(json.dumps(project))
+        case 'declaration-drift':
+            with (root / 'compose/images.yaml').open('a') as declaration:
+                declaration.write('\n')
+
+    for built in root.glob('*.built'):
+        if (failure == 'lost-image') and (built.stem == 'worker'):
+            continue
+
+        sys.stdout.write(built.read_text() + '\n')
+
     print('sha256:' + 'b' * 64)
     print('sha256:' + 'c' * 64)
 elif args[:2] == ['image', 'inspect']:
+    if args[3] in ('{{.Id}}', '{{json .RepoDigests}}'):
+        sys.stdout.write((args[4] if args[3] == '{{.Id}}' else '[]') + '\n')
+        sys.exit(0)
     for ref in args[4:]:
         identity = (
             ref if ref.startswith('sha256:') else 'sha256:' + ('d' if (root / 'alias-moved').exists() else 'b') * 64
