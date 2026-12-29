@@ -1,0 +1,139 @@
+Enroll one NMR provider
+=======================
+
+Start with one analysis kind and one installation. Write down the Job
+input, one known result, one rejection and the maximum work you will
+accept. Confirm the analysis_kind_ref with the API owner. A new kind
+needs API registration and project access as well as provider code.
+
+Connect the science
+-------------------
+
+For one calculation, follow reference-match-provider from science.py
+through binding.py and process_factory.py to provider.py. For independent
+models, see nmrpeak-mock-provider. Keep the science directly testable.
+Run the complete examples here. Their tests use fixtures from this repo.
+
+Implement one AnalysisSession per Attempt.
+
+    prepare   Validate the verified input and work limits before allocating
+              workers. Bind one handle to the Attempt, generation and input.
+    execute   Consume that exact handle once. Check permission before work.
+              Return the encoded result or a reviewed public failure.
+    retire    Confirm work stopped and release all grants, even if prepare
+              failed partway through. Preserve an uncertain outcome.
+
+Read “Bounded API job services” in packages/provider-core/README.md.
+For one offering see simply2d-repro/containers/provider/main.py and
+application.py. Keep your own limits, scientific contract and resources.
+
+    ConfigurationSnapshot.load     Capture deployment settings once.
+    ProviderClients.from_config    Supply API and outbox client factories.
+    prepare_job_service            Validate limits and policy before startup.
+    JobOffering                    Bind the kind, supervised process host,
+                                   session factory and admitted report size.
+    serve_provider                 Own the lifetime and resource context.
+
+Use a process host for Jobs. The thread demo supports direct calls.
+Let the SDK handle Hello, discovery, claims, observation and handoff.
+Use STOP if losing the host invalidates the service. Use WITHDRAW only
+where the remaining offerings can operate independently.
+
+Create the repository once
+--------------------------
+
+In a new Git repository, set sdk to a trusted nmr-provider-tools checkout,
+device to the acquisition interface, engine to the Docker context and pool
+to an absolute wheel cache directory. Select published host and Wheelhouse
+versions in host_version and tool_version. Ignore /tmp/ in Git.
+
+    make -f "$sdk/hub/bootstrap/tools/hub.mk" REPOSITORY_ROOT="$PWD" \
+        hub/update VERSION="$host_version" NETWORK_INTERFACE="$device"
+
+In the root Makefile, keep help as the default. Use a tab before @awk.
+
+override .DEFAULT_GOAL := help
+override REPOSITORY_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+include $(REPOSITORY_ROOT)/hub/bootstrap/tools/hub.mk
+
+.PHONY: help
+help:
+	@awk -F ':.*## ' '/^[a-z][a-z0-9_./-]*:.*## / { printf "  make %-28s %s\n", $$1, $$2 }' $(foreach path,$(MAKEFILE_LIST),"$(path)")
+
+Generate the Wheelhouse selector from the shell.
+
+    make packages/tool/update VERSION="$tool_version" NETWORK_INTERFACE="$device"
+
+Use x-build-targets and services in compose/images.yaml for the image and
+its x-package. See simply2d-repro for a provider and worker. For the
+shared Python provider target, model supplies top-level Python files and
+containers/provider supplies the application. The entry point is main.py.
+Pin the base and resolver by digest. Pin provider-core[api] and both
+first-party package pages in the environment project. Use the publication
+commit for the provider-core and nmr-diagnostics pages. Example project
+pins and the host tools version are independent choices.
+
+Declare x-test-suites and services in compose/test.yml. Commit the source,
+generated hub tree, Wheelhouse selector and declarations. For a single
+provider profile using published wheels, resolve once.
+
+    make -j1 images/acquire packages/tool packages/lock PROFILE=provider \
+        DOCKER_CONTEXT="$engine" NETWORK_INTERFACE="$device" WHEELHOUSE="$pool"
+
+Review and commit the lock. On this checkout continue at packages/acquire
+in the command below. Use a separate locked environment for each different
+runtime. Extra model artifacts and native dependencies belong to their own
+declared build inputs.
+
+Build a clean checkout
+----------------------
+
+    make -j1 hub/setup images/acquire packages/tool packages/acquire build test \
+        PROFILE=provider TEST_SUITE=provider DOCKER_CONTEXT="$engine" \
+        NETWORK_INTERFACE="$device" WHEELHOUSE="$pool"
+
+Build checks the locked files offline. With unchanged build inputs, repeat
+just the tests.
+
+    make test PROFILE=provider TEST_SUITE=provider DOCKER_CONTEXT="$engine"
+
+Prove the work limit and one over it, a failed preparation followed by
+a good Job, and shutdown with a pending result. A permitted retry must
+preserve the selected bytes. Never repeat science on a lost acknowledgement.
+
+Admit the installation
+----------------------
+
+Set deployment to the directory name under deployments/. The API owner
+adds the principal under nmr-api-v1/nmr_api/provider/managed_providers/.
+Review the entire profile.
+The normal integration/LANE/up workflow creates missing credentials and
+applies enables and disables. Web operates the persistent run profile.
+Coordinate that deployment separately. Credential replacement affects
+the provider set and cannot rotate an existing registration in place.
+
+Grant the provider only its own private signing file, API trust and the
+shared proxy and outbox sockets. Keep credentials out of Git and images.
+Check the mounted file as the runtime user. The signing file must be
+owner-only (0400 or 0600). Configuration must forbid group and other
+writes. Give each installation its own signing credential and lifetime
+directory. The managed catalog provisions one initial credential.
+
+For Compose, compare simply2d-repro's make/deploy.sh and make/deployment.py.
+These select layers and project the offline probes. The shared tools own
+the service lifecycle. Declare actual resource and shutdown limits, mounts
+and the SDK status label. Probe each model, device and input limit that
+can invalidate startup. Use the same settings path for run and validation.
+
+    make qualify DEPLOYMENT="$deployment" DOCKER_CONTEXT="$engine"
+
+Use qualify for a separate offline check. An authorized make up with the
+same arguments repeats admission before changing services. Run it only
+when ready to start consuming Jobs. Inspect make status and make logs
+with those arguments. Check for a new accepted Hello with the intended
+offerings and verify the kind in the target project. An earlier directory
+entry can survive a rejected Hello.
+
+Finish with an authorized synthetic Job. Verify the API terminal state
+and the decoded result against the known answer. Acknowledgement by the
+local outbox leaves API publication to the delivery service.

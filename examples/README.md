@@ -1,5 +1,7 @@
 # Provider examples
 
+[Enroll a provider](enrollment.txt) explains how to connect a scientific call to a Hub Job.
+
 Each provider example is a separate package that uses the installed
 `provider_core` interface. Start with its scientific tests. For the complete
 suite, use this repository's integration workflow. Several tests import

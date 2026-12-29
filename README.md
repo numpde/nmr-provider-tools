@@ -2,6 +2,8 @@
 
 The code here helps NMR providers talk to the API, deliver results and deploy. Each provider brings its own scientific code.
 
+[Enroll a provider](examples/enrollment.txt) covers the first Job, a reproducible build and API registration.
+
 Get `provider_core` and its lock file from [GitHub Releases](https://github.com/numpde/nmr-provider-tools/releases). The [package docs](packages/provider-core/README.md) explain how to use it.
 
 The diagnostic runtime requires Python 3.14 and the exact `nmr-diagnostics`
