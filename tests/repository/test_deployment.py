@@ -69,6 +69,7 @@ deployment.service_probe(rendered, "provider", image, sys.argv[2], [sys.argv[3]]
     deployment_probe native
     deployment_probe config
 }
+export TEST_BUILD_OWNER=$BASHPID
 deployment_run "$root" "$@"
 printf 'unreachable\n' > "$root/after-owner"
 ''')

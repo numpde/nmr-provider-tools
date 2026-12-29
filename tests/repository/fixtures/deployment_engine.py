@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import pathlib
+import signal
 import sys
 import time
 
@@ -301,6 +302,10 @@ elif args[:2] == ['image', 'ls']:
         sys.exit(0)
 
     match failure:
+        case 'cancel-after-reader':
+            if (root / 'reader.built').exists() and not (root / 'cancelled').exists():
+                (root / 'cancelled').touch()
+                os.kill(int(os.environ['TEST_BUILD_OWNER']), signal.SIGTERM)
         case 'inventory':
             sys.exit('Image inventory unavailable')
         case 'invalid-id':

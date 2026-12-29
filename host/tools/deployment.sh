@@ -151,22 +151,22 @@ _deployment_build() {
     if [[ -e $run/inputs/image-selection/pool-required ]]; then
         source "$HUB_RELEASE_ROOT/tools/operator.sh" "$root"
         pool=$(choose WHEELHOUSE)
+        package_resolve_pool "$root" "$pool"
+        pool=$package_pool
     fi
 
     if ((${#missing[@]})); then
         # Close each operation before the next takes the checkout lease.
         # package_begin verifies committed declarations and the executing pin.
         for profile in "${missing[@]}"; do
-            operation_finish 0
-            operation_restore_traps
+            operation_finish 0 handoff
             printf 'Building %q for deployment %q.\n' "$profile" "$deployment" >&2
             package_begin build "$root" "$endpoint" "$pool" --profile "$profile"
             _deployment_compose
             _deployment_build_inputs
             image_build_profile "$profile"
         done
-        operation_finish 0
-        operation_restore_traps
+        operation_finish 0 handoff
         _deployment_open
         _deployment_build_inputs
         image_select_deployment --build

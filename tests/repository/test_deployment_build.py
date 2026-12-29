@@ -28,6 +28,10 @@ class DeploymentBuildTests(unittest.TestCase):
         )
 
         self.fixture.add_missing_builds()
+        self.capture_declaration()
+
+    def capture_declaration(self) -> None:
+        """Expose the fixture's selected declaration as the committed Git blob."""
         declarations = self.fixture.root / 'compose/images.yaml'
         sources = json.loads(self.fixture.environment['TEST_SOURCES'])
         sources['compose/images.yaml'] = declarations.read_text()
@@ -72,11 +76,32 @@ class DeploymentBuildTests(unittest.TestCase):
         }
 
         write_record(declarations, targets)
+        self.capture_declaration()
         refusal = self.fixture.execute()
 
         self.assertNotEqual(0, refusal.returncode)
         self.assertIn('Supply WHEELHOUSE=', refusal.stderr)
         self.assertEqual([], self.built_profiles())
+
+        self.fixture.command.append('WHEELHOUSE=missing-pool')
+        refusal = self.fixture.execute()
+
+        self.assertNotEqual(0, refusal.returncode)
+        self.assertIn('Cannot open missing-pool', refusal.stderr)
+        self.assertEqual([], self.built_profiles())
+
+    def test_stop_during_retirement_preserves_the_first_build_without_starting_the_next(self) -> None:
+        """Deliver SIGTERM after image publication, while automatic retirement owns the engine."""
+        cancelled = self.fixture.execute(TEST_FAILURE='cancel-after-reader')
+
+        self.assertTrue((self.fixture.root / 'cancelled').exists(), cancelled.stderr)
+        self.assertNotEqual(0, cancelled.returncode, cancelled.stderr)
+        self.assertEqual(['reader'], self.built_profiles())
+        self.fixture.reset_commands()
+        retry = self.fixture.execute()
+
+        self.assertEqual(0, retry.returncode, retry.stderr)
+        self.assertEqual(['worker'], self.built_profiles())
 
     def test_missing_engine_output_blocks_success_after_the_last_build(self) -> None:
         """Automatic retirement can discover an absent image before final verification."""

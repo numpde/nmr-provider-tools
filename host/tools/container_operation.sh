@@ -771,16 +771,22 @@ operation_exit() {
     exit "$status"
 }
 
-# Terminal exit adapters call this once and exit with its effective status.
-# Signals stay ignored after return so final reporting cannot interrupt cleanup.
+# Terminal exits ignore signals through final reporting. Between operations
+# remember cancellation until the current result and its cleanup have settled.
 operation_finish() {
-    [[ $# == 1 || ( $# == 2 && $2 == keep-lease ) ]] || return 2
+    [[ $# == 1 || ( $# == 2 && ( $2 == keep-lease || $2 == handoff ) ) ]] || return 2
     local status=$1 failed=false identifier acquisition_receipt public_error public_success= cleanup_status=0 log_limits
     local -a identifiers=()
-    local removal_status=0
+    local removal_status=0 handoff_status=0
     if [[ $status == 0 && ${operation_worker_status-0} != 0 ]]; then status=$operation_worker_status; fi
     trap - EXIT
-    trap '' HUP INT TERM
+    if [[ ${2-} == handoff ]]; then
+        trap 'handoff_status=129' HUP
+        trap 'handoff_status=130' INT
+        trap 'handoff_status=143' TERM
+    else
+        trap '' HUP INT TERM
+    fi
     if "$create_pending" && "$inference_retirement_confirmed" && [[ $inference_cancellation_status != 0 ]]; then
         operation_admit_pending_container true || retain_operation=true
     fi
@@ -959,7 +965,7 @@ operation_finish() {
     fi
     # Publication belongs to the same lease as capture and execution. A new
     # build/deployment must not race the final image record or retained inputs.
-    if "$operation_lease_owned" && "$inference_retirement_confirmed" && [[ ${2-release-lease} == release-lease ]]; then
+    if "$operation_lease_owned" && "$inference_retirement_confirmed" && [[ ${2-} != keep-lease ]]; then
         if image_lifecycle_unlock; then
             operation_lease_owned=false
         else
@@ -978,6 +984,7 @@ operation_finish() {
         controller_native 'automatic image retirement' untimed stdio \
             bash "$operation_tools/image_retirement.sh" "$operation_project_root" \
             "$operation_auto_retire_endpoint" true > "$retirement_log" 2>&1 || retirement_status=$?
+        if [[ $inference_cancellation_status != 0 ]]; then handoff_status=$inference_cancellation_status; fi
         if [[ $retirement_status != 0 ]]; then
             printf -v operation_diagnostic '%s%sAutomatic image retirement did not complete (status %s); the primary operation result is unchanged. See %q.\n' \
                 "$operation_diagnostic" "$inference_diagnostic" "$retirement_status" "$retirement_log"
@@ -996,5 +1003,11 @@ operation_finish() {
         if "$operation_scope" && [[ $status == 0 && $reporting_status != 0 ]]; then status=$reporting_status; fi
     fi
     if "$operation_resources_retired" && "$inference_retirement_confirmed" && ! "$retain_operation"; then operation_active=false; fi
+    if [[ ${2-} == handoff ]]; then
+        operation_restore_traps
+        if [[ $inference_cancellation_status != 0 ]]; then return "$inference_cancellation_status"; fi
+        if [[ $handoff_status != 0 ]]; then return "$handoff_status"; fi
+        if "$operation_active"; then return 2; fi
+    fi
     return "$status"
 }

@@ -25,6 +25,18 @@ package_begin() {
     package_capture "$package_action" "$checkout_root" "$wheel_pool" "$@"
 }
 
+package_resolve_pool() {
+    local package_root=$1 wheel_pool=$2
+    if ! IFS= read -r -d '' package_pool < <(realpath -ze -- "$wheel_pool") || [[ ! -d $package_pool ]]; then
+        printf 'Cannot open %q as a directory. Set WHEELHOUSE to an existing wheel pool and retry.\n' "$wheel_pool" >&2
+        return 2
+    elif [[ $package_pool == / || $package_pool/ == "$package_root/"* || $package_root/ == "$package_pool/"* ||
+            $package_root =~ [[:cntrl:],] || $package_pool =~ [[:cntrl:],] ]]; then
+        printf '%s\n' 'Select WHEELHOUSE outside the checkout and its ancestors. Avoid commas and control characters in both paths.' >&2
+        return 2
+    fi
+}
+
 package_capture() {
     # A domain artifact recipe already owns its operation and lease. Capture its
     # environment here without changing that recipe's identity or final output.
@@ -46,13 +58,8 @@ package_capture() {
     package_project select "$package_root" "$package_run" "$@"
     if [[ $package_action == apply || -e $package_stage/no-python-environment ]]; then
         package_pool=-
-    elif ! IFS= read -r -d '' package_pool < <(realpath -ze -- "$wheel_pool") || [[ ! -d $package_pool ]]; then
-        printf 'Cannot open %q as a directory. Set WHEELHOUSE to an existing wheel pool and retry.\n' "$wheel_pool" >&2
-        return 2
-    elif [[ $package_pool == / || $package_pool/ == "$package_root/"* || $package_root/ == "$package_pool/"* ||
-            $package_root =~ [[:cntrl:],] || $package_pool =~ [[:cntrl:],] ]]; then
-        printf '%s\n' 'Select WHEELHOUSE outside the checkout and its ancestors. Avoid commas and control characters in both paths.' >&2
-        return 2
+    else
+        package_resolve_pool "$package_root" "$wheel_pool" || return "$?"
     fi
     package_project capture "$package_root" "$package_run" "$package_pool" "$package_action"
     if [[ $package_pool == - ]]; then return; fi
