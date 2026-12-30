@@ -976,7 +976,7 @@ operation_finish() {
         fi
     fi
     # Run the existing retirement transaction only after this operation succeeds,
-    # record is terminal and its checkout lease is gone. Its automatic mode
+    # record is terminal and its own descriptor is closed. Its automatic mode
     # treats a busy lease as a deferred cleanup; all other failures are a
     # bounded warning and cannot rewrite this operation's published result.
     if [[ $status == 0 ]] && "$operation_auto_retire_images" && "$operation_resources_retired" \
@@ -986,7 +986,7 @@ operation_finish() {
         operation_auto_retire_images=false
         controller_native 'automatic image retirement' untimed stdio \
             bash "$operation_tools/image_retirement.sh" "$operation_project_root" \
-            "$operation_auto_retire_endpoint" true > "$retirement_log" 2>&1 || retirement_status=$?
+            "$operation_auto_retire_endpoint" true "${deployment_build_fd-}" > "$retirement_log" 2>&1 || retirement_status=$?
         if [[ $inference_cancellation_status != 0 ]]; then handoff_status=$inference_cancellation_status; fi
         if [[ $retirement_status != 0 ]]; then
             printf -v operation_diagnostic '%s%sAutomatic image retirement did not complete (status %s); the primary operation result is unchanged. See %q.\n' \

@@ -128,7 +128,7 @@ _deployment_status() {
 _deployment_open() {
     case "$operation" in
         up|down) operation_begin --exclusive "$root" deployment "$deployment/$operation" deployment.json ;;
-        qualify) operation_begin --exclusive "$root" inspection "$deployment/$operation" deployment.json ;;
+        build|qualify) operation_begin --exclusive "$root" inspection "$deployment/$operation" deployment.json ;;
         *) operation_begin "$root" inspection "$deployment/$operation" deployment.json ;;
     esac
     _deployment_compose
@@ -167,8 +167,9 @@ _deployment_build() {
     fi
 
     if ((${#missing[@]})); then
-        # Close each operation before the next takes the checkout lease.
-        # package_begin verifies committed declarations and the executing pin.
+        # Keep the plan exclusive across per-profile publication and retirement.
+        # Each operation closes its own descriptor and retains its own retry record.
+        exec {deployment_build_fd}<&"$image_lifecycle_fd"
         for profile in "${missing[@]}"; do
             operation_finish 0 handoff
             printf 'Building %q for deployment %q.\n' "$profile" "$deployment" >&2
@@ -179,6 +180,7 @@ _deployment_build() {
         done
         operation_finish 0 handoff
         _deployment_open
+        exec {deployment_build_fd}<&-
         _deployment_build_inputs
         image_select_deployment --build
         mapfile -d '' -t missing < "$run/inputs/image-selection/missing.argv"
@@ -200,7 +202,7 @@ _deployment_build() {
 deployment_run() {
     set -euo pipefail
     umask 077
-    local root operation endpoint deployment run revision
+    local root operation endpoint deployment run revision deployment_build_fd=
     local -a compose=() retirement=() references=() inspected_ids=() startup_probes=()
     local probe wait_seconds=150 deadline
     root=$(cd -- "$1" && pwd)

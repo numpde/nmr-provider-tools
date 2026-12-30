@@ -7,7 +7,7 @@ require_container()
 import json
 import unittest
 
-from hub.work import read_record, write_record
+from hub.work import directory_lease, read_record, write_record
 from tests.repository import test_deployment
 
 
@@ -45,6 +45,27 @@ class DeploymentBuildTests(unittest.TestCase):
         self.assertNotEqual(0, refusal.returncode)
         self.assertIn('Cannot build DEPLOYMENT with PROFILE', refusal.stderr)
         self.assertEqual([], self.fixture.commands())
+
+    def test_competing_build_refuses_before_planning_against_a_busy_checkout(self) -> None:
+        """A second planner must not borrow the checkout between another build's profiles."""
+        retained_runs = set((self.fixture.root / 'tmp').iterdir())
+
+        with directory_lease(self.fixture.root, exclusive=False):
+            refusal = self.fixture.execute()
+
+        self.assertNotEqual(0, refusal.returncode)
+        self.assertIn('exclusive checkout lease', refusal.stderr)
+        self.assertEqual(retained_runs, set((self.fixture.root / 'tmp').iterdir()))
+        self.assertEqual([], self.fixture.commands())
+
+    def test_profile_publication_does_not_expose_the_remaining_plan_to_a_second_builder(self) -> None:
+        """Try a competing lock just before each acquisition between profiles."""
+        (self.fixture.root / 'bin/flock').symlink_to(test_deployment.ROOT / 'tests/repository/fixtures/deployment_engine.py')
+        result = self.fixture.execute()
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual({'busy'}, set((self.fixture.root / 'contender').read_text().splitlines()))
+        self.assertEqual(['reader', 'worker'], self.built_profiles())
 
     def test_inventory_failure_and_drift_cannot_authorize_a_build(self) -> None:
         """Refuse uncertain observations and changed inputs before Bake can mutate the engine."""

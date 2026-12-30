@@ -60,7 +60,7 @@ image_retirement_run() {
     set -euo pipefail
     umask 077
     local retirement_root=$1 endpoint=$2 automatic=${3-false} begin_status identifier reference target_index eligible_index removal_status removal_cancellation eligible
-    local retirement_run retirement_image_present
+    local retirement_run retirement_image_present deployment_build_fd=${4-}
     local -a identifiers=() candidates=() eligible_targets=()
     export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
     source "$retirement_tools/container_operation.sh"

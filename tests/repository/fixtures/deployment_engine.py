@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """External command outcomes for the deployment lifecycle tests."""
 
+import fcntl
 import hashlib
 import json
 import os
@@ -11,6 +12,25 @@ import time
 
 root = pathlib.Path(os.environ['TEST_ROOT'])
 port = pathlib.Path(sys.argv[0]).name
+
+if port == 'flock':
+    # Attempt an independent lock before the real retirement or next profile
+    # takes its descriptor. An unlocked checkout here permits a stale plan.
+    if (root / 'reader.built').exists() and not (root / 'worker.built').exists():
+        competing_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+
+        try:
+            fcntl.flock(competing_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            outcome = 'acquired'
+        except BlockingIOError:
+            outcome = 'busy'
+        finally:
+            os.close(competing_fd)
+
+        with (root / 'contender').open('a') as observations:
+            print(outcome, file=observations)
+
+    os.execv('/usr/bin/flock', ['flock', *sys.argv[1:]])
 
 if port == 'git':
     arguments = sys.argv[1:]
