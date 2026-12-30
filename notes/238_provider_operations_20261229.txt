@@ -1698,6 +1698,12 @@ main include scientific choices. Neither number is a deletion estimate.
 For scale, the host deployment, intent and status modules and deployment
 shell total 2425 lines. None needs a provider name to select behavior.
 
+Of the 239 lines, 86 call ArgumentParser, add_subparsers, add_parser,
+add_argument or parse_args. Count each physical line in those calls
+once. In table order the counts are 4, 11, 11, 4, 22, 17 and 17.
+Nine test files in five repositories reference the adapter directly.
+Keep the grant, capacity, identity and model tests when moving dispatch.
+
 Replayed all 17 ordinary overlays and the seven actual Compose argument
 vectors. Five use inference and provider layers. NMRPeak and SECS use
 the provider layout alone even though an inference file exists. The
@@ -1752,13 +1758,18 @@ Ruffer reported 308 findings over the three whole files, including
 existing service_probe complexity, names, spacing and exception style.
 No prototype code or pin was promoted.
 
-The narrow next step is to remove repeated argument parsing. Let an
-explicitly selected provider function supply the domain checks. The
-existing host can pass it the rendered deployment, admitted images
-and output directory. Test both a simple provider and a provider with
-capacity admission before adding a new public interface. Share Compose
-ordering independently of admission. Preserve the actual product tests
-and ensure a missing custom adapter cannot select a permissive default.
+The narrow next step is to remove repeated argument parsing. Try the
+existing startup-probes planning call. It already has the rendered
+deployment and access to the verified image facts before deployment_admit.
+An explicitly selected provider function could prepare its configuration
+probe there, saving one Python invocation. Select the required roles
+explicitly. The startup digest planner only selects roles with paths
+to hash. Its restricted environment and grants are unsuitable for
+application checks. Keep the probes separate and preserve their order.
+
+Test Simply2D and a provider with capacity admission before adding a
+public interface. Share Compose ordering independently of admission.
+A missing custom adapter must still fail closed.
 
 Final review of the maintained changes
 
