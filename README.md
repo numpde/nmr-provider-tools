@@ -429,10 +429,15 @@ reuse one build. Supply `WHEELHOUSE` only when a missing profile needs
 packages. Acquisition stays explicit. For a single image, use `PROFILE`
 instead of `DEPLOYMENT`.
 
-Keep the checkout stable through the command. Each successful build keeps
-its own evidence. Correct a failure and repeat the same command to reuse
-current results. A final inspection checks all selected profiles before
-success. Building never starts or drains services.
+Keep the checkout stable through the command. The deployment build holds
+one exclusive checkout lease from selection through final inspection.
+If another operation holds the lease, let it finish and retry. Each
+successful profile keeps its own evidence and can be reused on retry.
+Building never starts or drains services.
+
+For a failed solve, read the operation's `logs/build.log`. When the host
+can check Buildx history, `logs/build-reconciliation.log` records why
+completion remains uncertain. Keep inputs until all dependent solves stop.
 
 Provider checkouts use `make status DEPLOYMENT=<name> DOCKER_CONTEXT=<context>`
 for a structured, read-only operational report. The shared owner joins exact
@@ -517,8 +522,10 @@ Commit public deployment settings before `make qualify` or `make up`.
 Both commands probe the committed provider configuration directory and
 checkout-backed Compose configs from a private, content-addressed copy in
 `${XDG_DATA_HOME:-$HOME/.local/share}/hub/configurations/`. Keep credentials
-and local CA files in their separate grants. Uncommitted settings or extra
-files in that directory stop admission before any service is drained.
+and local CA files in their separate grants. The provider status label
+must point to the same file as the launcher's `--config` or `run` argument.
+A mismatch, uncommitted settings or extra files in that directory stop
+admission before any service is drained.
 
 After the first successful `up` with this tooling, pulling changes leaves
 those mounts unchanged, including on container restart. To roll back, restore
@@ -526,6 +533,14 @@ the previous settings in Git and repeat `make up`. Retain the snapshot store
 while containers reference it. Identical settings reuse the same files.
 After a partial Compose failure inspect `make status` before retrying or
 restoring the previous revision. Compose can replace services individually.
+
+The store retains each distinct generation, including settings staged by
+qualification. Age alone cannot tell whether a stopped container needs it.
+If admission reports damaged settings, pause deployments sharing the store.
+Check mounts of running and stopped containers on every engine using it.
+Drain affected deployments with `make down`. Once nothing references that
+generation, move only its named directory aside for diagnosis. Run
+`make qualify` to recreate it from Git, then `make up` and `make status`.
 
 Startup identities run offline under the service's ordinary UID and file grants;
 they retain hashes, never credential contents. The configuration snapshot owns
