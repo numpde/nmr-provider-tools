@@ -18,7 +18,7 @@ from tools.container_guard import require_container
 require_container()
 
 from hub import image_build, image_identity, image_retirement, work  # ruffer: ignore[ruff-E402] -- Container admission.
-from tests.repository.fixtures.hub import issued_hub  # ruffer: ignore[ruff-E402] -- Container admission.
+from tests.repository.fixtures.hub import issued_hub, observe_report_lease  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
 
@@ -796,6 +796,8 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                 }
             )
 
+            report_lock = observe_report_lease(process_environment)
+
             retirement_process = subprocess.run(  # ruffer: ignore[ruff-S603] -- Fixed Bash recipe and paths belong to this private fixture.
                 [
                     '/bin/bash',
@@ -828,6 +830,7 @@ exec bash "$@"
                     self.addCleanup(shutil.rmtree, retained_path, ignore_errors=True)
 
             self.assertEqual(expected_exit_status, retirement_process.returncode, msg=retirement_process.stderr)
+            self.assertEqual('0\n', report_lock.read_text(), retirement_process.stderr)
 
             if expected_exit_status == 0:
                 self.assertRegex(retirement_process.stdout, r'[^\n]\n\Z')

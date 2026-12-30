@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from hub.image_build import capture_contexts
 from hub.work import allocate_run, publish_images, read_record, write_record
-from tests.repository.fixtures.hub import issued_hub
+from tests.repository.fixtures.hub import issued_hub, observe_report_lease
 
 ROOT = Path(__file__).resolve().parents[2]
 PROVIDER_ID = '1' * 64
@@ -792,6 +792,8 @@ printf 'unreachable\n' > "$root/after-owner"
             os.close(descriptor)
 
     def test_repeated_cancellation_waits_for_child_cleanup_and_keeps_lease(self):
+        report_lock = observe_report_lease(self.environment)
+
         with subprocess.Popen(
             self.command,
             cwd=self.root,
@@ -825,6 +827,7 @@ printf 'unreachable\n' > "$root/after-owner"
                 (_, diagnostics) = process.communicate(timeout=10)
 
             self.assertIn(process.returncode, (129, 130, 143), diagnostics)
+            self.assertEqual('0\n', report_lock.read_text(), diagnostics)
 
         run = self.run_directory()
 

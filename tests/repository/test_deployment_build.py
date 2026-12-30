@@ -9,6 +9,7 @@ import unittest
 
 from hub.work import directory_lease, read_record, write_record
 from tests.repository import test_deployment
+from tests.repository.fixtures.hub import observe_report_lease
 
 
 class DeploymentBuildTests(unittest.TestCase):
@@ -61,10 +62,15 @@ class DeploymentBuildTests(unittest.TestCase):
     def test_profile_publication_does_not_expose_the_remaining_plan_to_a_second_builder(self) -> None:
         """Try a competing lock just before each acquisition between profiles."""
         (self.fixture.root / 'bin/flock').symlink_to(test_deployment.ROOT / 'tests/repository/fixtures/deployment_engine.py')
+        report_lock = observe_report_lease(self.fixture.environment)
         result = self.fixture.execute()
 
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual({'busy'}, set((self.fixture.root / 'contender').read_text().splitlines()))
+        (*handoffs, final_report) = report_lock.read_text().splitlines()
+
+        self.assertEqual({'1'}, set(handoffs))
+        self.assertEqual('0', final_report)
         self.assertEqual(['reader', 'worker'], self.built_profiles())
         retirements = (self.fixture.root / 'tmp').glob('*_retire/retirement.json')
 

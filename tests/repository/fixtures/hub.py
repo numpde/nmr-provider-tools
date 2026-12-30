@@ -3,15 +3,28 @@
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
-import subprocess
 
 from acquisition_tool.source_update import verify
 from hub.work import directory_lease
 from tests.repository.test_acquisition_bundle import AcquisitionBundleTests
+
+
+def observe_report_lease(caller_environment: dict[str, str]) -> Path:
+    """Observe a fresh checkout lock attempt before the owner can exit."""
+    observer_directory = Path(caller_environment['XDG_DATA_HOME']) / 'report-observer'
+
+    observer_directory.mkdir()
+    (observer_directory / 'python3').symlink_to(Path(__file__).with_name('report-lease.sh'))
+    caller_environment['PATH'] = str(observer_directory) + os.pathsep + caller_environment['PATH']
+    caller_environment['FIXTURE_PYTHON'] = sys.executable
+
+    return observer_directory / 'lock-status'
 
 
 def issued_hub(test_case: unittest.TestCase, checkout_root: Path) -> dict[str, str]:

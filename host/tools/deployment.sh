@@ -207,11 +207,13 @@ _deployment_build() {
 deployment_run() {
     set -euo pipefail
     umask 077
-    local root operation endpoint deployment run revision image_lifecycle_fd=
+    local root operation endpoint deployment run revision
     local -a compose=() retirement=() references=() inspected_ids=() startup_probes=()
     local probe wait_seconds=150 deadline
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
+    # The operation's EXIT trap can outlive this function on error.
+    unset image_lifecycle_fd
     case "$operation" in build|up|down|qualify|config|status|logs) ;; *) printf 'Unknown deployment operation: %s\n' "$operation" >&2; exit 2 ;; esac
     cd -- "$root"
     export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint

@@ -27,6 +27,6 @@ image_lifecycle_lock() {
 }
 
 image_lifecycle_unlock() {
-    exec {image_lifecycle_fd}<&-
+    exec {image_lifecycle_fd}<&- || return "$?"
     unset image_lifecycle_fd image_lifecycle_mode
 }

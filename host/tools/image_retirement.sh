@@ -115,8 +115,10 @@ image_retirement_run() {
     set -euo pipefail
     umask 077
     local retirement_root=$1 endpoint=$2 automatic=${3-false} begin_status final_inventory
-    local retirement_run image_lifecycle_fd=${4-}
+    local retirement_run
     local -a identifiers=()
+    # Keep the lease available to EXIT after a failed command unwinds this function.
+    image_lifecycle_fd=${4-}
     export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
     source "$retirement_tools/container_operation.sh"
     # Do not wrap the complete function in if/||: that disables failure exit.
