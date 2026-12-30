@@ -72,9 +72,16 @@ class DeploymentImageBindingTests(unittest.TestCase):
         image_build.main(['deployment-inspection-facts', str(self.run), str(self.output), *self.references])
 
     def test_reordered_and_repeated_observations_bind_shared_images_without_adding_roles(self):
+        self.geometry['user'] = '1000:1001'
+
         self.request()
         self.bind([self.provider, self.geometry, self.geometry])
         images = observed_service_images(self.rendered, ('smiles', 'provider', 'reader'), image_facts_path=self.output)
+
+        self.assertEqual(
+            ['1000:1001', '65532:65532', '1000:1001', ''],
+            (self.inputs / 'image-users.argv').read_text().split('\0'),
+        )
 
         self.assertEqual(['smiles', 'provider', 'reader'], list(images))
         self.assertEqual(self.geometry, images['reader'])

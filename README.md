@@ -497,7 +497,13 @@ operation directory. It includes Docker errors such as missing device grants.
 These can occur before a container produces any `logs/worker-N/` output.
 Keep the inputs and logs private. For source capacity checks the host
 records the request under `inputs/` and sends it to the isolated worker
-on standard input. The request can contain provider configuration.
+on standard input. The request can contain provider configuration. Each
+capacity image must declare a non-root numeric UID and GID. The host uses
+the identity from that image's verified inspection.
+
+Keep each offline probe's stdout and stderr below 256 KiB apiece. At the
+limit the host refuses admission because it cannot confirm complete output.
+This capture budget is separate from the retained Docker worker logs.
 
 To drain one provider, run `make down DEPLOYMENT=<name> DOCKER_CONTEXT=<context>`
 in its checkout. A replacement through `make up` drains it automatically.

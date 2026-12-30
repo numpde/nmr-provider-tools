@@ -597,7 +597,7 @@ printf 'unreachable\n' > "$root/after-owner"
         (self.root / 'Makefile').write_text('REPOSITORY_ROOT := $(CURDIR)\n'
             'include hub/bootstrap/tools/hub.mk\n')
 
-        qualification = self.execute(TEST_CONTAINERS=f'{PROVIDER_ID}\n', TEST_MOVE_ALIAS='1')
+        qualification = self.execute(TEST_CONTAINERS=f'{PROVIDER_ID}\n', TEST_MOVE_ALIAS='1', TEST_IMAGE_USER='1000:1001')
 
         self.assertEqual(0, qualification.returncode, msg=qualification.stderr)
         self.assertEqual(['projection', 'native', 'config'], (self.root / 'probes').read_text().splitlines())
@@ -617,7 +617,7 @@ printf 'unreachable\n' > "$root/after-owner"
             self.assertIn(qualification_run.name + '.in-progress', worker[worker.index('--label') + 1])
             self.assertIn(self.published_image, worker)
             self.assertEqual('none', worker[worker.index('--network') + 1])
-            self.assertEqual('65532:65532', worker[worker.index('--user') + 1])
+            self.assertEqual('1000:1001', worker[worker.index('--user') + 1])
 
         self.assertIn(f'type=bind,src={admitted},dst=/config.toml,readonly', workers[2])
 
@@ -647,6 +647,32 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertTrue(receipt['admitted'])
         self.assertFalse(receipt['mutation_attempted'])
         self.assertFalse((qualification_run / 'inputs/intent.override.json').exists())
+
+    def test_capacity_refuses_privileged_image_users_before_worker_creation(self) -> None:
+        """A non-root UID alone does not exclude root group membership."""
+
+        for image_user in ('0:1000', '1000:0'):
+            with self.subTest(image_user=image_user):
+                admission_result = self.execute(TEST_IMAGE_USER=image_user)
+
+                self.assertNotEqual(0, admission_result.returncode)
+                self.assertIn('non-root numeric UID:GID', admission_result.stderr)
+                self.assertFalse(any(('create' in engine_call) for engine_call in self.commands()))
+
+    def test_truncated_probe_output_cannot_admit_services_even_when_attachment_succeeds(self) -> None:
+        """A successful client exit can hide a short write to either file."""
+
+        for (probe_name, output_stream) in (('projection', 'stdout'), ('config', 'stderr')):
+            with self.subTest(probe_name=probe_name, output_stream=output_stream):
+                admission_result = self.execute(TEST_FAILURE=f'excess-{output_stream}')
+                probe_log = f'logs/{probe_name}.{output_stream}'
+
+                self.assertNotEqual(0, admission_result.returncode)
+                self.assertIn(probe_log, admission_result.stderr)
+                self.assertIn('256 KiB', admission_result.stderr)
+                self.assertEqual(256 * 1024, (self.run_directory() / probe_log).stat().st_size)
+                self.assertFalse(any((('up' in engine_call) or ('stop' in engine_call)) for engine_call in self.commands()))
+                self.assertFalse(any((self.root / 'engine-workers').glob('*.json')))
 
     def test_failed_capacity_or_config_never_reaches_inventory_or_mutation(self) -> None:
         self.enable_declared_recovery()

@@ -419,13 +419,18 @@ operation_attach() {
 }
 
 operation_run() {
-    local monitor_array= input_descriptor=
-    while [[ ${1-} == --monitor || ${1-} == --stdin ]]; do
-        if [[ $1 == --monitor ]]; then monitor_array=$2; else input_descriptor=$2; fi
+    local monitor_array= input_descriptor= output_blocks=
+    while true; do
+        case ${1-} in
+            --monitor) monitor_array=$2 ;;
+            --stdin) input_descriptor=$2 ;;
+            --output-blocks) output_blocks=$2 ;;
+            *) break ;;
+        esac
         shift 2
     done
-    if [[ -n $input_descriptor && -n $monitor_array ]]; then
-        printf '%s\n' 'Streamed input and a scientific monitor are separate operation worker modes.' >&2
+    if [[ -n $monitor_array && ( -n $input_descriptor || -n $output_blocks ) ]]; then
+        printf '%s\n' 'Streamed input or file capture cannot share a scientific monitor.' >&2
         return 2
     fi
     local budget=$1 status=0 capture_status=0
@@ -486,13 +491,16 @@ operation_run() {
             exit "$status"
         ' bash "$operation_container" "${#monitor_command[@]}" "${monitor_command[@]}" \
             "${engine[@]}" start --attach "$operation_container" || status=$?
-    elif [[ -n $input_descriptor ]]; then
-        # The caller explicitly lends its already-open input descriptor. The
-        # native owner still owns attachment cancellation and the complete group.
-        operation_call 'streamed container attachment' "$budget" stdio bash -c '
-            descriptor=$1; shift
-            exec "$@" <&"$descriptor"
-        ' bash "$input_descriptor" "${engine[@]}" start --attach --interactive "$operation_container" || status=$?
+    elif [[ -n $input_descriptor || -n $output_blocks ]]; then
+        # Apply the file limit only to the client attached to this worker.
+        # The operation owner and Docker log collection retain their own limits.
+        operation_call 'container attachment' "$budget" stdio bash -eu -c '
+            descriptor=$1; blocks=$2; shift 2
+            if [[ -n $blocks ]]; then ulimit -f "$blocks"; fi
+            if [[ -n $descriptor ]]; then exec 0<&"$descriptor"; fi
+            exec "$@"
+        ' bash "$input_descriptor" "$output_blocks" "${engine[@]}" start --attach \
+            ${input_descriptor:+--interactive} "$operation_container" || status=$?
     else
         operation_call 'container attachment' "$budget" stdio "${engine[@]}" start --attach "$operation_container" || status=$?
     fi

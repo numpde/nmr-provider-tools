@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """External command outcomes for the deployment lifecycle tests."""
 
+import errno
 import fcntl
 import hashlib
 import json
@@ -204,6 +205,19 @@ elif args[0] == 'start':
 
     path.write_text(json.dumps(record))
 
+    if (failure, name) in (('excess-stdout', 'projection'), ('excess-stderr', 'config')):
+        # A client can discard a write error and still report a successful worker.
+        output_descriptor = 1 if failure == 'excess-stdout' else 2
+
+        try:
+            for _ in range(65):
+                os.write(output_descriptor, b'x' * 4096)
+        except OSError as write_error:
+            if not (write_error.errno == errno.EFBIG):
+                raise
+
+        sys.exit(0)
+
     if (failure == 'null') and (name == 'projection'):
         print('null')
     elif name == 'projection':
@@ -404,7 +418,7 @@ elif args[:2] == ['image', 'inspect']:
         if args[3].startswith('{"Id":'):
             print(json.dumps({'Id': identity, 'Labels': {}, 'RepoTags': ['provider:fixture'], 'RepoDigests': []}))
         else:
-            print(json.dumps({'id': identity, 'user': '65532:65532'}))
+            print(json.dumps({'id': identity, 'user': os.environ.get('TEST_IMAGE_USER', '65532:65532')}))
 elif args[0] == 'stop':
     (root / 'provider.stopped').touch()
 

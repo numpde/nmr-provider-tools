@@ -1784,6 +1784,16 @@ def _deployment_inspection_facts(operation_run: Path, output: Path, references: 
                     f'Engine observations must match the admitted role before probing.'
                 )
 
+    # Keep one user per requested ID, including repeats, in request order.
+    # The engine may return observations in any order.
+    artifacts.write_arguments(
+        inputs / 'image-users.argv',
+        [
+            (observed_images[image_id].get('user') or '')
+            for image_id in expected_images
+        ],
+    )
+
     write_record(output, images_by_reference)
 
 

@@ -30,7 +30,7 @@ deployment_volumes() {
 }
 
 deployment_probe() {
-    local name=$1 user probe_status
+    local name=$1 user probe_status=0
     local prefix="$run/inputs/$name"
     local -a images=() options=() grants=() application=() volumes=()
     mapfile -d '' -t images < "$prefix.image"
@@ -54,9 +54,11 @@ deployment_probe() {
         return 2
     fi
     if [[ ${#options[@]} == 1 && ${options[0]} == --stdin ]]; then
-        # Capacity probes need only the input stream. Use the scientific
-        # image's unprivileged user without granting the host file owner.
-        user=65532:65532
+        user=${inspected_users[index]-}
+        if [[ ! $user =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]]; then
+            printf 'Cannot run capacity probe %q. Declare a non-root numeric UID:GID in image %q.\n' "$name" "${images[0]}" >&2
+            return 2
+        fi
     elif [[ ${#options[@]} == 2 && ${options[0]} == --container-user && ${options[1]} =~ ^[0-9]+:[0-9]+$ ]]; then
         user=${options[1]}
     else
@@ -68,19 +70,31 @@ deployment_probe() {
     fi
     # One operation owns worker creation, attachment, logs and retirement.
     # This preserves the projected offline grants without another worker scope.
-    set -- untimed --pull never --network none --user "$user" "${grants[@]}" "$probe_image" "${application[@]}"
+    # Divide a separate capture allowance equally between workers and streams.
+    local output_blocks=$((operation_log_limit_bytes / operation_worker_limit / 2 / 1024))
+    local output_prefix=$run/logs/$name
+    set -- --output-blocks "$output_blocks" untimed --pull never --network none \
+        --user "$user" "${grants[@]}" "$probe_image" "${application[@]}"
     if [[ ${options[0]} == --stdin ]]; then
         operation_run --stdin 3 "$@" 3< "$prefix.json"
     else
         operation_run "$@"
-    fi > "$run/logs/$name.stdout" 2> "$run/logs/$name.stderr" || {
-        # Return after restoring stderr so the EXIT trap reports the final
-        # operation directory to the operator, outside the private probe log.
-        probe_status=$?
+    fi > "$output_prefix.stdout" 2> "$output_prefix.stderr" || probe_status=$?
+
+    # Some clients ignore failed writes. Never admit a potentially partial reply.
+    local channel size
+    for channel in stdout stderr; do
+        if ! size=$(stat -c %s -- "$output_prefix.$channel") || ((size >= output_blocks * 1024)); then
+            printf -v operation_diagnostic '%sCannot confirm complete logs/%q.%s below the %s KiB probe limit.\n' \
+                "$operation_diagnostic" "$name" "$channel" "$output_blocks"
+            if [[ $probe_status == 0 ]]; then probe_status=2; fi
+        fi
+    done
+    if [[ $probe_status != 0 ]]; then
         printf -v operation_diagnostic '%sDeployment probe %q failed with status %s. See logs/%q.stderr.\n' \
             "$operation_diagnostic" "$name" "$probe_status" "$name"
         return "$probe_status"
-    }
+    fi
 }
 
 _deployment_client() {
@@ -217,7 +231,7 @@ deployment_run() {
     set -euo pipefail
     umask 077
     local root operation endpoint deployment run revision
-    local -a compose=() retirement=() references=() inspected_ids=() startup_probes=()
+    local -a compose=() retirement=() references=() inspected_ids=() inspected_users=() startup_probes=()
     local probe wait_seconds=150 deadline
     root=$(cd -- "$1" && pwd)
     operation=$2 endpoint=$3 deployment=$4
@@ -254,6 +268,7 @@ deployment_run() {
         mapfile -d '' -t references < "$run/inputs/deployment-images.argv"
         deployment_images "$run/inputs/image-facts.json" "${references[@]}"
         mapfile -d '' -t inspected_ids < "$run/inputs/image-facts.json.argv"
+        mapfile -d '' -t inspected_users < "$run/inputs/image-users.argv"
         _deployment_intent startup-probes --root "$root" --probe-directory "$operation_directory"
         deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
         mapfile -d '' -t startup_probes < "$run/inputs/startup-probes.argv"
