@@ -1865,3 +1865,160 @@ running containers. Its active list was empty and individual inspection
 showed 29 exited, all with automatic restart disabled. The latest exit
 among those retained containers predated these trials. The aggregate
 counter alone cannot establish that any service is running.
+
+Deployment planning and capacity admission, 2026-12-30, second session
+
+Starting source
+    nmr-provider-tools 995cf225
+    Simply2D 043503e  MolDeTr a216075  SECS 21cf2a7  NMRNet++ d8b1bce
+    NMRPeak 08a7cc6   Magnet b13dd24   ChefNMR2 aa0cada
+
+The deployment host and the SDK installed in the images are independently
+pinned. The local host trials used temporary, unpublished bundles. The
+images retained provider-core 0.17.66. Do not select a release by one of
+the version numbers used in these trials.
+
+Criteria
+
+Two readers challenged the criteria before code review. Count what the
+provider author, operator and troubleshooter must learn and do, including
+the cost of tests, documentation and rollback. Require admission on the
+actual selected IDs and grants before changes and preserve each scientific
+check. Refuse ambiguous ownership, missing policy and partial results.
+Check recovery, including lost acknowledgements, evidence and redaction.
+Separate local resource use, portability, application qualification and
+installation evidence. Compare simple alternatives with the same controls.
+
+Private trials
+
+On the local rootless science engine, create a private project and local
+data directory per provider. Use only declared read-only local scientific
+assets, synthetic grants, no devices, network or restart, and a private
+Unix socket with a TLS fixture serving empty work queues. Use separate
+image tags. Record the original service graph and check the rendered
+mounts and lifecycle policy before starting anything.
+
+First run make build and make qualify with the existing pins. All seven
+passed. For each host trial run make build for backend and acquisition-
+bootstrap and make publish/prepare in a clone without a remote. Verify the
+bundle and manifest hashes, import with make hub/import, update the local
+bootstrap, run make hub/verify and check every installed payload hash.
+
+Compare make config and make qualify with the original and trial adapters
+on the same host bundle in the order old, trial, trial, old. Count client
+commands by verb and Python planning invocations by phase. Match the Git
+revision and pin for each record, require every worker and capture status
+to succeed, and compare the Compose arguments, image selection and facts,
+grants, probe requests, startup plans and outputs. Normalize private run
+and scratch paths. Fresh staged files can change a generation-dependent
+startup digest. Require exact equality separately on stable active files.
+
+First design review
+
+                                      Python entry   Shell callbacks
+    Host source in local trial         fa7d0234       fe935b40
+    Structure and ownership               7              6
+    Admission and generality              8              8
+    Operational reliability               5              5
+    Cost and portability                  6              6
+    Failure evidence and privacy          6              6
+    Qualification and adoption            6              5
+
+Simply2D, MolDeTr, SECS and NMRNet++ matched in the successful comparisons.
+Each saved one or two Python starts. Neither changed Docker work. The new
+entry added a second way to enroll. The alternative repeated shell calls,
+file conventions and optional flags. Accepted both concerns. Successful
+qualification also left fault behavior, rollback and adoption unproved.
+Neither prototype was merged.
+
+Capacity transport
+
+While counting calls, two private request files stood out. Binding each
+file required a worker to establish host ownership. Both applications and
+the installed native reader can read /dev/stdin as their last argument.
+Use the existing supervised input descriptor. Keep the 0600 request in
+the private operation and grant no request file to the worker. Other
+operations that really need filesystem ownership keep their mapping.
+
+    Shared source d99f5563    MolDeTr test daa4e80    SECS test 75ccf50
+    Local transport trial 49fd3be9 compared with fa7d0234
+    Both trials used the original application adapters.
+
+                          Docker calls   creates   info    elapsed ms
+    MolDeTr file               97           6       42     10862  14363
+            stdin              35           4        0      9489  10945
+    SECS    file              111           8       42     14399  15328
+            stdin              49           6        0     10150  10226
+
+All 38 MolDeTr and 52 SECS compared records matched after accounting for
+the transport change and ordinary normalization. Timings are two local
+samples under varying load. The difference of 62 Docker client calls is
+repeatable here. It includes two fewer worker creations per qualification.
+
+Faults exposed the operation exit handler reporting into a private file.
+After restoring stderr before return, all 18 refused cases pointed to
+the final failed run. Tested cut, empty and malformed requests at both
+stages, false projection, false native result and numeric 1 in place of
+true, for each application. Four positive cases covered explicit null
+and large configurations. SECS accepted 65536 bytes and correctly refused
+the larger MolDeTr case. No service changes. Inspected both created
+workers per application for isolation, image, non-root user, resource and
+log settings. The original and trial bundles passed the changed provider
+tests. The 22 projection and 33 lifecycle tests passed.
+
+Ruffer checked seven changed paths, 790 original findings and 787 after
+corrections, with no added finding by rule and message. The large
+service_probe function, existing broad variable names, annotations and
+test style account for much of the remaining review. The transport does
+not change the general translation of Compose settings.
+
+Third design review, local source cf02db44, package issuer 651a9e88
+
+    Structure and ownership          7.5    Cost and portability      7
+    Admission and generality         8      Failure evidence          7
+    Operational reliability          8      Qualification/adoption    7
+
+This pilot kept one shell entry per checkout. A layout selector activated
+the common Compose call and a Python prepare function. Domain admission
+remained in the shell callback. The adapters shrank from 961 to 593 lines
+with 79 net host lines beyond the transport. This excludes migrating the
+provider tests and the remaining work to teach the new interface.
+
+    Provider     Docker calls    Planners before / after    Records
+    Simply2D          21                 3 / 2                 22
+    MolDeTr           35                 6 / 4                 38
+    SECS              49                 6 / 4                 52
+    NMRNet++          49                 3 / 2                 50
+    NMRPeak           37                 3 / 2                 36
+    Magnet            49                 4 / 3                 50
+    ChefNMR2          21                 3 / 2                 22
+
+All compared records and Docker call sequences matched. No consistent
+timing gain. On each project run up and status on the original adapter,
+switch to the trial, repeat, then switch back. Require exact container
+IDs, start times, images, SDK identities and active startup digests at
+each step. All 20 services and nine startup digests matched. Each
+provider announced offerings and withdrew on down. Remove only private
+trial resources and check for residue.
+
+Fourteen provider-specific refusals covered excess capabilities, privileged
+mode, malformed identity, writable mounts, different geometry images,
+contract mismatches, architecture, checkpoints, devices and mode selection.
+Discarded three early results caused by changing a secondary render. The
+rerun rejected the intended inputs. Seven adapter faults on Simply2D also
+refused before creating workers, including the old host and missing hooks.
+The old host misread the layout switch as a directory. Five provider
+suites still called helpers removed by the trial. The local host and
+adapter transition requires more work despite the successful activations.
+
+The panel correctly separated planning costs from transport savings,
+questioned the fixed capacity identity and direct output limits, and
+requested interruption during delivery. With the maintained transport,
+interrupted MolDeTr after create before attachment and with only 12 input
+bytes delivered to a running worker. Both retained exit 143 and worker
+logs, removed exactly one worker and passed a fresh qualification on
+the same request. The host shell and Python planner came from the same
+verified bundle. No cross-version sharing of transient probe files.
+
+The full local repository suite on d99f5563 passed all 796 tests with
+privacy checks enabled.
