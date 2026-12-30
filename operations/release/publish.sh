@@ -165,39 +165,9 @@ source "$sdk_tools/container_operation.sh"
 operation_begin --exclusive --host "$root" release-publish "$package" release.json
 scratch=$operation_record_run/inputs/publication
 mkdir -m 700 -- "$scratch"
-# Retain the exact reviewed bytes and remote receipts under the ordinary lane.
-mkdir -m 700 -- "$scratch/assets"
-for name in "${names[@]}"; do
-    operation_call 'capture qualified artifact' 30 stdio cp --no-dereference -- "$publication_inputs/artifacts/$name" "$scratch/assets/$name"
-    [[ -f $scratch/assets/$name && ! -L $scratch/assets/$name ]] || fail 'Every release artifact must be a regular file without a link.'
-done
-for name in release-build.log release-test.log release-notes.md; do
-    operation_call 'capture release evidence' 30 stdio cp --no-dereference -- "$publication_inputs/$name" "$scratch/$name"
-    [[ -f $scratch/$name && ! -L $scratch/$name ]] || fail 'Release logs and authored notes must be regular files without links.'
-done
-cmp -s -- "${notes[0]}" "$scratch/release-notes.md" || fail 'Prepared release prose differs from the committed authored note; prepare the intended source again.'
-[[ $(python3 -I -S -B -c 'import json, pathlib, sys; print(json.loads(pathlib.Path(sys.argv[1]).read_text())["source_revision"])' "$scratch/assets/$record") == "$commit" ]] \
-    || fail 'Prepared artifacts must identify the current committed source.'
-
-verify_qualified_artifacts() {
-    local marker checksum name extra
-    local -A qualified=()
-    while read -r marker checksum name extra; do
-        [[ $marker == QUALIFIED_SHA256 ]] || continue
-        allowed=false
-        for expected in "${names[@]}"; do if [[ $name == "$expected" ]]; then allowed=true; break; fi; done
-        "$allowed" || fail 'Qualification returned an unexpected artifact name.'
-        [[ -z $extra && $checksum =~ ^[0-9a-f]{64}$ && ! -v qualified["$name"] ]] \
-            || fail 'Qualification returned a malformed or duplicate artifact receipt.'
-        qualified["$name"]=$checksum
-    done < "$scratch/release-test.log"
-    [[ ${#qualified[@]} == ${#names[@]} ]] || fail 'Exact installed-artifact qualification did not return every artifact hash.'
-    for name in "${names[@]}"; do
-        [[ $(sha256sum "$scratch/assets/$name" | cut -d ' ' -f1) == "${qualified[$name]}" ]] \
-            || fail 'Release artifact bytes differ from the successful qualification receipt.'
-    done
-}
-verify_qualified_artifacts
+PYTHONPATH="$operation_record_run/inputs/hub" operation_call 'capture reviewed release' 60 stdio \
+    python3 -P -S -B "$root/operations/release/capture.py" "$publication_inputs" "$scratch" "${notes[0]}" \
+    "$commit" "$record" "$manifest" "${names[@]}"
 mapfile -t push_urls < <(git remote get-url --push --all origin)
 [[ ${#push_urls[@]} == 1 ]] || fail 'Origin must have exactly one GitHub push URL.'
 push_url=${push_urls[0]}

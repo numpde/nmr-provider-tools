@@ -302,8 +302,13 @@ The output contains `artifacts/` (the qualified release inputs),
 `release-build.log`, `release-test.log`, and `release-notes.md`. Inspect
 them before publishing with
 `make publish/release TAG=v0.6.8 ARTIFACTS="$PWD/release-artifacts/v0.6.8"`.
-`ARTIFACTS` must point to the whole prepared directory, not to its
-`artifacts/` child. Preparation never publishes; neither phase overwrites
+`ARTIFACTS` must point to the whole prepared directory. Keep it private
+between review and publication. Before contacting GitHub, the publisher
+copies the reviewed files into the operation record and checks their hashes
+against the qualification log, manifest and release record. It also checks
+the committed revision and release notes. These checks detect mixed or
+stale files. They rely on the operator to protect the bundle and its logs
+from coordinated edits. Preparation never publishes. Both phases preserve
 previous release evidence.
 
 Rerunning publication with the same committed source and qualified `ARTIFACTS`
@@ -802,7 +807,8 @@ versions; stable release preparation continues to require `X.Y.Z`.
 `packages/provider-core/sdk_build/` acquires SDK dependencies, builds distributions
 and runs tests against the installed SDK. The container workers in
 `tools/release/` qualify SDK and host artifacts. The host command in
-`operations/release/publish.sh` prepares and publishes the selected release.
+`operations/release/publish.sh` prepares the selected release and owns remote
+writes. Its sibling `capture.py` admits the reviewed bytes before publication.
 
 `packages/type-requirements/src/type_requirements.py` owns the standard-library
 type checks shared by the checker, installer, and SDK. The maintained build

@@ -24,6 +24,32 @@ from tests.repository.fixtures.hub import issued_hub
 
 
 class PublicationTests(unittest.TestCase):
+    def prepare_assets(self, prefix: str, contents: dict[str, bytes]) -> None:
+        """Create the nested release inventories and a qualification log for these exact bytes."""
+        artifacts = self.inputs / 'artifacts'
+        hashes = {name: hashlib.sha256(content).hexdigest() for (name, content) in contents.items()}
+        record = artifacts / f'{prefix}-release.json'
+        manifest = artifacts / f'{prefix}-sha256.json'
+
+        for (name, content) in contents.items():
+            (artifacts / name).write_bytes(content)
+
+        record.write_text(json.dumps({'source_revision': '0' * 39 + '1', 'files': hashes}))
+        hashes[record.name] = hashlib.sha256(record.read_bytes()).hexdigest()
+
+        manifest.write_text(json.dumps(hashes))
+        self.write_qualification_log()
+
+    def write_qualification_log(self) -> None:
+        """Have the fixture qualify the files actually present, including both inventories."""
+
+        self.receipts = ''.join(
+            f'QUALIFIED_SHA256 {hashlib.sha256(path.read_bytes()).hexdigest()} {path.name}\n'
+            for path in (self.inputs / 'artifacts').iterdir()
+        )
+
+        (self.inputs / 'release-test.log').write_text(self.receipts)
+
     def test_diagnostics_release_uses_its_namespaced_tag_and_exact_closed_assets(self) -> None:
         self.note.unlink()
         self.note = self.root / "notes/006_release_nmr-diagnostics-v0.1.0.md"
@@ -43,19 +69,9 @@ class PublicationTests(unittest.TestCase):
             "nmr_diagnostics-0.1.0-py3-none-any.whl.metadata": b"common metadata",
             "nmr_diagnostics-0.1.0-simple.html": b"common index",
             "nmr_diagnostics-0.1.0.tar.gz": b"common source",
-            "nmr_diagnostics-0.1.0-release.json": json.dumps({"source_revision": "0" * 39 + "1"}).encode(),
-            "nmr_diagnostics-0.1.0-sha256.json": b"{}",
         }
 
-        for (name, content) in contents.items():
-            (artifacts / name).write_bytes(content)
-
-        (self.inputs / "release-test.log").write_text(
-            "".join(
-                f"QUALIFIED_SHA256 {hashlib.sha256(content).hexdigest()} {name}\n"
-                for (name, content) in contents.items()
-            )
-        )
+        self.prepare_assets('nmr_diagnostics-0.1.0', contents)
 
         result = self.run_publisher(
             "publish",
@@ -119,6 +135,7 @@ class PublicationTests(unittest.TestCase):
 
         for name in (
             "operations/release/publish.sh",
+            "operations/release/capture.py",
             "packages/provider-core/sdk_build/provider_core.sh",
             "host/adapters/github_publication.sh",
             "operations/release/github_release.source",
@@ -183,19 +200,9 @@ sdk_qualify_artifacts() {
             "provider_core-0.2.0-install.lock": b"qualified lock",
             "provider_core-0.2.0-native-install.lock": b"qualified native lock",
             "acquisition-owner-0.2.0.tar.gz": b"qualified acquisition source",
-            "provider_core-0.2.0-release.json": json.dumps({"source_revision": "0" * 39 + "1"}).encode(),
-            "provider_core-0.2.0-sha256.json": b"{}",
         }
 
-        for (name, content) in contents.items():
-            (artifacts / name).write_bytes(content)
-
-        self.receipts = "".join(
-            f"QUALIFIED_SHA256 {hashlib.sha256(content).hexdigest()} {name}\n"
-            for (name, content) in contents.items()
-        )
-
-        (self.inputs / "release-test.log").write_text(self.receipts)
+        self.prepare_assets('provider_core-0.2.0', contents)
         (self.inputs / "release-build.log").write_text("qualified build\n")
         shutil.copyfile(self.note, self.inputs / "release-notes.md")
         self.trace = self.root / "calls"
@@ -272,22 +279,23 @@ sdk_qualify_artifacts() {
         sdk_listing.write_bytes(b'previous SDK')
         artifact_directory = self.inputs / 'artifacts'
 
-        host_files = {
-            'acquisition-owner-0.2.0.tar.gz',
-            'provider_core-0.2.0-release.json',
-            'provider_core-0.2.0-sha256.json',
-        }
+        archive = 'acquisition-owner-0.2.0.tar.gz'
 
         for artifact_path in artifact_directory.iterdir():
-            if artifact_path.name not in host_files:
+            if artifact_path.name != archive:
                 artifact_path.unlink()
 
-        (self.inputs / 'release-test.log').write_text(''.join(
-            f'QUALIFIED_SHA256 {hashlib.sha256((artifact_directory / filename).read_bytes()).hexdigest()} {filename}\n'
-            for filename in sorted(host_files)
-        ))
+        self.prepare_assets('provider_core-0.2.0', {archive: (artifact_directory / archive).read_bytes()})
 
-        return (sdk_listing, host_files | {'release-build.log', 'release-test.log'})
+        expected_assets = {
+            archive,
+            'provider_core-0.2.0-release.json',
+            'provider_core-0.2.0-sha256.json',
+            'release-build.log',
+            'release-test.log',
+        }
+
+        return (sdk_listing, expected_assets)
 
     def test_host_release_recovers_lost_upload_and_publication_acknowledgements(self) -> None:
         """A host retry must verify the draft and leave SDK discovery alone."""
@@ -660,6 +668,48 @@ sdk_qualify_artifacts() {
 
         self.assertIn("--method POST", calls)
         self.assertNotIn("--method PATCH", calls)
+
+    def test_matching_qualification_log_cannot_admit_an_inconsistent_release_inventory(self) -> None:
+        """A reissued log may match the bytes even though the release describes other files."""
+        artifacts = self.inputs / 'artifacts'
+        manifest = artifacts / 'provider_core-0.2.0-sha256.json'
+        record = artifacts / 'provider_core-0.2.0-release.json'
+
+        original_hashes = manifest.read_bytes()
+
+        for mismatched in (manifest, record):
+            with self.subTest(mismatched=mismatched.name):
+                hashes = json.loads(original_hashes)
+                release = json.loads(record.read_bytes())
+
+                if mismatched == record:
+                    release['files'].pop('provider_core-0.2.0.tar.gz')
+                    record.write_text(json.dumps(release))
+                    hashes[record.name] = hashlib.sha256(record.read_bytes()).hexdigest()
+                else:
+                    hashes.pop('provider_core-0.2.0.tar.gz')
+
+                manifest.write_text(json.dumps(hashes))
+                self.write_qualification_log()
+                self.trace.unlink(missing_ok=True)
+                result = self.run_publisher('publish', 'release')
+
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertIn(mismatched.name, result.stderr)
+                self.assertNotIn('gh ', self.trace.read_text())
+
+    def test_qualified_bytes_cannot_be_borrowed_through_a_linked_artifact_directory(self) -> None:
+        """A matching log does not authorize reading artifacts outside the reviewed bundle."""
+        assets = self.inputs / 'artifacts'
+        outside = self.root / 'other-build'
+
+        assets.rename(outside)
+        assets.symlink_to(outside, target_is_directory=True)
+        result = self.run_publisher('publish', 'release')
+
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn('artifacts', result.stderr)
+        self.assertNotIn('gh ', self.trace.read_text())
 
     def test_duplicate_malformed_or_incomplete_receipts_never_reach_github(self) -> None:
         for receipts in (
