@@ -498,6 +498,8 @@ require separate checks. `make config` only renders Compose.
 If a probe fails, open the reported `logs/<probe>.stderr` in the final
 operation directory. It includes Docker errors such as missing device grants.
 These can occur before a container produces any `logs/worker-N/` output.
+When a deployment command captures a Docker failure, it reports the exit
+status and the corresponding log within that same operation directory.
 Keep the inputs and logs private. For source capacity checks the host
 records the request under `inputs/` and sends it to the isolated worker
 on standard input. The request can contain provider configuration. Each

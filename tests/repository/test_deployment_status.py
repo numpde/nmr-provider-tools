@@ -345,6 +345,9 @@ class StructuredStatusTests(unittest.TestCase):
 
                 self.assertEqual('degraded', report['status'])
                 self.assertNotIn(secret, completed.stdout)
+                self.assertNotIn(secret, completed.stderr)
+                self.assertIn('logs/status/probe-0.stderr', completed.stderr)
+                self.assertIn('logs/status/probe-1.stderr', completed.stderr)
                 self.assertTrue(all((item['status'] == 'failed') for item in report['services'].values()))
 
     def test_unsupported_status_is_not_reported_as_worker_readiness(self) -> None:

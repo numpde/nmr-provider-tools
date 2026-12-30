@@ -104,16 +104,32 @@ _deployment_client() {
 }
 _deployment_intent() { deployment_plan python3 -B -m hub.deployment_intent "$1" "$run" "${@:2}"; }
 
+_deployment_capture() {
+    local diagnostic_log=$1 client_status=0
+    shift
+    if [[ $1 == --combined ]]; then
+        shift
+        _deployment_client "$@" > "$run/logs/$diagnostic_log" 2>&1 || client_status=$?
+    else
+        _deployment_client "$@" 2>> "$run/logs/$diagnostic_log" || client_status=$?
+    fi
+    if [[ $client_status != 0 ]]; then
+        printf -v operation_diagnostic '%sDocker command returned status %s. See logs/%s.\n' \
+            "$operation_diagnostic" "$client_status" "$diagnostic_log"
+        return "$client_status"
+    fi
+}
+
 _deployment_snapshot() {
     local phase=$1
     local prefix="$run/logs/containers.$phase"
     local -a selected
-    _deployment_client "${compose[@]}" ps --all --quiet --no-trunc > "$prefix.ids" 2> "$prefix.ps.log"
+    _deployment_capture "containers.$phase.ps.log" "${compose[@]}" ps --all --quiet --no-trunc > "$prefix.ids"
     mapfile -t selected < "$prefix.ids"
     if [[ ${#selected[@]} != 0 ]]; then
-        _deployment_client container inspect --format \
+        _deployment_capture "containers.$phase.inspect.log" container inspect --format \
             '{"id":{{json .Id}},"working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"service":{{json (index .Config.Labels "com.docker.compose.service")}},"name":{{json .Name}},"image":{{json .Image}},"status":{{json .State.Status}},"running":{{json .State.Running}},"oom_killed":{{json .State.OOMKilled}},"exit_code":{{json .State.ExitCode}},"restart_policy":{{json .HostConfig.RestartPolicy}},"restarts":{{json .RestartCount}},"started_at":{{json .State.StartedAt}},"health":{{with (index .State "Health")}}{{json .Status}}{{else}}null{{end}},"intent":{{json (index .Config.Labels "io.nmr-provider-tools.deployment-intent")}},"status_descriptor":{{json (index .Config.Labels "io.nmr-provider-tools.status")}}}' \
-            "${selected[@]}" > "$prefix.jsonl.partial" 2> "$prefix.inspect.log"
+            "${selected[@]}" > "$prefix.jsonl.partial"
     else
         : > "$prefix.jsonl.partial"
     fi
@@ -140,9 +156,8 @@ _deployment_status() {
     for probe in "${services[@]}"; do
         mapfile -d '' -t arguments < "$directory/$probe.argv"
         probe_status=0
-        _deployment_client exec "${arguments[0]}" python -I -B -m provider_core.operational_status "${arguments[1]}" \
-            > "$directory/$probe.json" 2> "$directory/$probe.stderr" \
-            || probe_status=$?
+        _deployment_capture "status/$probe.stderr" exec "${arguments[0]}" python -I -B -m provider_core.operational_status "${arguments[1]}" \
+            > "$directory/$probe.json" || probe_status=$?
         printf '%s\n' "$probe_status" > "$directory/$probe.exit-status"
     done
     deployment_plan python3 -B -m hub.deployment_status report "$run/inputs/rendered.json" "$directory" \
@@ -253,12 +268,12 @@ deployment_run() {
             _deployment_status
             exit 0 ;;
         logs)
-            _deployment_client "${compose[@]}" logs --no-color --tail 100 > "$run/logs/recent.log" 2>&1
+            _deployment_capture recent.log --combined "${compose[@]}" logs --no-color --tail 100
             operation_call 'show recent deployment logs' untimed stdio cat -- "$run/logs/recent.log"
             exit 0 ;;
     esac
-    _deployment_client "${compose[@]}" config --format json \
-        > "$run/inputs/rendered.json" 2> "$run/logs/config.log"
+    _deployment_capture config.log "${compose[@]}" config --format json \
+        > "$run/inputs/rendered.json"
 
     if [[ $operation == up || $operation == qualify ]]; then
         # Resolve one current image set before domain probes. Probes inspect
@@ -298,14 +313,14 @@ deployment_run() {
             operation_success=$'Deployment already matches its declared images and startup inputs. No services changed.\n'
             exit 0 ;;
         resume)
-            _deployment_client --effect start "${retirement[1]}" > "$run/logs/start.log" 2>&1
+            _deployment_capture start.log --combined --effect start "${retirement[1]}"
             operation_effect_pending=false
             operation_diagnostic+=$'Docker acknowledged provider start.\n'
             if [[ ${retirement[2]-} == health ]]; then
                 deadline=$((SECONDS + wait_seconds))
                 while (( SECONDS < deadline )); do
-                    _deployment_client container inspect --format '{{if .State.Running}}{{with .State.Health}}{{.Status}}{{end}}{{end}}' \
-                        "${retirement[1]}" > "$run/logs/resume-health" 2>> "$run/logs/resume-health.stderr"
+                    _deployment_capture resume-health.stderr container inspect --format '{{if .State.Running}}{{with .State.Health}}{{.Status}}{{end}}{{end}}' \
+                        "${retirement[1]}" > "$run/logs/resume-health"
                     [[ $(< "$run/logs/resume-health") == starting ]] || break
                     sleep 1
                 done
@@ -317,19 +332,19 @@ deployment_run() {
         empty) ;;
         stop|verify)
             if [[ ${retirement[0]} == stop ]]; then
-                _deployment_client --effect stop --signal SIGTERM --timeout -1 "${retirement[1]}" > "$run/logs/stop.log" 2>&1
+                _deployment_capture stop.log --combined --effect stop --signal SIGTERM --timeout -1 "${retirement[1]}"
                 # Docker acknowledged the stop. An unclean exit is a separate failure.
                 operation_effect_pending=false
             fi
-            _deployment_client container inspect --format '{"Running":{{json .State.Running}},"OOMKilled":{{json .State.OOMKilled}},"ExitCode":{{json .State.ExitCode}}}' \
-                "${retirement[1]}" > "$run/inputs/provider-state.json" 2> "$run/logs/state.log"
+            _deployment_capture state.log container inspect --format '{"Running":{{json .State.Running}},"OOMKilled":{{json .State.OOMKilled}},"ExitCode":{{json .State.ExitCode}}}' \
+                "${retirement[1]}" > "$run/inputs/provider-state.json"
             _deployment_intent require-stopped ;;
         *) printf 'Unexpected retirement action: %s\n' "${retirement[0]}" >&2; exit 2 ;;
     esac
     if [[ $operation == up ]]; then
-        _deployment_client --effect "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout "$wait_seconds" > "$run/logs/up.log" 2>&1
+        _deployment_capture up.log --combined --effect "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout "$wait_seconds"
     else
-        _deployment_client --effect "${compose[@]}" down > "$run/logs/down.log" 2>&1
+        _deployment_capture down.log --combined --effect "${compose[@]}" down
     fi
     operation_effect_pending=false
     printf '0\n' > "$run/logs/$operation.exit-status"

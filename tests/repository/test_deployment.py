@@ -820,11 +820,12 @@ printf 'unreachable\n' > "$root/after-owner"
     def test_failed_retirement_or_mutation_is_not_declared_settled(self) -> None:
         self.enable_declared_recovery()
 
-        for failure_phase in ('stop', 'compose'):
+        for (failure_phase, diagnostic_log) in (('stop', 'stop.log'), ('compose', 'up.log')):
             with self.subTest(failure_phase=failure_phase):
                 command_result = self.execute(TEST_FAILURE=failure_phase)
 
                 self.assertEqual(7, command_result.returncode, command_result.stderr)
+                self.assertIn(f'logs/{diagnostic_log}', command_result.stderr)
 
         self.assertTrue(self.run_directory().name.endswith('.in-progress'))
 
@@ -848,6 +849,10 @@ printf 'unreachable\n' > "$root/after-owner"
                 command_result = self.execute(TEST_CONTAINERS=f'{PROVIDER_ID}\n', **refusal_inputs)
 
                 self.assertNotEqual(0, command_result.returncode)
+
+                if refusal_inputs.get('TEST_FAILURE') == 'state-inspect':
+                    self.assertIn('logs/state.log', command_result.stderr)
+
                 self.assertTrue(any(('stop' in command) for command in self.commands()))
                 self.assertFalse(any(('up' in command) for command in self.commands()))
                 failed_run = self.run_directory()
@@ -955,6 +960,7 @@ printf 'unreachable\n' > "$root/after-owner"
 
         self.assertEqual(7, result.returncode, result.stderr)
         self.assertIn('Compose up completed.', result.stderr)
+        self.assertIn('logs/containers.after.inspect.log', result.stderr)
         run = self.run_directory()
 
         self.assertTrue(run.name.endswith('.failed'))
