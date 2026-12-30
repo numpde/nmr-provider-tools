@@ -167,13 +167,15 @@ printf 'unreachable\n' > "$root/after-owner"
         self.command = ['bash', str(self.root / 'make/deploy.sh'), 'up', 'unix:///fixture.sock', 'local']
 
     def execute(self, **changes: str) -> subprocess.CompletedProcess[str]:
+        # This bounds the entire CLI, including every profile and its cleanup.
+        # A two-profile build took 51 s at 0.4 CPU. Signal checks have separate deadlines.
         return subprocess.run(
             self.command,
             cwd=self.root,
             env=self.environment | changes,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=90,
             check=False,
         )
 
