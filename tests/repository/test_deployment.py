@@ -405,15 +405,20 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertEqual(self.published_image, read_record(override)['services']['provider']['image'])
 
         active = Path(read_record(self.root / 'project.applied.json')['configs']['provider']['file'])
+        observed = active.stat()
+        probe = read_record(self.root / 'probe.json')
+        admitted = probe['source']
+
         self.assertFalse(active.is_relative_to(self.root))
         self.assertEqual('[provider]\n', active.read_text())
+        self.assertEqual(probe['generation'], [observed.st_dev, observed.st_ino, observed.st_mtime_ns, observed.st_ctime_ns])
 
         for command in creates:
             self.assertIn(self.published_image, command)
             self.assertEqual('none', command[command.index('--network') + 1])
             self.assertEqual('65532:65532', command[command.index('--user') + 1])
             self.assertIn('--read-only', command)
-            self.assertIn(f'type=bind,src={active},dst=/config.toml,readonly', command)
+            self.assertIn(f'type=bind,src={admitted},dst=/config.toml,readonly', command)
 
         self.assertLess(commands.index(creates[-1]), commands.index(stop))
         self.assertEqual('success', json.loads((self.run_directory() / 'deployment.json').read_text())['outcome'])
@@ -624,7 +629,9 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertFalse((qualification_run / 'inputs/intent.override.json').exists())
 
     def test_failed_capacity_or_config_never_reaches_inventory_or_mutation(self) -> None:
-        for (operation_name, failure_phase) in product(('up', 'qualify'), ('create', 'projection', 'native', 'config')):
+        self.enable_declared_recovery()
+
+        for (operation_name, failure_phase) in product(('up', 'qualify'), ('create', 'projection', 'native', 'config', 'startup')):
             with self.subTest(operation=operation_name, failure_phase=failure_phase):
                 self.command[2] = operation_name
 
@@ -652,6 +659,9 @@ printf 'unreachable\n' > "$root/after-owner"
             self.assertFalse((run / 'logs/containers.after.jsonl').exists())
 
         self.assertTrue(all(path.name.endswith('.failed') for path in failed_runs))
+        store = Path(self.environment['XDG_DATA_HOME']) / 'hub/configurations'
+
+        self.assertEqual([], list(store.iterdir()))
 
     def test_unadmitted_preflight_container_stays_unfinished(self) -> None:
         """A mismatched private CID cannot establish container ownership."""
@@ -661,6 +671,9 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertFalse(any((word in command) for command in self.commands() for word in ('start', 'stop', 'up')))
         unfinished_run = self.run_directory()
 
+        staged = Path(read_record(unfinished_run / 'inputs/rendered.json')['configs']['provider']['file'])
+
+        self.assertTrue(staged.is_file())
         self.assertTrue(unfinished_run.name.endswith('.in-progress'))
         self.assertFalse((unfinished_run / 'logs/containers.after.jsonl').exists())
 
@@ -694,7 +707,7 @@ printf 'unreachable\n' > "$root/after-owner"
         self.enable_declared_recovery()
 
         for (operation, failure, diagnostic) in (
-            ('up', 'lost-intent', 'desired-deployment.json'),
+            ('up', 'lost-startup-plan', 'startup-plan.json'),
             ('down', 'missing-container', 'complete engine inventory'),
             ('down', 'unknown-state', 'boolean running state'),
         ):
@@ -706,6 +719,9 @@ printf 'unreachable\n' > "$root/after-owner"
 
                 self.assertNotEqual(0, result.returncode)
                 self.assertIn(diagnostic, result.stderr)
+                store = Path(self.environment['XDG_DATA_HOME']) / 'hub/configurations'
+
+                self.assertEqual([], list(store.iterdir()))
 
                 self.assertFalse(
                     any(
@@ -793,6 +809,9 @@ printf 'unreachable\n' > "$root/after-owner"
                 self.assertIsNone(process.poll())
                 run = self.run_directory()
 
+                staged = Path(read_record(run / 'inputs/rendered.json')['configs']['provider']['file'])
+
+                self.assertTrue(staged.is_file())
                 self.assertTrue(run.name.endswith('.in-progress'))
                 self.assertTrue(any((self.root / 'engine-workers').glob('*.json')))
                 self.assertFalse((run / 'deployment.json').exists())
@@ -808,6 +827,7 @@ printf 'unreachable\n' > "$root/after-owner"
         run = self.run_directory()
 
         self.assertTrue(run.name.endswith('.failed'), run)
+        self.assertFalse(staged.exists())
         self.assertFalse(any((self.root / 'engine-workers').glob('*.json')))
         self.assertTrue(json.loads((run / 'deployment.json').read_text())['logs_collected'])
         self.assertEqual(process.returncode, json.loads((run / 'deployment.json').read_text())['exit_status'])

@@ -1,10 +1,12 @@
 """Deployment shortcuts require current, complete per-service evidence."""
 
-from copy import deepcopy
-import os
 import json
+import os
 import tempfile
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -88,8 +90,7 @@ class DeploymentIntentTests(unittest.TestCase):
         self.model['services']['provider']['labels']['example.literal'] = 'a=b'
         self.model['services']['provider']['labels']['example.flag'] = ''
 
-        write_record(self.run / 'inputs/rendered.json', self.model)
-        mapped = deployment_intent.prepare(self.run)
+        mapped = deployment_intent.prepare(self.run, self.model)
         labels = self.model['services']['provider']['labels']
         observations = self.observations(mapped)
 
@@ -105,8 +106,7 @@ class DeploymentIntentTests(unittest.TestCase):
         for representation in (labels, [(key + '=' + value) for (key, value) in labels.items()]):
             self.model['services']['provider']['labels'] = representation
 
-            write_record(self.run / 'inputs/rendered.json', self.model)
-            self.assertEqual(mapped, deployment_intent.prepare(self.run))
+            self.assertEqual(mapped, deployment_intent.prepare(self.run, self.model))
             directory = self.run / ('map-status' if isinstance(representation, dict) else 'list-status')
 
             directory.mkdir()
@@ -127,22 +127,21 @@ class DeploymentIntentTests(unittest.TestCase):
 
     def test_provider_bootstrap_change_leaves_worker_intent_stable(self) -> None:
         """Credential rotation invalidates the provider without recreating workers."""
-        first = deployment_intent.prepare(self.run)
+        first = deployment_intent.prepare(self.run, self.model)
 
-        self.assertEqual(first, deployment_intent.prepare(self.run))
+        self.assertEqual(first, deployment_intent.prepare(self.run, self.model))
         self.startup('d' * 64)
-        changed = deployment_intent.prepare(self.run)
+        changed = deployment_intent.prepare(self.run, self.model)
 
         self.assertNotEqual(first['services']['provider']['intent'], changed['services']['provider']['intent'])
         self.assertEqual(first['services']['worker'], changed['services']['worker'])
 
     def test_partial_worker_apply_and_missing_declared_health_cannot_converge(self) -> None:
         """A provider token cannot hide an unchanged worker after partial apply."""
-        previous = deployment_intent.prepare(self.run)
+        previous = deployment_intent.prepare(self.run, self.model)
         self.model['services']['worker']['command'] = ['changed-worker']
 
-        write_record(self.run / 'inputs/rendered.json', self.model)
-        current = deployment_intent.prepare(self.run)
+        current = deployment_intent.prepare(self.run, self.model)
         observed = self.observations(current)
 
         self.assertTrue(deployment_intent.converged(current, observed))
@@ -156,7 +155,7 @@ class DeploymentIntentTests(unittest.TestCase):
 
     def test_omitted_restart_still_requires_docker_default_for_every_service(self) -> None:
         """An in-place worker policy edit must block both provider shortcuts."""
-        desired = deployment_intent.prepare(self.run)
+        desired = deployment_intent.prepare(self.run, self.model)
         observed = self.observations(desired)
         observed[1]['restart_policy']['Name'] = 'always'
 
@@ -170,7 +169,7 @@ class DeploymentIntentTests(unittest.TestCase):
 
     def test_provider_rotation_must_not_mask_supervision_drift_in_a_reused_worker(self) -> None:
         """A changed provider token can leave an unchanged worker in place."""
-        desired = deployment_intent.prepare(self.run)
+        desired = deployment_intent.prepare(self.run, self.model)
         observed = self.observations(desired)
         observed[0]['intent'] = 'old-provider'
         observed[1]['restart_policy']['Name'] = 'always'
@@ -187,8 +186,7 @@ class DeploymentIntentTests(unittest.TestCase):
     def test_deploy_restart_policy_delegates_to_compose(self) -> None:
         """Do not infer an Engine default when Compose has another policy owner."""
         self.model['services']['worker']['deploy'] = {'restart_policy': {'condition': 'any'}}
-        write_record(self.run / 'inputs/rendered.json', self.model)
-        desired = deployment_intent.prepare(self.run)
+        desired = deployment_intent.prepare(self.run, self.model)
 
         self.assertFalse(deployment_intent.converged(desired, self.observations(desired)))
 
@@ -197,8 +195,7 @@ class DeploymentIntentTests(unittest.TestCase):
         provider, worker = self.model['services'].values()
         provider.update(mem_limit='67108864', memswap_limit='134217728')
         worker.update(mem_limit='67108864', memswap_limit='67108864')
-        write_record(self.run / 'inputs/rendered.json', self.model)
-        desired = deployment_intent.prepare(self.run)
+        desired = deployment_intent.prepare(self.run, self.model)
         overrides = read_record(self.run / 'inputs/intent.override.json')['services']
         self.assertNotIn('annotations', overrides['provider'])
         annotation = {'org.systemd.property.MemorySwapMax': 'uint64 0'}
@@ -207,21 +204,20 @@ class DeploymentIntentTests(unittest.TestCase):
 
         # The differing startup grant must invalidate pre-annotation deployments.
         worker['annotations'] = annotation
-        write_record(self.run / 'inputs/rendered.json', self.model)
-        self.assertEqual(desired, deployment_intent.prepare(self.run))
+
+        self.assertEqual(desired, deployment_intent.prepare(self.run, self.model))
         del worker['annotations']
 
         worker['deploy'] = {'restart_policy': {'condition': 'any'}}
-        write_record(self.run / 'inputs/rendered.json', self.model)
-        deployment_intent.prepare(self.run)
+
+        deployment_intent.prepare(self.run, self.model)
         overrides = read_record(self.run / 'inputs/intent.override.json')['services']
         self.assertEqual({'annotations': annotation}, overrides['worker'])
 
     def test_live_supervision_must_still_match_the_admitted_restart_limit(self) -> None:
         """Docker update leaves image, intent and project labels unchanged."""
         self.model['services']['provider']['restart'] = 'on-failure:3'
-        write_record(self.run / 'inputs/rendered.json', self.model)
-        desired = deployment_intent.prepare(self.run)
+        desired = deployment_intent.prepare(self.run, self.model)
         observed = self.observations(desired)
         provider = observed[0]
         policy = {'Name': 'on-failure', 'MaximumRetryCount': 3}
@@ -238,7 +234,7 @@ class DeploymentIntentTests(unittest.TestCase):
     def test_unavailable_sdk_identity_disables_shortcut(self) -> None:
         """Bounded or unsupported bootstrap namespaces retain ordinary up behavior."""
         write_record(self.run / 'logs/startup-0.stdout', {'startup': {'status': 'unavailable'}})
-        desired = deployment_intent.prepare(self.run)
+        desired = deployment_intent.prepare(self.run, self.model)
 
         self.assertIsNone(desired['services']['provider']['intent'])
         self.assertFalse(deployment_intent.converged(desired, self.observations(desired)))
@@ -252,7 +248,7 @@ class DeploymentIntentTests(unittest.TestCase):
         plan = read_record(self.run / 'inputs/startup-plan.json')
 
         self.assertEqual('undeclared-sdk', plan['worker']['unavailable'])
-        desired = deployment_intent.prepare(self.run)
+        desired = deployment_intent.prepare(self.run, self.model)
 
         self.assertIsNone(desired['services']['worker']['intent'])
         self.assertIsNone(desired['services']['provider']['intent'])
@@ -299,7 +295,7 @@ class DeploymentIntentTests(unittest.TestCase):
 
         self.assertEqual(b'', (self.run / 'inputs/startup-probes.argv').read_bytes())
         self.assertEqual('ValueError', read_record(self.run / 'inputs/startup-plan.json')['provider']['unavailable'])
-        self.assertIsNone(deployment_intent.prepare(self.run)['services']['provider']['intent'])
+        self.assertIsNone(deployment_intent.prepare(self.run, self.model)['services']['provider']['intent'])
 
 
 class ConfigurationActivationTests(unittest.TestCase):
@@ -355,17 +351,80 @@ class ConfigurationActivationTests(unittest.TestCase):
 
         self.committed.side_effect = selected_blobs
 
+    @contextmanager
+    def stage(self, rendered: dict) -> Iterator[Path]:
+        """Keep settings available for exactly one admission."""
+        store = deployment_intent.configuration_store(self.checkout)
+
+        with tempfile.TemporaryDirectory(dir=store) as probes:
+            deployment_intent.capture_configuration(
+                rendered,
+                checkout_root=self.checkout,
+                revision=self.revision,
+                probe_directory=Path(probes),
+            )
+
+            yield Path(probes)
+
+    def activation_plan(self, rendered: dict, probes: Path) -> tuple[dict, dict[Path, Path]]:
+        """Use the same checkout and store as admission."""
+
+        return deployment_intent.activation_plan(rendered, checkout_root=self.checkout, probe_directory=probes)
+
     def capture(self) -> dict:
         rendered = deepcopy(self.grants)
-        overrides = deployment_intent.capture_configuration(
-            rendered, checkout_root=self.checkout, revision=self.revision,
-        )
+
+        with self.stage(rendered) as probes:
+            (overrides, pending) = self.activation_plan(rendered, probes)
+
+            deployment_intent.publish_configuration(pending)
+
         self.assertNotIn('secrets', overrides)
         self.assertEqual(self.grants['services']['provider']['volumes'][1], rendered['services']['provider']['volumes'][1])
         self.assertEqual(rendered['services']['provider']['volumes'][:1], overrides['services']['provider']['volumes'])
         self.assertEqual(rendered['configs'], overrides['configs'])
 
         return overrides
+
+    def test_admission_and_activation_share_exact_file_and_directory_generations(self) -> None:
+        """A renamed mount root would change the startup observation even with identical bytes."""
+        rendered = deepcopy(self.grants)
+
+        def generation(path: str) -> tuple[int, int, int]:
+            observed = Path(path).stat()
+
+            return (observed.st_dev, observed.st_ino, observed.st_ctime_ns)
+
+        provider = rendered['services']['provider']['volumes'][0]
+        worker = rendered['configs']['worker']
+
+        with self.stage(rendered) as probes:
+            admitted_directory = generation(provider['source'])
+            admitted_file = generation(worker['file'])
+            (_, pending) = self.activation_plan(rendered, probes)
+
+            deployment_intent.publish_configuration(pending)
+
+        self.assertEqual(admitted_directory, generation(provider['source']))
+        self.assertEqual(admitted_file, generation(worker['file']))
+
+    def test_competing_publication_requires_a_fresh_probe_of_the_winner(self) -> None:
+        """Two checkouts can admit equal bytes from different inodes concurrently."""
+        rendered = deepcopy(self.grants)
+
+        with self.stage(rendered) as probes:
+            (_, pending) = self.activation_plan(rendered, probes)
+            winner = self.capture()
+            settings = Path(winner['configs']['worker']['file'])
+            admitted = settings.stat()
+
+            with self.assertRaisesRegex(RuntimeError, 'Retry up'):
+                deployment_intent.publish_configuration(pending)
+
+        retry = self.capture()
+
+        self.assertEqual(winner, retry)
+        self.assertEqual(admitted.st_ino, settings.stat().st_ino)
 
     def test_stale_status_label_cannot_leave_the_launcher_on_a_live_checkout_bind(self) -> None:
         """Both files exist. Only the labelled directory would survive checkout changes."""
@@ -404,7 +463,7 @@ class ConfigurationActivationTests(unittest.TestCase):
         self.grants['services']['provider']['volumes'].pop(0)
 
         with self.assertRaisesRegex(ValueError, 'exactly one declared host source'):
-            deployment_intent.capture_configuration(self.grants, checkout_root=self.checkout, revision=self.revision)
+            self.capture()
 
     def test_required_external_mount_must_exist_before_probes_are_created(self) -> None:
         """Check the deployment host without reading or copying credential bytes."""
@@ -477,8 +536,8 @@ class ConfigurationActivationTests(unittest.TestCase):
         self.commit_settings()
         rendered = deepcopy(self.grants)
 
-        with self.assertRaisesRegex(ValueError, 'damaged configuration'):
-            deployment_intent.capture_configuration(rendered, checkout_root=self.checkout, revision=self.revision)
+        with self.assertRaisesRegex(ValueError, 'damaged configuration'), self.stage(rendered):
+            self.fail('Damaged settings reached admission')
 
         self.assertEqual(self.grants, rendered)
         self.assertEqual(published, set(store.iterdir()))

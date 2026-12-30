@@ -96,8 +96,11 @@ _deployment_snapshot() {
     fi
     # Admit inspection coverage before publication. The pre-mutation planner
     # uses the same rows, and must succeed before any service changes.
-    if [[ $phase == before ]]; then
-        _deployment_intent "$operation" --root "$root"
+    if [[ $phase == before && $operation == up ]]; then
+        _deployment_intent up --root "$root" --probe-directory "$operation_directory"
+        compose+=(-f "$run/inputs/images.override.json" -f "$run/inputs/configuration.override.json" -f "$run/inputs/intent.override.json")
+    elif [[ $phase == before ]]; then
+        _deployment_intent down --root "$root"
     else
         _deployment_intent "$phase" --root "$root" "${@:2}"
     fi
@@ -127,7 +130,13 @@ _deployment_status() {
 
 _deployment_open() {
     case "$operation" in
-        up|down) operation_begin --exclusive "$root" deployment "$deployment/$operation" deployment.json ;;
+        up)
+            # Keep probe mounts on the publication filesystem. Operation cleanup
+            # owns the scratch directory until all probe removals are confirmed.
+            local store
+            store=$(PYTHONPATH="$HUB_RELEASE_ROOT" python3 -P -S -B -m hub.deployment_intent settings-store "$root")
+            operation_begin --scratch-parent "$store" --exclusive "$root" deployment "$deployment/$operation" deployment.json ;;
+        down) operation_begin --exclusive "$root" deployment "$deployment/$operation" deployment.json ;;
         build|qualify) operation_begin --exclusive "$root" inspection "$deployment/$operation" deployment.json ;;
         *) operation_begin "$root" inspection "$deployment/$operation" deployment.json ;;
     esac
@@ -234,9 +243,7 @@ deployment_run() {
         mapfile -d '' -t references < "$run/inputs/deployment-images.argv"
         deployment_images "$run/inputs/image-facts.json" "${references[@]}"
         mapfile -d '' -t inspected_ids < "$run/inputs/image-facts.json.argv"
-        local -a settings_options=()
-        if [[ $operation == qualify ]]; then settings_options=(--probe-directory "$operation_directory"); fi
-        _deployment_intent startup-probes --root "$root" "${settings_options[@]}"
+        _deployment_intent startup-probes --root "$root" --probe-directory "$operation_directory"
         deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
         mapfile -d '' -t startup_probes < "$run/inputs/startup-probes.argv"
         for probe in "${startup_probes[@]}"; do deployment_probe "$probe"; done
@@ -251,8 +258,6 @@ deployment_run() {
         for probe_container in "${operation_created_containers[@]}"; do
             operation_remove "$probe_container" > /dev/null
         done
-        _deployment_intent prepare
-        compose+=(-f "$run/inputs/images.override.json" -f "$run/inputs/configuration.override.json" -f "$run/inputs/intent.override.json")
     fi
 
     _deployment_snapshot before

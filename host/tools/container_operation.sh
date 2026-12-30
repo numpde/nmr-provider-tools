@@ -38,7 +38,7 @@ _operation_initialize() {
     ordered_container_retirement=false
     operation_retire_order=()
     operation_acquisition_receipts=()
-    operation_directory=$(umask 077; mktemp -d /tmp/nmr-provider-tools.XXXXXXXX) || return "$?"
+    operation_directory=$(umask 077; mktemp -d -- "${4:-/tmp}/nmr-provider-tools.XXXXXXXX") || return "$?"
     operation_label="org.nmr-provider-tools.operation=${operation_directory##*/}"
     docker_client_directory=
     operation_engine_enabled=$1
@@ -104,9 +104,14 @@ _operation_initialize() {
 
 operation_begin() {
     [[ ${operation_active-false} == false ]] || return 2
-    local lease_mode=shared host_only=false
-    while [[ ${1-} == --exclusive || ${1-} == --host ]]; do
-        if [[ $1 == --exclusive ]]; then lease_mode=exclusive; else host_only=true; fi
+    local lease_mode=shared host_only=false scratch_parent=/tmp
+    while (($#)); do
+        case "$1" in
+            --exclusive) lease_mode=exclusive ;;
+            --host) host_only=true ;;
+            --scratch-parent) scratch_parent=${2:?Missing operation scratch parent}; shift ;;
+            *) break ;;
+        esac
         shift
     done
     [[ $# == 1 || $# == 3 || $# == 4 ]] || { printf '%s\n' 'Cannot begin operation: use ROOT for an anonymous scope or ROOT OPERATION PROFILE [OUTPUT] for a recorded operation.' >&2; return 2; }
@@ -123,7 +128,7 @@ operation_begin() {
     image_lifecycle_lock "$lease_mode" "$operation_project_root" || return "$?"
     local engine_enabled=true
     if "$host_only"; then engine_enabled=false; fi
-    _operation_initialize "$engine_enabled" false "" || return "$?"
+    _operation_initialize "$engine_enabled" false "" "$scratch_parent" || return "$?"
     if [[ -n $record_profile ]]; then
         # Domain projections inherit the same checkout selection as capture.
         for variable in ${!GIT_@}; do unset "$variable"; done

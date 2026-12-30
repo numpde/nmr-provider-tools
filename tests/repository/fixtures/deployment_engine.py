@@ -134,7 +134,11 @@ if args[0] == 'create':
         if mount_argument.startswith('type=bind,src=') and mount_argument.endswith(',dst=/config.toml,readonly'):
             settings_file = pathlib.Path(mount_argument.split(',', 2)[1].removeprefix('src='))
 
+            observed = settings_file.stat()
+            generation = [observed.st_dev, observed.st_ino, observed.st_mtime_ns, observed.st_ctime_ns]
+
             (root / 'probed-settings').write_bytes(settings_file.read_bytes())
+            (root / 'probe.json').write_text(json.dumps({'source': str(settings_file), 'generation': generation}))
 
     if record['name'] == 'startup':
         request = json.loads(args[-1])['startup']
@@ -265,10 +269,10 @@ if args[0] == 'compose':
 
         sys.stdout.write((declarations or (root / 'rendered.json')).read_text())
     elif 'ps' in args:
-        if failure == 'lost-intent':
-            override_path = pathlib.Path(args[args.index('-f') + 1])
+        if failure == 'lost-startup-plan':
+            (startup_plan,) = (root / 'tmp').glob('*_deployment.in-progress/inputs/startup-plan.json')
 
-            (override_path.parent / 'desired-deployment.json').unlink()
+            startup_plan.unlink()
 
         if (root / 'compose.completed').exists():
             if ((root / 'compose.completed').read_text() != 'down') or (failure == 'down-retained'):
