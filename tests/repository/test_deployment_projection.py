@@ -431,9 +431,9 @@ class ServiceProbeTests(unittest.TestCase):
                         'resources': {'reservations': {'devices': [{'driver': 'nvidia', 'capabilities': ['gpu']}]}}
                     }
                 },
-                'include_devices=False',
+                'include_devices=True',
             ),
-            ({'deploy': {'placement': {}, 'resources': {'limits': {'memory': 268435456}}}}, 'include_devices=False'),
+            ({'deploy': {'placement': {}, 'resources': {'limits': {'memory': 268435456}}}}, 'include_devices=True'),
             ({'privileged': True}, "unsupported_settings=['privileged']"),
             ({'user': 'private-login'}, 'numeric UID:GID'),
             ({'user': 0}, 'numeric UID:GID'),
@@ -465,17 +465,20 @@ class ServiceProbeTests(unittest.TestCase):
                     'resources': {
                         'reservations': {
                             'devices': [
-                                {'driver': 'nvidia', 'device_ids': ['GPU-selected'], 'capabilities': ['gpu']},
+                                {'driver': 'nvidia', 'device_ids': ['12', 'GPU-selected', 'MIG-GPU-selected/1/1'], 'capabilities': ['gpu']},
                             ]
                         }
                     },
                 }
 
+                with self.assertRaisesRegex(ValueError, 'include_devices'):
+                    self.capture(include_devices='false')
+
                 self.capture(include_devices=True)
                 projected_grants = self.arguments('.grants')
                 device_option_index = projected_grants.index('--gpus')
 
-                self.assertEqual('"device=GPU-selected"', projected_grants[device_option_index + 1])
+                self.assertEqual('"device=12,GPU-selected,MIG-GPU-selected/1/1"', projected_grants[device_option_index + 1])
                 self.assertNotIn('--constraint', projected_grants)
                 self.assertNotIn('--replicas', projected_grants)
 
@@ -499,6 +502,13 @@ class ServiceProbeTests(unittest.TestCase):
                 self.assertIn('selected_mount_index=0', str(refusal.exception))
                 self.assertNotIn(selected[0]['target'], str(refusal.exception))
                 self.assertFalse(self.prefix.with_suffix('.image').exists())
+
+        self.binding['read_only'] = False
+
+        with self.assertRaisesRegex(ValueError, 'read-only'):
+            self.capture(readonly_mounts=None)
+
+        self.assertFalse(self.prefix.with_suffix('.image').exists())
 
     def test_nonexternal_volume_and_unrepresented_mount_options_are_refused(self):
         for binding in (
@@ -633,15 +643,21 @@ class ServiceProbeTests(unittest.TestCase):
         secret = 'PRIVATE-DEVICE-CANARY'
         valid_request = {'driver': 'nvidia', 'capabilities': ['gpu'], 'device_ids': ['GPU-selected']}
 
-        for (changes, expected_reason) in (
+        for (case_index, (changes, expected_reason)) in enumerate((
             ({'unexpected': secret}, 'device_request_fields='),
             ({'driver': secret}, 'driver must select nvidia'),
             ({'capabilities': [secret]}, 'capabilities must select only gpu'),
+            ({'device_ids': '12'}, 'in a list'),
+            ({'device_ids': ['all']}, 'explicit GPU'),
+            ({'device_ids': ['none']}, 'explicit GPU'),
+            ({'device_ids': ['void']}, 'explicit GPU'),
             ({'device_ids': []}, 'device_ids must explicitly select'),
             ({'device_ids': [None]}, 'type(device_identifier)'),
             ({'device_ids': [secret + ',option']}, 'device_identifier_index=0'),
-        ):
-            with self.subTest(expected_reason=expected_reason):
+        )):
+            with self.subTest(changes=changes):
+                self.prefix = Path(self.temporary.name) / f'refused-{case_index}'
+
                 self.service['deploy'] = {
                     'resources': {'reservations': {'devices': [valid_request, valid_request | changes]}},
                 }

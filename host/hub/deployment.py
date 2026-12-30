@@ -309,7 +309,7 @@ def _probe_filesystem_grants(
 
         mount_read_only = mount_binding.get('read_only')
 
-        if readonly_mounts and (mount_read_only is not True):
+        if (readonly_mounts is not False) and (mount_read_only is not True):
             raise ValueError(
                 f'Cannot project {service_name=} mount with {selected_mount_index=}, {mount_read_only=}: '
                 f'configuration probes require a read-only mount.'
@@ -462,6 +462,73 @@ def _probe_application(
     return (entrypoint_arguments, application_arguments)
 
 
+def _probe_device_grants(service_declaration: dict[str, Any], *, role: str, include_devices: bool) -> list[str]:
+    """Project explicit GPU selections only. Swarm placement does not apply to a one-off worker."""
+    declared_resources = service_declaration.get('deploy', {}).get('resources', {})
+
+    if not declared_resources:
+        return []
+
+    if include_devices is not True:
+        raise ValueError(
+            f'Cannot project {role=} device resources. Set include_devices=True '
+            f'before the probe may borrow scientific devices.'
+        )
+
+    resource_fields = sorted(declared_resources)
+
+    if not (resource_fields == ['reservations']):
+        raise ValueError(f'Cannot project {role=} device resources: {resource_fields=} must contain only reservations')
+
+    reservation_fields = sorted(declared_resources['reservations'])
+
+    if not (reservation_fields == ['devices']):
+        raise ValueError(f'Cannot project {role=} device reservations: {reservation_fields=} must contain only devices')
+
+    device_arguments = []
+
+    for (device_request_index, device_request) in enumerate(declared_resources['reservations']['devices']):
+        device_context = f'Cannot project {role=} device request with {device_request_index=}'
+        device_request_fields = sorted(device_request)
+
+        if not (device_request_fields == ['capabilities', 'device_ids', 'driver']):
+            raise ValueError(
+                f'{device_context}: {device_request_fields=} must contain '
+                f'exactly driver, device_ids and capabilities.'
+            )
+
+        if not (device_request['driver'] == 'nvidia'):
+            raise ValueError(f'{device_context}: driver must select nvidia')
+
+        if not (device_request['capabilities'] == ['gpu']):
+            raise ValueError(f'{device_context}: capabilities must select only gpu')
+
+        device_identifiers = device_request['device_ids']
+
+        if not (isinstance(device_identifiers, list) and device_identifiers):
+            raise ValueError(f'{device_context}: device_ids must explicitly select at least one GPU in a list')
+
+        for (device_identifier_index, device_identifier) in enumerate(device_identifiers):
+            if not isinstance(device_identifier, str):
+                raise ValueError(
+                    f'{device_context}: {device_identifier_index=}, {type(device_identifier)=}; '
+                    f'each GPU identifier must be a literal string.'
+                )
+
+            if not (
+                (device_identifier not in ('all', 'none', 'void')) and
+                re.fullmatch(r'[A-Za-z0-9_./-]+', device_identifier)
+            ):
+                raise ValueError(
+                    f'{device_context}: {device_identifier_index=} must name an explicit GPU '
+                    f'by index, GPU UUID or MIG identifier.'
+                )
+
+        device_arguments.extend(['--gpus', '"device=' + ','.join(device_identifiers) + '"'])
+
+    return device_arguments
+
+
 def service_probe(
     rendered: dict[str, Any],
     role: str,
@@ -545,64 +612,7 @@ def service_probe(
     if not (isinstance(user, str) and re.fullmatch(r'[0-9]+:[0-9]+', user)):
         raise ValueError(f'Cannot project {role=} container identity. Set a numeric UID:GID in the service or its image.')
 
-    grants = []
-
-    # Swarm scheduling has no one-off container effect. Resource requests are
-    # separate: a probe must explicitly admit every device it borrows.
-    declared_resources = service.get('deploy', {}).get('resources', {})
-
-    if declared_resources:
-        if not include_devices:
-            raise ValueError(
-                f'Cannot project {role=} device resources: {include_devices=} must be True '
-                f'before the probe may borrow scientific devices.'
-            )
-
-        resource_fields = sorted(declared_resources)
-
-        if set(declared_resources) != {'reservations'}:
-            raise ValueError(f'Cannot project {role=} device resources: {resource_fields=} must contain only reservations')
-
-        reservation_fields = sorted(declared_resources['reservations'])
-
-        if set(declared_resources['reservations']) != {'devices'}:
-            raise ValueError(f'Cannot project {role=} device reservations: {reservation_fields=} must contain only devices')
-
-        for (device_request_index, device_request) in enumerate(declared_resources['reservations']['devices']):
-            device_context = f'Cannot project {role=} device request with {device_request_index=}'
-            device_request_fields = sorted(device_request)
-
-            if set(device_request) != {'driver', 'device_ids', 'capabilities'}:
-                raise ValueError(
-                    f'{device_context}: {device_request_fields=} must contain '
-                    f'exactly driver, device_ids and capabilities.'
-                )
-
-            if device_request['driver'] != 'nvidia':
-                raise ValueError(f'{device_context}: driver must select nvidia')
-
-            if device_request['capabilities'] != ['gpu']:
-                raise ValueError(f'{device_context}: capabilities must select only gpu')
-
-            device_identifiers = device_request['device_ids']
-
-            if not device_identifiers:
-                raise ValueError(f'{device_context}: device_ids must explicitly select at least one GPU')
-
-            for (device_identifier_index, device_identifier) in enumerate(device_identifiers):
-                if not isinstance(device_identifier, str):
-                    raise ValueError(
-                        f'{device_context}: {device_identifier_index=}, {type(device_identifier)=}; '
-                        f'each GPU identifier must be a literal string.'
-                    )
-
-                if re.fullmatch(r'[A-Za-z0-9_./-]+', device_identifier) is None:
-                    raise ValueError(
-                        f'{device_context}: {device_identifier_index=} must use only '
-                        f'ASCII letters, digits, underscore, dot, slash or hyphen.'
-                    )
-
-            grants.extend(['--gpus', '"device=' + ','.join(device_identifiers) + '"'])
+    grants = _probe_device_grants(service, role=role, include_devices=include_devices)
 
     for (key, option) in (('init', '--init'), ('read_only', '--read-only')):
         if service.get(key):

@@ -506,6 +506,12 @@ on standard input. The request can contain provider configuration. Each
 capacity image must declare a non-root numeric UID and GID. The host uses
 the identity from that image's verified inspection.
 
+For offline probes, adapters must explicitly set `include_devices=True`
+to borrow a declared GPU or `readonly_mounts=False` to allow a declared
+writable mount. Supply a list of individual GPU indices, GPU UUIDs or
+MIG identifiers in `device_ids`. NVIDIA visibility modes `all`, `none`
+and `void` do not identify a device.
+
 Keep each offline probe's stdout and stderr below 256 KiB apiece. At the
 limit the host refuses admission because it cannot confirm complete output.
 This capture budget is separate from the retained Docker worker logs.
