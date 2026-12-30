@@ -49,7 +49,7 @@ def configuration_store(checkout_root: Path) -> Path:
     """Check that the deployment host can keep private settings outside Git."""
     store = host_directory(create=True) / 'configurations'
 
-    if store.is_relative_to(checkout_root) or ('$' in str(store)):
+    if store.is_relative_to(checkout_root.resolve(strict=True)) or ('$' in str(store)):
         raise ValueError(f'Cannot bind configuration from {store}: use an external XDG_DATA_HOME without Compose interpolation')
 
     private_mode = 0o700

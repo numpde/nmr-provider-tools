@@ -379,6 +379,19 @@ class ConfigurationActivationTests(unittest.TestCase):
 
         return overrides
 
+    def test_checkout_alias_cannot_hide_a_nested_settings_store(self) -> None:
+        checkout_alias = self.store / 'checkout'
+        checkout_alias.symlink_to(self.checkout, target_is_directory=True)
+        data_home = self.checkout / 'data'
+
+        with (
+            patch.dict(os.environ, XDG_DATA_HOME=str(data_home)),
+            self.assertRaisesRegex(ValueError, 'external XDG_DATA_HOME'),
+        ):
+            deployment_intent.configuration_store(checkout_alias)
+
+        self.assertFalse((data_home / 'hub/configurations').exists())
+
     def test_admission_and_activation_share_exact_file_and_directory_generations(self) -> None:
         """A renamed mount root would change the startup observation even with identical bytes."""
         rendered = deepcopy(self.grants)
