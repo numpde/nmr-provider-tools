@@ -982,3 +982,208 @@ suite was outside this run.
 Cleanup matched private image references to build records and verified
 that existing model tags survived. No trial containers or private volumes
 remained. No general image or build cache prune was performed.
+
+
+Independent review and local trials, 2026-12-30
+------------------------------------------------
+
+Starting point 3ce0b959. Judge this work on the whole operator path.
+Count commands, work performed, concepts and failure opportunities.
+Preserve input identity, cooperative retirement, recovery after uncertain
+effects, error causes, privacy, restart and rollback. Admission must fail
+before draining an incumbent. The local trials use no production endpoints.
+
+Initial reviews, out of ten
+
+    Provider settings lifetime     8   Private store, same-user edits and retention
+    Build structure                6   Repeated preparation and declarations
+    Maintainability and portability 7  Shell handoffs and platform assumptions
+    Recovery and cancellation      9   Uncertain effects stay unresolved
+    Error transparency             8   Private cleanup stderr needs scrutiny
+    Local migration evidence       6   Different archives, no interruption timings
+    Release evidence               8   Missing direct rejection of SDK drift
+    Efficiency                     7   Whole-operation timeouts unexplained
+
+The first settings review scored isolation 2 when including delivery
+services. Those services deliberately reload independent proxy and outbox
+configuration. The 8 applies only to provider and worker startup settings.
+A release reviewer (9) and an efficiency reviewer (7) saw older ratings in
+the note. Keep their concerns, use the separate source-only reviews above
+for independent judgments. These are individual assessments, not averages.
+
+Settings lifetime
+
+The old host failed the new rejected-admission test. It left a permanent
+generation even when a domain probe refused the request. The other 32
+deployment cases passed at that point. With 75f59f0d, up puts its private
+workspace under the validated settings store. Probes that reuse a published
+generation verify it against committed settings. A new generation remains
+private through admission, probe removal and inspection of current services.
+Up moves its ancestor before the first drain. The SDK sees the same file
+and directory inodes and timestamps. Qualify never publishes.
+
+The first two prototypes failed an existing test that compared the probe
+and Compose path strings. The paths now differ for new generations. Test
+every probe's read-only grant and compare device, inode, modification time
+and change time with the file mounted by Compose. A separate test checks
+the directory as well. Cancellation retains mounts through unconfirmed
+cleanup and removes them after confirmed cleanup. If another checkout
+publishes the same generation, retry against its actual files. No global
+deployment lock, reference database or new operator command.
+
+Independent review of the second prototype (diff 3a0dc5da5c99) gave
+simplicity 7 and maintainability 8. The shell's choice of workspace
+implicitly determined the publication destination. The final planner now
+resolves the operator store itself and checks the relationship. A second
+review gave ownership and lifetime 8 and operational correctness 8.5.
+Indefinite retention and missing engine and cancellation evidence mattered.
+Generations can still accumulate after activation or a later failed Compose
+operation. The host cannot prove that a stopped container on a different
+engine has released a generation. Age-based removal would break restart.
+
+On this Linux engine, Docker protected a dedicated named volume while its
+container was stopped. That option needs a writer, separate ownership
+checks and different handling for host file readers and probes. The local
+Compose experiment with inline content failed on the read-only service.
+The current design requires a trusted operator account and filesystem.
+It does not protect against a hostile process running as the same user.
+
+Focused local results
+
+The activation change passed 23 intent and 33 deployment tests. The
+operation suite passed 61 cases. Broader testing exposed four failing
+subcases of the automatic cleanup contract. Since 214bbab7, a completed
+operation without a lease had passed an empty fourth argument. f156ad9f
+passes a descriptor only during handoff. The original four cleanup cases,
+eight deployment build cases and 24 image retirement cases passed.
+
+Host-only release rejection used a private commit based on 75f59f0d.
+Added one comment to the SDK package without changing its version or the
+published listing. The real publish/prepare lane rejected the rebuilt
+0.17.66 wheel at the listing comparison before producing an archive.
+The first invocation lacked the required Make command-line context.
+The rejection above was from the corrected invocation.
+
+Timeout diagnosis
+
+A disposable checker checkout timed the two-profile publication exclusion
+test, lost stop acknowledgement and repeat up with atomic startup change.
+With the usual two CPUs the three tests took 56.828 s. One build took
+13.58 s. Under a 0.4 CPU quota all three hit the 20 s fixture deadline.
+At that quota, allowing 90 s for the outer command passed all three in
+196.878 s. The build took 50.982 s across 67 calls, none over 1.986 s.
+Repeat up took 27.987 s, changed activation 33.091 s and the lost stop
+retry 27.601 s. CPU contention reproduces the failure mode. We cannot
+establish what the original runner was waiting on retrospectively.
+81e56af1 changed the outer fixture only. It passed 33 deployment and
+8 deployment build cases without changing production deadlines.
+
+Build selection
+
+Originally, a four-profile deployment took the history lock and read all
+retained runs four times. The first prototype delayed matching with a
+closure over each profile's inputs. Its review scored structure and
+maintainability 7.5 each, correctness 8. The next prototype explicitly
+carried ten fields. That review scored simplicity and maintainability 7
+each, correctness and efficiency 8 each. The concern was justified. The
+record repeated the capture interface and still made reviewers chase
+the same values through two representations.
+
+3b9e30f6 captures each profile outside the lock and matches them against
+one locked snapshot. Missing profiles can still be rebuilt independently.
+Unreadable protected evidence and invalid hashes still stop the plan.
+The new case uses a real worker build, two services selecting that worker
+and a missing reader. The operation and deployment build suites passed
+62 and 8 cases. Review of the final diff 3d6b648bb4ab gave structure 8,
+correctness 8, efficiency 7. The principal evidence gap was contention
+while checking several generations under one lock.
+
+Measurements use the offline operation fixture, 1,097 retained inspections,
+four profiles and nine alternating pairs in one process. Compare f156ad9f
+to the new selection. Medians in milliseconds, old then new
+
+    Case                           Elapsed       CPU     Sum of lock holds
+    One hit and three missing     600 / 371    309 / 86      297 / 75
+    Four hits                     932 / 633    467 / 133     451 / 120
+    Four deep searches            844 / 491    459 / 151     439 / 139
+
+The first two experiments used equivalent profile content and a
+shared ID for the hits. The mixed test preceded diagnostic wording changes.
+The third experiment followed the review. Each profile had its own ID
+and eight newer builds differing at the last shared-input check. A competing
+thread requested the same exclusive directory lock as each scan began and
+rewrote a fixture result after admission. None entered early. The median
+of the worst wait per invocation rose from 129 to 139 ms. The longest
+observed waits were 166 and 157 ms respectively. The lock is held for
+all comparisons together. No guarantee of lower tail latency follows.
+Warm whole-command comparisons of the first prototype were inconclusive
+and sometimes slower. These savings are for selection, not deployment.
+
+Package capture and release
+
+A package review of diff 11cecb127ff9 gave structure 8 and correctness
+and diagnostics 6. The review identified an avoidable partial record,
+standalone recipe coverage and the cost of refusing an invalid pool.
+The parent already rendered Compose before resolving the pool. Reordering
+that validation is useful independently of which version introduced it.
+
+e5e53b70 resolves a supplied worker pool before rendering the declaration.
+One Python invocation selects and captures the environment. The locked
+request records its profile and pool together before writing package
+evidence. The declaration is retained if a later worker fails. The
+caller still preflights a mixed deployment before its first build.
+A package-free Make build ignores an irrelevant WHEELHOUSE. Applying a
+reviewed stage does not require the pool or the package runtime.
+
+In a disposable check a directory at inputs/package.json forced the
+second atomic write to fail. No base worker was admitted, no suggestion
+was published and the unfinished operation blocked retirement. Recording
+failure settled it. A standalone project then captured its actual lock,
+base and pool. The first harness run used the wrong outcome spelling for
+failure. The corrected run passed. The package application, package
+artifact, installation, OS selection and deployment build suites passed
+12, 23, 8, 8 and 8 cases.
+
+The diagnostics release retry omitted PACKAGE and the failure summary
+identified the SDK instead. Each of three checks failed on the parent.
+8a796304 uses the selected package and tag in the operator instructions
+and the actual release title on failure. All 32 publication cases passed
+with simulated remote operations. No release was published.
+
+Cleanup and quality checks
+
+When no owned unprotected ID is present there is no candidate to inspect
+or remove. The original owner still ran a Python selector and queried
+Docker again. The new test observed two complete inventories instead of
+one before the change. The revised owner checks protected IDs at inventory
+admission and uses that listing to mark missing outputs. If any ID can
+be inspected, it still refreshes the inventory after the removal phase.
+The initial settled-run guard applies even to a caller-supplied ownership
+callback. Keep the final scan of retained evidence separate from initial
+admission because effects may have occurred.
+
+Ruffer checked the changed shell and Python files with the local science
+engine. All five shell paths passed. Fixed the new spacing and grouping
+findings and separated dependency lock capture from request admission.
+1c642928 only groups two comparisons. Its parser tree was unchanged.
+No warning suppression was added. The Python files have outstanding
+findings. The following judgments concern lines touched during this work.
+
+    _mismatch still has ten returns and complexity 13. Each return names
+    a different rejected input. Folding those checks together would lose
+    the first difference. Splitting replay again would transfer most of
+    its local evidence across another interface.
+    The two SQL warnings refer to "Cannot select" exception messages.
+    No database or query is involved. Keep formatted exceptions at their
+    guards and preserve the original error on a failed diagnostic write.
+    Keep the direct disallowed-store check and the protected-file rethrow
+    rather than inverting both conditions. Pool validation is nested so
+    apply and package-free builds do not touch an irrelevant path.
+    The store command prints one value for its shell caller. The Iterator
+    annotation uses the same standard import as the fixture. The remaining
+    naming warnings include local profile, path and fixture names. Changes
+    here should clarify an actual ambiguity, not optimize a warning count.
+
+4c0b63dc passed 25 image retirement, 4 operation cleanup, 8 deployment
+build and 16 run recovery tests. These included cancellation while
+retiring the first build and loss of its acknowledgement.
