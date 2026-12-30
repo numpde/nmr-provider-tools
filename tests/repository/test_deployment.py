@@ -307,6 +307,39 @@ printf 'unreachable\n' > "$root/after-owner"
         self.assertTrue(old.exists())
         self.assertFalse(any((word in command) for command in self.commands() for word in ('stop', 'up')))
 
+    def test_recovery_rechecks_a_changed_inventory_once_and_still_requires_complete_evidence(self) -> None:
+        """A disappearing worker cannot hide a retained mount or justify another Compose effect."""
+        self.enable_declared_recovery()
+        interrupted = self.execute(TEST_FAILURE='compose-ack-lost')
+
+        self.assertEqual(7, interrupted.returncode)
+        original_run = self.run_directory()
+        inventory_count = self.root / 'recovery-inventories'
+
+        self.reset_commands()
+
+        for (engine_fault, scans, borrowed_run) in (
+            ('unreadable-worker', 2, ''),
+            ('changing-inventory', 4, ''),
+            ('retiring-worker', 4, original_run.name),
+            ('retiring-worker', 4, ''),
+        ):
+            with self.subTest(engine_fault=engine_fault, borrowed_run=borrowed_run):
+                inventory_count.write_text('0')
+                retry_result = self.execute(TEST_FAILURE=engine_fault, TEST_BORROWED_RUN=borrowed_run)
+
+                self.assertEqual(scans, int(inventory_count.read_text()), retry_result.stderr)
+                self.assertIn('unrelated worker', retry_result.stderr)
+
+                if (engine_fault == 'retiring-worker') and (not borrowed_run):
+                    self.assertEqual(0, retry_result.returncode, retry_result.stderr)
+                    self.assertFalse(original_run.exists())
+                else:
+                    self.assertNotEqual(0, retry_result.returncode)
+                    self.assertTrue(original_run.exists())
+
+        self.assertFalse(any((word in engine_call) for engine_call in self.commands() for word in ('stop', 'up')))
+
     def test_up_leaves_restarting_and_paused_services_under_their_existing_owner(self):
         for state in ('restarting', 'paused', 'starting'):
             with self.subTest(state=state):

@@ -254,6 +254,19 @@ elif args[0] in ('inspect', 'logs', 'kill', 'wait'):
     sys.exit(0)
 elif args[0] == 'ps':
     if '--filter' not in args:
+        if failure in ('retiring-worker', 'changing-inventory', 'unreadable-worker'):
+            inventory_path = root / 'recovery-inventories'
+            inventory_index = int(inventory_path.read_text()) if inventory_path.exists() else 0
+
+            inventory_path.write_text(str(inventory_index + 1))
+
+            if (
+                (failure == 'unreadable-worker') or
+                (inventory_index == 0) or
+                ((failure == 'changing-inventory') and ((inventory_index % 2) == 0))
+            ):
+                sys.stdout.write('e' * 64 + '\n')
+
         print(os.environ.get('TEST_CONTAINERS', ''), end='')
 
         for path in sorted(workers.glob('*.json')):
@@ -484,6 +497,9 @@ elif args[:2] == ['container', 'inspect']:
             )
 
             if args[3] == '{"Id":{{json .Id}},"Labels":{{json .Config.Labels}},"Mounts":{{json .Mounts}}}':
+                if identifier == ('e' * 64):
+                    sys.exit('Docker could not inspect the unrelated worker')
+
                 mounts = (
                     [{'Source': str(root / 'tmp' / os.environ['TEST_BORROWED_RUN'] / 'inputs')}]
                     if os.environ.get('TEST_BORROWED_RUN')

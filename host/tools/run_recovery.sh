@@ -19,19 +19,37 @@ recovery_retry_wrappers() {
 recovery_abandon_wrapper() {
     local recovery_root=$1 recovery_endpoint=$2 recovery_target=$3 recovery_evidence=$4
     local recovery_run=$operation_record_run
+    local pass inspect_status
     local -a recovery_containers=()
-    operation_call 'inventory wrapper input borrowers' 30 stdio bash -eu -c 'ulimit -f 2048; exec "$@"' bash \
-        "${engine[@]}" ps --all --quiet --no-trunc > "$recovery_evidence/container-ids"
-    mapfile -t recovery_containers < "$recovery_evidence/container-ids"
-    : > "$recovery_evidence/containers.jsonl"
-    if [[ ${#recovery_containers[@]} != 0 ]]; then
-        operation_call 'inspect wrapper input borrowers' 30 stdio bash -eu -c 'ulimit -f 2048; exec "$@"' bash \
-            "${engine[@]}" container inspect --format \
-            '{"Id":{{json .Id}},"Labels":{{json .Config.Labels}},"Mounts":{{json .Mounts}}}' \
-            "${recovery_containers[@]}" > "$recovery_evidence/containers.jsonl"
+    for pass in first retry; do
+        operation_read 'inventory wrapper input borrowers' "${engine[@]}" ps --all --quiet --no-trunc \
+            > "$recovery_evidence/container-ids"
+        mapfile -t recovery_containers < "$recovery_evidence/container-ids"
+        inspect_status=0
+        : > "$recovery_evidence/containers.jsonl"
+        if [[ ${#recovery_containers[@]} != 0 ]]; then
+            operation_read 'inspect wrapper input borrowers' "${engine[@]}" container inspect --format \
+                '{"Id":{{json .Id}},"Labels":{{json .Config.Labels}},"Mounts":{{json .Mounts}}}' \
+                "${recovery_containers[@]}" > "$recovery_evidence/containers.jsonl" || inspect_status=$?
+        fi
+        if ((inspect_status > 1)); then return "$inspect_status"; fi
+        if "$retain_operation"; then return 2; fi
+        operation_read 'verify wrapper input borrower inventory' "${engine[@]}" ps --all --quiet --no-trunc \
+            > "$recovery_evidence/container-ids-after"
+
+        # Other checkouts can retire a worker between ps and inspect. Discard
+        # that observation as a whole. Only a fresh complete pass can authorize recovery.
+        if [[ $(< "$recovery_evidence/container-ids") == "$(< "$recovery_evidence/container-ids-after")" ]]; then break; fi
+        if [[ $pass == retry ]]; then break; fi
+        mkdir -m 700 -- "$recovery_evidence/unstable"
+        mv -- "$recovery_evidence"/{container-ids,containers.jsonl,container-ids-after} "$recovery_evidence/unstable/"
+        printf 'Container inventory changed while checking %q (inspect status %s). Rechecking once.\n' \
+            "$recovery_target" "$inspect_status" >&2
+    done
+    if ((inspect_status != 0)); then
+        printf 'Cannot reconcile %q. Docker could not inspect all containers that might use its inputs.\n' "$recovery_target" >&2
+        return "$inspect_status"
     fi
-    operation_call 'verify wrapper input borrower inventory' 30 stdio bash -eu -c 'ulimit -f 2048; exec "$@"' bash \
-        "${engine[@]}" ps --all --quiet --no-trunc > "$recovery_evidence/container-ids-after"
     operation_call 'reconcile abandoned wrapper' 30 stdio python3 -I -S -B \
         "$recovery_tools/../hub/run_recovery.py" "$recovery_run" "$recovery_root" "$recovery_endpoint" "$recovery_target" "$recovery_evidence"
 }

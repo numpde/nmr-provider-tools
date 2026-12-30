@@ -236,7 +236,10 @@ workers have stopped, run
 `make operations/reconcile DOCKER_CONTEXT=<context> RUN=<dated .in-progress name>`.
 The context must still select the original socket path. Reconciliation
 checks owners and borrowers, keeps the logs and leaves the original
-outcome unknown. Repeat `packages/check` to verify the artifacts.
+outcome unknown. If another container appears or disappears during the
+inspection, reconciliation takes one fresh inventory. A second change or
+an incomplete inspection keeps the record open. Repeat `packages/check`
+to verify the artifacts.
 
 For builds using the repository root, the SDK records the Dockerfile and
 its active ignore file. A Dockerfile-specific ignore file takes precedence.
