@@ -1286,7 +1286,6 @@ def current_build_image(
     engine_endpoint: str,
     *,
     selection_run: Path,
-    bake_targets: dict[str, Any] | None = None,
     provenance_path: Path | None = None,
 ) -> str:
     """Select a published image whose actual role inputs still match this call.
@@ -1296,44 +1295,79 @@ def current_build_image(
     source, recipe or dependencies cannot fall back to an unrelated success.
     """
 
-    selection_inputs = selection_run / 'inputs'
-    current_directory = _selection_directory(selection_run, profile_name)
-
-    if bake_targets is None:
-        bake_targets = read_record(current_directory / 'target.json')['target']
-
-    current_target = bake_targets[profile_name]
-    current_service = read_record(selection_inputs / 'images.json')['x-build-targets'][profile_name]
-    current_request = read_record(selection_inputs / 'request.json')
-    current_hub = read_pin(repository_root / 'hub/release.json')
-
-    recorded_engine = current_request['engine']
-
-    if not (engine_endpoint == recorded_engine):
-        raise ValueError(f'Cannot select {profile_name=}: {engine_endpoint=} differs from the recorded engine {recorded_engine!r}')
-
-    if current_request['hub'] != current_hub:
-        raise ValueError('Cannot select a current build: this operation captured a different hub release')
-
-    current_capture = current_directory / 'source-capture'
-
-    (captured_target, current_inventory) = capture_target(
+    captured = _BuildSelection(
         repository_root=repository_root,
-        source_revision=current_request['revision'],
-        bake_target=current_target,
-        capture_directory=current_capture,
-        release_root=Path(os.environ['HUB_RELEASE_ROOT']),
-        hub_inputs=selection_inputs / 'hub',
+        profile_name=profile_name,
+        engine_endpoint=engine_endpoint,
+        selection_run=selection_run,
     )
 
-    current_package = _package_image_inputs(repository_root, current_service)
-
     with run_lock(repository_root) as retained_parent:
-        (retained_runs, protected_runs) = run_snapshot(retained_parent)
-        resolve_image = partial(image_identity.retained_image, retained_runs, recorded_engine)
+        return captured.select(*run_snapshot(retained_parent), provenance_path=provenance_path)
 
-        _resolve_image_contexts(captured_target, resolve_image)
-        current_base = resolve_image(current_package['base']) if current_package is not None else None
+
+class _BuildSelection:
+    """Capture a profile before locking history. Resolve it once against the locked snapshot."""
+
+    def __init__(
+        self,
+        *,
+        repository_root: Path,
+        selection_run: Path,
+        profile_name: str,
+        engine_endpoint: str,
+        bake_targets: dict[str, Any] | None = None,
+    ) -> None:
+        directory = _selection_directory(selection_run, profile_name)
+        inputs = selection_run / 'inputs'
+        request = read_record(inputs / 'request.json')
+        recorded_engine = request['engine']
+
+        if not (engine_endpoint == recorded_engine):
+            raise ValueError(f'Cannot select {profile_name=}: {engine_endpoint=} differs from the recorded engine {recorded_engine!r}')
+
+        current_pin = read_pin(repository_root / 'hub/release.json')
+
+        if not (request['hub'] == current_pin):
+            raise ValueError(f'Cannot select {profile_name=}: this operation captured a different hub release from hub/release.json')
+
+        if bake_targets is None:
+            bake_targets = read_record(directory / 'target.json')['target']
+
+        service = read_record(inputs / 'images.json')['x-build-targets'][profile_name]
+        self.repository_root = repository_root
+        self.profile_name = profile_name
+        self.engine_endpoint = recorded_engine
+        self.host_release = current_pin['version']
+        self.hub_inputs = inputs / 'hub'
+        self.capture_directory = directory / 'source-capture'
+        self.producer_inputs = service.get('x-build-inputs', {})
+
+        (self.target, self.inventory) = capture_target(
+            repository_root=repository_root,
+            source_revision=request['revision'],
+            bake_target=bake_targets[profile_name],
+            capture_directory=self.capture_directory,
+            release_root=Path(os.environ['HUB_RELEASE_ROOT']),
+            hub_inputs=self.hub_inputs,
+        )
+
+        self.package = _package_image_inputs(repository_root, service)
+
+    def select(
+        self,
+        retained_runs: dict[str, RetainedRun],
+        protected_runs: set[str],
+        *,
+        provenance_path: Path | None = None,
+    ) -> str:
+        """Choose the latest matching build while its evidence is locked."""
+        profile_name = self.profile_name
+        engine_endpoint = self.engine_endpoint
+        resolve_image = partial(image_identity.retained_image, retained_runs, self.engine_endpoint)
+
+        _resolve_image_contexts(self.target, resolve_image)
+        current_base = resolve_image(self.package['base']) if self.package is not None else None
 
         build_candidates = sorted(
             (
@@ -1351,142 +1385,153 @@ def current_build_image(
 
         rejected_inputs = set()
 
-        for (build_directory, build_request, build_facts, _completed) in build_candidates:
-            # A retired ID cannot be selected, and released source payload is
-            # no longer evidence for this current-input comparison.
-            if (build_facts.get('images_retired') is True) or (build_facts.get('inputs_released') is True):
-                rejected_inputs.add('released or retired evidence')
-                continue
+        for candidate in build_candidates:
+            mismatch = self._mismatch(candidate, retained_runs, protected_runs, current_base)
 
-            # Legacy records lack the actual input footprint needed for replay.
-            # Do not interpret their captured layout through the current reader.
-            if 'shared_inputs' not in build_request:
-                rejected_inputs.add('missing shared build inputs')
-                continue
-
-            build_inputs = build_directory / 'inputs'
-
-            # Older retention passes had no release marker. Missing historical
-            # evidence cannot qualify a candidate; protected or corrupt evidence
-            # still fails at its normal reader.
-            try:
-                prior_service = read_record(build_inputs / 'compose.json')['x-build-targets'][profile_name]
-                prior_sources = _verified_build_record(build_inputs / 'sources.json', expected_sha256=build_request.get('source_sha256'))
-                prior_targets = _verified_build_record(build_inputs / 'bake.json', expected_sha256=build_request.get('bake_sha256'))['target']
-                prior_captured = prior_targets[profile_name]
-                package_inputs = read_record(build_inputs / 'package.json')
-                observed_base = read_record(build_inputs / 'base-observed') if package_inputs is not None else None
-
-                prior_os_packages = (
-                    artifacts.digest(build_inputs / 'os-packages.lock')
-                    if (package_inputs is not None) and ('os-packages' in package_inputs)
-                    else None
-                )
-            except FileNotFoundError:
-                if build_directory.name in protected_runs:
-                    raise
-
-                rejected_inputs.add('missing retained evidence')
-                continue
-
-            if (
-                # Older declarations gave a bare path and selected archives from mutable cache state.
-                isinstance(prior_service.get('x-package', {}).get('os-packages'), str) or
-                (current_package != _package_image_inputs(repository_root, prior_service)) or
-                (
-                    current_service.get('x-build-inputs', {}) != prior_service.get('x-build-inputs', {})
-                )
-            ):
-                rejected_inputs.add('package or producer declarations')
-                continue
-
-            if prior_sources['contexts'] != current_inventory:
-                rejected_inputs.add('source contexts')
-                continue
-
-            recorded_inputs = build_directory.with_name(build_directory.name + '.in-progress') / 'inputs'
-
-            if (package_inputs is None) != (current_package is None):
-                raise ValueError(f'Cannot select {profile_name}: {build_inputs / "package.json"} contradicts its package declaration')
-
-            if current_package is not None:
-                mismatch = _package_mismatch(
-                    repository_root,
-                    declared_package=current_package,
-                    retained_package=package_inputs,
-                    current_base=current_base,
-                    retained_os_digest=prior_os_packages,
-                )
-
-                if mismatch is not None:
-                    rejected_inputs.add(mismatch)
-                    continue
-
-            replayed_target = _rebase_build_target(
-                captured_target,
-                current_capture,
-                selection_inputs / 'hub',
-                recorded_inputs,
-            )
-
-            if not _replay_producer_inputs(
-                current_service.get('x-build-inputs', {}),
-                retained_runs=retained_runs,
-                engine_endpoint=engine_endpoint,
-                prior_captured=prior_captured,
-                replayed_target=replayed_target,
-            ):
-                rejected_inputs.add('producer outputs')
-                continue
-
-            replayed_targets = _environment_targets(
-                recorded_inputs,
-                profile_name,
-                captured_target=replayed_target,
-                checked_environment=(package_inputs, observed_base) if package_inputs is not None else None,
-            )
-
-            if _untagged_targets(replayed_targets) != _untagged_targets(prior_targets):
-                rejected_inputs.add('effective build plan')
-                continue
-
-            shared_inputs = _shared_build_inputs(
-                recorded_inputs,
-                replayed_targets,
-                hub_inputs=selection_inputs / 'hub',
-                python_recipe=selection_inputs / 'hub/images/python.Dockerfile',
-                build_request=build_request,
-            )
-
-            if shared_inputs != build_request['shared_inputs']:
-                rejected_inputs.add('SDK build inputs')
+            if mismatch is not None:
+                rejected_inputs.add(mismatch)
                 continue
 
             return _published_image_id(
-                build_facts,
+                candidate.output_facts,
                 profile_name=profile_name,
-                build_directory=build_directory,
+                build_directory=candidate.run_directory,
                 provenance_path=provenance_path,
             )
 
-    candidate_count = len(build_candidates)
-    host_release = current_hub['version']
-    rejection_reasons = sorted(rejected_inputs)
+        candidate_count = len(build_candidates)
+        host_release = self.host_release
+        rejection_reasons = sorted(rejected_inputs)
 
-    diagnosis = (
-        f'First failed checks across candidates: {rejection_reasons=}.'
-        if candidate_count
-        else 'No successful build was retained for this profile on the selected engine.'
-    )
+        diagnosis = (
+            f'First failed checks across candidates: {rejection_reasons=}.'
+            if candidate_count
+            else 'No successful build was retained for this profile on the selected engine.'
+        )
 
-    raise NoMatchingBuildError(
-        f'Cannot select {profile_name=}: no successful retained image matches the current inputs. '
-        f'{candidate_count=}, {host_release=}. {diagnosis}',
-        recovery=(
-            f'Run make build PROFILE={shlex.quote(profile_name)} with the same DOCKER_CONTEXT'
-            + (' and a complete WHEELHOUSE.' if current_package is not None else '.')
-        ),
-    )
+        raise NoMatchingBuildError(
+            f'Cannot select {profile_name=}: no successful retained image matches the current inputs. '
+            f'{candidate_count=}, {host_release=}. {diagnosis}',
+            recovery=(
+                f'Run make build PROFILE={shlex.quote(profile_name)} with the same DOCKER_CONTEXT'
+                + (' and a complete WHEELHOUSE.' if self.package is not None else '.')
+            ),
+        )
+
+    def _mismatch(
+        self,
+        candidate: RetainedRun,
+        retained_runs: dict[str, RetainedRun],
+        protected_runs: set[str],
+        current_base: str | None,
+    ) -> str | None:
+        """Return the first difference. Corrupt evidence must still raise."""
+        (build_directory, build_request, build_facts, _completed) = candidate
+        profile_name = self.profile_name
+
+        # A retired ID cannot be selected, and released source payload is
+        # no longer evidence for this current-input comparison.
+        if (build_facts.get('images_retired') is True) or (build_facts.get('inputs_released') is True):
+            return 'released or retired evidence'
+
+        # Legacy records lack the actual input footprint needed for replay.
+        # Do not interpret their captured layout through the current reader.
+        if 'shared_inputs' not in build_request:
+            return 'missing shared build inputs'
+
+        build_inputs = build_directory / 'inputs'
+
+        # Older retention passes had no release marker. Missing historical
+        # evidence cannot qualify a candidate; protected or corrupt evidence
+        # still fails at its normal reader.
+        try:
+            prior_service = read_record(build_inputs / 'compose.json')['x-build-targets'][profile_name]
+            prior_sources = _verified_build_record(build_inputs / 'sources.json', expected_sha256=build_request.get('source_sha256'))
+            prior_targets = _verified_build_record(build_inputs / 'bake.json', expected_sha256=build_request.get('bake_sha256'))['target']
+            prior_captured = prior_targets[profile_name]
+            package_inputs = read_record(build_inputs / 'package.json')
+            observed_base = read_record(build_inputs / 'base-observed') if package_inputs is not None else None
+
+            prior_os_packages = (
+                artifacts.digest(build_inputs / 'os-packages.lock')
+                if (package_inputs is not None) and ('os-packages' in package_inputs)
+                else None
+            )
+        except FileNotFoundError:
+            if build_directory.name in protected_runs:
+                raise
+
+            return 'missing retained evidence'
+
+        if (
+            # Older declarations gave a bare path and selected archives from mutable cache state.
+            isinstance(prior_service.get('x-package', {}).get('os-packages'), str) or
+            (self.package != _package_image_inputs(self.repository_root, prior_service)) or
+            (self.producer_inputs != prior_service.get('x-build-inputs', {}))
+        ):
+            return 'package or producer declarations'
+
+        if prior_sources['contexts'] != self.inventory:
+            return 'source contexts'
+
+        recorded_inputs = build_directory.with_name(build_directory.name + '.in-progress') / 'inputs'
+
+        package_recorded = package_inputs is not None
+        package_declared = self.package is not None
+
+        if not (package_recorded == package_declared):
+            raise ValueError(f'Cannot select {profile_name=}: {package_recorded=} in {build_inputs / "package.json"} disagrees with {package_declared=}')
+
+        if self.package is not None:
+            mismatch = _package_mismatch(
+                self.repository_root,
+                declared_package=self.package,
+                retained_package=package_inputs,
+                current_base=current_base,
+                retained_os_digest=prior_os_packages,
+            )
+
+            if mismatch is not None:
+                return mismatch
+
+        replayed_target = _rebase_build_target(
+            self.target,
+            self.capture_directory,
+            self.hub_inputs,
+            recorded_inputs,
+        )
+
+        if not _replay_producer_inputs(
+            self.producer_inputs,
+            retained_runs=retained_runs,
+            engine_endpoint=self.engine_endpoint,
+            prior_captured=prior_captured,
+            replayed_target=replayed_target,
+        ):
+            return 'producer outputs'
+
+        replayed_targets = _environment_targets(
+            recorded_inputs,
+            profile_name,
+            captured_target=replayed_target,
+            checked_environment=(package_inputs, observed_base) if package_inputs is not None else None,
+        )
+
+        if _untagged_targets(replayed_targets) != _untagged_targets(prior_targets):
+            return 'effective build plan'
+
+        shared_inputs = _shared_build_inputs(
+            recorded_inputs,
+            replayed_targets,
+            hub_inputs=self.hub_inputs,
+            python_recipe=self.hub_inputs / 'images/python.Dockerfile',
+            build_request=build_request,
+        )
+
+        if shared_inputs != build_request['shared_inputs']:
+            return 'SDK build inputs'
+
+        return None
 
 
 def deployment_build_profiles(rendered: dict[str, Any], declarations: dict[str, Any]) -> dict[str, str]:
@@ -1542,21 +1587,32 @@ def _deployment_images(
     """Only known mismatches and confirmed engine absence authorize a rebuild."""
     profile_images = {}
     misses = {}
+
+    if not services:
+        return (profile_images, misses)
+
+    repository_root = operation_run.parent.parent
     inputs = operation_run / 'inputs'
+    engine_endpoint = read_record(inputs / 'request.json')['engine']
+    bake_targets = read_record(inputs / 'image-selection/target.json')['target']
 
-    if services:
-        engine_endpoint = read_record(inputs / 'request.json')['engine']
-        bake_targets = read_record(inputs / 'image-selection/target.json')['target']
+    selections = {
+        profile: _BuildSelection(
+            repository_root=repository_root,
+            selection_run=operation_run,
+            profile_name=profile,
+            engine_endpoint=engine_endpoint,
+            bake_targets=bake_targets,
+        )
+        for profile in dict.fromkeys(services.values())
+    }
 
-        for profile_name in dict.fromkeys(services.values()):
+    with run_lock(repository_root) as retained_parent:
+        snapshot = run_snapshot(retained_parent)
+
+        for (profile_name, captured) in selections.items():
             try:
-                selected_id = current_build_image(
-                    operation_run.parent.parent,
-                    profile_name,
-                    engine_endpoint,
-                    selection_run=operation_run,
-                    bake_targets=bake_targets,
-                )
+                selected_id = captured.select(*snapshot)
             except NoMatchingBuildError as missing_build:
                 misses[profile_name] = missing_build.reason
 

@@ -2056,6 +2056,31 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
             selected()
 
+    def test_deployment_selects_repeated_and_missing_roles_from_one_history(self) -> None:
+        """A missing profile must not make its peers re-read or lose retained evidence."""
+        (_project, _engine, worker_id, _published, selection) = self.current_image_fixture()
+        selection_run = selection()
+        inputs = selection_run / 'inputs'
+        targets = inputs / 'image-selection'
+        declarations = read_record(inputs / 'images.json')['x-build-targets']
+        target = read_record(targets / 'worker/target.json')['target']['worker']
+
+        declarations['reader'] = declarations['worker'] | {'image': 'fixture:reader'}
+
+        write_record(inputs / 'images.json', {'x-build-targets': declarations})
+        write_record(targets / 'services.json', {'input': 'reader', 'first': 'worker', 'second': 'worker'})
+        write_record(targets / 'target.json', {'target': {'worker': target, 'reader': target}})
+        (targets / 'engine.ids').write_text(worker_id + '\n')
+
+        with patch.object(image_build, 'run_snapshot', wraps=image_build.run_snapshot) as history:
+            image_build.main(['deployment-image-override', str(selection_run), '--build'])
+
+        plan = read_record(selection_run / 'deployment.json')
+
+        self.assertEqual({'worker': worker_id}, plan['matched'])
+        self.assertEqual({'reader'}, set(plan['missing']))
+        history.assert_called_once()
+
     def test_deployment_profiles_and_override_derive_the_actual_unique_role_mapping(self) -> None:
         """Shared services use one selected ID and external images keep their own."""
         auxiliary = 'sha256:' + 'c' * 64
@@ -2077,7 +2102,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         }
 
         expected_ids = {'provider': 'sha256:' + 'a' * 64, 'worker-cpu': 'sha256:' + 'b' * 64}
-        selection_run = self.directory / 'deployment'
+        selection_run = self.directory / 'tmp/deployment'
 
         (selection_run / 'inputs').mkdir(parents=True)
         write_record(selection_run / 'inputs/rendered.json', rendered)
@@ -2092,12 +2117,8 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         write_record(selection_run / 'inputs/request.json', {'engine': 'unix:///fixture.sock'})
         write_record(selection_run / 'inputs/image-selection/target.json', {'target': {}})
 
-        with patch.object(image_build, 'current_build_image', autospec=True) as select_image:
-            select_image.side_effect = lambda _root, profile_name, _engine, **_options: expected_ids[profile_name]
-
+        with patch.object(image_build, '_deployment_images', return_value=(expected_ids, {})):
             image_build.main(['deployment-image-override', str(selection_run)])
-
-        self.assertCountEqual(expected_ids, [call.args[1] for call in select_image.call_args_list])
 
         self.assertEqual(
             {
