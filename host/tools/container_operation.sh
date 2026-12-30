@@ -984,7 +984,7 @@ operation_finish() {
         operation_auto_retire_images=false
         controller_native 'automatic image retirement' untimed stdio \
             bash "$operation_tools/image_retirement.sh" "$operation_project_root" \
-            "$operation_auto_retire_endpoint" true "${image_lifecycle_fd-}" > "$retirement_log" 2>&1 || retirement_status=$?
+            "$operation_auto_retire_endpoint" true ${image_lifecycle_fd:+"$image_lifecycle_fd"} > "$retirement_log" 2>&1 || retirement_status=$?
         if [[ $inference_cancellation_status != 0 ]]; then handoff_status=$inference_cancellation_status; fi
         if [[ $retirement_status != 0 ]]; then
             printf -v operation_diagnostic '%s%sAutomatic image retirement did not complete (status %s); the primary operation result is unchanged. See %q.\n' \
