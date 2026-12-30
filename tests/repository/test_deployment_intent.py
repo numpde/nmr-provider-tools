@@ -380,9 +380,11 @@ class ConfigurationActivationTests(unittest.TestCase):
         return overrides
 
     def test_checkout_alias_cannot_hide_a_nested_settings_store(self) -> None:
+        """The settings root is physical even when the caller uses a logical path."""
         checkout_alias = self.store / 'checkout'
-        checkout_alias.symlink_to(self.checkout, target_is_directory=True)
         data_home = self.checkout / 'data'
+
+        checkout_alias.symlink_to(self.checkout, target_is_directory=True)
 
         with (
             patch.dict(os.environ, XDG_DATA_HOME=str(data_home)),

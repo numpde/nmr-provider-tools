@@ -161,16 +161,17 @@ class StatusDiagnosticTests(unittest.TestCase):
         self.assertNotIn('failure_detail', worker)
 
     def test_unexplained_probe_exit_keeps_partial_evidence_and_points_to_private_stderr(self) -> None:
+        """A valid SDK identity can arrive before a probe crashes."""
         (self.directory / 'probe-0.stderr').write_text('PRIVATE-CAUSE')
-        observed = self.observe({'sdk': self.sdk}, '23')
-        worker = observed['services']['worker']
+        status_report = self.observe({'sdk': self.sdk}, '23')
+        worker_status = status_report['services']['worker']
 
-        self.assertEqual('degraded', observed['status'])
-        self.assertEqual('failed', worker['status'])
-        self.assertEqual(23, worker['exit_status'])
-        self.assertEqual(self.sdk, worker['probe']['sdk'])
-        self.assertIn('logs/status/probe-0.stderr', worker['failure_detail'])
-        self.assertNotIn('PRIVATE-CAUSE', json.dumps(observed))
+        self.assertEqual('degraded', status_report['status'])
+        self.assertEqual('failed', worker_status['status'])
+        self.assertEqual(23, worker_status['exit_status'])
+        self.assertEqual(self.sdk, worker_status['probe']['sdk'])
+        self.assertIn('logs/status/probe-0.stderr', worker_status['failure_detail'])
+        self.assertNotIn('PRIVATE-CAUSE', json.dumps(status_report))
 
     def test_declaration_failures_explain_the_contract_without_echoing_labels(self) -> None:
         secret = 'PRIVATE-DECLARATION-CANARY'
