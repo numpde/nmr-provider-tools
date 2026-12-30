@@ -847,53 +847,46 @@ operation_finish() {
             if [[ $ordered_container_retirement == true ]]; then
                 # Refuse all removal if an unverified create may add a borrower,
                 # or if the census contains any container outside the order.
-                local expected seen
-                local -A ordered=() actual=()
+                local -A ordered=()
                 if "$create_pending" || "$retain_operation"; then failed=true; fi
                 for identifier in "${operation_retire_order[@]}"; do
                     [[ -z $identifier ]] && continue
                     if ! docker_full_container_id "$identifier" || [[ -n ${ordered[$identifier]:-} ]]; then
                         failed=true
                     else
-                        ordered[$identifier]=1
+                        ordered[$identifier]=expected
                     fi
                 done
                 for identifier in "${identifiers[@]}"; do
-                    if ! docker_full_container_id "$identifier" || [[ -z ${ordered[$identifier]:-} || -n ${actual[$identifier]:-} ]]; then
+                    if ! docker_full_container_id "$identifier" ||
+                        [[ ${ordered[$identifier]-} != expected || ${operation_removal_state[$identifier]-} != pending ]]; then
                         failed=true
                     else
-                        actual[$identifier]=1
+                        ordered[$identifier]=present
                     fi
                 done
+                identifiers=()
                 if ! "$failed"; then
                     for identifier in "${operation_retire_order[@]}"; do
-                        [[ -n $identifier && -n ${actual[$identifier]:-} ]] || continue
-                        removal_status=0
-                        operation_remove "$identifier" > /dev/null || removal_status=$?
-                        if [[ $removal_status != 0 ]]; then
-                            if [[ ${operation_removal_state[$identifier]-} != removed ]]; then failed=true; break; fi
-                            if [[ $status == 0 ]]; then status=$removal_status; fi
-                        fi
-                        if ! operation_teardown ps --all --quiet --no-trunc --filter "id=$identifier" > "$operation_directory/ordered-residue" || [[ -s $operation_directory/ordered-residue ]]; then
-                            failed=true
-                            break
-                        fi
+                        [[ -n $identifier && ${ordered[$identifier]-} == present ]] || continue
+                        identifiers+=("$identifier")
                     done
                 fi
-            else
-                for identifier in "${identifiers[@]}"; do
-                    if docker_full_container_id "$identifier"; then
-                        removal_status=0
-                        operation_remove "$identifier" > /dev/null || removal_status=$?
-                        if [[ $removal_status != 0 ]]; then
-                            if [[ ${operation_removal_state[$identifier]-} != removed ]]; then failed=true; break; fi
-                            if [[ $status == 0 ]]; then status=$removal_status; fi
-                        fi
-                    else
-                        failed=true
-                    fi
-                done
             fi
+            # operation_remove verifies the original CID and label, then checks
+            # absence by ID before permitting the next dependency to retire.
+            for identifier in "${identifiers[@]}"; do
+                if ! docker_full_container_id "$identifier"; then
+                    failed=true
+                    continue
+                fi
+                removal_status=0
+                operation_remove "$identifier" > /dev/null || removal_status=$?
+                if [[ $removal_status != 0 ]]; then
+                    if [[ ${operation_removal_state[$identifier]-} != removed ]]; then failed=true; break; fi
+                    if [[ $status == 0 ]]; then status=$removal_status; fi
+                fi
+            done
             if operation_teardown ps --all --quiet --no-trunc --filter "label=$operation_label" > "$operation_directory/residue"; then
                 if [[ -s $operation_directory/residue ]]; then failed=true; fi
             else

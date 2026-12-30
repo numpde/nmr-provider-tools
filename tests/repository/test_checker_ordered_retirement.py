@@ -15,7 +15,9 @@ from tests.repository.quality.sources import ROOT
 
 
 class OrderedRetirementTests(unittest.TestCase):
-    def exercise(self, fail, *, unexpected=False, pending=False, primary=0):
+    def exercise(self, retirement_fault: str = "", *, primary: int = 0) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        """Return the operation result and the exact sequence of removal attempts."""
+
         with tempfile.TemporaryDirectory() as temporary:
             directory = pathlib.Path(temporary)
 
@@ -29,7 +31,7 @@ operation_engine_enabled=true
 engine=(fixture-engine)
 docker_client_directory=$operation_directory/client
 mkdir "$docker_client_directory"
-create_pending=$PENDING
+if [[ $RETIREMENT_FAULT == pending ]]; then create_pending=true; fi
 ordered_container_retirement=true
 worker=$(printf 'a%.0s' {1..64})
 relay=$(printf 'b%.0s' {1..64})
@@ -55,7 +57,8 @@ operation_teardown() {
     rm)
       id=${*: -1}
       printf '%s\n' "${id:0:1}" >> "$CALLS"
-      [[ "$id" != "$relay" || "$FAIL" != yes ]] || return 1
+      [[ "$id" != "$relay" || $RETIREMENT_FAULT != relay-failure ]] || return 1
+      if [[ $id == "$relay" && $RETIREMENT_FAULT == false-success ]]; then return 0; fi
       rm -f "$operation_directory/$id" ;;
   esac
 }
@@ -74,28 +77,14 @@ operation_call() {
 }
 docker_client_cleanup() { :; }
 touch "$operation_directory/$worker" "$operation_directory/$relay" "$operation_directory/$gateway"
-if [[ $UNEXPECTED == yes ]]; then touch "$operation_directory/$unknown"; fi
+if [[ $RETIREMENT_FAULT == reappeared ]]; then operation_removal_state[$relay]=removed; fi
+if [[ $RETIREMENT_FAULT == unexpected ]]; then touch "$operation_directory/$unknown"; fi
 operation_exit "$PRIMARY"
 '''
 
-            fail_text = "no"
-            unexpected_text = "no"
-            pending_text = "false"
-
-            if fail:
-                fail_text = "yes"
-
-            if unexpected:
-                unexpected_text = "yes"
-
-            if pending:
-                pending_text = "true"
-
             env = os.environ | {
-                "CALLS": str(directory / "calls"),
-                "FAIL": fail_text,
-                "UNEXPECTED": unexpected_text,
-                "PENDING": pending_text,
+                "CALLS": str(directory / "removal_attempts"),
+                "RETIREMENT_FAULT": retirement_fault,
                 "PRIMARY": str(primary),
             }
 
@@ -116,38 +105,47 @@ operation_exit "$PRIMARY"
                     ignore_errors=True
                 )
 
-            calls = []
+            removal_attempts = []
 
-            if (directory / "calls").exists():
-                calls = (directory / "calls").read_text().splitlines()
+            if (directory / "removal_attempts").exists():
+                removal_attempts = (directory / "removal_attempts").read_text().splitlines()
 
-            return (completed_process, calls)
+            return (completed_process, removal_attempts)
 
-    def test_removes_in_dependency_order(self):
-        (retirement_run, calls) = self.exercise(False)
+    def test_removes_in_dependency_order(self) -> None:
+        (retirement_run, removal_attempts) = self.exercise()
 
         self.assertEqual(0, retirement_run.returncode, msg=retirement_run.stderr)
-        self.assertEqual(["a", "b", "c"], calls)
+        self.assertEqual(["a", "b", "c"], removal_attempts)
 
-    def test_failed_relay_keeps_gateway(self):
-        (retirement_run, calls) = self.exercise(True)
+    def test_relay_still_present_after_a_successful_remove_keeps_gateway(self) -> None:
+        """A borrower still present blocks its dependency even when rm exited zero."""
+        (retirement_run, removal_attempts) = self.exercise("false-success")
 
         self.assertEqual(2, retirement_run.returncode, msg=retirement_run.stderr)
-        self.assertEqual(["a", "b"], calls)
+        self.assertEqual(["a", "b"], removal_attempts)
 
-    def test_unknown_container_or_unconfirmed_create_preserves_everything(self):
-        for options in ({"unexpected": True}, {"pending": True}):
-            with self.subTest(options=options):
-                (retirement_run, calls) = self.exercise(False, **options)
+    def test_failed_relay_keeps_gateway(self) -> None:
+        (retirement_run, removal_attempts) = self.exercise("relay-failure")
+
+        self.assertEqual(2, retirement_run.returncode, msg=retirement_run.stderr)
+        self.assertEqual(["a", "b"], removal_attempts)
+
+    def test_ambiguous_container_inventory_preserves_everything(self) -> None:
+        """Validate the entire inventory before issuing the first removal."""
+
+        for retirement_fault in ("unexpected", "pending", "reappeared"):
+            with self.subTest(retirement_fault=retirement_fault):
+                (retirement_run, removal_attempts) = self.exercise(retirement_fault)
 
                 self.assertEqual(2, retirement_run.returncode, msg=retirement_run.stderr)
-                self.assertEqual([], calls)
+                self.assertEqual([], removal_attempts)
 
-    def test_primary_failure_is_not_replaced_by_cleanup_failure(self):
-        (retirement_run, calls) = self.exercise(True, primary=23)
+    def test_primary_failure_is_not_replaced_by_cleanup_failure(self) -> None:
+        (retirement_run, removal_attempts) = self.exercise("relay-failure", primary=23)
 
         self.assertEqual(23, retirement_run.returncode, msg=retirement_run.stderr)
-        self.assertEqual(["a", "b"], calls)
+        self.assertEqual(["a", "b"], removal_attempts)
 
 
 if __name__ == "__main__":
