@@ -38,7 +38,7 @@ def read_inventory(inventory_path: Path) -> dict:
 
     try:
         inventory = read_record(inventory_path)
-    except ValueError as cause:
+    except (ValueError, RecursionError) as cause:
         raise ValueError(f'Cannot read {inventory_path}: {cause}') from cause
 
     if not isinstance(inventory, dict):

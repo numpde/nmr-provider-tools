@@ -698,6 +698,23 @@ sdk_qualify_artifacts() {
                 self.assertIn(mismatched.name, result.stderr)
                 self.assertNotIn('gh ', self.trace.read_text())
 
+    def test_unreadable_inventory_identifies_the_file_without_disclosing_its_contents(self) -> None:
+        """A valid receipt cannot make malformed JSON safe to publish."""
+        manifest = self.inputs / 'artifacts/provider_core-0.2.0-sha256.json'
+
+        for depth in (1, 10_000):
+            with self.subTest(depth=depth):
+                manifest.write_text('[' * depth + '"PRIVATE-METADATA"')
+                self.write_qualification_log()
+                self.trace.unlink(missing_ok=True)
+                result = self.run_publisher('publish', 'release')
+
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertIn(manifest.name, result.stderr)
+                self.assertNotIn('PRIVATE-METADATA', result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertNotIn('gh ', self.trace.read_text())
+
     def test_qualified_bytes_cannot_be_borrowed_through_a_linked_artifact_directory(self) -> None:
         """A matching log does not authorize reading artifacts outside the reviewed bundle."""
         assets = self.inputs / 'artifacts'
