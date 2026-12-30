@@ -2290,18 +2290,29 @@ Pin transitions, two consumers and failure controls
 
 ChefNMR2 CPU check
 
-    Only Chef's production provider.toml sets both CUDA and bfloat16
-    (chefnmr2-repro 26485146). The CPU trial hit a Float/BFloat16
-    mismatch. I changed precision to float32 in a private copy to
-    retain all three checkpoints. A branch switch under umask 077
-    recreated only that file as 0600. I reproduced this in a fresh
-    checkout. Git left the six unchanged configurations at 0644.
+    Only Chef's production provider.toml sets both CUDA and bfloat16.
+    Chef limits resident GPU memory with three selected checkpoints
+    and lower precision (chefnmr2-repro 26485146). The loader casts
+    before GPU transfer and the sampler uses CUDA autocast (upstream
+    517ea3ac). My CPU trial hit a Float/BFloat16 matrix mismatch.
+    I changed precision to float32 in a private copy to retain all
+    three checkpoints. This extra coverage was optional.
 
-    Qualification used Git mode 100644. The direct model test preserved
-    checkout mode, so UID 65532 could not read the file. Verified the
-    bytes and restored 0644 on just this fixture. The three-checkpoint
-    run passed. For ordinary CPU verification the unmodified epoch949
-    config passed two batches and three entries with
+    Reproduction with the installed host 0.17.69. Commit two matching
+    TOMLs under umask 022. Change only one on a second branch. Switch
+    back under 077, then restore 022 as make/model.sh does. Both files
+    have identical bytes. Compare acquisition_tool.context captures.
+
+                         Checkout    materialize_checkout    materialize_git
+        Rewritten          0600             0600                   0644
+        Unchanged          0644             0644                   0644
+
+    Model tests explicitly restore source modes. UID 65532 could not
+    read the rewritten file. Qualification used committed mode 100644.
+    The other six providers' files stayed 0644. After verifying the
+    bytes I restored 0644 on the fixture and the three-checkpoint run
+    passed. For ordinary CPU verification the unmodified epoch949 config
+    passed two batches and three entries with
 
         make test/model DEPLOYMENT=localhost PROFILE=worker-cpu DOCKER_CONTEXT=science
 
