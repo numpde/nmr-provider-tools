@@ -237,31 +237,80 @@ sdk_qualify_artifacts() {
         self.assertEqual(9, len(list((self.root / "prepared/artifacts").iterdir())))
         self.assertNotIn("gh ", self.trace.read_text())
 
-    def test_host_publication_retains_the_existing_sdk_listing_and_uploads_no_package(self) -> None:
-        """Exercise draft, readback and publication with only the host inventory."""
-        self.sdk_project.write_text('[project]\nversion = "0.1.9"\n')
-        listing = self.root / 'simple/provider-core.html'
-        listing.parent.mkdir()
-        listing.write_bytes(b'previous SDK')
-        artifacts = self.inputs / 'artifacts'
+    def host_release(self) -> tuple[pathlib.Path, set[str]]:
+        """Prepare host-only inputs alongside a previous SDK listing."""
+
+        self.sdk_project.write_text('[project]\n'
+            'version = "0.1.9"\n')
+
+        sdk_listing = self.root / 'simple/provider-core.html'
+
+        sdk_listing.parent.mkdir()
+        sdk_listing.write_bytes(b'previous SDK')
+        artifact_directory = self.inputs / 'artifacts'
+
         host_files = {
             'acquisition-owner-0.2.0.tar.gz',
             'provider_core-0.2.0-release.json',
             'provider_core-0.2.0-sha256.json',
         }
 
-        for path in artifacts.iterdir():
-            if path.name not in host_files:
-                path.unlink()
+        for artifact_path in artifact_directory.iterdir():
+            if artifact_path.name not in host_files:
+                artifact_path.unlink()
 
         (self.inputs / 'release-test.log').write_text(''.join(
-            f'QUALIFIED_SHA256 {hashlib.sha256((artifacts / name).read_bytes()).hexdigest()} {name}\n'
-            for name in sorted(host_files)
+            f'QUALIFIED_SHA256 {hashlib.sha256((artifact_directory / filename).read_bytes()).hexdigest()} {filename}\n'
+            for filename in sorted(host_files)
         ))
+
+        return (sdk_listing, host_files | {'release-build.log', 'release-test.log'})
+
+    def test_host_release_recovers_lost_upload_and_publication_acknowledgements(self) -> None:
+        """A host retry must verify the draft and leave SDK discovery alone."""
+        (sdk_listing, expected_assets) = self.host_release()
+        uploaded = pathlib.Path(str(self.trace) + '.uploads')
+        interrupted = self.run_publisher('partial-upload-ack-lost', 'release')
+
+        self.assertNotEqual(0, interrupted.returncode)
+        (first_asset,) = uploaded.iterdir()
+        first_bytes = first_asset.read_bytes()
+
+        self.assertEqual(b'previous SDK', sdk_listing.read_bytes())
+
+        self.trace.write_text('')
+        inconsistent = self.run_publisher('resume-wrong-bytes', 'release')
+
+        self.assertNotEqual(0, inconsistent.returncode)
+        self.assertIn('releases/assets/', self.trace.read_text())
+        self.assertNotRegex(self.trace.read_text(), 'release create|--method (POST|PATCH|DELETE)')
+        self.assertEqual(b'previous SDK', sdk_listing.read_bytes())
+
+        self.trace.write_text('')
+        unconfirmed = self.run_publisher('publish-ack-lost', 'release')
+
+        self.assertNotEqual(0, unconfirmed.returncode)
+        self.assertTrue(pathlib.Path(str(self.trace) + '.published').exists())
+        self.assertEqual(len(expected_assets) - 1, self.trace.read_text().count('--method POST'))
+        self.assertEqual(first_bytes, first_asset.read_bytes())
+        self.assertEqual(expected_assets, {remote_asset.name for remote_asset in uploaded.iterdir()})
+        self.assertEqual(b'previous SDK', sdk_listing.read_bytes())
+
+        self.trace.write_text('')
+        readback = self.run_publisher('publish', 'release')
+
+        self.assertEqual(0, readback.returncode, readback.stderr)
+        self.assertIn('releases/assets/', self.trace.read_text())
+        self.assertNotRegex(self.trace.read_text(), 'release create|--method (POST|PATCH|DELETE)')
+        self.assertEqual(b'previous SDK', sdk_listing.read_bytes())
+
+    def test_host_publication_retains_the_existing_sdk_listing_and_uploads_no_package(self) -> None:
+        """Exercise draft, readback and publication with only the host inventory."""
+        (sdk_listing, _) = self.host_release()
         published = self.run_publisher('publish', 'release')
 
         self.assertEqual(0, published.returncode, published.stderr)
-        self.assertEqual(b'previous SDK', listing.read_bytes())
+        self.assertEqual(b'previous SDK', sdk_listing.read_bytes())
         self.assertIn('hub/update VERSION=0.2.0', published.stdout)
         self.assertNotIn('.whl', self.trace.read_text())
         self.assertNotIn('commit and push', published.stdout.lower())
