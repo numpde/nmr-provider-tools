@@ -670,3 +670,147 @@ Qualify one installation at a time with its real grants and hardware.
 After activation check the selected image IDs, snapshot mounts, restart
 policy, health and a new accepted Hello before moving to the next.
 No live scientific Job was submitted.
+
+Local review and rehearsal, 2026-12-30
+--------------------------------------
+
+Production stayed unchanged. Three qualified host archives used a
+disposable version number. None was published. No consumer pin changed
+in the maintained checkouts.
+
+Settings and activation
+
+Two valid mounts can still supply different files. The old warning let
+the host capture the status path while the launcher read live checkout
+settings. Both named and positional commands reproduced this. d41e89fd
+rejects disagreement before snapshots or probes. Arguments after the
+child separator stay private. All seven production Compose projections
+round-tripped with missing external grants represented by empty local
+stand-ins. The seven generations used 244 KiB of allocated space here.
+
+Six concurrent admissions of identical Git settings published one
+generation. Forced process exits immediately before and after the rename
+exposed no partial generation. Two private staging directories remained.
+This tests process loss only. A damaged generation refused reuse. Moving
+the unused directory aside and retrying reconstructed the committed file.
+See the README for recovery with real borrowers. A stopped container on
+another engine can still need its mount. Age alone is unsafe for pruning.
+Distinct generations have no automatic size limit.
+
+MolDeTr rehearsal
+
+The disposable CPU deployment used fresh builds from both revisions,
+separate image names and volumes, synthetic credentials, no networking
+and restart disabled. The initial empty checkpoint volume exposed a real
+limit of Compose success. The provider exited during model initialization.
+With the normal local checkpoint mounted read-only, all three services
+ran. Without an API, the old provider could not confirm withdrawal and
+exited 1. The host refused replacement.
+
+A private TLS fixture on a Unix socket then served Hello, empty discovery
+and inventory. Test setup needed public TOML read permissions, the API's
+response headers and a named volume for the socket. The fixture accepts
+synthetic requests. It exercises provider behavior without establishing
+real authorization, catalog acceptance, delivery or scientific results.
+
+The old host was 0.17.57 with SDK 0.17.56. With the second private archive,
+the provider and both workers switched to SDK 0.17.66 images. The check
+read the installed versions and live mount inside the containers. Status
+reported connected, one accepted offering and both worker probes. Repeat
+up preserved all three container IDs. After editing and committing the
+Hello interval, a provider restart still read 3600. Explicit up selected
+3601. Reverting the settings and repeating up restored 3600 and reused
+the original snapshot. Both worker IDs stayed fixed across these changes.
+The fixture recorded five announcements, five withdrawals and twenty
+empty feeds. The final cooperative shutdown recorded provider exit 0.
+The other six providers have no equivalent live transition proof here.
+
+Build ownership and recovery
+
+On 0.17.69, a second deployment build waited as a reader, then took the
+checkout between profiles. The first client lost its lease before the
+provider build. The second reused the worker and built the provider.
+Exclusive admission fixed that interleaving. Review identified a smaller
+window in which another builder could still invalidate the remaining plan.
+
+At c5a5a4ce one exclusive checkout lease spans selection, per-profile
+results, automatic retirement and final inspection. Each borrower checks
+the checkout inode and locks a duplicate of the open descriptor.
+Closing one operation's descriptor preserves exclusion until the last
+borrower closes. A separate lock attempt before retirement and before
+the second build succeeded twice on the intermediate candidate and was
+refused twice on the final candidate. Both installed trials recorded two
+builds, two retirements and no further builds on warm retry without a pool.
+
+A real SIGTERM to the isolated Make process group during first retirement
+left a failed retirement record and preserved the successful worker build.
+Retry built only the provider. The worker receipt was byte-identical.
+No operation remained open. This covers one timing on one Linux engine.
+The first temporary test wrappers could not execute on the checker's
+noexec mount. The regression uses the executable engine fixture and
+requires a recorded lock attempt.
+
+At f460ffd1 a failed solve keeps its original exit status and log. When
+history cannot confirm completion, the diagnostic identifies the separate
+reconciliation log. A failed Buildx query records its status and both
+output paths. Eight unresolved cases exposed missing guidance beforehand.
+
+Publication
+
+The host-only publication regression interrupts the first upload, checks
+that inconsistent remote bytes refuse further writes, loses the publish
+acknowledgement and verifies read-only recovery. All five remote files
+include just the three host assets and two logs. SDK discovery stayed
+unchanged. Remote responses were simulated. The first disposable
+preparation lacked the backend environment. Building both prerequisites
+offline enabled independent archive qualification. The last preparation
+reproduced the SDK wheel, passed five qualification cases and sealed the
+three host hashes.
+
+Review record
+
+The first pass scored settings 8, host release 8, build 8 and interface 7.
+A separate reviewer gave local transition evidence 5 and package evidence
+alone 7. Two reviewers saw older review material, limiting independence.
+Fresh reviewers received code and raw evidence without earlier scores.
+
+    Area                       Review     Remaining limitation
+    Settings                   8 to 8.5   Declared grants and retention
+    Host publication           8 to 9     Simulated remote interruptions
+    Deployment builds          8 to 9     One engine and signal timing
+    Operator interface            7       Stale selection at handoff
+    Interface cross-check      7 to 8     Bash descriptor lifetime
+    Local migration               5       One working service transition
+    Production                    1       No rollout or live acceptance
+
+The build reassessment used the independent lock comparison and real
+cancellation. Settings review included the process exits and recovery
+procedure. Release review added the completed checks and consumer import.
+Early reviewers saw test runs still in progress. One read
+the initial failure's short subtest labels as the complete argv. Both
+original cases actually supplied two distinct valid paths. The migration
+reviewer cited missing credentials from local checkouts. Those refusals
+provide no observation of the remote credentials or current service state.
+No score here establishes acceptance at the requested threshold.
+
+Verification and cleanup
+
+The six final focused suites passed 110 cases across deployment builds,
+intent, file grants, image retirement, run recovery and publication.
+The operation suite passed 61 and the Compose deployment suite passed 33
+during iteration. These runs cover different intermediate revisions.
+They do not constitute a full repository run. The last qualified clone
+matched the 13 changed host and test files through 9dc55877 byte for byte.
+The service rehearsal predates the final build lease change. Real builds
+and cancellation used the later installed archive.
+
+Ruffer checked all changed scripts and Python files. The five shell files
+had no findings. Remaining Python findings on changed lines concern short
+local names, exception construction and type, imports after the container
+guard, dispatch style and direct execution of the checker's fixed flock
+binary. The launcher retains the validation error type its callers handle.
+No checks were suppressed.
+
+The trial stacks and private volumes were removed. Cleanup matched private
+tags to their build records and verified the original local model tags.
+No deployed endpoint was contacted by the provider rehearsal.
