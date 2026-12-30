@@ -75,10 +75,15 @@ if port == 'git':
             if any(((name == selected) or name.startswith(selected + '/')) for selected in arguments[5:]):
                 sys.stdout.buffer.write(f'100644 blob {identity}\t{name}\0'.encode())
     else:
-        if not (arguments[:2] == ['cat-file', 'blob']):
+        if not (arguments == ['cat-file', '--batch']):
             sys.exit('Expected Git blob lookup after source selection')
 
-        sys.stdout.write(blobs[arguments[2]][1])
+        for requested in sys.stdin:
+            object_id = requested.strip()
+            payload = blobs[object_id][1].encode()
+
+            sys.stdout.buffer.write(f'{object_id} blob {len(payload)}\n'.encode() + payload + b'\n')
+            sys.stdout.flush()
 
     sys.exit(0)
 

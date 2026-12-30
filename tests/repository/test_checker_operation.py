@@ -813,12 +813,12 @@ exit 23
 
         with (acquisition / "context.py").open("a") as adapter:
             adapter.write(r"""
-def source_git(root, *arguments):
-    return subprocess.check_output([
+def _git_command(root, *arguments, **_):
+    return ([
         sys.executable, os.environ['PROOF_ENGINE'], '--git',
         '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
         '-C', str(root), *arguments,
-    ])
+    ], os.environ)
 """)
 
         base = "sha256:" + "c" * 64
@@ -944,8 +944,23 @@ if sys.argv[1:2] == ['--git']:
         revision, name = arguments[1].split(':', 1)
         if revision != source_revision: raise SystemExit('Unexpected dependency revision')
         sys.stdout.buffer.write(sources[name])
-    elif arguments[:2] == ['cat-file', 'blob'] and len(arguments) == 3:
-        sys.stdout.buffer.write(blobs[arguments[2]][1])
+    elif arguments == ['cat-file', '--batch']:
+        fault = os.environ.get('PROOF_GIT_FAULT')
+        for index, requested in enumerate(sys.stdin):
+            object_id = requested.strip()
+            payload = blobs[object_id][1]
+            if index == 1 and fault == 'wrong-object':
+                object_id = '0' * 40
+            header = f'{object_id} blob {len(payload)}\n'.encode()
+            if index == 1 and fault == 'truncated':
+                sys.stdout.buffer.write(header + payload[:-1])
+                sys.exit(0)
+            sys.stdout.buffer.write(header + payload + b'\n')
+            sys.stdout.flush()
+        if fault == 'extra':
+            sys.stdout.buffer.write(b'unrequested')
+        if fault == 'late-exit':
+            sys.exit(73)
     elif arguments[0] == 'ls-tree':
         recursive, terminated = '-r' in arguments, '-z' in arguments
         position = arguments.index('--')
@@ -1147,28 +1162,20 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             committed_sources[source_name] = source_file.read_text()
 
         environment["PROOF_COMMITTED_SOURCE"] = json.dumps(committed_sources)
-        self.capture_source_environment = environment
+        self.git_checkouts = {project: environment}
 
-        def source_git(repository_root, *arguments):
-            return subprocess.check_output(
-                [
-                    sys.executable,
-                    str(self.engine),
-                    "--git",
-                    "-c",
-                    "core.hooksPath=/dev/null",
-                    "-c",
-                    "core.fsmonitor=false",
-                    "-C",
-                    str(repository_root),
-                    *arguments,
-                ],
-                env=environment,
-                timeout=10,
-            )
+        git_command = context._git_command
 
-        self.enterContext(patch.object(image_build, "source_git", source_git))
-        self.enterContext(patch.object(context, "source_git", source_git))
+        def fixture_git(
+            repository_root: pathlib.Path,
+            *git_arguments: str,
+            **git_options: bool,
+        ) -> tuple[list[str], dict[str, str]]:
+            (command, _) = git_command(repository_root, *git_arguments, **git_options)
+
+            return ([sys.executable, str(self.engine), '--git', *command[1:]], self.git_checkouts[repository_root])
+
+        self.enterContext(patch.object(context, '_git_command', fixture_git))
         release_root = pathlib.Path(environment["HUB_RELEASE_ROOT"])
 
         bake_target = {
@@ -1234,6 +1241,43 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                     hub_inputs=release_root,
                 )
 
+    def test_late_git_failures_never_publish_the_first_file(self) -> None:
+        """One valid response cannot authorize a partial capture, even if Git exits zero."""
+        (project, _, _) = self.context_capture_fixture()
+        destination = self.directory / 'capture'
+
+        def capture() -> None:
+            context.materialize_git(
+                repository_root=project,
+                source_revision='a' * 40,
+                source_selectors=['model/binding.py', 'upstream/model.py'],
+                capture_directory=destination,
+            )
+
+        for (fault, diagnostic) in (('wrong-object', 'upstream/model.py'), ('truncated', 'upstream/model.py'), ('extra', 'Unexpected data')):
+            with self.subTest(fault=fault):
+                self.git_checkouts[project]['PROOF_GIT_FAULT'] = fault
+
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    capture()
+
+                self.assertFalse(destination.exists())
+
+        self.git_checkouts[project]['PROOF_GIT_FAULT'] = 'late-exit'
+
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            capture()
+
+        self.assertEqual(73, failure.exception.returncode)
+        self.assertFalse(destination.exists())
+        del self.git_checkouts[project]['PROOF_GIT_FAULT']
+        (project / 'upstream/model.py').write_bytes(b'changed')
+
+        with self.assertRaisesRegex(ValueError, 'Selected source differs from commit: upstream/model.py'):
+            capture()
+
+        self.assertFalse(destination.exists())
+
     def test_parent_gitlink_exports_pinned_bytes_without_changing_child_checkout(self):
         (project, release_root, target) = self.context_capture_fixture()
         child = project / 'vendor/upstream'
@@ -1248,7 +1292,13 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         head.write_text('e' * 40 + '\n')
         pinned_revision = 'd' * 40
         pinned_bytes = b'PINNED_MODEL = True\n'
-        pinned_blob = hashlib.sha1(b'blob ' + str(len(pinned_bytes)).encode() + b'\0' + pinned_bytes, usedforsecurity=False).hexdigest()
+
+        self.git_checkouts[child] = self.git_checkouts[project] | {
+            'PROOF_PROJECT': str(child),
+            'PROOF_COMMITTED_SOURCE': json.dumps({'model.py': pinned_bytes.decode()}),
+            'PROOF_SOURCE_REVISION': pinned_revision,
+        }
+
         parent_git = image_build.source_git
         initialized = False
 
@@ -1265,14 +1315,6 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
                 if arguments == ('rev-parse', 'HEAD'):
                     return head.read_bytes()
-
-                if arguments == ('ls-tree', '-r', '-z', pinned_revision, '--', '.'):
-                    return f'100644 blob {pinned_blob}\tmodel.py\0'.encode()
-
-                if arguments == ('cat-file', 'blob', pinned_blob):
-                    return pinned_bytes
-
-                raise AssertionError(f'Unexpected child Git command: {arguments}')
 
             return parent_git(repository_root, *arguments)
 
@@ -1423,9 +1465,9 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
     def commit_fixture_source(self, project: pathlib.Path, *, filename: str, contents: str) -> None:
         """Keep fixture Git objects and working bytes in agreement."""
         (project / filename).write_text(contents)
-        committed_sources = json.loads(self.capture_source_environment['PROOF_COMMITTED_SOURCE'])
+        committed_sources = json.loads(self.git_checkouts[project]['PROOF_COMMITTED_SOURCE'])
         committed_sources[filename] = contents
-        self.capture_source_environment['PROOF_COMMITTED_SOURCE'] = json.dumps(committed_sources)
+        self.git_checkouts[project]['PROOF_COMMITTED_SOURCE'] = json.dumps(committed_sources)
 
     def test_root_context_reuses_image_across_host_pins_but_checks_actual_sources(self) -> None:
         """A deny-all context still binds its recipe, allowlist and independent named inputs."""
@@ -1651,7 +1693,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         (project, engine, expected, published_run, selection) = self.current_image_fixture()
 
         self.commit_fixture_source(project, filename='unrelated.md', contents='Unrelated to either named context.\n')
-        self.capture_source_environment['PROOF_SOURCE_REVISION'] = 'e' * 40
+        self.git_checkouts[project]['PROOF_SOURCE_REVISION'] = 'e' * 40
 
         failed_run = allocate_run(
             project,

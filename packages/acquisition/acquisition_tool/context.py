@@ -15,8 +15,9 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import PurePosixPath
 from typing import BinaryIO
 
@@ -222,8 +223,12 @@ def stream_context(context_manifest: object, output_stream: BinaryIO) -> None:
     output_stream.flush()
 
 
-def source_git(repository_root: pathlib.Path, *git_arguments: str, allow_local_transport: bool = False) -> bytes:
-    """Run Git without ambient configuration; only snapshot fetches permit file transport."""
+def _git_command(
+    repository_root: pathlib.Path,
+    *git_arguments: str,
+    allow_local_transport: bool = False,
+) -> tuple[list[str], dict[str, str]]:
+    """Isolate Git from ambient configuration. Only snapshot fetches permit file transport."""
 
     git_environment = {
         variable_name: variable_value
@@ -240,7 +245,7 @@ def source_git(repository_root: pathlib.Path, *git_arguments: str, allow_local_t
         GIT_LITERAL_PATHSPECS='1',
     )
 
-    return subprocess.check_output(
+    return (
         [
             'git',
             '-c',
@@ -251,8 +256,15 @@ def source_git(repository_root: pathlib.Path, *git_arguments: str, allow_local_t
             str(repository_root),
             *git_arguments,
         ],
-        env=git_environment,
+        git_environment,
     )
+
+
+def source_git(repository_root: pathlib.Path, *git_arguments: str, allow_local_transport: bool = False) -> bytes:
+    """Collect output from one isolated Git invocation."""
+    (git_command, git_environment) = _git_command(repository_root, *git_arguments, allow_local_transport=allow_local_transport)
+
+    return subprocess.check_output(git_command, env=git_environment)
 
 
 def _source_relative(git_path_text: str) -> PurePosixPath:
@@ -321,7 +333,7 @@ def _committed_source_objects(
     repository_root: pathlib.Path,
     source_revision: str,
     source_selectors: Sequence[str],
-) -> tuple[list[tuple[PurePosixPath, str, bytes]], list[tuple[PurePosixPath, str]]]:
+) -> tuple[list[tuple[PurePosixPath, str, str]], list[tuple[PurePosixPath, str]]]:
     """Read admitted regular Git objects from the explicitly selected revision."""
 
     if not re.fullmatch(r'[0-9a-f]{40}', source_revision):
@@ -333,7 +345,7 @@ def _committed_source_objects(
         raise ValueError('Source selectors are empty')
 
     tree_listing = source_git(repository_root, 'ls-tree', '-r', '-z', source_revision, '--', *source_selectors)
-    source_blobs = []
+    regular_entries = []
     source_gitlinks = []
 
     for tree_entry in tree_listing.split(b'\0'):
@@ -351,11 +363,9 @@ def _committed_source_objects(
         if not ((git_mode in ('100644', '100755')) and (object_kind == 'blob')):
             raise ValueError(f'Caller must admit nonregular source explicitly: {relative_path} ({git_mode})')
 
-        blob_bytes = source_git(repository_root, 'cat-file', 'blob', object_sha)
+        regular_entries.append((relative_path, git_mode, object_sha))
 
-        source_blobs.append((relative_path, git_mode, blob_bytes))
-
-    selected_paths = [str(relative_path) for (relative_path, *_) in (*source_blobs, *source_gitlinks)]
+    selected_paths = [str(relative_path) for (relative_path, *_) in (*regular_entries, *source_gitlinks)]
 
     for source_selector in source_selectors:
         if not any(
@@ -368,50 +378,116 @@ def _committed_source_objects(
         ):
             raise ValueError(f'Source selector matches no blobs: {source_selector}')
 
-    return (source_blobs, source_gitlinks)
+    return (regular_entries, source_gitlinks)
 
 
-def _materialize_git_objects(
+def _capture_blob(
+    git: subprocess.Popen[bytes],
+    stage: pathlib.Path,
+    entry: tuple[PurePosixPath, str, str],
+    checkout_root: pathlib.Path | None,
+) -> dict[str, str]:
+    """Consume exactly one response and check file mode and bytes against the checkout when required."""
+    (relative_path, git_mode, object_sha) = entry
+
+    git.stdin.write(object_sha.encode('ascii') + b'\n')
+    git.stdin.flush()
+    header = git.stdout.readline(128)
+    blob_header = re.fullmatch(rb'([0-9a-f]{40}) blob ([0-9]+)\n', header)
+
+    if not (blob_header and (blob_header[1].decode() == object_sha)):
+        raise ValueError(f'Cannot read {relative_path}: Git did not return the expected blob {object_sha}')
+
+    destination = stage / relative_path
+    digest = hashlib.sha256()
+    remaining = int(blob_header[2])
+    comparison = open_regular_file(checkout_root / relative_path) if checkout_root is not None else nullcontext()
+
+    with comparison as checkout, destination.open('xb') as captured:
+        if checkout is not None:
+            executable = bool(os.fstat(checkout.fileno()).st_mode & 0o111)
+
+            if not (executable == (git_mode == '100755')):
+                raise ValueError(f'Selected source differs from commit: {relative_path} (executable bit)')
+
+        while remaining:
+            block = git.stdout.read(min(remaining, 1024 * 1024))
+
+            if not block:
+                raise ValueError(f'Cannot read {relative_path}: Git blob {object_sha} ended with {remaining} bytes missing')
+
+            if not ((checkout is None) or (checkout.read(len(block)) == block)):
+                raise ValueError(f'Selected source differs from commit: {relative_path}')
+
+            captured.write(block)
+            digest.update(block)
+            remaining -= len(block)
+
+        if not ((checkout is None) or (checkout.read(1) == b'')):
+            raise ValueError(f'Selected source differs from commit: {relative_path} (extra bytes)')
+
+        if not (git.stdout.read(1) == b'\n'):
+            raise ValueError(f'Cannot read {relative_path}: missing terminator for Git blob {object_sha}')
+
+    destination.chmod(int(git_mode[-3:], 8))
+
+    return {'path': str(relative_path), 'mode': git_mode, 'sha256': digest.hexdigest()}
+
+
+def _capture_git(
+    *,
+    repository_root: pathlib.Path,
+    source_revision: str,
     capture_directory: pathlib.Path,
-    source_blobs: list[tuple[PurePosixPath, str, bytes]],
-    source_gitlinks: list[tuple[PurePosixPath, str]],
+    source_selectors: Sequence[str],
+    verify_checkout: bool,
 ) -> list[dict[str, str]]:
-    """Write the same admitted objects for checkout and parent-pinned capture."""
-    capture_directory.mkdir(mode=0o755)
-    capture_directory.chmod(0o755)
-    source_inventory = []
+    """Read one tree through a single Git child. Install it only after Git exits successfully."""
 
-    def prepare_parent(relative_path: PurePosixPath) -> pathlib.Path:
-        destination = capture_directory / relative_path
-        destination.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+    (regular_entries, gitlinks) = _committed_source_objects(
+        repository_root=repository_root,
+        source_revision=source_revision,
+        source_selectors=source_selectors,
+    )
 
-        for parent in destination.parents:
-            if parent == capture_directory:
-                break
+    inventory = []
+    checkout_root = repository_root if verify_checkout else None
+    parents = {parent for (relative_path, *_) in (*regular_entries, *gitlinks) for parent in relative_path.parents}
 
-            parent.chmod(0o755)
+    with tempfile.TemporaryDirectory(dir=capture_directory.parent) as scratch:
+        stage = pathlib.Path(scratch) / 'source'
 
-        return destination
+        for parent in sorted(parents):
+            directory = stage / parent
 
-    for (relative_path, git_mode, blob_bytes) in source_blobs:
-        captured_file = prepare_parent(relative_path)
+            directory.mkdir()
+            directory.chmod(0o755)
 
-        with captured_file.open('xb') as captured_stream:
-            captured_stream.write(blob_bytes)
+        if regular_entries:
+            (git_command, git_environment) = _git_command(repository_root, 'cat-file', '--batch')
 
-        captured_file.chmod(int(git_mode[-3:], 8))
+            with subprocess.Popen(git_command, env=git_environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as git:
+                for entry in regular_entries:
+                    inventory.append(_capture_blob(git, stage, entry, checkout_root))
 
-        source_inventory.append(
-            {'path': str(relative_path), 'mode': git_mode, 'sha256': hashlib.sha256(blob_bytes).hexdigest()}
-        )
+                git.stdin.close()
 
-    for (relative_path, object_sha) in source_gitlinks:
-        placeholder = prepare_parent(relative_path)
-        placeholder.mkdir(mode=0o755)
-        placeholder.chmod(0o755)
-        source_inventory.append({'path': str(relative_path), 'mode': '160000', 'revision': object_sha})
+                if not (git.stdout.read(1) == b''):
+                    raise ValueError('Unexpected data after last Git blob')
 
-    return source_inventory
+                if not (git.wait() == 0):
+                    raise subprocess.CalledProcessError(git.returncode, git_command)
+
+        for (relative_path, object_sha) in gitlinks:
+            placeholder = stage / relative_path
+
+            placeholder.mkdir()
+            placeholder.chmod(0o755)
+            inventory.append({'path': str(relative_path), 'mode': '160000', 'revision': object_sha})
+
+        publish_directory(stage, capture_directory)
+
+    return inventory
 
 
 def materialize_git(
@@ -422,21 +498,14 @@ def materialize_git(
     source_selectors: Sequence[str],
 ) -> list[dict[str, str]]:
     """Copy committed blobs only when selected checkout bytes and modes agree."""
-    repository_root = pathlib.Path(repository_root)
 
-    (source_blobs, source_gitlinks) = _committed_source_objects(
-        repository_root=repository_root,
+    return _capture_git(
+        repository_root=pathlib.Path(repository_root),
         source_revision=source_revision,
+        capture_directory=pathlib.Path(capture_directory),
         source_selectors=source_selectors,
+        verify_checkout=True,
     )
-
-    for (relative_path, git_mode, blob_bytes) in source_blobs:
-        (checkout_bytes, checkout_mode) = read_regular_file(repository_root / relative_path)
-
-        if not ((checkout_bytes == blob_bytes) and (bool(checkout_mode & 0o111) == (git_mode == '100755'))):
-            raise ValueError(f'Selected source differs from commit: {relative_path}')
-
-    return _materialize_git_objects(pathlib.Path(capture_directory), source_blobs, source_gitlinks)
 
 
 def materialize_gitlink(
@@ -456,13 +525,13 @@ def materialize_gitlink(
     if selected_checkout != repository_root:
         raise ValueError(f'Cannot capture Gitlink {repository_root}: Git selected checkout {selected_checkout}')
 
-    (source_blobs, source_gitlinks) = _committed_source_objects(
+    return _capture_git(
         repository_root=repository_root,
         source_revision=source_revision,
+        capture_directory=pathlib.Path(capture_directory),
         source_selectors=['.'],
+        verify_checkout=False,
     )
-
-    return _materialize_git_objects(pathlib.Path(capture_directory), source_blobs, source_gitlinks)
 
 
 def materialize_checkout(*, repository_root: pathlib.Path, capture_directory: pathlib.Path) -> str:

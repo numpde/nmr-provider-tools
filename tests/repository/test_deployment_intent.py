@@ -311,8 +311,13 @@ class ConfigurationActivationTests(unittest.TestCase):
         self.settings.write_text('workers = 1\n')
         (self.source / 'implementations').mkdir()
         (self.source / 'implementations/model.toml').write_text('limit = 4\n')
-        self.revision = 'a' * 40
-        self.committed = self.enterContext(patch('acquisition_tool.context._committed_source_objects'))
+        self.revision = '0' * 40
+
+        git_bin = self.checkout / 'bin'
+
+        git_bin.mkdir()
+        (git_bin / 'git').symlink_to(Path(__file__).with_name('fixtures') / 'deployment_engine.py')
+        self.enterContext(patch.dict(os.environ, TEST_ROOT=str(self.checkout), PATH=str(git_bin) + os.pathsep + os.environ['PATH']))
         self.commit_settings()
         self.grants = {
             'services': {
@@ -333,23 +338,11 @@ class ConfigurationActivationTests(unittest.TestCase):
         """Only Git transport is absent from the isolated repository checker."""
 
         committed_files = {
-            path.relative_to(self.checkout): path.read_bytes()
+            str(path.relative_to(self.checkout)): path.read_text()
             for path in self.source.rglob('*.toml')
         }
 
-        def selected_blobs(*, source_selectors: list[str], **_: object) -> tuple[list[tuple[Path, str, bytes]], list]:
-            blobs = [
-                (relative_path, '100644', file_bytes)
-                for (relative_path, file_bytes) in sorted(committed_files.items())
-                if any(
-                    relative_path.is_relative_to(selector)
-                    for selector in source_selectors
-                )
-            ]
-
-            return (blobs, [])
-
-        self.committed.side_effect = selected_blobs
+        os.environ['TEST_SOURCES'] = json.dumps(committed_files)
 
     @contextmanager
     def stage(self, rendered: dict) -> Iterator[Path]:
