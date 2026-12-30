@@ -492,10 +492,12 @@ under `tmp/` and stops before service inventory or changes. Its offline probes
 publish no Hello and run no Jobs. Model correctness and live API acceptance
 require separate checks. `make config` only renders Compose.
 
-If qualification fails, open the printed operation directory. Look in
-`logs/<probe>.stderr` for Docker errors, including missing device grants.
+If a probe fails, open the reported `logs/<probe>.stderr` in the final
+operation directory. It includes Docker errors such as missing device grants.
 These can occur before a container produces any `logs/worker-N/` output.
-The arguments and logs are private to the operation.
+Keep the inputs and logs private. For source capacity checks the host
+records the request under `inputs/` and sends it to the isolated worker
+on standard input. The request can contain provider configuration.
 
 To drain one provider, run `make down DEPLOYMENT=<name> DOCKER_CONTEXT=<context>`
 in its checkout. A replacement through `make up` drains it automatically.

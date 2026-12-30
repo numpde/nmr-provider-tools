@@ -30,7 +30,7 @@ deployment_volumes() {
 }
 
 deployment_probe() {
-    local name=$1 user
+    local name=$1 user probe_status
     local prefix="$run/inputs/$name"
     local -a images=() options=() grants=() application=() volumes=()
     mapfile -d '' -t images < "$prefix.image"
@@ -53,15 +53,14 @@ deployment_probe() {
         printf 'Cannot run deployment probe %q: expected one image from this deployment inspection.\n' "$name" >&2
         return 2
     fi
-    if [[ ${#options[@]} == 0 ]]; then
-        # Private capacity request files must be readable as their host owner.
-        # The common identity operation owns mapping and its exact scope receipt.
-        operation_host_identity "$run/inputs/hub" "$probe_image" /usr/local/bin/python "$(id -u)" "$(id -g)" || return "$?"
-        user=$operation_host_uid:$operation_host_gid
+    if [[ ${#options[@]} == 1 && ${options[0]} == --stdin ]]; then
+        # Capacity probes need only the input stream. Use the scientific
+        # image's unprivileged user without granting the host file owner.
+        user=65532:65532
     elif [[ ${#options[@]} == 2 && ${options[0]} == --container-user && ${options[1]} =~ ^[0-9]+:[0-9]+$ ]]; then
         user=${options[1]}
     else
-        printf '%s\n' 'Cannot run deployment preflight: expected mapped host identity or one numeric container user.' >&2
+        printf '%s\n' 'Cannot run deployment preflight: expected a streamed request or one numeric container user.' >&2
         return 2
     fi
     if [[ ${#volumes[@]} != 0 ]]; then
@@ -69,9 +68,19 @@ deployment_probe() {
     fi
     # One operation owns worker creation, attachment, logs and retirement.
     # This preserves the projected offline grants without another worker scope.
-    operation_run untimed --pull never --network none --user "$user" "${grants[@]}" \
-        "$probe_image" "${application[@]}" \
-        > "$run/logs/$name.stdout" 2> "$run/logs/$name.stderr"
+    set -- untimed --pull never --network none --user "$user" "${grants[@]}" "$probe_image" "${application[@]}"
+    if [[ ${options[0]} == --stdin ]]; then
+        operation_run --stdin 3 "$@" 3< "$prefix.json"
+    else
+        operation_run "$@"
+    fi > "$run/logs/$name.stdout" 2> "$run/logs/$name.stderr" || {
+        # Return after restoring stderr so the EXIT trap reports the final
+        # operation directory to the operator, outside the private probe log.
+        probe_status=$?
+        printf -v operation_diagnostic '%sDeployment probe %q failed with status %s. See logs/%q.stderr.\n' \
+            "$operation_diagnostic" "$name" "$probe_status" "$name"
+        return "$probe_status"
+    }
 }
 
 _deployment_client() {

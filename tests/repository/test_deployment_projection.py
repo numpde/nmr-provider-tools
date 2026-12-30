@@ -103,16 +103,16 @@ class CapacityProbeTests(unittest.TestCase):
             )
         ):
             with self.subTest(application_index=application_index):
-                probe_prefix = self.capture_directory / f'probe-{application_index}'
+                probe_prefix = self.capture_directory / f'private,probe-{application_index}'
                 image_reference = f'qualified-{application_index}:local'
 
                 capacity_probe(probe_prefix, (image_reference, request_bytes), application)
                 self.assertEqual(request_bytes, probe_prefix.with_suffix('.json').read_bytes())
                 self.assertEqual([image_reference], self.arguments(probe_prefix, '.image'))
-                self.assertEqual([], self.arguments(probe_prefix, '.options'))
+                self.assertEqual(['--stdin'], self.arguments(probe_prefix, '.options'))
                 self.assertEqual([], self.arguments(probe_prefix, '.volumes'))
 
-                self.assertEqual(['-B', *application, '/request.json'], self.arguments(probe_prefix, '.application'))
+                self.assertEqual(['-B', *application, '/dev/stdin'], self.arguments(probe_prefix, '.application'))
 
                 self.assertEqual(
                     [
@@ -139,8 +139,6 @@ class CapacityProbeTests(unittest.TestCase):
                         'OMP_NUM_THREADS=1',
                         '--env',
                         'MKL_NUM_THREADS=1',
-                        '--mount',
-                        f'type=bind,src={probe_prefix.with_suffix(".json")},dst=/request.json,readonly',
                         '--entrypoint',
                         'python',
                     ],
@@ -205,15 +203,6 @@ class CapacityProbeTests(unittest.TestCase):
                 self.assertEqual(b'original request', request_path.read_bytes())
                 self.assertEqual(linked_request, request_path.is_symlink())
                 self.assertFalse(probe_prefix.with_suffix('.image').exists())
-
-    def test_mount_delimiter_refusal_precedes_request_capture(self) -> None:
-        probe_prefix = self.capture_directory / 'ambiguous,path'
-
-        with self.assertRaisesRegex(ValueError, 'comma') as refusal:
-            capacity_probe(probe_prefix, ('image', b'private'), ['-m', 'probe'])
-
-        self.assertIn("mount_field='source'", str(refusal.exception))
-        self.assertEqual([], list(self.capture_directory.iterdir()))
 
     def test_existing_image_plan_is_preserved_when_capture_cannot_publish(self) -> None:
         probe_prefix = self.capture_directory / 'existing'

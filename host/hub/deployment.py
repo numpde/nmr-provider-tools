@@ -883,10 +883,11 @@ def capacity_probe(
     capacity_request: tuple[str, bytes] | None,
     application: list[str]
 ) -> None:
-    """Capture one private request for the existing offline deployment probe.
+    """Capture a private request and stream it to the offline probe.
 
     Application adapters own the request bytes and Python arguments; this owner
-    fixes their transport grants. The shell owns execution and retirement.
+    lends the retained bytes on stdin. The last argument remains a readable
+    path for both the application and the installed SDK.
     """
     probe_prefix = Path(probe_prefix)
 
@@ -898,14 +899,13 @@ def capacity_probe(
 
     (image_reference, request_bytes) = capacity_request
     request_path = probe_prefix.with_suffix('.json')
-    request_mount = _probe_mount('bind', str(request_path), '/request.json')
     request_descriptor = os.open(request_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
 
     with os.fdopen(request_descriptor, 'wb') as request_stream:
         request_stream.write(request_bytes)
 
     write_argv(probe_prefix.with_suffix('.image'), [image_reference])
-    write_argv(probe_prefix.with_suffix('.options'), [])
+    write_argv(probe_prefix.with_suffix('.options'), ['--stdin'])
     write_argv(probe_prefix.with_suffix('.volumes'), [])
 
     write_argv(
@@ -934,13 +934,12 @@ def capacity_probe(
             'OMP_NUM_THREADS=1',
             '--env',
             'MKL_NUM_THREADS=1',
-            *request_mount,
             '--entrypoint',
             'python',
         ],
     )
 
-    write_argv(probe_prefix.with_suffix('.application'), ['-B', *application, '/request.json'])
+    write_argv(probe_prefix.with_suffix('.application'), ['-B', *application, '/dev/stdin'])
 
 
 def _probe_mount(mount_kind: str, source: str, target: str, *, readonly: bool = True) -> list[str]:

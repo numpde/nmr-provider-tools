@@ -61,7 +61,12 @@ if not Path(deployment.__file__).is_relative_to(Path(sys.argv[4]).parent / "hub"
     raise SystemExit("Admission used a different SDK tree from the operation snapshot")
 rendered = json.load(open(sys.argv[1]))
 image = deployment.observed_service_images(rendered, ("provider",), image_facts_path=Path(sys.argv[4]))["provider"]
-deployment.service_probe(rendered, "provider", image, sys.argv[2], [sys.argv[3]], [])
+name = sys.argv[3]
+if name == "config":
+    deployment.service_probe(rendered, "provider", image, sys.argv[2], [name], [])
+else:
+    request = json.dumps({name: "private input" * 8192}).encode()
+    deployment.capacity_probe(sys.argv[2], (image["id"], request), ["-m", name])
 ' "$2" "$3/inputs/$name" "$name" "$3/inputs/image-facts.json"
     done
     if [[ ${TEST_FAILURE-} == volume ]]; then printf 'missing-checkpoint\0' > "$3/inputs/config.volumes"; fi
@@ -420,7 +425,13 @@ printf 'unreachable\n' > "$root/after-owner"
             self.assertEqual('none', command[command.index('--network') + 1])
             self.assertEqual('65532:65532', command[command.index('--user') + 1])
             self.assertIn('--read-only', command)
-            self.assertIn(f'type=bind,src={admitted},dst=/config.toml,readonly', command)
+
+        for capacity_worker in creates[:2]:
+            self.assertIn('--interactive', capacity_worker)
+            self.assertNotIn('--mount', capacity_worker)
+            self.assertNotIn('private input', str(capacity_worker))
+
+        self.assertIn(f'type=bind,src={admitted},dst=/config.toml,readonly', creates[2])
 
         self.assertLess(commands.index(creates[-1]), commands.index(stop))
         self.assertEqual('success', json.loads((self.run_directory() / 'deployment.json').read_text())['outcome'])
@@ -597,6 +608,7 @@ printf 'unreachable\n' > "$root/after-owner"
 
         qualification_run = next((self.root / 'tmp').glob('*_inspection'))
         admitted = Path(read_record(qualification_run / 'inputs/rendered.json')['configs']['provider']['file'])
+
         self.assertFalse(admitted.is_relative_to(self.root))
         self.assertEqual('[provider]\n', (self.root / 'probed-settings').read_text())
         self.assertFalse(admitted.exists())
@@ -606,7 +618,13 @@ printf 'unreachable\n' > "$root/after-owner"
             self.assertIn(self.published_image, worker)
             self.assertEqual('none', worker[worker.index('--network') + 1])
             self.assertEqual('65532:65532', worker[worker.index('--user') + 1])
-            self.assertIn(f'type=bind,src={admitted},dst=/config.toml,readonly', worker)
+
+        self.assertIn(f'type=bind,src={admitted},dst=/config.toml,readonly', workers[2])
+
+        for probe_name in ('projection', 'native'):
+            captured_request = (qualification_run / f'inputs/{probe_name}.json').read_bytes()
+
+            self.assertEqual(captured_request, (self.root / f'{probe_name}.received').read_bytes())
 
         self.assertFalse(
             any(
@@ -641,6 +659,11 @@ printf 'unreachable\n' > "$root/after-owner"
                 command_result = self.execute(TEST_FAILURE=failure_phase)
 
                 self.assertEqual(23, command_result.returncode, command_result.stderr)
+                self.assertIn('.failed (retained evidence', command_result.stderr)
+                self.assertNotIn('private input', command_result.stderr)
+                probe_name = {'create': 'projection', 'startup': 'startup-0'}.get(failure_phase, failure_phase)
+
+                self.assertIn(f'logs/{probe_name}.stderr', command_result.stderr)
 
                 self.assertFalse(
                     any(

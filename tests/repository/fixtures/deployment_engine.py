@@ -128,8 +128,15 @@ if args[0] == 'create':
     counter.write_text(str(sequence))
     identifier = f'{sequence:064x}'
 
+    if 'provider_core.operational_status' in args:
+        name = 'startup'
+    elif '--interactive' in args:
+        name = args[-2]
+    else:
+        name = args[-1]
+
     record = {
-        'name': 'startup' if 'provider_core.operational_status' in args else args[-1],
+        'name': name,
         'label': args[args.index('--label') + 1],
         'running': False,
         'exit': 0,
@@ -177,6 +184,9 @@ elif args[0] == 'start':
     path = workers / (args[-1] + '.json')
     record = json.loads(path.read_text())
     name = record['name']
+
+    if '--interactive' in args:
+        (root / f'{name}.received').write_bytes(sys.stdin.buffer.read())
 
     with (root / 'probes').open('a') as stream:
         stream.write(name + '\n')
