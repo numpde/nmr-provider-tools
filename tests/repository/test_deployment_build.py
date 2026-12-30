@@ -66,6 +66,9 @@ class DeploymentBuildTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual({'busy'}, set((self.fixture.root / 'contender').read_text().splitlines()))
         self.assertEqual(['reader', 'worker'], self.built_profiles())
+        retirements = (self.fixture.root / 'tmp').glob('*_retire/retirement.json')
+
+        self.assertEqual(['success', 'success'], [read_record(receipt)['outcome'] for receipt in retirements])
 
     def test_inventory_failure_and_drift_cannot_authorize_a_build(self) -> None:
         """Refuse uncertain observations and changed inputs before Bake can mutate the engine."""

@@ -2,14 +2,12 @@
 # Maintained main-checkout borrowers hold a shared directory lock until cleanup.
 image_lifecycle_lock() {
     local mode=$1 project_root=$2 lock_status=0
-    # A deployment build and its automatic retirement share one open directory.
-    # Check the inode and take the lock even when borrowing a descriptor.
-    if [[ -n ${deployment_build_fd-} ]]; then
-        if [[ $mode != exclusive || ! $deployment_build_fd =~ ^[0-9]+$ || ! /dev/fd/$deployment_build_fd -ef $project_root ]]; then
+    # Revalidate the checkout and reassert exclusion on every handoff.
+    if [[ -n ${image_lifecycle_fd-} ]]; then
+        if [[ $mode != exclusive || ! $image_lifecycle_fd =~ ^[0-9]+$ || ! /dev/fd/$image_lifecycle_fd -ef $project_root ]]; then
             printf 'Cannot continue the deployment build. Check that %q still names the locked checkout and retry.\n' "$project_root" >&2
             return 2
         fi
-        exec {image_lifecycle_fd}<&"$deployment_build_fd" || return "$?"
     else
         exec {image_lifecycle_fd}< "$project_root" || return "$?"
     fi

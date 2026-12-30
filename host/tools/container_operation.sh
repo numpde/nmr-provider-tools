@@ -59,7 +59,6 @@ _operation_initialize() {
     operation_effect_pending=false
     operation_scope=$2
     operation_retired_receipt=$3
-    operation_lease_owned=$4
     operation_active=true
     operation_owner_pid=$BASHPID
     operation_saved_exit=$(trap -p EXIT)
@@ -124,7 +123,7 @@ operation_begin() {
     image_lifecycle_lock "$lease_mode" "$operation_project_root" || return "$?"
     local engine_enabled=true
     if "$host_only"; then engine_enabled=false; fi
-    _operation_initialize "$engine_enabled" false "" true || return "$?"
+    _operation_initialize "$engine_enabled" false "" || return "$?"
     if [[ -n $record_profile ]]; then
         # Domain projections inherit the same checkout selection as capture.
         for variable in ${!GIT_@}; do unset "$variable"; done
@@ -164,7 +163,7 @@ operation_begin_scope() {
     [[ $# == 2 && ${operation_active-false} == false && -n $1 ]] || return 2
     [[ -z $2 || ( ! -e $2 && ! -L $2 && ! -e $2.logs && ! -L $2.logs ) ]] || return 2
     local NMR_SELECTED_DOCKER_ENDPOINT=$1
-    _operation_initialize true true "$2" false || return "$?"
+    _operation_initialize true true "$2" || return "$?"
     if [[ -n $2 ]]; then
         mkdir -m 700 -- "$2.logs" || return "$?"
         operation_log_root=$2.logs
@@ -777,7 +776,7 @@ operation_exit() {
 # Terminal exits ignore signals through final reporting. Between operations
 # remember cancellation until the current result and its cleanup have settled.
 operation_finish() {
-    [[ $# == 1 || ( $# == 2 && ( $2 == keep-lease || $2 == handoff ) ) ]] || return 2
+    [[ $# == 1 || ( $# == 2 && $2 == handoff ) ]] || return 2
     local status=$1 failed=false identifier acquisition_receipt public_error public_success= cleanup_status=0 log_limits
     local -a identifiers=()
     local removal_status=0 handoff_status=0
@@ -966,27 +965,21 @@ operation_finish() {
             printf -v public_error 'Operation logs: %s (%s).\n' "$operation_log_root" "$log_limits"
         fi
     fi
-    # Publication belongs to the same lease as capture and execution. A new
-    # build/deployment must not race the final image record or retained inputs.
-    if "$operation_lease_owned" && "$inference_retirement_confirmed" && [[ ${2-} != keep-lease ]]; then
-        if image_lifecycle_unlock; then
-            operation_lease_owned=false
-        else
-            if [[ $status == 0 ]]; then status=2; fi
-        fi
+    # Only a checkout operation owns a lease. A handoff keeps it open for
+    # automatic retirement and the next operation, including final inspection.
+    if ! "$operation_scope" && "$inference_retirement_confirmed" && [[ ${2-} != handoff ]]; then
+        if ! image_lifecycle_unlock && [[ $status == 0 ]]; then status=2; fi
     fi
-    # Run the existing retirement transaction only after this operation succeeds,
-    # record is terminal and its own descriptor is closed. Its automatic mode
-    # treats a busy lease as a deferred cleanup; all other failures are a
-    # bounded warning and cannot rewrite this operation's published result.
+    # Retirement cannot rewrite the published result. Outside a handoff,
+    # a competing checkout operation can defer automatic retirement.
     if [[ $status == 0 ]] && "$operation_auto_retire_images" && "$operation_resources_retired" \
         && "$inference_retirement_confirmed" && ! "$retain_operation" \
-        && ! "$operation_lease_owned" && [[ -n $operation_record_run && $operation_record_run != *.in-progress ]]; then
+        && [[ -n $operation_record_run && $operation_record_run != *.in-progress ]]; then
         local retirement_status=0 retirement_log=$operation_log_root/automatic-image-retirement.log
         operation_auto_retire_images=false
         controller_native 'automatic image retirement' untimed stdio \
             bash "$operation_tools/image_retirement.sh" "$operation_project_root" \
-            "$operation_auto_retire_endpoint" true "${deployment_build_fd-}" > "$retirement_log" 2>&1 || retirement_status=$?
+            "$operation_auto_retire_endpoint" true "${image_lifecycle_fd-}" > "$retirement_log" 2>&1 || retirement_status=$?
         if [[ $inference_cancellation_status != 0 ]]; then handoff_status=$inference_cancellation_status; fi
         if [[ $retirement_status != 0 ]]; then
             printf -v operation_diagnostic '%s%sAutomatic image retirement did not complete (status %s); the primary operation result is unchanged. See %q.\n' \
