@@ -1476,8 +1476,8 @@ class _BuildSelection:
 
         recorded_inputs = build_directory.with_name(build_directory.name + '.in-progress') / 'inputs'
 
-        package_recorded = package_inputs is not None
-        package_declared = self.package is not None
+        package_recorded = (package_inputs is not None)
+        package_declared = (self.package is not None)
 
         if not (package_recorded == package_declared):
             raise ValueError(f'Cannot select {profile_name=}: {package_recorded=} in {build_inputs / "package.json"} disagrees with {package_declared=}')
