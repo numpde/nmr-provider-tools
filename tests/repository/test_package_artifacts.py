@@ -19,7 +19,7 @@ from contextlib import redirect_stdout
 from html.parser import HTMLParser
 from unittest.mock import call, patch
 
-from operations.release.qualify import (
+from tools.release.qualify import (
     artifact_names,
     timed_phase,
     artifacts_phase,
@@ -187,7 +187,7 @@ class PackageArtifactTests(unittest.TestCase):
         failure = RuntimeError("phase failed")
         output = io.StringIO()
 
-        with redirect_stdout(output), patch("operations.release.qualify.time.monotonic", side_effect=[10.0, 12.5]):
+        with redirect_stdout(output), patch("tools.release.qualify.time.monotonic", side_effect=[10.0, 12.5]):
             with self.assertRaises(RuntimeError) as caught:
                 with timed_phase("fixture"):
                     raise failure
@@ -332,7 +332,7 @@ class PackageArtifactTests(unittest.TestCase):
                     },
                 }
 
-                with patch("operations.release.qualify.subprocess.run") as commands:
+                with patch("tools.release.qualify.subprocess.run") as commands:
                     with self.assertRaises(ValueError):
                         qualify_acquisition_bundle(archive_path, scratch, expected)
 
@@ -369,7 +369,7 @@ class PackageArtifactTests(unittest.TestCase):
                     for (name, payload) in zip(names, payloads, strict=True)
                 }
 
-                with patch("operations.release.qualify.subprocess.run") as commands:
+                with patch("tools.release.qualify.subprocess.run") as commands:
                     with self.assertRaises(ValueError):
                         qualify_acquisition_bundle(archive_path, scratch, expected)
 
@@ -404,7 +404,7 @@ class PackageArtifactTests(unittest.TestCase):
             for (name, payload, _, mode) in members
         }
 
-        with patch("operations.release.qualify.subprocess.run") as commands:
+        with patch("tools.release.qualify.subprocess.run") as commands:
             qualify_acquisition_bundle(archive_path, scratch, expected)
 
         extracted = scratch / "acquisition-source"
@@ -483,7 +483,7 @@ class PackageArtifactTests(unittest.TestCase):
             },
         }
 
-        with patch("operations.release.qualify.subprocess.run") as commands:
+        with patch("tools.release.qualify.subprocess.run") as commands:
             with self.assertRaises(ValueError):
                 qualify_acquisition_bundle(archive_path, scratch, expected)
 

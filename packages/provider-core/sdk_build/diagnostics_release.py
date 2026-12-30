@@ -26,7 +26,7 @@ from sdk_build.core_environment import (
     source_inventory,
 )
 
-from operations.release.qualify import unpack_source
+from tools.release.qualify import unpack_source
 
 
 def project_version(source: Path) -> str:

@@ -140,18 +140,18 @@ sdk_qualify_artifacts() {
         sdk_worker diagnostics-backend -m sdk_build.diagnostics_release seal --output /artifacts --proof /proof/artifacts || return "$?"
         return
     fi
-    sdk_worker backend -m operations.release.qualify artifacts \
+    sdk_worker backend -m tools.release.qualify artifacts \
         --artifacts /artifacts --revision "$sdk_revision" --output /proof/artifacts \
         --builder-python /usr/local/bin/python --environment-evidence /environments/evidence.json \
         --bootstrap-selection /environments/acquisition-bootstrap/checked.json --bootstrap-wheels /bootstrap-wheels || return "$?"
     local candidate role candidate_role
     for candidate_role in original:qualification original:api rebuilt:api original:native; do
         candidate=${candidate_role%:*} role=${candidate_role#*:}
-        sdk_worker "$role" -m operations.release.qualify installed --artifacts /artifacts --proof /proof/artifacts \
+        sdk_worker "$role" -m tools.release.qualify installed --artifacts /artifacts --proof /proof/artifacts \
             --candidate "$candidate" --role "$role" --prepared-python /usr/local/bin/python \
             --environment-evidence /environments/evidence.json --runtime-root /runtime/proof || return "$?"
     done
-    sdk_worker backend -m operations.release.qualify seal --artifacts /artifacts --proof /proof/artifacts || return "$?"
+    sdk_worker backend -m tools.release.qualify seal --artifacts /artifacts --proof /proof/artifacts || return "$?"
 }
 
 sdk_private_directory() {

@@ -800,8 +800,9 @@ complete. Candidate unit builds accept alpha, beta and release-candidate
 versions; stable release preparation continues to require `X.Y.Z`.
 
 `packages/provider-core/sdk_build/` acquires SDK dependencies, builds distributions
-and runs tests against the installed SDK. `operations/release/` qualifies the
-resulting release artifacts and publishes them to GitHub.
+and runs tests against the installed SDK. The container workers in
+`tools/release/` qualify SDK and host artifacts. The host command in
+`operations/release/publish.sh` prepares and publishes the selected release.
 
 `packages/type-requirements/src/type_requirements.py` owns the standard-library
 type checks shared by the checker, installer, and SDK. The maintained build

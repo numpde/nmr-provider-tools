@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 from build_acquisition_bundle import build as build_acquisition_bundle
-from operations.release.qualify import qualify_acquisition_bundle
+from tools.release.qualify import qualify_acquisition_bundle
 from sdk_build.core_environment import (
     SDK_TYPE_REQUIREMENTS,
     TYPE_REQUIREMENTS_SOURCE,

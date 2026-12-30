@@ -55,13 +55,6 @@ def boundary_imports(root):
             if not source_path.is_relative_to(directory):
                 continue
 
-            # These operations run in the checker container
-            if source_path in (
-                root / "operations/delivery/build_inputs.py",
-                root / "operations/release/qualify.py",
-            ):
-                continue
-
             for statement in ast.walk(ast.parse(source_path.read_text())):
                 if isinstance(statement, ast.ImportFrom):
                     modules = (statement.module,)

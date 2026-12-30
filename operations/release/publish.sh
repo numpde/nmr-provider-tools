@@ -102,7 +102,7 @@ fi
 host_artifacts() {
     local sdk_artifacts_readonly=false
     if [[ $1 == qualify ]]; then sdk_artifacts_readonly=true; fi
-    sdk_worker backend -m operations.release.host "$1" --version "$version" --revision "$sdk_revision"
+    sdk_worker backend -m tools.release.host "$1" --version "$version" --revision "$sdk_revision"
 }
 
 if [[ $action == prepare ]]; then
