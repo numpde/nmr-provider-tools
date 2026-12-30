@@ -132,7 +132,7 @@ def service_file_binding(rendered, role, container_path):
     This only projects rendered Compose grants. It does not inspect host files,
     follow links, or grant access outside an existing configuration or bind.
     """
-    context = f'Cannot resolve configuration for {role=}, {container_path=}'
+    context = f'Cannot resolve configuration for {role=}'
 
     def absolute_path(path_text: object, path_role: str) -> PurePosixPath:
         if not isinstance(path_text, str):
@@ -151,11 +151,12 @@ def service_file_binding(rendered, role, container_path):
                 for character in path_text
             )
         ):
-            raise ValueError(f'{context}: {path_role} with {path_text=} must be an absolute canonical path')
+            raise ValueError(f'{context}: {path_role} must be an absolute canonical path')
 
         return parsed_path
 
     requested = absolute_path(container_path, 'container path')
+    context += f', {container_path=}'
 
     try:
         service = rendered['services'][role]
@@ -299,12 +300,10 @@ def _probe_filesystem_grants(
     mount_arguments = []
     volume_names = []
 
-    for mount_binding in mounts:
-        mount_target = mount_binding.get('target')
-
+    for (selected_mount_index, mount_binding) in enumerate(mounts):
         if mount_binding not in service_declaration.get('volumes', []):
             raise ValueError(
-                f'Cannot project {service_name=} mount with {mount_target=}: '
+                f'Cannot project {service_name=} mount with {selected_mount_index=}: '
                 f'the selected mount must be declared by that service.'
             )
 
@@ -312,7 +311,7 @@ def _probe_filesystem_grants(
 
         if readonly_mounts and (mount_read_only is not True):
             raise ValueError(
-                f'Cannot project {service_name=} mount with {mount_target=}, {mount_read_only=}: '
+                f'Cannot project {service_name=} mount with {selected_mount_index=}, {mount_read_only=}: '
                 f'configuration probes require a read-only mount.'
             )
 
@@ -326,7 +325,7 @@ def _probe_filesystem_grants(
 
                 if unsupported_mount_fields:
                     raise ValueError(
-                        f'Cannot project {service_name=} bind mount with {mount_target=}: '
+                        f'Cannot project {service_name=} bind mount with {selected_mount_index=}: '
                         f'{unsupported_mount_fields=} cannot be represented by the offline probe.'
                     )
 
@@ -334,7 +333,7 @@ def _probe_filesystem_grants(
 
                 if unsupported_bind_options:
                     raise ValueError(
-                        f'Cannot project {service_name=} bind mount with {mount_target=}: '
+                        f'Cannot project {service_name=} bind mount with {selected_mount_index=}: '
                         f'{unsupported_bind_options=} cannot be represented by the offline probe.'
                     )
 
@@ -353,7 +352,7 @@ def _probe_filesystem_grants(
 
                 if unsupported_mount_fields:
                     raise ValueError(
-                        f'Cannot project {service_name=} volume mount with {mount_target=}: '
+                        f'Cannot project {service_name=} volume mount with {selected_mount_index=}: '
                         f'{unsupported_mount_fields=} cannot be represented by the offline probe.'
                     )
 
@@ -361,7 +360,7 @@ def _probe_filesystem_grants(
 
                 if unsupported_volume_options:
                     raise ValueError(
-                        f'Cannot project {service_name=} volume mount with {mount_target=}: '
+                        f'Cannot project {service_name=} volume mount with {selected_mount_index=}: '
                         f'{unsupported_volume_options=} cannot be represented by the offline probe.'
                     )
 
@@ -371,7 +370,7 @@ def _probe_filesystem_grants(
 
                 if volume_external is not True:
                     raise ValueError(
-                        f'Cannot project {service_name=} volume mount with {mount_target=}, {volume_reference=}: '
+                        f'Cannot project {service_name=} volume mount with {selected_mount_index=}, {volume_reference=}: '
                         f'{volume_external=} must be True; the probe only borrows externally provisioned volumes.'
                     )
 
@@ -388,16 +387,15 @@ def _probe_filesystem_grants(
 
                 volume_names.append(volume_name)
             case _:
-                raise ValueError(f'Cannot project {service_name=} mount with {mount_target=}: {mount_kind=} must be bind or volume.')
+                raise ValueError(f'Cannot project {service_name=} mount with {selected_mount_index=}: {mount_kind=} must be bind or volume.')
 
     for file_kind in ('configs', 'secrets'):
-        for file_binding in service_declaration.get(file_kind, []):
-            file_target = file_binding.get('target')
+        for (grant_index, file_binding) in enumerate(service_declaration.get(file_kind, [])):
             unsupported_file_options = sorted(file_binding.keys() - {'source', 'target'})
 
             if unsupported_file_options:
                 raise ValueError(
-                    f'Cannot project {service_name=} {file_kind} grant with {file_target=}: '
+                    f'Cannot project {service_name=} {file_kind} grant with {grant_index=}: '
                     f'{unsupported_file_options=} cannot be represented by the offline probe.'
                 )
 
@@ -407,7 +405,7 @@ def _probe_filesystem_grants(
 
             if (file_definition.keys() - {'name', 'file'}) or ('file' not in file_definition):
                 raise ValueError(
-                    f'Cannot project {service_name=} {file_kind} grant with {file_target=}, {file_reference=}: '
+                    f'Cannot project {service_name=} {file_kind} grant with {grant_index=}, {file_reference=}: '
                     f'{file_definition_fields=} must describe a file-backed grant using only name and file.'
                 )
 
@@ -542,13 +540,10 @@ def service_probe(
             f'to preserve literal arguments.'
         )
 
-    user = service.get('user') or image['user']
+    user = service.get('user', image.get('user'))
 
-    if not isinstance(user, str):
-        raise ValueError(f'Cannot project {role=} container identity: {type(user)=} must be str naming a numeric UID:GID')
-
-    if re.fullmatch(r'[0-9]+:[0-9]+', user) is None:
-        raise ValueError(f'Cannot project {role=} container identity: {user=} must name a numeric UID:GID')
+    if not (isinstance(user, str) and re.fullmatch(r'[0-9]+:[0-9]+', user)):
+        raise ValueError(f'Cannot project {role=} container identity. Set a numeric UID:GID in the service or its image.')
 
     grants = []
 

@@ -135,6 +135,17 @@ class ServiceFileTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "role='provider'.*container_path='/config/provider.toml'"):
                     resolve_service_file(rendered, 'provider', '/config/provider.toml')
 
+    def test_invalid_configuration_sources_identify_the_grant_without_printing_host_paths(self) -> None:
+        """An ordinary container path is useful when the host source is private."""
+        self.rendered['configs']['selected']['file'] = '/private-checkout/../provider.toml'
+
+        with self.assertRaises(ValueError) as source_error:
+            resolve_service_file(self.rendered, 'provider', '/config/provider.toml')
+
+        self.assertIn("role='provider'", str(source_error.exception))
+        self.assertIn('configuration source', str(source_error.exception))
+        self.assertNotIn('private-checkout', str(source_error.exception))
+
     def test_noncanonical_and_malformed_paths_or_grants_are_not_interpreted(self):
         for path in (
             'relative',

@@ -435,7 +435,8 @@ class ServiceProbeTests(unittest.TestCase):
             ),
             ({'deploy': {'placement': {}, 'resources': {'limits': {'memory': 268435456}}}}, 'include_devices=False'),
             ({'privileged': True}, "unsupported_settings=['privileged']"),
-            ({'user': 'named-user'}, "user='named-user'"),
+            ({'user': 'private-login'}, 'numeric UID:GID'),
+            ({'user': 0}, 'numeric UID:GID'),
             ({'environment': {'UNRESOLVED': None}}, "environment_name='UNRESOLVED'"),
         ):
             with self.subTest(fields=fields):
@@ -448,6 +449,7 @@ class ServiceProbeTests(unittest.TestCase):
 
                 self.assertIn("role='provider'", str(refusal.exception))
                 self.assertIn(expected_fact, str(refusal.exception))
+                self.assertNotIn('private-login', str(refusal.exception))
                 self.assertFalse(self.prefix.with_suffix('.image').exists())
                 self.service.clear()
                 self.service.update(original)
@@ -494,7 +496,8 @@ class ServiceProbeTests(unittest.TestCase):
                     service_probe(self.rendered, 'provider', self.image, self.prefix, ['--check-config'], selected)
 
                 self.assertIn("service_name='provider'", str(refusal.exception))
-                self.assertIn(f"mount_target={selected[0]['target']!r}", str(refusal.exception))
+                self.assertIn('selected_mount_index=0', str(refusal.exception))
+                self.assertNotIn(selected[0]['target'], str(refusal.exception))
                 self.assertFalse(self.prefix.with_suffix('.image').exists())
 
     def test_nonexternal_volume_and_unrepresented_mount_options_are_refused(self):
@@ -515,7 +518,8 @@ class ServiceProbeTests(unittest.TestCase):
                     service_probe(self.rendered, 'provider', self.image, self.prefix, ['--check-config'], [binding])
 
                 self.assertIn("service_name='provider'", str(refusal.exception))
-                self.assertIn(f"mount_target={binding['target']!r}", str(refusal.exception))
+                self.assertIn('selected_mount_index=0', str(refusal.exception))
+                self.assertNotIn(binding['target'], str(refusal.exception))
 
                 if binding['type'] == 'bind':
                     self.assertIn("unsupported_bind_options=['propagation']", str(refusal.exception))
@@ -532,7 +536,8 @@ class ServiceProbeTests(unittest.TestCase):
             self.capture()
 
         self.assertIn("service_name='provider'", str(refusal.exception))
-        self.assertIn("file_target='/config/provider.toml'", str(refusal.exception))
+        self.assertIn('configs grant with grant_index=0', str(refusal.exception))
+        self.assertNotIn('/config/provider.toml', str(refusal.exception))
         self.assertIn("unsupported_file_options=['uid']", str(refusal.exception))
         del self.service['configs'][0]['uid']
         private_value = 'configuration-value-must-not-appear-in-diagnostics'
