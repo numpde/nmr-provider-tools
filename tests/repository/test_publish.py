@@ -87,6 +87,29 @@ class PublicationTests(unittest.TestCase):
                 self.assertEqual(2, result.returncode)
                 self.assertFalse(self.trace.exists())
 
+    def test_diagnostics_recovery_keeps_the_package_and_tag(self) -> None:
+        """A retry with only the diagnostics tag would select the SDK and refuse the tag."""
+        tag = 'nmr-diagnostics-v0.1.0'
+        selection = {'PACKAGE_INPUT_ORIGIN': 'command line', 'PACKAGE_INPUT': 'nmr-diagnostics', 'TAG_INPUT': tag}
+
+        self.note.rename(self.root / f'notes/006_release_{tag}.md')
+
+        for (action, setting) in [('prepare', 'OUTPUT'), ('release', 'ARTIFACTS')]:
+            with self.subTest(action=action):
+                refused = self.run_publisher('publish', action, environment=selection | {f'{setting}_INPUT_ORIGIN': 'undefined'})
+
+                self.assertEqual(2, refused.returncode, refused.stderr)
+                self.assertIn(f'make publish/{action} PACKAGE=nmr-diagnostics TAG={tag}', refused.stderr)
+
+        (self.root / 'prepared').mkdir(mode=0o700)
+        (self.root / 'pool').mkdir()
+        failed = self.run_publisher('failed-build', 'prepare', environment=selection)
+
+        self.assertEqual(1, failed.returncode, failed.stderr)
+        self.assertIn('nmr-diagnostics 0.1.0 build failed', failed.stderr)
+        self.assertIn('release build failed in the synthetic package fixture', failed.stderr)
+        self.assertNotIn('gh ', self.trace.read_text())
+
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
 

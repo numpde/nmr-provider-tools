@@ -21,6 +21,8 @@ esac
     || { printf 'Supply TAG=%sX.Y.Z on the Make command line.\n' "$tag_prefix" >&2; exit 2; }
 tag=$TAG_INPUT
 version=${tag#"$tag_prefix"}
+release_arguments="TAG=$tag"
+if [[ $package != provider-core ]]; then release_arguments="PACKAGE=$package $release_arguments"; fi
 # One shared owner encloses the complete fixed release transaction.
 # Prepare captures source once, builds and qualifies through its prepared roles.
 # Publish captures the reviewed bytes, admits immutable remote state, then writes.
@@ -29,7 +31,7 @@ source "$root/packages/provider-core/sdk_build/provider_core.sh"
 fail() { printf '%s\n' "$1" >&2; exit 2; }
 report_preparation_failure() {
     local stage=$1 status=$2 log=$3 summary="$scratch/release-failures.txt"
-    printf 'provider-core %s failed (exit %s). Full log: %s\n' "$stage" "$status" "$log" >&2
+    printf '%s %s failed (exit %s). Full log: %s\n' "$title" "$stage" "$status" "$log" >&2
     if grep -q '^=== PROVIDER-CORE FAILURE SUMMARY' "$log"; then
         sed -n '/^=== PROVIDER-CORE FAILURE SUMMARY/,/^=== END PROVIDER-CORE FAILURE SUMMARY ===/p' "$log" > "$summary"
     else
@@ -44,7 +46,7 @@ private_directory() {
     if [[ $directory != /* || $directory == / || $directory =~ [[:cntrl:],] \
           || ! -d $directory || -L $directory ]]; then
         if [[ $label == OUTPUT ]]; then
-            fail "OUTPUT must be an existing canonical absolute directory below /, without symlinks or mount delimiters. Create a fresh one with: mkdir -m 700 -- release-artifacts/$tag"
+            fail "OUTPUT must be an existing canonical absolute directory below /, without symlinks or mount delimiters. Create a fresh one with: mkdir -m 700 -p -- release-artifacts/$tag"
         fi
         fail 'ARTIFACTS must be the existing reviewed publish/prepare OUTPUT root (with artifacts/ and qualification logs); do not create a new empty directory.'
     fi
@@ -73,7 +75,7 @@ commit=$(git rev-parse HEAD) || fail 'Cannot inspect the committed source revisi
 shopt -s nullglob
 notes=("$root"/notes/*_release_"$tag".md)
 [[ ${#notes[@]} == 1 && -f ${notes[0]} && ! -L ${notes[0]} && -s ${notes[0]} ]] \
-    || fail 'Write exactly one nonempty authored notes/NNN_release_vX.Y.Z.md for this tag before committing the release source.'
+    || fail "Write exactly one nonempty authored notes/NNN_release_$tag.md before committing the release source."
 wheel=$distribution-$version-py3-none-any.whl
 sdist=$distribution-$version.tar.gz
 lock=provider_core-$version-install.lock
@@ -107,8 +109,8 @@ if [[ $action == prepare ]]; then
     if [[ ! -v OUTPUT_INPUT_ORIGIN || $OUTPUT_INPUT_ORIGIN != 'command line' || ! -v OUTPUT_INPUT || -z $OUTPUT_INPUT ]]; then
         printf '%s\n' 'publish/prepare requires OUTPUT=<absolute path to an existing empty caller-owned mode-0700 directory>.' >&2
         printf 'For TAG=%s, from the repository root:\n' "$tag" >&2
-        printf '  mkdir -m 700 -- release-artifacts/%s\n' "$tag" >&2
-        printf '  make publish/prepare TAG=%s DOCKER_CONTEXT=<context> WHEELHOUSE=<cache-dir> OUTPUT="$PWD/release-artifacts/%s"\n' "$tag" "$tag" >&2
+        printf '  mkdir -m 700 -p -- release-artifacts/%s\n' "$tag" >&2
+        printf '  make publish/prepare %s DOCKER_CONTEXT=<context> WHEELHOUSE=<cache-dir> OUTPUT="$PWD/release-artifacts/%s"\n' "$release_arguments" "$tag" >&2
         printf '%s\n' 'WHEELHOUSE is a separate dependency cache. OUTPUT receives artifacts/, release-build.log, release-test.log, and release-notes.md.' >&2
         exit 2
     fi
@@ -146,12 +148,12 @@ if [[ $action == prepare ]]; then
         exit "$status"
     fi
     require_unchanged_source
-    printf 'Prepared %s in %s. Review artifacts/, release-build.log, release-test.log and release-notes.md, then run:\n  make publish/release TAG=%s ARTIFACTS=%q\n' "$tag" "$scratch" "$tag" "$scratch"
+    printf 'Prepared %s in %s. Review artifacts/, release-build.log, release-test.log and release-notes.md, then run:\n  make publish/release %s ARTIFACTS=%q\n' "$tag" "$scratch" "$release_arguments" "$scratch"
     exit
 fi
 
 if [[ ! -v ARTIFACTS_INPUT_ORIGIN || $ARTIFACTS_INPUT_ORIGIN != 'command line' || ! -v ARTIFACTS_INPUT || -z $ARTIFACTS_INPUT ]]; then
-    fail "publish/release requires ARTIFACTS=<absolute path to the reviewed publish/prepare OUTPUT directory>. Example: make publish/release TAG=$tag ARTIFACTS=\"\$PWD/release-artifacts/$tag\". Supply the whole directory, not its artifacts/ child."
+    fail "publish/release requires ARTIFACTS=<absolute path to the reviewed publish/prepare OUTPUT directory>. Example: make publish/release $release_arguments ARTIFACTS=\"\$PWD/release-artifacts/$tag\". Supply the whole directory, not its artifacts/ child."
 fi
 private_directory ARTIFACTS "$ARTIFACTS_INPUT"
 [[ -d $ARTIFACTS_INPUT/artifacts && -f $ARTIFACTS_INPUT/release-build.log \
