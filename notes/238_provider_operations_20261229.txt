@@ -12,11 +12,17 @@ current commands and note 237 covers enrollment.
 
 December 30 outcome
 
-    Local qualification   797 repository tests passed on 5460b40c.
-                          Seven projects, 20 roles, CPU, isolated API.
-                          Both host switches kept all containers.
-    Published source      NMRNet++ d8b1bce fixes baseline preparation.
-                          Host changes are in Git only.
+    Published source      Host 33f37de7, MolDeTr 2011105, SECS 5cf179e.
+                          NMRNet++ d8b1bce fixes baseline preparation.
+    Final local trial     Seven providers, 20 services, isolated API.
+                          Five replacements on upgrade, zero on repeat.
+                          Docker calls per qualification of all seven
+                          fell from 385 to 261 with the trial host.
+    Current host pin      0.17.69 in all seven repositories. The two
+                          adapter changes work with this pin. The host
+                          savings require a future release and upgrade.
+    Earlier trial         797 tests passed on 5460b40c. Both switches
+                          in that comparison kept all containers.
     Remaining work        No trial archive published or deployed live.
                           Full-index SECS, GPU, reboot and late engine
                           actions remain outside the evidence.
@@ -2113,3 +2119,226 @@ original outcome. The real local trial preserved both container IDs,
 made no second up after the lost up acknowledgement, verified the
 clean stop, then made one up. Observed Hello counts 1, 0, 1, 0. Both
 original outcomes remained unknown after reconciliation.
+
+
+30 December, integrated results
+-------------------------------
+
+Keep the existing host callbacks. The science layers and entry points
+differ even between applications using the same configuration check.
+ChefNMR2 has a manual mode, Magnet checks contracts, NMRPeak exports
+three verified IDs and NMRNet++ selects multiple probes. SECS and
+MolDeTr share a projection followed by conditional native admission.
+
+Additional local proposals, none distributed
+
+    Issuer      Adapters   Host delta    Approach
+    f8384ebd         604         +109    Return checks from preparation
+    6c08fbb7         587         +131    Declare topology and checks together
+    04ee8f05         576         +241    Share CLI and post-probe dispatch
+    5e8b14cd         773          +97    Common CLI behind four adapters
+
+Count make/deploy.sh and make/deployment.py across all seven (961 lines
+before) and changes in deployment.py, deployment_intent.py and deployment.sh.
+All seven qualified with the first three. For 04ee8f05, 804 repository
+tests passed. The same-host comparisons matched 270 records. Planning saved
+one Python call per provider, two for MolDeTr and SECS. The four-provider
+trial matched 162 records. Neither reduced Docker work or operator steps.
+
+Panel scores out of ten, by frozen source
+
+    Host trial                   04ee8f05    8d962264     d9e77ce9    33f37de7
+    Structure and ownership          7       7 then 5         7         7
+    Admission and generality         7           7            7         8
+    Operational reliability          8           8            8         8
+    Cost and portability             6           7            8         8
+    Failure evidence and privacy     6           7            8         8
+    Qualification and adoption       7           7            7         7
+
+The 04ee8f05 panel questioned worker count and host size. Docker
+sequences matched, but a rollout and two interfaces remained. Magnet
+also needed changes in a repository test and a model script. Its suite
+and three CPU models then passed. A trial NMRNet++ test lost quotes
+and raised NameError. Corrected and reran before discarding the trial.
+
+The 8d962264 review first credited the host with 385 removed adapter
+lines from the discarded trial and counted records as planners. That
+host alone left every adapter unchanged. The d9e77ce9 review saw partial
+fault logs and an unfinished suite. Both finished. Added guidance for
+the private planner in each affected README.
+
+Host comparison and adoption
+
+    Package source   Scope
+    995cf225         Reference before this work
+    2a0ba6de         Host tree as in 6c08ef42, ordered retirement
+    8d962264         As in f4763f37, explicit mounts and device choices
+    d9e77ce9         Namespace limits and filename redaction
+    8f90079b         As in 33f37de7, restrict security_opt
+
+Reproduce with the corresponding Git revisions and private workflow
+above. Keep the SDK in the images at 0.17.66. Alternate 995cf225,
+8d962264, 8d962264, 995cf225 with original adapters. Run make config
+and make qualify. Repeat twice on the final host and applications.
+Count Docker CLI invocations on PATH per make qualify.
+
+                    Docker calls      Creates        Matched records
+    Simply2D         21 -> 21           2 -> 2              22
+    MolDeTr          97 -> 35           6 -> 4              38
+    SECS            111 -> 49           8 -> 6              52
+    NMRNet++         49 -> 49           6 -> 6              50
+    NMRPeak          37 -> 37           4 -> 4              36
+    Magnet           49 -> 49           6 -> 6              50
+    ChefNMR2         21 -> 21           2 -> 2              22
+    Total           385 -> 261         34 -> 30            270
+
+Each capacity provider avoided 42 info calls, 12 inspections and two
+each of create, start, rm and ls. The host now uses two local stat calls
+per probe (60 total) to confirm bounded captures. Keep that test next to
+the probe paths and diagnostics. Moving it to a generic capture interface
+would add path and attribution rules for one caller. Linux Bash, GNU stat
+and Docker remain assumptions. In the first comparison the sum of mean
+times was 81.7 vs 79.2 seconds. Two samples per condition with concurrent
+work do not establish a speedup or a power saving.
+
+Compared rendered inputs, inspected images, startup plans, every probe's
+image, options, grants, volumes, arguments, capacity bytes and replies.
+Normalize run paths, request transport and per-generation startup hashes.
+Require exact digests on stable settings, repeat and rollback. All 270
+records matched in the final check. No scientific probe disappeared.
+
+Pin transitions, two consumers and failure controls
+
+    From 0.17.69 exercise upgrade, repeat, rollback and withdrawal on
+    2a0ba6de, 8d962264 and the final host. The reviewer asked for the
+    actual replacement case. I expected no replacements. Per-mount
+    settings in 89c1d2a7 changed five of 20 intents. Simply2D replaced
+    the provider, SECS the provider and worker, NMRNet++ the provider
+    and prediction. Repeat replaced none. Rollback restored settings
+    and startup digests, replacing the same five. Compared live images,
+    IDs and status. Each provider announced offerings and withdrew.
+
+    On 8d962264 lose the successful Compose reply during that Simply2D
+    replacement. The worker stayed put. Retry rechecked a changing
+    inventory and made no second mutation. A lost reply after stop
+    needed one up to resume. Both records preserved unknown outcomes.
+    In another trial repoint the provider tag after inspection. Both
+    probes and the started provider used the inspected ID. Restore the
+    tag and confirm repeat activation converges.
+
+    MolDeTr 2011105 and SECS 5cf179e require no pin or operator changes.
+    Update make/deploy.sh and make/deployment.py together. The internal
+    prepare call takes the render and input directory, replacing
+    projection and config-probe. One read prepares both plans. Config
+    planning errors can stop work sooner. Worker order stays projection,
+    native if required, configuration. Removed internal argparse help.
+    Run make test/operator for MolDeTr and make test PROFILE=provider
+    TEST_SUITE=deployment for SECS. On 0.17.69 and the trial host the
+    same-host comparisons matched 38 and 52 records and Docker order.
+    One fewer Python call each, six to five. Across all seven, 28 to 26.
+
+    Withhold the populated native.image after successful planning in
+    make qualify. Both applications admitted the request without the
+    native check. Withhold SECS worker.image just after prepare and that
+    check also disappeared. Two early fixture errors failed before the
+    intended fault. Count only runs proving the file was withheld.
+    Now explicit null writes native.skip and only worker-free SECS
+    topology writes worker.skip. No marker in the ordinary full case.
+    Missing image plans failed on both 0.17.69 and d9e77ce9. This assumes
+    the private operation directory remains under the owner's control.
+
+    On d9e77ce9 inject empty, cut, malformed and false values at both
+    capacity boundaries. Also replace the native result with JSON 1.
+    Nine failures per application without service mutation. A separate
+    null projection skipped only native. Compared creates, exits, logs
+    and removals. All 20 passed on the first and final application trials.
+
+    At 9da8e0b3 a fixture returned 7 from inspection, Compose, stop and
+    status. Preserved the exit and reported the exact redirected log.
+    At 6c08ef42 ordered removal of three isolated containers took 14
+    Docker calls instead of 17. Retained all three ownership checks,
+    a per-ID absence check after each removal and both inventories.
+    Tested a false removal acknowledgement and a reappearing ID.
+    801 repository tests passed with privacy checks on each of 6c08ef42
+    and f4763f37. With MolDeTr model-cuda Compose planning, refused
+    all, none, void and scalar device_ids. Preserved an index, GPU and
+    MIG choice. No device execution or hardware validation.
+
+    Review exposed ipc=host, ipc=service:other and cgroup=host grants.
+    Independent service and output prefixes isolated three failures
+    previously counted as seven. A missing config exposed its host
+    filename. The corrected planner retained role, container path,
+    errno and FileNotFoundError. The d9e77ce9 host passed 802 tests
+    with privacy checks before the security_opt restriction.
+
+    The next review found arbitrary security_opt forwarding. With real
+    Compose input and inspected images, both installed planners accepted
+    five unsupported settings. The final host refused each by index
+    before writing image plans. Bare no-new-privileges, :true and =true
+    retained the declared argument. No unconfined worker ran. Custom
+    profiles need explicit support before adoption.
+
+    Host 33f37de7 is byte-identical under host/ to 8f90079b. Completed
+    79 focused checks with privacy enabled on the final revision. Run
+    make tests/repository DOCKER_CONTEXT=science PRIVACY_TESTS=1
+    with TEST_PATTERN set separately to test_deployment_projection.py,
+    test_deployment_files.py, test_deployment_image_binding.py and
+    test_deployment.py. Counts were 22, 14, 7 and 36. Local receipts
+    in tmp/20261230-* at 214539, 214555, 214612 and 214634 UTC are
+    subject to normal retention. Verified all unchanged application pins
+    with make hub/verify. No live Job, GPU, reboot, release or deployment.
+
+ChefNMR2 CPU check
+
+    Only Chef's production provider.toml sets both CUDA and bfloat16
+    (chefnmr2-repro 26485146). The CPU trial hit a Float/BFloat16
+    mismatch. I changed precision to float32 in a private copy to
+    retain all three checkpoints. A branch switch under umask 077
+    recreated only that file as 0600. I reproduced this in a fresh
+    checkout. Git left the six unchanged configurations at 0644.
+
+    Qualification used Git mode 100644. The direct model test preserved
+    checkout mode, so UID 65532 could not read the file. Verified the
+    bytes and restored 0644 on just this fixture. The three-checkpoint
+    run passed. For ordinary CPU verification the unmodified epoch949
+    config passed two batches and three entries with
+
+        make test/model DEPLOYMENT=localhost PROFILE=worker-cpu DOCKER_CONTEXT=science
+
+Scope and limits
+
+    Compared to the opening revisions, 961 adapter lines became 934.
+    Shared host code grew by 91 lines. Net change +64 production lines
+    and +168 test lines. No change to public commands or deployment.
+    Host improvements require future distribution and a reviewed pin
+    update. Checking out the new applications alone saves the two planner
+    calls and makes the skip decisions explicit.
+
+    Ruffer rules/check with DETAILS=1 on each of the 20 changed code
+    and test files, including the two earlier capacity reader tests.
+    Findings fell from 1411 to 1364. Compare rule and message counts per
+    file, ignoring locations and fixture ranks. 63 removed, 16 added.
+    The main projection function's measured complexity went from 28 to
+    15. Device projection scores 13. Kept the established service and
+    role vocabulary, the existing signature, literal contextual errors
+    and checker imports after the container guard. Remaining feedback
+    includes complexity, branch count, names, spacing, embedded worker
+    Python and exception style. No blanket suppressions were added.
+
+Final assessment
+
+    All criteria remain below 9.5. The final panel found repeated phase
+    dispatch and conditional planning in the two applications. Restoring
+    separate phases would still require distinguishing an intended skip
+    from a missing plan. The earlier attempts at shared dispatch required
+    more host protocol and rollout work than the operations they saved.
+    Keep the callbacks and do not require these phases for new providers.
+
+    Portability and coverage remain limited. We changed a local image
+    tag on 8d962264. No remote registry was involved. The private fault
+    records cover specific cases. They establish neither the safety of
+    unrelated export paths nor real workload performance.
+
+    Removed the private trial tree, 86 temporary image tags and eleven
+    empty directories identified by the reconciled records. Verified
+    the shared image IDs and the external prepared data directory.
