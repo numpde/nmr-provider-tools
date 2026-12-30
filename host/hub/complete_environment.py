@@ -439,6 +439,7 @@ def _capture_environment_lock(
     environment_inputs: dict[str, Any],
 ) -> None:
     """Bind the dependency sources and existing lock to the selected operation."""
+
     if 'snapshot' in environment_inputs:
         input_hashes = {'compose/images.yaml': artifacts.digest(captured_inputs / 'declaration/compose/images.yaml')}
     else:

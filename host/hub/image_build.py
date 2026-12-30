@@ -2073,6 +2073,7 @@ def main(phase_arguments: list[str]) -> None:
             operation_run = Path(operation_directory)
 
             capture_hub(repository_root=repository_root, operation_run=operation_run)
+
             complete_environment.capture_package(
                 repository_root=repository_root,
                 operation_run=operation_run,

@@ -118,31 +118,31 @@ def _configuration_mounts(
     probe_directory: Path,
 ) -> dict[str, Path]:
     """Reuse verified settings or give the probes a private generation."""
-    store = configuration_store(checkout_root)
+    configuration_root = configuration_store(checkout_root)
     mount_sources = {}
 
     for (index, selector) in enumerate(sorted(selectors)):
-        staged = probe_directory / f'settings-{index}'
+        captured_settings = probe_directory / f'settings-{index}'
 
-        generation = _stage_configuration(
+        inventory_digest = _stage_configuration(
             checkout_root=checkout_root,
             source_revision=source_revision,
             selector=selector,
-            staged_settings=staged,
+            staged_settings=captured_settings,
         )
 
-        published = store / generation
-        pending = probe_directory / generation
+        published_settings = configuration_root / inventory_digest
+        probe_settings = probe_directory / inventory_digest
 
-        if os.path.lexists(published):
-            _verify_generation(staged_settings=staged, published_settings=published)
-            mount_sources[selector] = published / selector
+        if os.path.lexists(published_settings):
+            _verify_generation(staged_settings=captured_settings, published_settings=published_settings)
+            mount_sources[selector] = published_settings / selector
         else:
             # A directory and its only file have the same inventory.
-            if not pending.exists():
-                staged.rename(pending)
+            if not probe_settings.exists():
+                captured_settings.rename(probe_settings)
 
-            mount_sources[selector] = pending / selector
+            mount_sources[selector] = probe_settings / selector
 
     return mount_sources
 
@@ -166,13 +166,13 @@ def _check_required_binds(rendered: dict) -> None:
                 ) from cause
 
 
-def _configuration_grants(rendered: dict, root: Path) -> tuple[dict, list[tuple[dict, str]]]:
+def _configuration_grants(rendered: dict, grant_root: Path) -> tuple[dict, list[tuple[dict, str]]]:
     """Select public grants under one root, preserving references to the rendered model."""
     provider = rendered['services'].get('provider', {})
     descriptor = status_request(service_labels(provider).get(STATUS_LABEL))
     config_path = descriptor.get('provider', {}).get('config')
     overrides = {'services': {}}
-    grants = []
+    configuration_grants = []
 
     if config_path:
         provider_source = provider_configuration_source(rendered, config_path)
@@ -181,23 +181,23 @@ def _configuration_grants(rendered: dict, root: Path) -> tuple[dict, list[tuple[
             if (
                 (mount.get('type') == 'bind') and
                 Path(config_path).is_relative_to(mount['target']) and
-                provider_source.is_relative_to(root)
+                provider_source.is_relative_to(grant_root)
             ):
                 overrides['services'].setdefault('provider', {}).setdefault('volumes', []).append(mount)
-                grants.append((mount, 'source'))
+                configuration_grants.append((mount, 'source'))
 
     for (name, definition) in rendered.get('configs', {}).items():
         if 'file' not in definition:
             continue
 
-        source = Path(definition['file'])
+        config_file = Path(definition['file'])
 
-        if source.is_relative_to(root) and not source.is_relative_to(root / 'secrets'):
+        if config_file.is_relative_to(grant_root) and not config_file.is_relative_to(grant_root / 'secrets'):
             overrides.setdefault('configs', {})[name] = definition
 
-            grants.append((definition, 'file'))
+            configuration_grants.append((definition, 'file'))
 
-    return (overrides, grants)
+    return (overrides, configuration_grants)
 
 
 def capture_configuration(rendered: dict, *, checkout_root: Path, revision: str, probe_directory: Path) -> None:
@@ -206,7 +206,7 @@ def capture_configuration(rendered: dict, *, checkout_root: Path, revision: str,
     (_, checkout_grants) = _configuration_grants(rendered, checkout_root)
 
     if checkout_grants:
-        selectors = [resolve_context_path(checkout_root, grant[field]) for (grant, field) in checkout_grants]
+        selectors = [resolve_context_path(checkout_root, grant[path_key]) for (grant, path_key) in checkout_grants]
 
         for selector in selectors:
             if (selector == '.') or (Path(selector).parts[0] == 'secrets') or ('$' in selector):
@@ -219,36 +219,36 @@ def capture_configuration(rendered: dict, *, checkout_root: Path, revision: str,
             probe_directory=probe_directory,
         )
 
-        for ((grant, field), selector) in zip(checkout_grants, selectors, strict=True):
-            grant[field] = str(mount_sources[selector])
+        for ((grant, path_key), selector) in zip(checkout_grants, selectors, strict=True):
+            grant[path_key] = str(mount_sources[selector])
 
 
 def activation_plan(rendered: dict, *, checkout_root: Path, probe_directory: Path) -> tuple[dict, dict[Path, Path]]:
     """Project the final mount paths without publishing anything."""
-    store = configuration_store(checkout_root)
+    configuration_root = configuration_store(checkout_root)
 
-    if not (probe_directory.parent == store):
-        raise ValueError(f'Cannot activate settings from {probe_directory}. Stage them directly under {store} for atomic publication.')
+    if not (probe_directory.parent == configuration_root):
+        raise ValueError(f'Cannot activate settings from {probe_directory}. Stage them directly under {configuration_root} for atomic publication.')
 
-    (overrides, grants) = _configuration_grants(rendered, store)
-    pending = {}
+    (overrides, configuration_grants) = _configuration_grants(rendered, configuration_root)
+    generation_moves = {}
 
-    for (grant, field) in grants:
-        source = Path(grant[field])
+    for (grant, path_key) in configuration_grants:
+        probe_source = Path(grant[path_key])
 
-        if source.is_relative_to(probe_directory):
-            relative = source.relative_to(probe_directory)
-            generation = relative.parts[0]
-            pending[probe_directory / generation] = store / generation
-            grant[field] = str(store / relative)
+        if probe_source.is_relative_to(probe_directory):
+            relative_source = probe_source.relative_to(probe_directory)
+            inventory_digest = relative_source.parts[0]
+            generation_moves[probe_directory / inventory_digest] = configuration_root / inventory_digest
+            grant[path_key] = str(configuration_root / relative_source)
 
-    return (overrides, pending)
+    return (overrides, generation_moves)
 
 
-def publish_configuration(pending: dict[Path, Path]) -> None:
+def publish_configuration(generation_moves: dict[Path, Path]) -> None:
     """Promote the exact files admitted by the probes before draining any service."""
 
-    for (probe_generation, published_generation) in pending.items():
+    for (probe_generation, published_generation) in generation_moves.items():
         try:
             # Move the ancestor so mounted files and directories keep the
             # exact inodes and timestamps observed during admission.
@@ -575,23 +575,23 @@ def retirement_plan(*, operation_run: Path, checkout_root: Path, probe_directory
                     "Check make status and retry once the service has resumed."
                 )
 
-        (overrides, pending) = activation_plan(rendered, checkout_root=checkout_root, probe_directory=probe_directory)
+        (overrides, generation_moves) = activation_plan(rendered, checkout_root=checkout_root, probe_directory=probe_directory)
         desired = prepare(operation_run, rendered)
 
         write_record(inputs / 'configuration.override.json', overrides)
         write_record(inputs / 'rendered.json', rendered)
 
-        if converged(desired, containers) and (not pending):
+        if converged(desired, containers) and (not generation_moves):
             return ['converged']
 
         # An application exit is not a clean stop. Only resume the exact
         # incumbent with unchanged startup inputs and live dependencies.
-        if providers and (not pending) and converged(desired, containers, resume_provider=True):
+        if providers and (not generation_moves) and converged(desired, containers, resume_provider=True):
             wait = ['health'] if desired['services']['provider']['health_required'] else []
 
             return ['resume', providers[0]['id'], *wait]
 
-        publish_configuration(pending)
+        publish_configuration(generation_moves)
 
     if not providers:
         return ['empty']
@@ -652,6 +652,7 @@ def main() -> None:
                 revision=read_record(inputs / 'request.json')['revision'],
                 probe_directory=arguments.probe_directory,
             )
+
             write_record(inputs / 'rendered.json', rendered)
             startup_probes(arguments.run)
         case 'up' | 'down':

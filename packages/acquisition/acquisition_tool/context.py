@@ -383,12 +383,12 @@ def _committed_source_objects(
 
 def _capture_blob(
     git: subprocess.Popen[bytes],
-    stage: pathlib.Path,
-    entry: tuple[PurePosixPath, str, str],
+    staged_source: pathlib.Path,
+    tree_entry: tuple[PurePosixPath, str, str],
     checkout_root: pathlib.Path | None,
 ) -> dict[str, str]:
     """Consume exactly one response and check file mode and bytes against the checkout when required."""
-    (relative_path, git_mode, object_sha) = entry
+    (relative_path, git_mode, object_sha) = tree_entry
 
     git.stdin.write(object_sha.encode('ascii') + b'\n')
     git.stdin.flush()
@@ -398,30 +398,30 @@ def _capture_blob(
     if not (blob_header and (blob_header[1].decode() == object_sha)):
         raise ValueError(f'Cannot read {relative_path}: Git did not return the expected blob {object_sha}')
 
-    destination = stage / relative_path
+    captured_path = staged_source / relative_path
     digest = hashlib.sha256()
-    remaining = int(blob_header[2])
-    comparison = open_regular_file(checkout_root / relative_path) if checkout_root is not None else nullcontext()
+    bytes_remaining = int(blob_header[2])
+    checkout_file = open_regular_file(checkout_root / relative_path) if checkout_root is not None else nullcontext()
 
-    with comparison as checkout, destination.open('xb') as captured:
+    with checkout_file as checkout, captured_path.open('xb') as captured_file:
         if checkout is not None:
             executable = bool(os.fstat(checkout.fileno()).st_mode & 0o111)
 
             if not (executable == (git_mode == '100755')):
                 raise ValueError(f'Selected source differs from commit: {relative_path} (executable bit)')
 
-        while remaining:
-            block = git.stdout.read(min(remaining, 1024 * 1024))
+        while bytes_remaining:
+            block = git.stdout.read(min(bytes_remaining, 1024 * 1024))
 
             if not block:
-                raise ValueError(f'Cannot read {relative_path}: Git blob {object_sha} ended with {remaining} bytes missing')
+                raise ValueError(f'Cannot read {relative_path}: Git blob {object_sha} ended with {bytes_remaining} bytes missing')
 
             if not ((checkout is None) or (checkout.read(len(block)) == block)):
                 raise ValueError(f'Selected source differs from commit: {relative_path}')
 
-            captured.write(block)
+            captured_file.write(block)
             digest.update(block)
-            remaining -= len(block)
+            bytes_remaining -= len(block)
 
         if not ((checkout is None) or (checkout.read(1) == b'')):
             raise ValueError(f'Selected source differs from commit: {relative_path} (extra bytes)')
@@ -429,7 +429,7 @@ def _capture_blob(
         if not (git.stdout.read(1) == b'\n'):
             raise ValueError(f'Cannot read {relative_path}: missing terminator for Git blob {object_sha}')
 
-    destination.chmod(int(git_mode[-3:], 8))
+    captured_path.chmod(int(git_mode[-3:], 8))
 
     return {'path': str(relative_path), 'mode': git_mode, 'sha256': digest.hexdigest()}
 
@@ -450,25 +450,25 @@ def _capture_git(
         source_selectors=source_selectors,
     )
 
-    inventory = []
+    source_inventory = []
     checkout_root = repository_root if verify_checkout else None
     parents = {parent for (relative_path, *_) in (*regular_entries, *gitlinks) for parent in relative_path.parents}
 
     with tempfile.TemporaryDirectory(dir=capture_directory.parent) as scratch:
-        stage = pathlib.Path(scratch) / 'source'
+        staged_source = pathlib.Path(scratch) / 'source'
 
         for parent in sorted(parents):
-            directory = stage / parent
+            parent_directory = staged_source / parent
 
-            directory.mkdir()
-            directory.chmod(0o755)
+            parent_directory.mkdir()
+            parent_directory.chmod(0o755)
 
         if regular_entries:
             (git_command, git_environment) = _git_command(repository_root, 'cat-file', '--batch')
 
             with subprocess.Popen(git_command, env=git_environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as git:
-                for entry in regular_entries:
-                    inventory.append(_capture_blob(git, stage, entry, checkout_root))
+                for tree_entry in regular_entries:
+                    source_inventory.append(_capture_blob(git, staged_source, tree_entry, checkout_root))
 
                 git.stdin.close()
 
@@ -479,15 +479,15 @@ def _capture_git(
                     raise subprocess.CalledProcessError(git.returncode, git_command)
 
         for (relative_path, object_sha) in gitlinks:
-            placeholder = stage / relative_path
+            placeholder = staged_source / relative_path
 
             placeholder.mkdir()
             placeholder.chmod(0o755)
-            inventory.append({'path': str(relative_path), 'mode': '160000', 'revision': object_sha})
+            source_inventory.append({'path': str(relative_path), 'mode': '160000', 'revision': object_sha})
 
-        publish_directory(stage, capture_directory)
+        publish_directory(staged_source, capture_directory)
 
-    return inventory
+    return source_inventory
 
 
 def materialize_git(
@@ -720,8 +720,8 @@ def publish_file(staged_file: pathlib.Path, destination_file: pathlib.Path) -> N
 def publish_directory(staged_directory: pathlib.Path, destination_directory: pathlib.Path) -> None:
     """Atomically install a completed directory without replacing any destination.
 
-    The operation owns worker retirement before calling this host primitive;
-    scientific admission and the durable destination remain with its recipe.
+    Callers own admission and lifetime. Verify that the destination still
+    names the staged directory after syncing both parents.
     """
     source_metadata = staged_directory.lstat()
 
