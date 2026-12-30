@@ -886,10 +886,10 @@ exec bash "$@"
             if scenario_name in ('initial-inspect', 'recheck-inspect', 'raced-rm'):
                 self.assertEqual([old_id], engine_state['external_removals'])
 
-            if scenario_name in ('already-absent', 'cancel-inspect'):
-                self.assertEqual(1, engine_state['list_calls'])
-            elif scenario_name == 'cancel-rm':
-                self.assertEqual(2, engine_state['list_calls'])
+            # One complete listing, refreshed only on removal or failed inspection.
+            refresh_required = bool(removed_ids) or (scenario_name in ('initial-inspect', 'recheck-inspect', 'partial-inspect'))
+
+            self.assertEqual(2 if refresh_required else 1, engine_state['list_calls'])
 
             build_records = [
                 work.read_record(run_directory / 'images.json')

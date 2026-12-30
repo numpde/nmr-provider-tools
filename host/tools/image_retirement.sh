@@ -22,10 +22,16 @@ retirement_inspect() {
         '{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},"RepoDigests":{{json .RepoDigests}}}' "$@"
 }
 
+retirement_inventory() {
+    local description=$1 destination=$2
+    operation_read "$description" "${engine[@]}" image ls --all --quiet --no-trunc \
+        > "$retirement_run/inputs/$destination" || return "$?"
+    latest_inventory=$retirement_run/inputs/$destination
+}
+
 retirement_confirm_removal() {
     local identifier=$1 reference=$2
-    operation_read 'observe image reference removal' "${engine[@]}" image ls --all --quiet --no-trunc \
-        > "$retirement_run/inputs/absence-image-ids" || return "$?"
+    retirement_inventory 'observe image reference removal' absence-image-ids || return "$?"
     if [[ $reference != "$identifier" ]]; then
         # An image may remain under another producer's reference. Inspect by
         # immutable ID so a rebound mutable name cannot stand in for this fact.
@@ -45,8 +51,7 @@ retirement_inspect_or_absent() {
     # Other owners share this engine. A stale inventory is harmless only when
     # a fresh successful observation proves this exact image already absent.
     if "$inference_retirement_confirmed" && ! "$retain_operation" \
-        && operation_read 'observe failed image inspection' "${engine[@]}" image ls --all --quiet --no-trunc \
-            > "$retirement_run/inputs/absence-image-ids" \
+        && retirement_inventory 'observe failed image inspection' absence-image-ids \
         && operation_call 'confirm inspected image absence' 30 stdio python3 -I -S -B \
             "$retirement_tools/../hub/image_retirement.py" absent "$retirement_run" "$identifier"; then
         retirement_image_present=false
@@ -114,7 +119,7 @@ retirement_release_candidates() {
 image_retirement_run() {
     set -euo pipefail
     umask 077
-    local retirement_root=$1 endpoint=$2 automatic=${3-false} begin_status final_inventory
+    local retirement_root=$1 endpoint=$2 automatic=${3-false} begin_status latest_inventory
     local retirement_run
     local -a identifiers=()
     # Keep the lease available to EXIT after a failed command unwinds this function.
@@ -131,23 +136,19 @@ image_retirement_run() {
     operation_call 'admit settled image owners' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" guard "$retirement_run" "$retirement_root" "$endpoint"
     retirement_facts > "$retirement_run/inputs/ownership.json"
-    operation_read 'inventory engine images' "${engine[@]}" image ls --all --quiet --no-trunc \
-        > "$retirement_run/inputs/image-ids"
+    retirement_inventory 'inventory engine images' image-ids
     operation_call 'select owned engine images' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" inventory "$retirement_run" \
         > "$retirement_run/inputs/owned-image-ids"
     mapfile -t identifiers < "$retirement_run/inputs/owned-image-ids"
-    # When no owned image needs inspection the first complete listing is
-    # already final. Still mark missing outputs from that observation.
-    final_inventory=$retirement_run/inputs/image-ids
     if ((${#identifiers[@]})); then
         retirement_release_candidates "${identifiers[@]}"
-        final_inventory=$retirement_run/inputs/final-image-ids
-        operation_read 'verify final image inventory' "${engine[@]}" image ls --all --quiet --no-trunc > "$final_inventory"
     fi
+    # Every removal and vanished image already required a fresh, complete
+    # inventory. Failed observations stop before ownership can be released.
     operation_call 'mark fully absent build outputs retired' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" mark-retired "$retirement_run" \
-        "$retirement_root" "$endpoint" "$final_inventory" \
+        "$retirement_root" "$endpoint" "$latest_inventory" \
         > "$retirement_run/inputs/retired-build-runs"
     operation_success='Image retirement completed; current selections, aliases and container borrowers remain protected.'
     exit 0
