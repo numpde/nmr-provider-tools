@@ -33,6 +33,8 @@ class PackageApplicationTests(unittest.TestCase):
         self.engine_endpoint = 'unix:///fixture.sock'
         self.base_reference = 'docker.io/library/python:fixture@sha256:' + 'a' * 64
 
+        (self.checkout_root / 'compose').mkdir()
+
         self.declaration = {
             'project': 'pyproject.toml',
             'lock': 'wheelhouse.lock',
@@ -145,6 +147,19 @@ exec bash -c 'pwd -P'
         self.assertEqual(str(self.checkout_root), completed.stdout.strip())
         self.assertEqual(str(captured_source), trace.read_text().strip())
 
+    def declare(self, operation_run: Path, profile: str, declaration: dict) -> None:
+        """Use the same relative Compose paths as an authored package profile."""
+        package = dict(declaration)
+
+        for name in ('project', 'lock', 'constraints'):
+            if name in package:
+                package[name] = '../' + package[name]
+
+        work.write_record(
+            operation_run / 'inputs/compose.json',
+            {'x-build-targets': {profile: {'x-package': package}}},
+        )
+
     def capture(
         self,
         *,
@@ -162,16 +177,14 @@ exec bash -c 'pwd -P'
             'result.json',
         )
 
-        work.write_record(
-            operation_run / 'inputs/package.json',
-            self.declaration if declaration is None else declaration
-        )
+        self.declare(operation_run, profile, self.declaration if declaration is None else declaration)
 
         complete_environment.capture_package(
             repository_root=self.checkout_root,
             operation_run=operation_run,
             wheel_pool=self.checkout_root / 'nonexistent-pool',
             package_action='apply',
+            selection_arguments=['--profile', profile],
         )
 
         return operation_run
@@ -289,12 +302,13 @@ exec bash -c 'pwd -P'
             'result.json',
         )
 
-        work.write_record(
-            operation_run / 'inputs/package.json',
+        self.declare(
+            operation_run,
+            'alias',
             self.declaration
             | {
                 'resolver': 'ghcr.io/astral-sh/uv:fixture@sha256:' + 'b' * 64,
-                'os-packages': 'os.lock',
+                'os-packages': {'lock': '../os.lock', 'packages': ['libexample']},
             },
         )
 
@@ -309,10 +323,38 @@ exec bash -c 'pwd -P'
                 operation_run=operation_run,
                 wheel_pool=pool,
                 package_action='check',
+                selection_arguments=['--profile', 'alias'],
             )
 
         self.assertEqual([self.base_reference], [invocation.args[2] for invocation in acquired.call_args_list])
         self.assertEqual(b'libfixture=1.0\n', (operation_run / 'inputs/os-packages.lock').read_bytes())
+
+    def test_standalone_recipe_requires_a_pool_before_recording_worker_inputs(self) -> None:
+        """A missing pool must not become a suggested path or authorize a worker."""
+
+        for pool in (Path('-'), self.checkout_root / 'absent'):
+            with self.subTest(pool=pool):
+                operation_run = work.allocate_run(
+                    self.checkout_root,
+                    'check',
+                    {'profile': 'package', 'engine': self.engine_endpoint, 'dependencies': []},
+                    'result.json',
+                )
+
+                inputs = operation_run / 'inputs'
+
+                with self.assertRaisesRegex(ValueError, 'WHEELHOUSE'):
+                    complete_environment.capture_package(
+                        repository_root=self.checkout_root,
+                        operation_run=operation_run,
+                        wheel_pool=pool,
+                        package_action='check',
+                        selection_arguments=['--project', 'pyproject.toml', '--base', self.base_reference],
+                    )
+
+                self.assertNotIn('wheelhouse', work.read_record(inputs / 'request.json'))
+                self.assertFalse((inputs / 'package.json').exists())
+                self.assertFalse((inputs / 'base.txt').exists())
 
     def test_cleanup_rechecks_borrowers_and_wheelhouse_identity_on_older_stages(self) -> None:
         """Prior releases kept tool copies even after publishing their lock."""
@@ -469,8 +511,6 @@ exec bash -c 'pwd -P'
         """The actual shared CLI requires no package runtime for an exact file apply."""
         hub_environment = issued_hub(self, self.checkout_root)
 
-        (self.checkout_root / 'compose').mkdir()
-
         work.write_record(
             self.checkout_root / 'compose/images.yaml',
             {
@@ -609,6 +649,7 @@ exec make --no-print-directory -C "$@"
         for (build_result, expected_pool) in (
             (run_make('build', 'WHEELHOUSE=/pool'), '/pool'),
             (run_make('build', selected_profile='no-python'), '-'),
+            (run_make('build', 'WHEELHOUSE=missing', selected_profile='no-python'), '-'),
         ):
             self.assertEqual(0, build_result.returncode, build_result.stderr)
             self.assertEqual(1, build_result.stderr.splitlines().count('render'))

@@ -45,6 +45,10 @@ package_capture() {
     shift 3
     package_run=$operation_record_run
     package_stage=$package_run/inputs
+    package_pool=-
+    if [[ $package_action != apply && $wheel_pool != - ]]; then
+        package_resolve_pool "$package_root" "$wheel_pool" || return "$?"
+    fi
     for selection_argument in "$@"; do
         [[ $selection_argument == --profile || $selection_argument == --profile=* ]] || continue
         package_project declaration "$package_root" "$package_run" "$package_action"
@@ -54,14 +58,8 @@ package_capture() {
             > "$package_stage/compose.json" 2> "$package_run/logs/declaration.log"
         break
     done
-    package_project select "$package_root" "$package_run" "$@"
-    if [[ $package_action == apply || -e $package_stage/no-python-environment ]]; then
-        package_pool=-
-    else
-        package_resolve_pool "$package_root" "$wheel_pool" || return "$?"
-    fi
-    package_project capture "$package_root" "$package_run" "$package_pool" "$package_action"
-    if [[ $package_pool == - ]]; then return; fi
+    package_project capture "$package_root" "$package_run" "$package_pool" "$package_action" "$@"
+    if [[ $package_action == apply || -e $package_stage/no-python-environment ]]; then return; fi
     read -r package_base < "$package_stage/base.txt"
     operation_inspect_build_input "$package_stage/base-observed" "$package_base" \
         '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}}}'

@@ -116,7 +116,12 @@ def normalize_package_declaration(
     return environment_inputs
 
 
-def package_selection(*, repository_root: Path, operation_run: Path, selection_arguments: list[str]) -> None:
+def _package_selection(
+    *,
+    repository_root: Path,
+    operation_run: Path,
+    selection_arguments: list[str],
+) -> tuple[str, dict[str, Any] | None]:
     """Read a target's x-package or explicit standalone recipe inputs."""
     argument_parser = argparse.ArgumentParser()
     source_selector = argument_parser.add_mutually_exclusive_group(required=True)
@@ -145,22 +150,10 @@ def package_selection(*, repository_root: Path, operation_run: Path, selection_a
         selected_service = declared_services[selection_options.profile]
 
         if 'x-package' not in selected_service:
-            # A Node or other non-Python recipe still uses the common build
-            # transaction, but it has no Python environment to resolve/install.
-            with run_lock(operation_run.parent.parent):
-                operation_request = read_record(operation_run / 'inputs/request.json')
+            if not ('build' in selected_service):
+                raise ValueError(f'Cannot select {selection_options.profile}: expected a build target or an x-package environment')
 
-                if not ((operation_request['operation'] == 'build') and ('build' in selected_service)):
-                    raise ValueError(f'Cannot select Python packages: {selection_options.profile} declares no x-package environment')
-
-                operation_request['profile'] = selection_options.profile
-
-                write_record(operation_run / 'inputs/request.json', operation_request)
-
-            write_record(operation_run / 'inputs/package.json', None)
-            (operation_run / 'inputs/no-python-environment').touch()
-
-            return
+            return (selection_options.profile, None)
 
         package_declaration = dict(selected_service['x-package'])
 
@@ -204,15 +197,7 @@ def package_selection(*, repository_root: Path, operation_run: Path, selection_a
         environment_inputs['snapshot'] = selection_options.debian_snapshot
         environment_inputs['lock'] = environment_inputs['os-packages']
 
-    write_record(operation_run / 'inputs/package.json', environment_inputs)
-
-    with run_lock(operation_run.parent.parent):
-        operation_request = read_record(operation_run / 'inputs/request.json')
-
-        if operation_request['profile'] == 'package':
-            operation_request['profile'] = selection_options.profile or environment_inputs['lock']
-
-        write_record(operation_run / 'inputs/request.json', operation_request)
+    return (selection_options.profile or environment_inputs['lock'], environment_inputs)
 
 
 def _capture_dependency_inputs(
@@ -295,20 +280,13 @@ def _capture_package_workers(
     repository_root: Path,
     operation_run: Path,
     wheel_pool: Path,
+    engine_endpoint: str,
     package_action: str,
     environment_inputs: dict[str, Any],
 ) -> None:
     """Materialize execution inputs only for actions that actually run workers."""
     captured_inputs = operation_run / 'inputs'
-
-    with run_lock(operation_run.parent.parent):
-        operation_request = read_record(captured_inputs / 'request.json')
-        operation_request['wheelhouse'] = str(wheel_pool)
-
-        write_record(captured_inputs / 'request.json', operation_request)
-
     owning_root = operation_run.parent.parent
-    engine_endpoint = read_record(captured_inputs / 'request.json')['engine']
     selected_base = image_identity.acquired_image(owning_root, engine_endpoint, environment_inputs['base'])
 
     (captured_inputs / 'base.txt').write_text(selected_base + '\n')
@@ -387,18 +365,54 @@ def lock_matches_inputs(
     )
 
 
-def capture_package(*, repository_root: Path, operation_run: Path, wheel_pool: Path, package_action: str) -> None:
-    """Capture dependency intent; applying a reviewed lock needs no package workers."""
+def capture_package(
+    *,
+    repository_root: Path,
+    operation_run: Path,
+    wheel_pool: Path,
+    package_action: str,
+    selection_arguments: list[str],
+) -> None:
+    """Capture one declared environment. Only package workers need a wheel pool."""
     captured_inputs = operation_run / 'inputs'
-    environment_inputs = read_record(captured_inputs / 'package.json')
+
+    (profile, environment_inputs) = _package_selection(
+        repository_root=repository_root,
+        operation_run=operation_run,
+        selection_arguments=selection_arguments,
+    )
+
+    needs_workers = (environment_inputs is not None) and (package_action != 'apply')
+
+    if needs_workers:
+        if not (wheel_pool.is_absolute() and wheel_pool.is_dir()):
+            raise ValueError(f'Cannot {package_action} {profile=}: expected an existing absolute WHEELHOUSE directory, received {wheel_pool!s}')
+
+    with run_lock(operation_run.parent.parent):
+        request = read_record(captured_inputs / 'request.json')
+
+        if not ((environment_inputs is not None) or (request['operation'] == 'build')):
+            raise ValueError(f'Cannot select Python packages: {profile} declares no x-package environment')
+
+        if (environment_inputs is None) or (request['profile'] == 'package'):
+            request['profile'] = profile
+
+        if needs_workers:
+            request['wheelhouse'] = str(wheel_pool)
+
+        write_record(captured_inputs / 'request.json', request)
+
+    write_record(captured_inputs / 'package.json', environment_inputs)
 
     if environment_inputs is None:
         (captured_inputs / 'scratch').mkdir(mode=0o700)
+        (captured_inputs / 'no-python-environment').touch()
 
         return
 
-    if package_action != 'apply':
+    if needs_workers:
         _capture_package_workers(
+            engine_endpoint=request['engine'],
             repository_root=repository_root,
             operation_run=operation_run,
             wheel_pool=wheel_pool,
@@ -409,6 +423,22 @@ def capture_package(*, repository_root: Path, operation_run: Path, wheel_pool: P
         if package_action in ('tool', 'acquire-debian'):
             return
 
+    _capture_environment_lock(
+        repository_root=repository_root,
+        captured_inputs=captured_inputs,
+        package_action=package_action,
+        environment_inputs=environment_inputs,
+    )
+
+
+def _capture_environment_lock(
+    *,
+    repository_root: Path,
+    captured_inputs: Path,
+    package_action: str,
+    environment_inputs: dict[str, Any],
+) -> None:
+    """Bind the dependency sources and existing lock to the selected operation."""
     if 'snapshot' in environment_inputs:
         input_hashes = {'compose/images.yaml': artifacts.digest(captured_inputs / 'declaration/compose/images.yaml')}
     else:

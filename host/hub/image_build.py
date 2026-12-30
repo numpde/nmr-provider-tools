@@ -2062,25 +2062,23 @@ def main(phase_arguments: list[str]) -> None:
             _deployment_inspection_facts(Path(operation_directory), Path(output_path), references)
         case ['build-aliases', operation_directory, plan_filename, profile_name]:
             prepare_build_aliases(Path(operation_directory), plan_filename, profile_name)
-        case ['select', repository_directory, operation_directory, *selection_arguments]:
-            capture_hub(repository_root=Path(repository_directory), operation_run=Path(operation_directory))
-            complete_environment.package_selection(
-                repository_root=Path(repository_directory),
-                operation_run=Path(operation_directory),
-                selection_arguments=selection_arguments,
-            )
         case ['declaration', repository_directory, operation_directory, package_action]:
             capture_declaration(
                 repository_root=Path(repository_directory),
                 run_directory=Path(operation_directory),
                 package_action=package_action,
             )
-        case ['capture', repository_directory, operation_directory, wheel_directory, package_action]:
+        case ['capture', repository_directory, operation_directory, wheel_directory, package_action, *selection_arguments]:
+            repository_root = Path(repository_directory)
+            operation_run = Path(operation_directory)
+
+            capture_hub(repository_root=repository_root, operation_run=operation_run)
             complete_environment.capture_package(
-                repository_root=Path(repository_directory),
-                operation_run=Path(operation_directory),
+                repository_root=repository_root,
+                operation_run=operation_run,
                 wheel_pool=Path(wheel_directory),
                 package_action=package_action,
+                selection_arguments=selection_arguments,
             )
         case ['arguments', operation_directory, package_action, *upgrade_packages]:
             complete_environment.package_arguments(Path(operation_directory), package_action, upgrade_packages)
