@@ -46,6 +46,33 @@ image_select_deployment() {
     package_project deployment-image-override "$run" "$@"
 }
 
+image_observe_buildx() {
+    local receipt=$1 status
+    shift
+    operation_metadata "$operation_record_run/$receipt" buildx "$@" || {
+        status=$?
+        printf 'Buildx %s failed (status %s). Check %s and %s.stderr.\n' "$1" "$status" "$receipt" "$receipt" >&2
+        return "$status"
+    }
+}
+
+image_reconcile_failed_build() {
+    # Admit a failed solve only after every native dependency has finished.
+    local refs=$operation_record_run/inputs/scratch/failed-build.refs observations ref
+    local -a group=()
+    package_project failed-build-refs "$operation_record_run" "$@" > "$refs" || return "$?"
+    mapfile -d '' -t group < "$refs" || return "$?"
+    observations=logs/buildx-observed/${group[0]}
+    mkdir -p -- "$operation_record_run/$observations" || return "$?"
+    image_observe_buildx "$observations/driver.txt" inspect default || return "$?"
+    for ref in "${group[@]:1}"; do
+        image_observe_buildx "$observations/$ref.json" history inspect \
+            --builder default "$ref" --format \
+            '{"Ref":{{printf "%q" .Ref}},"CompletedAt":{{if .CompletedAt}}{{.CompletedAt.UnixNano}}{{else}}null{{end}},"Status":{{printf "%q" .Status}}}' || return "$?"
+    done
+    package_project settle-failed-build "$operation_record_run" "$@"
+}
+
 image_build_run() {
     [[ ${image_lifecycle_mode-} == exclusive ]] || {
         printf '%s\n' 'Building an image requires an exclusive checkout lease. Retry through make with the current image declaration.' >&2
@@ -53,8 +80,8 @@ image_build_run() {
     }
     local image_profile=$1 plan_filename=${2-bake.json} borrowed_context build_stage=$operation_record_run/inputs built_image_id
     local image_identifier image_alias alias_index
-    local build_status=0 native_group_path native_group_ref native_ref history_observations engine_index
-    local -a image_aliases=() borrowed_contexts=() context_grants=() prior_native_groups=() native_group_arguments=()
+    local build_status=0 native_group_path engine_index
+    local -a image_aliases=() borrowed_contexts=() context_grants=() prior_native_groups=()
     if [[ $operation_record_run == *_build.in-progress ]]; then
         source "$build_tools/run_recovery.sh"
         recovery_retry_wrappers
@@ -102,23 +129,12 @@ image_build_run() {
     if [[ $build_status != 0 ]]; then
         printf -v operation_diagnostic '%sOffline build of %q failed (status %s). See logs/build.log in the operation record.\n' \
             "$operation_diagnostic" "$image_profile" "$build_status"
-        if "$operation_effect_pending" && "$inference_retirement_confirmed" \
-            && package_project failed-build-refs "$operation_record_run" "$image_profile" "${prior_native_groups[@]}" \
-                > "$build_stage/scratch/failed-build.refs" 2> "$operation_record_run/logs/build-reconciliation.log"; then
-            mapfile -d '' -t native_group_arguments < "$build_stage/scratch/failed-build.refs"
-            native_group_ref=${native_group_arguments[0]}
-            history_observations=$operation_record_run/logs/buildx-observed/$native_group_ref
-            mkdir -p -- "$history_observations"
-            if operation_metadata "$history_observations/driver.txt" buildx inspect default; then
-                for native_ref in "${native_group_arguments[@]:1}"; do
-                    operation_metadata "$history_observations/$native_ref.json" buildx history inspect \
-                        --builder default "$native_ref" --format \
-                        '{"Ref":{{printf "%q" .Ref}},"CompletedAt":{{if .CompletedAt}}{{.CompletedAt.UnixNano}}{{else}}null{{end}},"Status":{{printf "%q" .Status}}}' || return "$build_status"
-                done
-                if package_project settle-failed-build "$operation_record_run" "$image_profile" "${prior_native_groups[@]}" \
-                    >> "$operation_record_run/logs/build-reconciliation.log" 2>&1; then
-                    operation_effect_pending=false
-                fi
+        if "$operation_effect_pending" && "$inference_retirement_confirmed"; then
+            if image_reconcile_failed_build "$image_profile" "${prior_native_groups[@]}" \
+                2> "$operation_record_run/logs/build-reconciliation.log"; then
+                operation_effect_pending=false
+            else
+                operation_diagnostic+=$'Cannot confirm build completion. See logs/build-reconciliation.log before recovery.\n'
             fi
         fi
         return "$build_status"

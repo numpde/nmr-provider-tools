@@ -2564,6 +2564,20 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                     self.assertTrue(any((call[:2] == ['image', 'rm']) for call in calls))
                 else:
                     self.assertTrue(run.name.endswith('.in-progress'), (evidence / 'stderr').read_text())
+                    build_diagnostic = (evidence / 'stderr').read_text()
+
+                    self.assertIn('logs/build.log', build_diagnostic)
+                    self.assertIn('logs/build-reconciliation.log', build_diagnostic)
+
+                    reconciliation = (run / 'logs/build-reconciliation.log').read_text()
+
+                    self.assertTrue(reconciliation.strip())
+
+                    if scenario_name == 'failed-history-command':
+                        self.assertIn('status 13', reconciliation)
+                        self.assertIn('logs/buildx-observed/', reconciliation)
+                        self.assertIn('.json.stderr', reconciliation)
+
                     self.assertFalse((run / 'images.json').exists())
                     self.assertFalse(any((call[:2] == ['image', 'rm']) for call in calls))
 
