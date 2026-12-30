@@ -6,14 +6,13 @@ this does not infer their contents or promise a model reload from Compose up.
 """
 
 import argparse
-import errno
 import hashlib
 import json
 import os
 import stat
 from pathlib import Path
 
-from acquisition_tool.context import materialize_git, resolve_context_path
+from acquisition_tool.context import materialize_git, publish_directory, resolve_context_path
 from acquisition_tool.source_update import host_directory
 from hub import artifacts
 from hub.deployment import (
@@ -249,16 +248,13 @@ def activation_plan(rendered: dict, *, checkout_root: Path, probe_directory: Pat
 def publish_configuration(pending: dict[Path, Path]) -> None:
     """Promote the exact files admitted by the probes before draining any service."""
 
-    for (staged, published) in pending.items():
+    for (probe_generation, published_generation) in pending.items():
         try:
-            # Move the ancestor, never the mounted file or directory. The SDK
-            # observed their exact inodes and timestamps during admission.
-            staged.rename(published)
-        except OSError as cause:
-            if not (cause.errno in (errno.EEXIST, errno.ENOTEMPTY)):
-                raise
-
-            raise RuntimeError(f'Another deployment published {published}. Retry up to probe its files.') from cause
+            # Move the ancestor so mounted files and directories keep the
+            # exact inodes and timestamps observed during admission.
+            publish_directory(probe_generation, published_generation)
+        except FileExistsError as cause:
+            raise RuntimeError(f'Configuration path {published_generation} appeared after admission. Retry up to verify its contents.') from cause
 
 
 def startup_requests(rendered: dict) -> dict:

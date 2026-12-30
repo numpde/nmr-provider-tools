@@ -401,6 +401,23 @@ class ConfigurationActivationTests(unittest.TestCase):
         self.assertEqual(admitted_directory, generation(provider['source']))
         self.assertEqual(admitted_file, generation(worker['file']))
 
+    def test_activation_preserves_an_empty_generation_that_appeared_after_admission(self) -> None:
+        """A damaged destination must remain available for diagnosis even if rename could replace it."""
+        rendered = deepcopy(self.grants)
+
+        with self.stage(rendered) as probes:
+            (_, publications) = self.activation_plan(rendered, probes)
+            occupied_path = next(iter(publications.values()))
+
+            occupied_path.mkdir()
+            original_inode = occupied_path.stat().st_ino
+
+            with self.assertRaisesRegex(RuntimeError, 'Retry up'):
+                deployment_intent.publish_configuration(publications)
+
+            self.assertEqual(original_inode, occupied_path.stat().st_ino)
+            self.assertEqual([], list(occupied_path.iterdir()))
+
     def test_competing_publication_requires_a_fresh_probe_of_the_winner(self) -> None:
         """Two checkouts can admit equal bytes from different inodes concurrently."""
         rendered = deepcopy(self.grants)
