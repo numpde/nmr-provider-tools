@@ -197,7 +197,7 @@ def mark_retired_outputs(
 def retirement_image_ids(image_listing: str, image_ownership: dict[str, Any]) -> list[str]:
     """Inspect present owned outputs only when they are eligible for retirement."""
 
-    protected_images = set(image_ownership['protected'])
+    protected_images = {image_identity(image_id) for image_id in image_ownership['protected']}
 
     return [
         image_id

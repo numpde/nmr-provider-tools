@@ -56,32 +56,11 @@ retirement_inspect_or_absent() {
     return "$inspection_status"
 }
 
-image_retirement_run() {
-    set -euo pipefail
-    umask 077
-    local retirement_root=$1 endpoint=$2 automatic=${3-false} begin_status identifier reference target_index eligible_index removal_status removal_cancellation eligible
-    local retirement_run retirement_image_present image_lifecycle_fd=${4-}
-    local -a identifiers=() candidates=() eligible_targets=()
-    export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
-    source "$retirement_tools/container_operation.sh"
-    # Do not wrap the complete function in if/||: that disables failure exit.
-    if operation_begin --exclusive "$retirement_root" retire images retirement.json; then :; else
-        begin_status=$?
-        if [[ $automatic == true && $begin_status == 75 ]]; then return 0; fi
-        return "$begin_status"
-    fi
-    retirement_root=$operation_project_root retirement_run=$operation_record_run
-    operation_call 'admit settled image owners' 30 stdio python3 -I -S -B \
-        "$retirement_tools/../hub/image_retirement.py" guard "$retirement_run" "$retirement_root" "$endpoint"
-    retirement_facts > "$retirement_run/inputs/ownership.json"
-    operation_read 'inventory engine images' "${engine[@]}" image ls --all --quiet --no-trunc \
-        > "$retirement_run/inputs/image-ids"
-    operation_call 'select owned engine images' 30 stdio python3 -I -S -B \
-        "$retirement_tools/../hub/image_retirement.py" inventory "$retirement_run" \
-        > "$retirement_run/inputs/owned-image-ids"
-    mapfile -t identifiers < "$retirement_run/inputs/owned-image-ids"
+retirement_release_candidates() {
+    local identifier reference target_index eligible_index removal_status removal_cancellation eligible retirement_image_present
+    local -a candidates=() eligible_targets=()
     : > "$retirement_run/inputs/images.jsonl"
-    for identifier in "${identifiers[@]}"; do
+    for identifier in "$@"; do
         retirement_inspect_or_absent "$identifier" "$retirement_run/inputs/current-image.jsonl"
         if "$retirement_image_present"; then
             cat -- "$retirement_run/inputs/current-image.jsonl" >> "$retirement_run/inputs/images.jsonl"
@@ -130,11 +109,43 @@ image_retirement_run() {
         operation_call 'record removed image' 30 stdio python3 -I -S -B \
             "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$reference"
     done
-    operation_read 'verify final image inventory' "${engine[@]}" image ls --all --quiet --no-trunc \
-        > "$retirement_run/inputs/final-image-ids"
+}
+
+image_retirement_run() {
+    set -euo pipefail
+    umask 077
+    local retirement_root=$1 endpoint=$2 automatic=${3-false} begin_status final_inventory
+    local retirement_run image_lifecycle_fd=${4-}
+    local -a identifiers=()
+    export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
+    source "$retirement_tools/container_operation.sh"
+    # Do not wrap the complete function in if/||: that disables failure exit.
+    if operation_begin --exclusive "$retirement_root" retire images retirement.json; then :; else
+        begin_status=$?
+        if [[ $automatic == true && $begin_status == 75 ]]; then return 0; fi
+        return "$begin_status"
+    fi
+    retirement_root=$operation_project_root retirement_run=$operation_record_run
+    operation_call 'admit settled image owners' 30 stdio python3 -I -S -B \
+        "$retirement_tools/../hub/image_retirement.py" guard "$retirement_run" "$retirement_root" "$endpoint"
+    retirement_facts > "$retirement_run/inputs/ownership.json"
+    operation_read 'inventory engine images' "${engine[@]}" image ls --all --quiet --no-trunc \
+        > "$retirement_run/inputs/image-ids"
+    operation_call 'select owned engine images' 30 stdio python3 -I -S -B \
+        "$retirement_tools/../hub/image_retirement.py" inventory "$retirement_run" \
+        > "$retirement_run/inputs/owned-image-ids"
+    mapfile -t identifiers < "$retirement_run/inputs/owned-image-ids"
+    # When no owned image needs inspection the first complete listing is
+    # already final. Still mark missing outputs from that observation.
+    final_inventory=$retirement_run/inputs/image-ids
+    if ((${#identifiers[@]})); then
+        retirement_release_candidates "${identifiers[@]}"
+        final_inventory=$retirement_run/inputs/final-image-ids
+        operation_read 'verify final image inventory' "${engine[@]}" image ls --all --quiet --no-trunc > "$final_inventory"
+    fi
     operation_call 'mark fully absent build outputs retired' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" mark-retired "$retirement_run" \
-        "$retirement_root" "$endpoint" "$retirement_run/inputs/final-image-ids" \
+        "$retirement_root" "$endpoint" "$final_inventory" \
         > "$retirement_run/inputs/retired-build-runs"
     operation_success='Image retirement completed; current selections, aliases and container borrowers remain protected.'
     exit 0

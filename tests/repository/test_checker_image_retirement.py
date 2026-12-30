@@ -512,6 +512,10 @@ class ImageRetirementOwnerTests(unittest.TestCase):
         """Confirmed absence completes cleanup while preserving the failed command."""
         self._assert_retirement_scenario('lost-ack')
 
+    def test_absent_old_image_is_retired_from_one_inventory(self) -> None:
+        """Only current and foreign images remain. No command can change the inventory."""
+        self._assert_retirement_scenario('already-absent')
+
     def test_concurrent_disappearance_needs_no_repeated_removal(self) -> None:
         """Exact absence settles stale inventory, recheck and removal observations."""
 
@@ -749,6 +753,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
         expected_results = {
             'normal': (0, 'success', False),
             'lost-ack': (0, 'success', False),
+            'already-absent': (0, 'success', False),
             'initial-inspect': (0, 'success', False),
             'recheck-inspect': (0, 'success', False),
             'raced-rm': (0, 'success', False),
@@ -771,6 +776,9 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             tools_directory = self._prepare_owner_tools(fixture_root)
             (engine_script, state_path) = self._write_fake_engine(fixture_root)
             call_path = fixture_root / 'calls.jsonl'
+
+            if scenario_name == 'already-absent':
+                work.write_record(state_path, {'images': [current_id, foreign_id], 'list_calls': 0})
 
             process_environment = (
                 os.environ
@@ -846,6 +854,7 @@ exec bash "$@"
                 if scenario_name
                 in (
                     'partial-inspect',
+                    'already-absent',
                     'initial-inspect',
                     'recheck-inspect',
                     'cancel-inspect',
@@ -858,9 +867,9 @@ exec bash "$@"
 
             expected_inspected_ids = [old_id, old_id]
 
-            if scenario_name == 'partial-inspect':
-                expected_inspected_ids = [old_id]
-            elif scenario_name in ('initial-inspect', 'foreign-digest', 'borrowed'):
+            if scenario_name == 'already-absent':
+                expected_inspected_ids = []
+            elif scenario_name in ('partial-inspect', 'initial-inspect', 'foreign-digest', 'borrowed'):
                 expected_inspected_ids = [old_id]
 
             self.assertEqual(expected_inspected_ids, inspected_ids)
@@ -874,7 +883,7 @@ exec bash "$@"
             if scenario_name in ('initial-inspect', 'recheck-inspect', 'raced-rm'):
                 self.assertEqual([old_id], engine_state['external_removals'])
 
-            if scenario_name == 'cancel-inspect':
+            if scenario_name in ('already-absent', 'cancel-inspect'):
                 self.assertEqual(1, engine_state['list_calls'])
             elif scenario_name == 'cancel-rm':
                 self.assertEqual(2, engine_state['list_calls'])
