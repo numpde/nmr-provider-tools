@@ -5,11 +5,24 @@ Build the profiles selected by the deployment. Keep network acquisition
 and service activation explicit. Let the existing selector decide which
 images are current, using the same inputs it checks before deployment.
 
-Published provider-core 0.17.66 and host tools through 0.17.69.
-All seven provider repositories pin those versions. Production
-still runs earlier versions. See Publication and adoption for the
-verified commits and Final local verification for outstanding checks.
-README.md has current commands and note 237 covers enrollment.
+At publication the seven repositories pinned provider-core 0.17.66
+and host tools 0.17.69. Production was still on earlier versions.
+See Publication and adoption for the verified commits. README.md has
+current commands and note 237 covers enrollment.
+
+December 30 outcome
+
+    Local qualification   797 repository tests passed on 5460b40c.
+                          Seven projects, 20 roles, CPU, isolated API.
+                          Both host switches kept all containers.
+    Published source      NMRNet++ d8b1bce fixes baseline preparation.
+                          Host changes are in Git only.
+    Remaining work        No trial archive published or deployed live.
+                          Full-index SECS, GPU, reboot and late engine
+                          actions remain outside the evidence.
+
+See the last section for the test inventory and panel scores. The
+adapter comparison starts at What is actually specific to each provider?
 
 The initial implementation ran from 54cc064b through 625cce24.
 The checks below are historical at the stated revisions.
@@ -1187,3 +1200,657 @@ findings. The following judgments concern lines touched during this work.
 4c0b63dc passed 25 image retirement, 4 operation cleanup, 8 deployment
 build and 16 run recovery tests. These included cancellation while
 retiring the first build and loss of its acknowledgement.
+
+Local qualification on December 30, continued
+=============================================
+
+Private archive trials
+
+Each issuer checkout added one local release note to a clean revision.
+These were disposable archives. No remote tags or release assets were
+created. Production and live credentials stayed untouched. See the
+NMRNet++ source correction below.
+
+    Source      Private commit   Trial      Scope
+    d7fd54b6    16356054         .70        Four projects through rollback
+    4374a405    c5f94f8b         .71        Seven through rollback
+    89c7848a    ca13a2bc         .72        Seven through rollback
+    7a51b24c    680984f8         .73        Local publisher
+    fcb0b881    cd3b7a3e         .74        Seven through rollback
+    085bdf75    03228475         .75        Seven host switches and reversals
+
+The first interruption exposed a lease defect. On Simply2D, TERM during
+a probe left the incumbent running and no permanent generation. The shell
+returned 143 and also printed 'image_lifecycle_fd: ambiguous redirect'.
+The local variable had gone out of scope before the EXIT trap used it.
+The following unset hid the failed close. This mattered while reporting
+could block or another command could inherit the descriptor.
+
+4374a405 gives the descriptor the lifetime of the owner. A private trial
+used a real competing flock from the reporter. Before the fix, three
+durable cases demonstrated contention after cleanup. Afterwards all four
+cases passed, including a handoff where the lease must remain busy. An
+earlier test wrapper could not execute on a noexec test mount. A checked-in
+executable fixture solved that without changing the mount. The reviewer
+gave the intermediate change 8 for lease lifetime and 6 for regression
+coverage, asking for direct observation. Rechecked 33 deployment, 25
+retirement and 8 deployment build cases. The .71 interruption returned
+143 without the erroneous redirect.
+
+The first aggregate repository run on d7fd54b6 had one failure in 790
+tests. The release host builder was installed as contained code but
+lived under operations. f61ede84 places both release workers under tools,
+leaving invocation and remote effects on the host. The 8 conventions,
+23 package artifact and 32 simulated publication cases then passed.
+Exercised publish/prepare for SDK 0.17.66, diagnostics 0.1.3 and a private
+host archive. All 9, 6 and 3 files matched their qualification receipts.
+This included SDK unit, contract, integration and native checks. Rebuilding
+the SDK produced the published wheel digest. No remote writes were tested.
+
+Committed source capture
+
+A reviewer gave operational efficiency 4 for starting Git per file and
+keeping all source bytes in memory. An intermediate generator received
+8.5 for identity and failure behavior and 8 for simplicity. Its peak
+memory still depended on the largest input. The reviewer requested
+direct evidence for malformed and late responses. A separate reviewer
+gave build simplicity 7, citing mutable selection state and two paths
+into the history lock. The single-image path writes provenance, whereas
+deployment must report all missing profiles from one history. The first
+mismatch on each retained build is still diagnostic evidence.
+
+2902ace5 reads one response at a time from git cat-file --batch, compares
+checkout bytes where required, hashes and writes blocks of at most 1 MiB,
+checks framing and waits for Git. Pinned submodules still use the recorded
+commit. Only a complete tree moves to the destination. A wrong object,
+short body, missing terminator, extra data or failed child cannot publish
+an earlier file. The focused suites passed 23 intent and 63 checker cases.
+An independent Git exercise compared 12 files including an empty file,
+duplicate content, non-ASCII and binary input, executable mode, export
+attributes and sizes either side of block boundaries. Early and late byte
+differences, length, absence, symlink, FIFO, mode and destination conflicts
+all refused without a partial destination or leftover scratch tree.
+
+Measured all deployment profiles from each project's captured build
+targets. Five alternating pairs per project, warm local filesystem.
+These are medians for direct source capture in seconds. CPU includes
+children. Calls count cat-file only. Inventory equality was required
+on every run. Concurrent work and filesystem caching affect the timings.
+
+    Project       Entries   Calls        Wall seconds      CPU seconds
+    Simply2D          240   238 -> 3     0.456 -> 0.057    0.469 -> 0.057
+    NMRPeak           525   521 -> 7     1.092 -> 0.175    1.122 -> 0.179
+    ChefNMR2           62    60 -> 3     0.134 -> 0.038    0.135 -> 0.036
+    NMRNet++          263   262 -> 4     0.533 -> 0.091    0.548 -> 0.097
+    SECS              203   202 -> 3     0.564 -> 0.214    0.603 -> 0.228
+    Magnet            539   539 -> 4     1.710 -> 0.531    1.769 -> 0.504
+    MolDeTr           285   283 -> 3     0.545 -> 0.074    0.561 -> 0.073
+
+On the isolated single 64 MiB input, process peak RSS changed from
+153184 to 24180 KiB. For 261 files including 256 of about 256 KiB,
+it changed from 89240 to 22924 KiB. Batching all replies in memory
+used 153652 KiB on the second case. These measurements exclude the
+Git child's own peak and do not bound inventory size.
+
+Settings publication
+
+A regular rename could replace an empty destination created after
+admission. The regression case failed on 2902ace5. 3123c359 uses the
+existing no-replace directory publication primitive and preserves the
+conflicting inode. All 24 settings tests passed. 89c7848a distinguishes
+captured settings, probe paths and persistent paths. Checked compiled
+instructions, four changed parameter names, 24 intent and 16 acquisition
+cases plus the independent Git exercise.
+
+On the frozen host two separate checkouts raced ten times. Each race
+had one winner, one refusal and two matching retries. Abrupt process exit
+between two publications left the first reusable and scratch intact.
+The second checkout reused the first and supplied the missing generation.
+Corrupt published bytes were rejected in place. Thirty warm direct calls
+for three files in two grants took 11.72 to 16.04 ms, median 13.46 ms,
+with 60 ls-tree and 60 cat-file processes in total. There were 90
+cat-file calls in the earlier trial. An abrupt exit in this direct helper
+trial bypassed shell cleanup. Never infer that an old scratch directory
+or a stopped container's settings are disposable from their age.
+
+Independent review of 89c7848a, out of ten
+
+    Structural simplicity        8    Planner size and publication helper location
+    Maintainability/portability  7    Several responsibilities in one module
+    Settings lifetime            8    Staging and persistent retention
+    Recovery and cancellation    7    Pending engine effects and unbounded waits
+    Build and release            7.5  Operator-controlled logs, Git waits
+    Error transparency           8    Cleanup stderr and test evidence
+    Operational efficiency       8    Repeat admission and retained generations
+
+The first five reviewers worked before completion of .72 migration.
+The efficiency reviewer received the full .71 observations for all seven.
+The earlier convention failure belongs to d7fd54b6. The aggregate suite
+on 89c7848a passed 792 cases with privacy checks in 1685.521 seconds.
+
+The settings reviewer initially cited materialize_checkout. That routine
+captures a private test tree and preserves file modes. Startup settings
+use materialize_git, then publish_directory. After tracing that path the
+reviewer retained 8 for scratch after a hard interruption and persistent
+generations. Splitting the settings functions into another module would
+still require the CLI's probe and retirement owners to coordinate. The
+existing directory primitive is already distributed with Git capture.
+It has to work in the bootstrap subset even without the full host bundle.
+No additional packaging layer or expiry timer was introduced.
+
+Retiring a local process cannot establish when a daemon finished a
+previously dispatched request. The next up takes the lease, checks actual
+service state and asks the existing recovery owner for complete borrower
+evidence. This can rule out a retained input borrower. It cannot exclude
+a delayed daemon action after observation. A deadline expiring during
+nested cleanup would not prove retirement either. An unresponsive engine,
+Git read or filesystem can still delay completion. Do not equate the
+150-second health wait with an end-to-end command deadline.
+
+The public cleanup diagnostic in question comes from docker_client_cleanup.
+This removes a generated private client directory with rm and reports
+its path and status. It does not forward arbitrary worker or API errors.
+The bounded escaped prefix helps diagnose failed cleanup. It is not a
+general-purpose secret filter. A substituted cleanup tool could disclose
+its own stderr. Keep this stream restricted to local cleanup.
+
+Release admission
+
+A disposable test paired an incorrect checksum manifest with a matching
+qualification log. The old simulated publisher completed the remote
+sequence. The publisher trusted that the bundle still agreed internally.
+On all three actual distributions, the manifest names every artifact
+except itself. The release record names those files except itself and
+the manifest. These independent comparisons fit the existing evidence.
+
+7a51b24c uses the existing captured hub file reader. One Python invocation
+replaces a supervised copy per asset and log, shell receipt parsing,
+individual checksum pipelines and a source-revision subprocess. For the
+SDK that was 12 copy commands. The helper also refuses a symlink ancestor
+and identifies a bad JSON record by filename. The public command and
+bundle format stay the same. The shell still owns all remote interactions.
+No authentication against an operator replacing every file and receipt
+is claimed. Requiring a separate signing service or re-running all SDK
+science every time a draft acknowledgement is lost would change the
+trust boundary or the recovery cost.
+
+The reviewer scored prototype 640b40d6 at 7 for simplicity and 8 for
+publication correctness and recovery. The extra helper costs one file.
+Adding only a JSON check to the existing shell would keep two admission
+owners. Addressed the concern about malformed records and filesystem
+error context before integration. Three simulated failed lookups took
+1.435, 1.391, 1.446 seconds on the parent and 0.907, 0.885, 0.874 seconds
+on the initial prototype. This is a local fixture comparison.
+
+The focused run passed 34 simulated publication and 8 convention
+cases. The release reader accepted all 18 artifacts from the earlier
+preparations. Independent negative trials covered invalid JSON, a wrong
+object type, incomplete record, stale revision, changed or absent assets,
+links, a FIFO, changed notes, missing, duplicate, unexpected and incorrect
+receipts. All 13 failed with status 2. A diagnostic canary stayed private.
+
+Ruffer
+
+Ruffer 3a6be0f4 checked every changed shell and Python file. Also ran on
+two private snapshots containing only the affected source paths. Count
+renames once. There were 26 files at 3ce0b959, 27 at 89c7848a and 28 at
+7a51b24c. Whole-file findings were 2625, 2692 and 2732. All eight
+shell files passed. Python findings remain, including 90 more generic
+name reports, 36 more low priority exception reports and a net decrease
+of 16 spacing and 3 condition-guard reports. Counts include unchanged
+lines. Names were clarified where multiple settings roots or source
+paths competed. Short local names such as line_number, block and cause
+still trigger the name survey. No warning suppression was added.
+
+Retained fixed argv Git subprocess calls with the isolated environment,
+explicit iteration with filesystem effects, and the fixture seam at
+_git_command. A malformed inventory is a bad input value. The capture
+command intentionally writes its failure to stderr. Keep the specific
+filename, expected relationship and chained cause at a failed check.
+
+Release and recovery checks on 7a51b24c
+
+Repeated local preparation of all three packages. All 18 asset hashes
+matched the corresponding qualification receipts. The SDK wheel matched
+the published 0.17.66 bytes. The SDK archive and the separate .73 host
+trial from private commit 680984f8 had the same 154 files and modes as
+.72, excluding each generated manifest.
+
+Replayed the three preparations, including both logs for each, in the
+offline Git and release API fixture. The fixture used the actual revision
+and filenames. Withheld acknowledgement of a partial upload, resumed the
+draft, then withheld acknowledgement of publication. A third invocation
+verified every asset without another remote write. Only SDK and diagnostics
+changed the simulated package listings. All three passed. This exercises
+the local client with simulated failures, not an external release service.
+
+The first replay stopped at checker inspection. Its December 10 receipt
+had only a shared tag. Building another checkout moved the tag and the
+old ID was absent. The first attempt to rebuild the disposable checker
+also lacked the selected engine's acquisition history. Supplied the
+existing acquisition receipts for that same engine and rebuilt through
+the maintained target. Current builds also retain a checkout-specific
+reference. An old build receipt by itself is insufficient.
+
+Engine inventory, fcb0b881
+
+On .72, a Simply2D repeat up took 24.330 seconds. Two full Docker image
+listings took 4.717 and 5.892 seconds. The two probe starts took 2.675
+seconds together. Each listing returned 720 rows. An unprotected image
+had another repository's alias and could not be retired. Inspection
+changed nothing but still caused a second listing. Caching probes by
+image and source would not address the larger measured cost.
+
+A removal already requires a complete listing to prove its outcome.
+An inspection failure can continue only after a listing proves absence.
+Use the last successful observation. Do not query again merely because
+an image was inspected. No change to alias eligibility, container checks,
+reinspection or cancellation. Concurrent engine changes remain possible
+after any observation. A later pass may find newly abandoned outputs.
+
+With the new query budget, the previous owner exceeded it in eight
+scenarios. All 25 retirement cases passed on fcb0b881. A separate
+two-image exercise tested normal removal, lost replies, reappearance
+of the first ID before the second observation and partial stdout plus a
+failed final query. There were three listings each. The first two cases
+retired both outputs. Reappearance kept the first and retired the second.
+The failed query retired neither and left the operation unresolved.
+Ruffer repeated on all 28 files with the same 2732 findings.
+
+Review of fcb0b881
+
+    Structural simplicity        7    Cross-language state and failure paths
+    Maintainability/portability  7    Checkout path aliases
+    Build and release            8    Aggregate still running, no remote trial
+    Error transparency           7    Unexplained probe exits, cleanup stderr
+
+The release reviewer found no source defect. Publication remains local
+and simulated by design. Two review findings
+reproduced in new tests.
+
+A physical checkout path rejected an internal XDG data home, but a
+symlink to the same checkout let it pass. This was reproduced using
+the installed settings-store command with the path spelling produced
+by the adapter. The ordinary Make working directory is often physical.
+The guard should hold independently of how the user reached it.
+fe5ff209 compares physical paths. The old code failed the new regression.
+Against .75, all four combinations of real and symlinked checkout and
+data paths rejected a nested store. Both external controls succeeded.
+
+A failing status probe could report a valid SDK identity and exit 23
+without returning its failure record. The report kept the identity but
+gave no explanation. The regression failed before 89213972. It now
+points to private probe stderr and keeps the safe identity and code.
+A sentinel in stderr stayed private. The probe may still provide its
+own typed failure. 085bdf75 clarifies that acceptance condition and the
+fixtures. All 25 deployment intent and 14 status cases passed again.
+The separate cleanup concern has the same scope as on 89c7848a. A
+trusted local rm reports errors on a generated client directory. No
+worker stderr is routed through it. Keep this distinction when changing
+cleanup tools.
+
+The two status files expand the Ruffer comparison set. The matched
+baseline has 2858 findings on 28 files. At 085bdf75 there are 2968 on
+30 files. Matching by file, rule and stripped source text gives 199 additional
+reports and 89 removed. A rewording can affect both counts.
+The count of generic names increased by 90. The two exception message
+rules and the related exception-construction rule increased by 38 in
+total. The number of spacing reports decreased by 16, and guard reports
+by 3. No files were skipped. The checks remain open.
+
+Qualification of the installed host
+
+The offline fixture used a private Unix socket, TLS, synthetic access
+grants, CPU workers and local read-only scientific assets. No container
+had external networking or automatic restart. The explicit provider
+restart tests exercise a stopped and restarted process using the mounted
+settings. They do not measure machine reboot, GPU performance or a live
+service under load.
+
+    Project       Source       Roles
+    Simply2D      ff53855          2
+    NMRNet++      aa466d2          4
+    NMRPeak       d914c78          3
+    Magnet        65268d58         4
+    ChefNMR2      da448c5          2
+    SECS          a654df1          2
+    MolDeTr       6dae4aa          3
+
+The old host was 0.17.66 with SDK 0.17.62 on the provider and 0.17.56
+on the workers, except NMRNet++ which used 0.17.62 throughout. The new
+SDK was the existing published 0.17.66 wheel. Reconstructed the expected
+identity independently from 169 entries in that wheel. Checked against
+live status for every role. SDK wheel SHA256
+
+    ad7786f8d9748084c0bb18d550415226f6066fbe5063d24e5a708839fa351268
+
+The .72 trial (89c7848a) completed all seven transitions with no lasting
+settings from qualification. Matched each selected image to an engine
+observation and successful build in the chosen profile. Later builds
+released the original source and Bake inputs for Simply2D's provider
+and both ChefNMR2 roles before the combined audit. The Simply2D provider
+had been verified separately. Those ChefNMR2 digests could no longer
+be independently recomputed from that first run. Verify each new run
+before starting another build on its checkout.
+
+Lost acknowledgements and retries
+
+After a real stop succeeded, a disposable Docker client wrapper returned
+93 instead of success. With the original checkout restored, retry saw
+the provider stopped and restarted the same containers. A second trial
+returned 93 after Compose up succeeded. Repeating up saw the admitted
+state and made no mutation. In both cases the failed operation preserved
+the unknown original outcome. The two retained scratch trees contained
+2735 and 7406 bytes of files. Both private client directories held no
+file data. These are lost replies after completed commands. A client
+that disappears while a request is still in flight is a separate case.
+
+Retried cancellation on .74. The first run exposed an invalid assumption
+in the trial. A previously activated 3603-second generation already
+existed. It survived TERM with unchanged path and inode as it must.
+Used a new 3605-second generation next. TERM arrived after a real probe
+started. The recorded status was 143, the probe was removed, unpublished
+settings were gone and the original containers were unchanged.
+
+After initial convergence changed only the ctime of an external
+credential directory. The operation repeated its checks, kept the
+configuration mount and worker, replaced the provider and then converged
+without replacing it again. The same source and image IDs had not been
+sufficient to decide readiness. The two unchanged .74 calls took 16.275
+and 21.690 seconds. Each used one complete listing, taking 3.557 and
+5.860 seconds respectively. Concurrent load varied. The reduction in
+commands is reproducible. The timing difference is not a speed guarantee.
+
+Seven complete transitions on .74
+
+Audited each project before moving it on to .75. Checked the build
+receipts and source digests as well as running identities. A matching
+earlier build is valid. The selected image need not have been built
+by that host version. Qualification left the current services and
+permanent settings alone. Repeating up kept the same containers.
+Restarting with a different checkout still read the old settings.
+Changing the Hello interval and restoring it replaced the provider
+and kept the workers.
+
+    Project         Build    Warm   Qualify     Up   Repeat up
+    Simply2D         36.0     4.9       5.5   27.8        13.7
+    NMRNet++         98.7     7.0      12.5   47.0        17.5
+    NMRPeak         111.0     5.8      17.8   83.1        19.7
+    Magnet            7.2     5.6      15.5   38.9        24.2
+    ChefNMR2         65.8     6.4       6.7   29.2        12.7
+    SECS             35.6     5.3      14.7   30.8        22.6
+    MolDeTr           5.8     6.2      17.2   29.3        26.6
+
+Seconds per local invocation. Build includes reuse of cached images.
+A separate clock measures the gap in Hello announcements, from the
+withdrawal to the next nonempty announcement at the fixture. The gap
+is not a measurement of user-visible downtime.
+
+    Project       Upgrade   Restart   Change   Rollback
+    Simply2D         16.7      14.5     17.0       15.7
+    NMRNet++         14.8      10.4     11.6       12.7
+    NMRPeak          41.0      29.8     31.4       29.3
+    Magnet           39.1      35.9     32.1       37.8
+    ChefNMR2         28.5      20.7     26.9       24.7
+    SECS             18.9      13.6     19.6       17.0
+    MolDeTr          14.2      14.3     18.0       20.0
+
+Local host archive SHA256
+
+    .74  4197f8689042cdecd160f59d8a6d1cad7ba95684d31eeb91070f4c6e3cd876f3
+    .75  ced0e4504d385a8132e7cccfbdd3475eda8d3e4d90c0ef6df8a187b40e22932b
+
+Verified three qualification seals, bootstrap sources and 154 installed
+payload files for each archive across all seven. On .75, built and
+qualified each deployment, started it, checked status, switched back
+to .74 with up, then back to .75 with up. Neither switch tried a
+mutation. All 20 roles retained container IDs through both switches,
+matched .74 image IDs and the SDK inventory, and kept the same provider
+settings path. The fixture saw one nonempty Hello at startup and a
+withdrawal at shutdown. It saw no withdrawal on either host switch.
+Repeating up took 13.7 to 24.3 seconds.
+
+The .75 Python payload parsed with the 3.11 grammar. Imported the 15 hub
+modules from the .75 payload with site packages disabled on Python
+3.12.3 and 3.13.18. Neither demonstrates runtime support on 3.11.
+The host import check excludes container-only entry points.
+
+Scientific evidence and bounds
+
+Most model checks used .72 with SDK 0.17.66. The .74 and .75 tests
+established the deployed image and SDK identities, admission and service
+behavior. Those tests did not rerun every scientific workload.
+
+    Simply2D   Two CPU cases passed in 31.455 s. Six checkpoints,
+               native route agreement, worker reuse and retirement.
+    Magnet     E01, E02 and G01 each passed installed SDK initialization,
+               inference and retirement.
+    MolDeTr    Three CPU cases passed in 56.033 s. Real checkpoint,
+               malformed entry inside a batch, later valid entry, warm
+               idle expiry and cancellation of a late input reader.
+    SECS       The full candidate index was missing. The real index
+               path failed opening the parquet file. Used the maintained
+               eight-molecule mock index with the local checkpoint.
+               Full-index behavior remains unverified.
+    NMRPeak    The original mixed worker/provider SDKs failed. With
+               SDK 0.17.66 aligned across services, the same six queue
+               body hashes for two requests recurred across the control,
+               .71 and .72. Killing an active HF worker produced five
+               records for one request in the interruption scenario.
+               No result went to the live API.
+
+ChefNMR2
+
+A restrictive rehearsal umask made tracked configuration unreadable
+to the mapped user. Restored read access on the public test copy only.
+The GPU recipe on CPU also mixed Float and BFloat16. With the maintained
+localhost worker-cpu profile, float32 and checkpoint 949, cold and warm
+runs took 126.392 and 112.763 seconds. Ten draws and the installed SDK
+batch checks passed, two batches with three entries.
+
+A separate CPU experiment used checkpoints 1149, 1299 and 1349 and
+float32. Standalone passes took 167.898 and 187.882 seconds. The SDK
+then hit its 60-second cooperative stop request plus 10 seconds of grace.
+Changed execution_stop_request_seconds to 240 only in that disposable
+test. Standalone passes took 163.211 and 170.515 seconds. Both SDK
+batches passed. Two entries in the first batch took 46.13 and 49.65
+seconds, exceeding the original 60 seconds together. The second took
+42.78 seconds. Do not extrapolate this CPU budget to a GPU installation.
+
+NMRNet++
+
+The baseline driver supplied an obsolete fourth argument to
+test-selection. The engine is already recorded. This failed before
+science started. Use test_capture worker-cpu as the other test recipes
+do. It captures the test source and observes the selected image. The
+baseline recipe still owns its scientific Gitlink and model inputs.
+The first retry correctly rejected the stale worker build after the
+source changed. Rebuilt worker-cpu before rerunning baseline/prepare
+and prediction/qualify.
+
+    Host          Tensor checks            Model checks
+    .75           28 in 0.664 s            5 in 50.598 s
+    pinned .69    28 in 0.439 s            5 in 44.388 s
+
+Both used prepared local H and C inputs. The scaler still warns about
+scikit-learn 1.5.2 versus 1.8.0. Passing these fixtures does not prove
+general pickle compatibility. Pushed nmrnet-repro d8b1bce, identical
+driver to the two trials, ten lines removed and two added. Ruffer and
+bash -n passed. No provider pin moved.
+
+What is actually specific to each provider?
+
+Counted physical lines in make/deploy.sh and make/deployment.py,
+including comments, blank lines, argument parsing and domain code.
+
+    Project         Shell    Python    Inside main    Provider overlays
+    Simply2D           14        30             17                    2
+    NMRNet++           24        98             23                    2
+    NMRPeak            24       112             20                    2
+    Magnet             18       140             28                    2
+    ChefNMR2           21       197             45                    2
+    SECS               32       136             60                    5
+    MolDeTr            27        88             46                    2
+    Total             160       801            239                   17
+
+These 961 lines include the ChefNMR2 model recipe. The 239 lines inside
+main include scientific choices. Neither number is a deletion estimate.
+For scale, the host deployment, intent and status modules and deployment
+shell total 2425 lines. None needs a provider name to select behavior.
+
+Replayed all 17 ordinary overlays and the seven actual Compose argument
+vectors. Five use inference and provider layers. NMRPeak and SECS use
+the provider layout alone even though an inference file exists. The
+checkout must choose the layout. File discovery is ambiguous.
+
+Replayed .75 rendered inputs, verified image facts and application
+outputs without the per-provider argument parsers. Compared the probe
+arguments, image, grants, application and volume files, normalizing
+only private run paths. Kept each application's scientific functions.
+All 17 configuration and contract probes matched. In both SECS and
+MolDeTr the projection and native capacity requests and commands also
+matched. Both reject numeric 1 where a true result is required.
+
+The ordinary provider probe matched Simply2D, ChefNMR2, NMRNet++, SECS
+and MolDeTr. The match covers one probe on those inputs. Other admission
+checks still matter.
+
+    NMRNet++   A new writable reader volume disappeared from a generic
+               probe. The actual adapter rejected it. It also rejected
+               a different reader and SMILES image.
+    NMRPeak    The observed image ID must reach the environment. With
+               it bound, the provider grants matched. An altered runner
+               contract failed. Preserve the checkpoint policy.
+    Magnet     The startup command differs. Both inventory and native
+               identities matter. A changed E02 identity was rejected.
+    SECS       Worker checks depend on mode and selected dependencies.
+               Retain the restricted environment and device grants.
+    ChefNMR2   Manual and model modes are separate from regular deployment.
+
+A disposable Simply2D adapter
+
+Tried two explicit shell functions in a private host, c8eb0e43 on
+5460b40c, with its own local .76 note. One chose the inference and
+provider layers. The other prepared and ran a provider configuration
+probe. The six-line adapter selected both. This removed 38 lines from
+the checkout but added 25 to the host, a net saving of 13 lines for
+one adopter. It removed no Docker calls or operator commands.
+
+Built, qualified, started and checked status. Switched back to the
+original .75 adapter with up and then repeated up with the prototype.
+All five probe files and the Compose arguments were byte-identical.
+Both services retained their container and image IDs and SDK identity.
+The provider kept its settings mount. One Hello on startup and one
+withdrawal on down. Both switches were no-ops, 17.1 and 18.0 seconds.
+The other six received a replay against captured inputs only. Missing
+image observations failed in every project before writing probe files.
+
+Independent scores were 6 for prototype simplicity and 3 for safety
+as a universal replacement. The pilot introduced another positional
+parser in a large module. Its two hardwired choices are not universal.
+Ruffer reported 308 findings over the three whole files, including
+existing service_probe complexity, names, spacing and exception style.
+No prototype code or pin was promoted.
+
+The narrow next step is to remove repeated argument parsing. Let an
+explicitly selected provider function supply the domain checks. The
+existing host can pass it the rendered deployment, admitted images
+and output directory. Test both a simple provider and a provider with
+capacity admission before adding a new public interface. Share Compose
+ordering independently of admission. Preserve the actual product tests
+and ensure a missing custom adapter cannot select a permissive default.
+
+Final review of the maintained changes
+
+    Revision     Criterion                      /10
+    085bdf75     Structural simplicity          7.5
+                 Maintainability/portability    7
+                 Settings lifetime              8.5
+                 Recovery and cancellation      8
+                 Error transparency             8
+    5460b40c     Build and release              8
+                 Operational efficiency         7
+                 Migration confidence           6.5
+                 Diagnostics and privacy        8
+
+Separate snapshots, no average. Reviewers received source and evidence
+without earlier grades or a desired score. The pilot is separate.
+
+The host still passes state between Bash and Python. Sequential atomic
+publication across multiple settings directories can leave an unused
+generation. Unused locally does not prove that no engine can borrow it.
+A stalled engine inspection can exceed the health-loop deadline. The
+eight retirement failures questioned during review were the control
+with the new query limit. The current implementation passed those cases.
+Serial status checks and full retirement inventories remain measurable
+work even when an up has no changes. The inventory timings cover the
+listing alone, not the whole retirement procedure.
+
+The migration review questioned rollback, scientific coverage and the
+generic probe comparison. The explicit .74 process restart and .75
+host switches are different experiments. Only down caused withdrawal
+on .75. The native adapters were present throughout both series. No
+machine restart, live traffic, remote release, GPU trial or multi-host
+race was attempted. The later .69 NMRNet++ rerun closes one science gap.
+
+The diagnostics review raised two different risks. The release parser
+did not echo the canary in any of nine malformed inputs, but extreme
+JSON nesting lost the offending filename. Fixed in 5460b40c. The new
+test uses depth 10000. Reviewed the separate SDK concern about partial
+literal redaction. Its existing template path appends a truncation
+marker. Caller-controlled secret classification still matters. These
+changes do not alter the diagnostics package or prove detection of
+arbitrary secrets split across fields.
+
+Ruffer at 5460b40c
+
+All 30 changed Python and shell paths scanned against 28 baseline files
+at 3ce0b959, counting renames once. Whole-file totals were 2970 and
+2858. There were 201 added reports and 89 removed by the comparison
+above. All eight shell files passed. Net changes include 92 generic
+names, 38 exception style reports, 16 fewer spacing and three fewer
+guard reports. The last two name reports concern the test nesting depth
+and the existing result variable pattern. The two possible SQL warnings
+are messages about selecting a profile from a recorded engine or release,
+with no query. Keep the explicit failure branches and useful arguments.
+Ruffer still fails on these Python files.
+
+Final source checks
+
+    Revision     Repository tests     Execution
+    7a51b24c          794 passed      Aggregate in 2183.775 s
+    fcb0b881          794 passed      Aggregate in 2030.056 s
+    5460b40c          797 passed      All 52 files independently
+
+After review, ran make tests/repository with PRIVACY_TESTS=1 and one
+TEST_PATTERN per source file, at most four independent runs at a time.
+Matched all 52 request revisions to 5460b40c. Compared fully qualified
+test names with the fcb0b881 aggregate. Every prior test occurred once.
+The three additional cases cover a checkout alias, an unexplained
+status probe failure and an unreadable release inventory. Separate
+processes do not check for test-order interactions across files.
+
+The final revision changes only the release reader and its tests
+relative to 085bdf75. Repeated admission on the 9 SDK, 6 diagnostics
+and 3 host artifacts at their actual source revisions, including the
+.75 archive. All bytes matched. Each linked parent was refused. All
+13 invalid inputs failed with status 2 and no diagnostic canary.
+There was no external publication or full package rebuild at 5460b40c.
+
+The source diff from 3ce0b959 to 5460b40c adds 274 net operational lines
+and 359 test lines, excluding documentation. The main reductions were
+in subprocesses and repeated selection work. The review target
+of 9.5 per criterion remains unmet.
+
+Final local inventory
+
+The seven isolated projects left no containers, project networks or
+volumes. Removed 54 local tags after checking their names and IDs
+against private build receipts. No force or engine-wide prune. Verified
+the two main checker references again. Removed the two empty Docker
+client directories from the lost-reply trials. No restart policy changed
+on existing services. The local science engine's summary claimed three
+running containers. Its active list was empty and individual inspection
+showed 29 exited, all with automatic restart disabled. The latest exit
+among those retained containers predated these trials. The aggregate
+counter alone cannot establish that any service is running.
