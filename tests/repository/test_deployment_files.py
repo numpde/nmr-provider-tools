@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import traceback
 import unittest
 from unittest.mock import patch
 
@@ -288,6 +289,19 @@ print(captured)
         self.assertIn("role='provider'", caller.stdout)
         self.assertIn("container_path='/config/nested/provider.toml'", caller.stdout)
         self.assertNotIn('UNGRANTED-HOST-CONFIGURATION-CANARY', caller.stdout + caller.stderr)
+
+    def test_missing_source_preserves_the_error_without_disclosing_the_host_path(self) -> None:
+        """The planner prints chained failures when it cannot read the selected configuration."""
+        self.source.unlink()
+
+        with self.assertRaises(ValueError) as capture_error:
+            read_service_file(self.rendered, 'provider', '/config/provider.toml', maximum_bytes=65536)
+
+        rendered_traceback = ''.join(traceback.format_exception(capture_error.exception))
+
+        self.assertIn('FileNotFoundError', rendered_traceback)
+        self.assertIn('/config/provider.toml', rendered_traceback)
+        self.assertNotIn(str(self.directory), rendered_traceback)
 
     def test_read_and_close_failures_preserve_original_causes(self):
         denied = PermissionError('Fixture source open refused')

@@ -4,7 +4,6 @@ from tools.container_guard import require_container
 
 require_container()
 
-import copy
 from pathlib import Path
 import subprocess
 import sys
@@ -423,7 +422,7 @@ class ServiceProbeTests(unittest.TestCase):
         self.assertFalse(any(('private-session' in argument) for argument in self.arguments('.grants')))
 
     def test_unsupported_or_unresolved_execution_settings_fail_before_probe_files(self):
-        for (fields, expected_fact) in (
+        for (case_index, (fields, expected_fact)) in enumerate((
             ({'devices': ['/dev/gpu']}, "unsupported_settings=['devices']"),
             (
                 {
@@ -434,15 +433,22 @@ class ServiceProbeTests(unittest.TestCase):
                 'include_devices=True',
             ),
             ({'deploy': {'placement': {}, 'resources': {'limits': {'memory': 268435456}}}}, 'include_devices=True'),
+            ({'ipc': 'host'}, 'ipc'),
+            ({'ipc': 'service:other'}, 'ipc'),
+            ({'cgroup': 'host'}, 'cgroup'),
+            ({'security_opt': ['seccomp=unconfined']}, 'security_opt'),
+            ({'security_opt': ['no-new-privileges', 'apparmor=unconfined']}, 'security_opt'),
+            ({'security_opt': ['label=disable']}, 'security_opt'),
+            ({'security_opt': ['no-new-privileges:false']}, 'security_opt'),
             ({'privileged': True}, "unsupported_settings=['privileged']"),
             ({'user': 'private-login'}, 'numeric UID:GID'),
             ({'user': 0}, 'numeric UID:GID'),
             ({'environment': {'UNRESOLVED': None}}, "environment_name='UNRESOLVED'"),
-        ):
+        )):
             with self.subTest(fields=fields):
-                original = copy.deepcopy(self.service)
+                self.prefix = Path(self.temporary.name) / f'service-{case_index}'
 
-                self.service.update(fields)
+                self.rendered['services']['provider'] = self.service | fields
 
                 with self.assertRaises(ValueError) as refusal:
                     self.capture()
@@ -451,8 +457,6 @@ class ServiceProbeTests(unittest.TestCase):
                 self.assertIn(expected_fact, str(refusal.exception))
                 self.assertNotIn('private-login', str(refusal.exception))
                 self.assertFalse(self.prefix.with_suffix('.image').exists())
-                self.service.clear()
-                self.service.update(original)
 
     def test_gpu_grant_preserves_devices_without_swarm_scheduling(self) -> None:
         for (case_index, swarm_scheduling) in enumerate(
@@ -573,21 +577,15 @@ class ServiceProbeTests(unittest.TestCase):
             ({}, [], {'entrypoint': ''}, "entrypoint=''"),
         ):
             with self.subTest(expected_fact=expected_fact):
-                original_service = copy.deepcopy(self.service)
+                self.rendered['services']['provider'] = self.service | declaration
 
-                self.service.update(declaration)
+                with self.assertRaises(ValueError) as refusal:
+                    service_probe(self.rendered, 'provider', self.image, self.prefix, application, [], **overrides)
 
-                try:
-                    with self.assertRaises(ValueError) as refusal:
-                        service_probe(self.rendered, 'provider', self.image, self.prefix, application, [], **overrides)
-
-                    self.assertIn("service_name='provider'", str(refusal.exception))
-                    self.assertIn(expected_fact, str(refusal.exception))
-                    self.assertNotIn(private_argument, str(refusal.exception))
-                    self.assertFalse(self.prefix.with_suffix('.image').exists())
-                finally:
-                    self.service.clear()
-                    self.service.update(original_service)
+                self.assertIn("service_name='provider'", str(refusal.exception))
+                self.assertIn(expected_fact, str(refusal.exception))
+                self.assertNotIn(private_argument, str(refusal.exception))
+                self.assertFalse(self.prefix.with_suffix('.image').exists())
 
     def test_unsupported_mount_fields_fail_before_nested_options_are_interpreted(self) -> None:
         """Reporting metadata must preserve the original rejection precedence."""

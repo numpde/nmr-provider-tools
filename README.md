@@ -510,7 +510,10 @@ For offline probes, adapters must explicitly set `include_devices=True`
 to borrow a declared GPU or `readonly_mounts=False` to allow a declared
 writable mount. Supply a list of individual GPU indices, GPU UUIDs or
 MIG identifiers in `device_ids`. NVIDIA visibility modes `all`, `none`
-and `void` do not identify a device.
+and `void` do not identify a device. Explicit IPC modes must be `private`
+or `none`. An explicit cgroup namespace must be `private`. Omitted modes
+use engine defaults. The only supported `security_opt` is
+`no-new-privileges`, either bare or explicitly true.
 
 Keep each offline probe's stdout and stderr below 256 KiB apiece. At the
 limit the host refuses admission because it cannot confirm complete output.

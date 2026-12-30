@@ -285,6 +285,10 @@ def read_service_file(rendered, role, container_path, *, maximum_bytes):
 
                 return contents
     except OSError as cause:
+        # The planner prints chained exceptions. Keep the original error,
+        # errno and traceback, but omit the host path from its rendering.
+        del cause.filename
+
         raise ValueError(f'{context}: the selected source could not be read and closed') from cause
 
 
@@ -529,6 +533,19 @@ def _probe_device_grants(service_declaration: dict[str, Any], *, role: str, incl
     return device_arguments
 
 
+def _require_probe_isolation(service: dict[str, Any], *, role: str) -> None:
+    """Only carry private namespaces and privilege restrictions into an offline worker."""
+    if ('ipc' in service) and (service['ipc'] not in ('private', 'none')):
+        raise ValueError(f'Cannot project {role=} ipc namespace. Use private or none for an offline probe.')
+
+    if ('cgroup' in service) and (service['cgroup'] != 'private'):
+        raise ValueError(f'Cannot project {role=} cgroup namespace. Use private for an offline probe.')
+
+    for (option_index, security_option) in enumerate(service.get('security_opt', [])):
+        if security_option not in ('no-new-privileges', 'no-new-privileges:true', 'no-new-privileges=true'):
+            raise ValueError(f'Cannot project {role=} security_opt at {option_index=}. Only no-new-privileges is supported.')
+
+
 def service_probe(
     rendered: dict[str, Any],
     role: str,
@@ -606,6 +623,8 @@ def service_probe(
             f'Cannot project {role=} application override: {type(application)=} must be list or tuple '
             f'to preserve literal arguments.'
         )
+
+    _require_probe_isolation(service, role=role)
 
     user = service.get('user', image.get('user'))
 
