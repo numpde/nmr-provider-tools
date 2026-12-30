@@ -520,9 +520,11 @@ outage alone cannot trigger a deployment restart.
 
 Commit public deployment settings before `make qualify` or `make up`.
 Both commands probe the committed provider configuration directory and
-checkout-backed Compose configs from a private, content-addressed copy in
-`${XDG_DATA_HOME:-$HOME/.local/share}/hub/configurations/`. Keep credentials
-and local CA files in their separate grants. The provider status label
+checkout-backed Compose configs from private copies. Only `up` publishes
+new settings in `${XDG_DATA_HOME:-$HOME/.local/share}/hub/configurations/`.
+`qualify` verifies an existing copy or stages new settings privately until
+its probes retire. Keep credentials and local CA files in their separate
+grants. The provider status label
 must point to the same file as the launcher's `--config` or `run` argument.
 A mismatch, uncommitted settings or extra files in that directory stop
 admission before any service is drained.
@@ -534,13 +536,15 @@ while containers reference it. Identical settings reuse the same files.
 After a partial Compose failure inspect `make status` before retrying or
 restoring the previous revision. Compose can replace services individually.
 
-The store retains each distinct generation, including settings staged by
-qualification. Age alone cannot tell whether a stopped container needs it.
+The store retains each distinct generation published by `up`, including
+those from failed deployments. Age alone cannot tell whether a stopped
+container needs it.
 If admission reports damaged settings, pause deployments sharing the store.
 Check mounts of running and stopped containers on every engine using it.
 Drain affected deployments with `make down`. Once nothing references that
 generation, move only its named directory aside for diagnosis. Run
-`make qualify` to recreate it from Git, then `make up` and `make status`.
+`make qualify` to check Git settings, then `make up` to recreate the
+generation and `make status` to verify the deployment.
 
 Startup identities run offline under the service's ordinary UID and file grants;
 they retain hashes, never credential contents. The configuration snapshot owns

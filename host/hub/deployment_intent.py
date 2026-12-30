@@ -12,6 +12,7 @@ import json
 import os
 import stat
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 from acquisition_tool.context import materialize_git, resolve_context_path
@@ -47,8 +48,8 @@ def digest(value: object) -> str:
     )
 
 
-def _configuration_snapshot(checkout_root: Path, revision: str, selectors: set[str]) -> Path:
-    """Publish once per distinct set of committed public settings, outside the checkout."""
+def _configuration_store(checkout_root: Path) -> Path:
+    """Check that the deployment host can keep private settings outside Git."""
     configuration_store = host_directory(create=True) / 'configurations'
 
     if configuration_store.is_relative_to(checkout_root) or ('$' in str(configuration_store)):
@@ -62,12 +63,30 @@ def _configuration_snapshot(checkout_root: Path, revision: str, selectors: set[s
     if not (stat.S_ISDIR(store_metadata.st_mode) and (store_metadata.st_uid == os.getuid()) and (stat.S_IMODE(store_metadata.st_mode) == private_mode)):
         raise ValueError(f'Cannot stage configuration in {configuration_store}: expected a private operator-owned directory')
 
-    with tempfile.TemporaryDirectory(dir=configuration_store) as staging_directory:
+    return configuration_store
+
+
+def _configuration_snapshot(
+    checkout_root: Path,
+    source_revision: str,
+    selectors: set[str],
+    probe_directory: Path | None,
+) -> Path:
+    """Verify existing settings or stage new ones for their actual lifetime."""
+    configuration_store = _configuration_store(checkout_root)
+
+    # Qualification already owns a private directory until its probes retire.
+    # Only deployment needs same-filesystem staging for atomic publication.
+    settings_workspace = (
+        nullcontext(probe_directory) if probe_directory is not None else tempfile.TemporaryDirectory(dir=configuration_store)
+    )
+
+    with settings_workspace as staging_directory:
         staged_settings = Path(staging_directory) / 'settings'
 
         file_inventory = materialize_git(
             repository_root=checkout_root,
-            source_revision=revision,
+            source_revision=source_revision,
             capture_directory=staged_settings,
             source_selectors=sorted(selectors),
         )
@@ -96,6 +115,9 @@ def _configuration_snapshot(checkout_root: Path, revision: str, selectors: set[s
         published_settings = configuration_store / digest(file_inventory)
 
         if not os.path.lexists(published_settings):
+            if probe_directory is not None:
+                return staged_settings
+
             try:
                 return staged_settings.rename(published_settings)
             except OSError as cause:
@@ -109,9 +131,8 @@ def _configuration_snapshot(checkout_root: Path, revision: str, selectors: set[s
         return published_settings
 
 
-def capture_configuration(rendered: dict, *, checkout_root: Path, revision: str) -> dict:
-    """Give admission and Compose the same public settings. Keep external grants in place."""
-
+def _check_required_binds(rendered: dict) -> None:
+    """Refuse missing external grants before the first probe can start."""
     # Docker rejects a missing required bind at create time, when the
     # caller may already have launched other probes and cannot prove that
     # the failed create left no resource. Check metadata before any probe.
@@ -128,6 +149,16 @@ def capture_configuration(rendered: dict, *, checkout_root: Path, revision: str)
                     f"on the deployment host before retrying. {cause.strerror}"
                 ) from cause
 
+
+def capture_configuration(
+    rendered: dict,
+    *,
+    checkout_root: Path,
+    revision: str,
+    probe_directory: Path | None = None,
+) -> dict:
+    """Give admission and Compose the same public settings. Keep external grants in place."""
+    _check_required_binds(rendered)
     provider = rendered['services'].get('provider', {})
     descriptor = status_request(service_labels(provider).get(STATUS_LABEL))
     config_path = descriptor.get('provider', {}).get('config')
@@ -164,10 +195,10 @@ def capture_configuration(rendered: dict, *, checkout_root: Path, revision: str)
             if (selector == '.') or (Path(selector).parts[0] == 'secrets') or ('$' in selector):
                 raise ValueError(f'Cannot bind {selector=}: select public settings outside secrets without Compose interpolation')
 
-        captured = _configuration_snapshot(checkout_root, revision, set(selectors))
+        settings_root = _configuration_snapshot(checkout_root, revision, set(selectors), probe_directory)
 
         for ((grant, field), selector) in zip(checkout_grants, selectors, strict=True):
-            grant[field] = str(captured / selector)
+            grant[field] = str(settings_root / selector)
 
     return overrides
 
@@ -536,6 +567,7 @@ def main() -> None:
 
     parser.add_argument('run', type=Path)
     parser.add_argument('--root', type=Path)
+    parser.add_argument('--probe-directory', type=Path)
     parser.add_argument('--resumed-provider')
     parser.add_argument('--completed', choices=('up', 'down'))
     arguments = parser.parse_args()
@@ -548,6 +580,7 @@ def main() -> None:
                 rendered,
                 checkout_root=arguments.root,
                 revision=read_record(inputs / 'request.json')['revision'],
+                probe_directory=arguments.probe_directory,
             )
             write_record(inputs / 'configuration.override.json', overrides)
             write_record(inputs / 'rendered.json', rendered)

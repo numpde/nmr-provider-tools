@@ -591,7 +591,8 @@ printf 'unreachable\n' > "$root/after-owner"
         qualification_run = next((self.root / 'tmp').glob('*_inspection'))
         admitted = Path(read_record(qualification_run / 'inputs/rendered.json')['configs']['provider']['file'])
         self.assertFalse(admitted.is_relative_to(self.root))
-        self.assertEqual('[provider]\n', admitted.read_text())
+        self.assertEqual('[provider]\n', (self.root / 'probed-settings').read_text())
+        self.assertFalse(admitted.exists())
 
         for worker in workers:
             self.assertIn(qualification_run.name + '.in-progress', worker[worker.index('--label') + 1])

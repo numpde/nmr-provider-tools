@@ -130,6 +130,12 @@ if args[0] == 'create':
         'exit': 0,
     }
 
+    for mount_argument in args:
+        if mount_argument.startswith('type=bind,src=') and mount_argument.endswith(',dst=/config.toml,readonly'):
+            settings_file = pathlib.Path(mount_argument.split(',', 2)[1].removeprefix('src='))
+
+            (root / 'probed-settings').write_bytes(settings_file.read_bytes())
+
     if record['name'] == 'startup':
         request = json.loads(args[-1])['startup']
         grants = [value for (index, value) in enumerate(args) if index and (args[index - 1] == '--mount')]

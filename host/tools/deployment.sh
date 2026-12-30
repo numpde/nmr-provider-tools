@@ -238,7 +238,9 @@ deployment_run() {
         mapfile -d '' -t references < "$run/inputs/deployment-images.argv"
         deployment_images "$run/inputs/image-facts.json" "${references[@]}"
         mapfile -d '' -t inspected_ids < "$run/inputs/image-facts.json.argv"
-        _deployment_intent startup-probes --root "$root"
+        local -a settings_options=()
+        if [[ $operation == qualify ]]; then settings_options=(--probe-directory "$operation_directory"); fi
+        _deployment_intent startup-probes --root "$root" "${settings_options[@]}"
         deployment_admit "$root" "$run/inputs/rendered.json" "$run" "$endpoint" "$revision"
         mapfile -d '' -t startup_probes < "$run/inputs/startup-probes.argv"
         for probe in "${startup_probes[@]}"; do deployment_probe "$probe"; done
