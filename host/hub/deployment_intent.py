@@ -66,69 +66,105 @@ def _configuration_store(checkout_root: Path) -> Path:
     return configuration_store
 
 
-def _configuration_snapshot(
+def _stage_configuration(
+    *,
+    checkout_root: Path,
+    source_revision: str,
+    selector: str,
+    staged_settings: Path,
+) -> str:
+    """Check one committed mount and identify the files visible through it."""
+
+    file_inventory = materialize_git(
+        repository_root=checkout_root,
+        source_revision=source_revision,
+        capture_directory=staged_settings,
+        source_selectors=[selector],
+    )
+
+    if not all((entry['mode'] == '100644') for entry in file_inventory):
+        raise ValueError('Deployment configuration must contain only committed, non-executable regular files')
+
+    # Check names without reading untracked files. Git would silently
+    # omit a local override from an otherwise valid directory grant.
+    granted_directories = {
+        parent
+        for entry in file_inventory
+        for parent in Path(entry['path']).parents
+        if parent.is_relative_to(selector)
+    }
+
+    for directory in granted_directories:
+        checkout_directory = checkout_root / directory
+
+        committed_names = {child.name for child in (staged_settings / directory).iterdir()}
+        checkout_names = {child.name for child in checkout_directory.iterdir()}
+
+        if not (committed_names == checkout_names):
+            raise ValueError(f'Configuration files in {checkout_directory} differ from Git. Commit settings and keep secrets outside the grant.')
+
+    return digest(file_inventory)
+
+
+def _verify_generation(*, staged_settings: Path, published_settings: Path) -> None:
+    """Never repair a directory that a container may still have mounted."""
+
+    if not (artifacts.tree_inputs(published_settings) == artifacts.tree_inputs(staged_settings)):
+        raise ValueError(f'Cannot reuse damaged configuration at {published_settings}')
+
+
+def _configuration_mounts(
     checkout_root: Path,
     source_revision: str,
     selectors: set[str],
     probe_directory: Path | None,
-) -> Path:
-    """Verify existing settings or stage new ones for their actual lifetime."""
+) -> dict[str, Path]:
+    """Stage every grant before publication. Unrelated grants must keep their mount paths."""
+
     configuration_store = _configuration_store(checkout_root)
 
-    # Qualification already owns a private directory until its probes retire.
-    # Only deployment needs same-filesystem staging for atomic publication.
     settings_workspace = (
         nullcontext(probe_directory) if probe_directory is not None else tempfile.TemporaryDirectory(dir=configuration_store)
     )
 
     with settings_workspace as staging_directory:
-        staged_settings = Path(staging_directory) / 'settings'
+        mount_sources = {}
+        pending_publications = {}
 
-        file_inventory = materialize_git(
-            repository_root=checkout_root,
-            source_revision=source_revision,
-            capture_directory=staged_settings,
-            source_selectors=sorted(selectors),
-        )
+        for (grant_index, mount_path) in enumerate(sorted(selectors)):
+            staged_settings = Path(staging_directory) / f'settings-{grant_index}'
 
-        if not all((entry['mode'] == '100644') for entry in file_inventory):
-            raise ValueError('Deployment configuration must contain only committed, non-executable regular files')
+            inventory_digest = _stage_configuration(
+                checkout_root=checkout_root,
+                source_revision=source_revision,
+                selector=mount_path,
+                staged_settings=staged_settings,
+            )
 
-        # Check names without reading untracked files. Git would silently
-        # omit a local override from an otherwise valid directory grant.
-        granted_directories = {
-            parent
-            for entry in file_inventory
-            for parent in Path(entry['path']).parents
-            if any(parent.is_relative_to(selector) for selector in selectors)
-        }
+            published_settings = configuration_store / inventory_digest
 
-        for directory in granted_directories:
-            source = checkout_root / directory
+            if os.path.lexists(published_settings):
+                _verify_generation(staged_settings=staged_settings, published_settings=published_settings)
+            elif probe_directory is not None:
+                mount_sources[mount_path] = staged_settings / mount_path
 
-            committed_names = {child.name for child in (staged_settings / directory).iterdir()}
-            checkout_names = {child.name for child in source.iterdir()}
+                continue
+            else:
+                pending_publications[published_settings] = staged_settings
 
-            if not (committed_names == checkout_names):
-                raise ValueError(f'Configuration files in {source} differ from Git. Commit settings and keep secrets outside the grant.')
+            mount_sources[mount_path] = published_settings / mount_path
 
-        published_settings = configuration_store / digest(file_inventory)
-
-        if not os.path.lexists(published_settings):
-            if probe_directory is not None:
-                return staged_settings
-
+        for (published_settings, staged_settings) in pending_publications.items():
             try:
-                return staged_settings.rename(published_settings)
+                staged_settings.rename(published_settings)
             except OSError as cause:
-                # A concurrent checkout may have published identical content.
+                # Another checkout may have published this generation since staging.
                 if not (cause.errno in (errno.EEXIST, errno.ENOTEMPTY)):
                     raise
 
-        if not (artifacts.tree_inputs(published_settings) == artifacts.tree_inputs(staged_settings)):
-            raise ValueError(f'Cannot reuse damaged configuration at {published_settings}')
+                _verify_generation(staged_settings=staged_settings, published_settings=published_settings)
 
-        return published_settings
+        return mount_sources
 
 
 def _check_required_binds(rendered: dict) -> None:
@@ -195,10 +231,10 @@ def capture_configuration(
             if (selector == '.') or (Path(selector).parts[0] == 'secrets') or ('$' in selector):
                 raise ValueError(f'Cannot bind {selector=}: select public settings outside secrets without Compose interpolation')
 
-        settings_root = _configuration_snapshot(checkout_root, revision, set(selectors), probe_directory)
+        mount_sources = _configuration_mounts(checkout_root, revision, set(selectors), probe_directory)
 
         for ((grant, field), selector) in zip(checkout_grants, selectors, strict=True):
-            grant[field] = str(settings_root / selector)
+            grant[field] = str(mount_sources[selector])
 
     return overrides
 

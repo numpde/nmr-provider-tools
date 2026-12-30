@@ -524,15 +524,18 @@ checkout-backed Compose configs from private copies. Only `up` publishes
 new settings in `${XDG_DATA_HOME:-$HOME/.local/share}/hub/configurations/`.
 `qualify` verifies an existing copy or stages new settings privately until
 its probes retire. Keep credentials and local CA files in their separate
-grants. The provider status label
-must point to the same file as the launcher's `--config` or `run` argument.
+grants. The provider status label must point to the same file as the
+launcher's `--config` or `run` argument.
 A mismatch, uncommitted settings or extra files in that directory stop
 admission before any service is drained.
 
 After the first successful `up` with this tooling, pulling changes leaves
 those mounts unchanged, including on container restart. To roll back, restore
 the previous settings in Git and repeat `make up`. Retain the snapshot store
-while containers reference it. Identical settings reuse the same files.
+while containers reference it. Each mounted file or directory has its own
+generation. A provider-only change keeps unrelated worker mounts stable.
+The first upgrade from a combined snapshot can replace affected services
+once as their mount paths change.
 After a partial Compose failure inspect `make status` before retrying or
 restoring the previous revision. Compose can replace services individually.
 

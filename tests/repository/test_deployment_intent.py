@@ -335,10 +335,25 @@ class ConfigurationActivationTests(unittest.TestCase):
 
     def commit_settings(self) -> None:
         """Only Git transport is absent from the isolated repository checker."""
-        self.committed.return_value = ([
-            (path.relative_to(self.checkout), '100644', path.read_bytes())
-            for path in sorted(self.source.rglob('*.toml'))
-        ], [])
+
+        committed_files = {
+            path.relative_to(self.checkout): path.read_bytes()
+            for path in self.source.rglob('*.toml')
+        }
+
+        def selected_blobs(*, source_selectors: list[str], **_: object) -> tuple[list[tuple[Path, str, bytes]], list]:
+            blobs = [
+                (relative_path, '100644', file_bytes)
+                for (relative_path, file_bytes) in sorted(committed_files.items())
+                if any(
+                    relative_path.is_relative_to(selector)
+                    for selector in source_selectors
+                )
+            ]
+
+            return (blobs, [])
+
+        self.committed.side_effect = selected_blobs
 
     def capture(self) -> dict:
         rendered = deepcopy(self.grants)
@@ -431,6 +446,50 @@ class ConfigurationActivationTests(unittest.TestCase):
         self.assertEqual(original, self.capture())
         self.assertEqual(first_generation, active.stat().st_ino)
         self.assertEqual(0o644, worker.stat().st_mode & 0o777)
+
+    def test_provider_change_keeps_unchanged_worker_file_mounted_at_the_same_path(self) -> None:
+        """A worker can select one model file from the provider's larger directory."""
+        model_settings = self.source / 'implementations/model.toml'
+        self.grants['configs']['worker']['file'] = str(model_settings)
+        initial_mounts = self.capture()
+
+        self.settings.write_text('workers = 2\n')
+        self.commit_settings()
+        updated_mounts = self.capture()
+
+        self.assertNotEqual(initial_mounts['services'], updated_mounts['services'])
+        self.assertEqual(initial_mounts['configs'], updated_mounts['configs'])
+
+        model_settings.write_text('limit = 8\n')
+        self.commit_settings()
+        self.assertNotEqual(updated_mounts['configs'], self.capture()['configs'])
+
+    def test_late_mount_failure_leaves_the_service_plan_and_active_settings_unchanged(self) -> None:
+        """A damaged worker grant must block publication of new provider settings."""
+        original = self.capture()
+        active = Path(original['services']['provider']['volumes'][0]['source'])
+        damaged = Path(original['configs']['worker']['file'])
+        store = self.store / 'hub/configurations'
+        published = set(store.iterdir())
+
+        damaged.write_text('workers = 999\n')
+        (self.source / 'implementations/model.toml').write_text('limit = 8\n')
+        self.commit_settings()
+        rendered = deepcopy(self.grants)
+
+        with self.assertRaisesRegex(ValueError, 'damaged configuration'):
+            deployment_intent.capture_configuration(rendered, checkout_root=self.checkout, revision=self.revision)
+
+        self.assertEqual(self.grants, rendered)
+        self.assertEqual(published, set(store.iterdir()))
+        self.assertEqual('limit = 4\n', (active / 'implementations/model.toml').read_text())
+        self.assertEqual('workers = 999\n', damaged.read_text())
+
+        self.settings.write_text('workers = 2\n')
+        self.commit_settings()
+        updated = self.capture()
+
+        self.assertEqual('workers = 2\n', Path(updated['configs']['worker']['file']).read_text())
 
     def test_damaged_generation_cannot_be_repaired_under_a_live_mount(self) -> None:
         original = self.capture()
