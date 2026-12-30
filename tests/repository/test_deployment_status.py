@@ -160,6 +160,18 @@ class StatusDiagnosticTests(unittest.TestCase):
         self.assertNotIn('worker', worker['probe'])
         self.assertNotIn('failure_detail', worker)
 
+    def test_unexplained_probe_exit_keeps_partial_evidence_and_points_to_private_stderr(self) -> None:
+        (self.directory / 'probe-0.stderr').write_text('PRIVATE-CAUSE')
+        observed = self.observe({'sdk': self.sdk}, '23')
+        worker = observed['services']['worker']
+
+        self.assertEqual('degraded', observed['status'])
+        self.assertEqual('failed', worker['status'])
+        self.assertEqual(23, worker['exit_status'])
+        self.assertEqual(self.sdk, worker['probe']['sdk'])
+        self.assertIn('logs/status/probe-0.stderr', worker['failure_detail'])
+        self.assertNotIn('PRIVATE-CAUSE', json.dumps(observed))
+
     def test_declaration_failures_explain_the_contract_without_echoing_labels(self) -> None:
         secret = 'PRIVATE-DECLARATION-CANARY'
         nesting_depth = sys.getrecursionlimit() + 100

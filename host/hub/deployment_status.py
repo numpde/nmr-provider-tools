@@ -347,6 +347,7 @@ def report(rendered: dict, directory: Path) -> dict:
 
             try:
                 exit_status = int((directory / (probe + '.exit-status')).read_text())
+                observation['exit_status'] = exit_status
                 probe_stage = 'output'
 
                 observation['probe'] = public_probe(
@@ -355,8 +356,10 @@ def report(rendered: dict, directory: Path) -> dict:
                     exit_status
                 )
 
+                if (exit_status != 0) and ('failure' not in observation['probe']):
+                    raise StatusRejectedError(f'Probe exited with status {exit_status} without a failure record. Inspect logs/status/{probe}.stderr')
+
                 observation['status'] = 'observed' if exit_status == 0 else 'failed'
-                observation['exit_status'] = exit_status
             except StatusRejectedError as rejection:
                 observation['status'] = 'failed'
                 observation['failure'] = 'invalid-probe-output'
