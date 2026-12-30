@@ -2022,3 +2022,94 @@ verified bundle. No cross-version sharing of transient probe files.
 
 The full local repository suite on d99f5563 passed all 796 tests with
 privacy checks enabled.
+
+Follow-up on verified identities and output limits
+
+    Shared source c40df6da
+    Seven image binding and 35 lifecycle tests passed in the focused runs.
+    Ruffer on six paths counted 719 baseline findings and 718 afterwards.
+    No added rule/message pair. The two shell files had no findings.
+
+The fixed 65532:65532 user broke a private MolDeTr worker whose reader
+was owned by 1000:1000 with mode 0400. The installed default user could
+read it. The original qualification returned PermissionError. A separate
+trial passed the selected identity through each request planner. That
+required every planner to know the inspected image file layout.
+
+Instead project one user per ID from the same verified inspection, in
+request order even if the Engine returns observations out of order. Use
+that identity on streamed probes and refuse root UID or GID. This also
+preserves the host helper's ability to accept a reference or the resolved
+ID. Inspecting the actual two created containers confirmed 65532:65532
+for projection and 1000:1000 for the restricted reader. The same worker
+then passed. No provider change required.
+
+A successful client could write 17 MiB to either direct capture, outside
+the retained worker-log limit. Derive a separate allowance from the
+existing budget of 32 MiB for 64 workers on two streams. Apply 256 KiB
+to each attachment output file and refuse at the limit even on exit 0.
+The fixture deliberately ignores EFBIG. With a normal Simply2D probe and
+a streamed SECS one, each of the four stdout/stderr cases stopped at
+262144 bytes, failed before a second worker and retired the first one.
+The configured Docker log rotation and the worker-log budget are separate.
+
+Fourth design review, local package issuer 8953b212
+
+    Structure and ownership          7    Cost and portability      7
+    Admission and generality         8    Failure evidence          8
+    Operational reliability          7    Qualification/adoption    8
+
+This version requires the prepared configuration checks, moves capacity
+before them and permits an explicit product check afterwards. It keeps
+a separate entry for the original callbacks. The two capacity adapters
+specify the projection in Python but the reader module in Bash. That
+separation made simple provider tests need a mock shell entry point.
+Accepted the panel's concern about optional arguments and mixed ownership.
+
+The frozen review bundle had lifecycle evidence for Simply2D and MolDeTr.
+The completed run then also verified SECS, NMRNet++, NMRPeak, Magnet and
+ChefNMR2. For all 20 services and nine startup digests, the original
+adapter, replacement, repeat activation and rollback matched. Four status
+reads per project. Every provider announced and later withdrew. As before,
+this was with isolated local configuration and no work on the API.
+
+The migrated NMRNet++ refusal test expected no file in inputs after
+refusing unequal geometry images. It had just written image-facts.json
+into that same directory. Require exactly that input and no output.
+The original traceback was present under controls/dtests/net/tests.log
+in the review copy. Two reviewers missed it. The three corrected NMRNet++
+tests and the 796 tests on d99f5563 were distinct runs. The latter was
+not evidence for the fixture change. Keep future failures next to their
+corrections. Six other maintained provider lanes passed in the first run.
+
+Lost acknowledgement and engine inventory changes
+
+    Shared source 9937fbc5
+    36 deployment, 16 recovery and 14 acquisition-bundle checks passed.
+    Ruffer found no added rule/message pair on the three changed code paths.
+
+In a private Simply2D project let Compose apply up and return status 73
+instead of the successful acknowledgement. A normal retry must not
+repeat that effect. Likewise return 73 after the provider has stopped
+cleanly under down. A later up verifies that exit and calls Compose up.
+The first harness wrongly expected a direct container start, which is
+reserved for a matching failed provider. Corrected the harness and kept
+the rule. A down record needs make operations/reconcile with its RUN.
+An unresolved down prevented automatic image retirement as expected.
+
+An unrelated NMRNet++ probe exited between the full Engine listing and
+inspection for recovery. The ID in the failed Simply2D inventory matched
+the successful NMRNet++ qualification receipt. Reproduced by adding one
+vanished ID to only the first unfiltered Docker ps response. Exclude
+Compose ps from that injection. An earlier control inadvertently changed
+the service snapshot instead and was correctly refused.
+
+Repeat the read once if the Engine inventory changed. Preserve the first
+evidence under unstable, stay under the original lease and still require
+a complete stable inspection and no borrower. Never repeat a mutation.
+A stable inspection failure, a second change and a retained mount each
+left the record open. The fresh complete case closed it with unknown
+original outcome. The real local trial preserved both container IDs,
+made no second up after the lost up acknowledgement, verified the
+clean stop, then made one up. Observed Hello counts 1, 0, 1, 0. Both
+original outcomes remained unknown after reconciliation.
