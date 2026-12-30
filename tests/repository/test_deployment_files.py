@@ -319,6 +319,8 @@ print(captured)
             (['--config', secret, '--config', secret], 'option_positions=[0, 2]'),
             (['--', '--config', secret], 'option_positions=[]'),
             (['--config'], 'launcher_argument_count=1'),
+            (['--config='], 'launcher_argument_count=1'),
+            ([f'--config={secret}', '--config', secret], 'option_positions=[0, 1]'),
         ):
             with self.subTest(expected_fact=expected_fact):
                 provider['command'] = command

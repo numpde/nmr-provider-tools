@@ -711,68 +711,66 @@ def configuration_probe(
     )
 
 
-def _launcher_options(launcher_arguments: list) -> list:
-    """Exclude arguments belonging to the scientific child."""
-
-    return launcher_arguments[: launcher_arguments.index('--')] if '--' in launcher_arguments else launcher_arguments
-
-
-def _launcher_option(*, launcher_arguments: object, option: str) -> str:
-    """Read a single required option from the rendered launcher."""
+def _launcher_option(*, launcher_arguments: object, option: str, default_value: str | None = None) -> str:
+    """Read one launcher option without interpreting scientific child arguments."""
 
     if not isinstance(launcher_arguments, list):
-        raise ValueError(f'Cannot read {option=} for capacity preflight: {type(launcher_arguments)=} must be a literal Compose argument list')
+        raise ValueError(f'Cannot read {option=} from the launcher: {type(launcher_arguments)=} must be a literal Compose argument list')
 
     for (argument_index, launcher_argument) in enumerate(launcher_arguments):
         if not isinstance(launcher_argument, str):
             raise ValueError(
-                f'Cannot read {option=} for capacity preflight: {argument_index=}, {type(launcher_argument)=}; '
+                f'Cannot read {option=} from the launcher: {argument_index=}, {type(launcher_argument)=}; '
                 f'launcher arguments must be literal strings.'
             )
 
-    launcher = _launcher_options(launcher_arguments)
+    launcher_options = launcher_arguments[: launcher_arguments.index('--')] if '--' in launcher_arguments else launcher_arguments
 
     option_positions = [
         argument_index
-        for (argument_index, launcher_argument) in enumerate(launcher)
-        if launcher_argument == option
+        for (argument_index, launcher_argument) in enumerate(launcher_options)
+        if launcher_argument.partition('=')[0] == option
     ]
 
-    launcher_argument_count = len(launcher)
+    if (not option_positions) and (default_value is not None):
+        return default_value
 
-    if not ((len(option_positions) == 1) and ((option_positions[0] + 1) < launcher_argument_count)):
-        raise ValueError(
-            f'Cannot read {option=} for capacity preflight: {option_positions=}, {launcher_argument_count=}; '
-            f'supply the option exactly once with its value before the scientific child separator.'
-        )
+    launcher_argument_count = len(launcher_options)
 
-    return launcher[option_positions[0] + 1]
+    if len(option_positions) == 1:
+        (option_position,) = option_positions
+        (_, separator, attached) = launcher_options[option_position].partition('=')
+
+        if separator and attached:
+            return attached
+
+        if (not separator) and ((option_position + 1) < launcher_argument_count):
+            return launcher_options[option_position + 1]
+
+    raise ValueError(
+        f'Cannot read {option=} from the launcher: {option_positions=}, {launcher_argument_count=}; '
+        f'supply the option exactly once with its value before the scientific child separator.'
+    )
 
 
-def provider_config_warning(rendered_deployment: dict, status_config: str) -> str | None:
-    """Check declared paths without reading files or exposing launcher arguments."""
+def provider_configuration_source(rendered_deployment: dict, status_config: str) -> Path:
+    """Snapshot the file the provider starts with, without disclosing its arguments."""
     provider_command = rendered_deployment['services']['provider'].get('command')
 
     match provider_command:
         case ['run', str() as startup_config] | ['run', '--', str() as startup_config]:
             pass
-        case list() if '--config' in _launcher_options(provider_command):
-            try:
-                startup_config = _launcher_option(launcher_arguments=provider_command, option='--config')
-            except ValueError:
-                return f'Cannot compare {status_config=} with --config. Supply one provider configuration path.'
+        case None:
+            startup_config = status_config
         case _:
-            startup_config = None
+            startup_config = _launcher_option(launcher_arguments=provider_command, option='--config', default_value=status_config)
 
-    if (startup_config is not None) and (startup_config != status_config):
-        return f'Provider {status_config=} differs from startup. Align the status label with the command.'
+    if not (startup_config == status_config):
+        raise ValueError(f'Provider {status_config=} differs from startup. Align the status label with the command.')
 
-    try:
-        resolve_service_file(rendered_deployment, 'provider', status_config)
-    except ValueError:
-        return f'Provider {status_config=} needs one read-only configuration grant. Check the status label and mounts.'
+    (configuration_source, _) = service_file_binding(rendered_deployment, 'provider', status_config)
 
-    return None
+    return configuration_source
 
 
 def capacity_projection_request(

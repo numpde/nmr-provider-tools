@@ -11,7 +11,6 @@ import hashlib
 import json
 import os
 import stat
-import sys
 import tempfile
 from pathlib import Path
 
@@ -21,9 +20,8 @@ from hub import artifacts
 from hub.deployment import (
     inspected_containers,
     observed_service_images,
-    provider_config_warning,
+    provider_configuration_source,
     resource_annotations,
-    service_file_binding,
     service_labels,
     service_probe,
     write_argv,
@@ -137,13 +135,13 @@ def capture_configuration(rendered: dict, *, checkout_root: Path, revision: str)
     checkout_grants = []
 
     if config_path:
-        (source, _) = service_file_binding(rendered, 'provider', config_path)
+        provider_source = provider_configuration_source(rendered, config_path)
 
         for mount in provider.get('volumes', []):
             if (
                 (mount.get('type') == 'bind') and
                 Path(config_path).is_relative_to(mount['target']) and
-                source.is_relative_to(checkout_root)
+                provider_source.is_relative_to(checkout_root)
             ):
                 overrides['services'].setdefault('provider', {}).setdefault('volumes', []).append(mount)
                 checkout_grants.append((mount, 'source'))
@@ -189,9 +187,6 @@ def startup_requests(rendered: dict) -> dict:
 
         descriptor = status_request(service_labels(service).get(STATUS_LABEL))
         config_source = descriptor.get('provider', {}).get('config')
-
-        if (role == 'provider') and config_source and (warning := provider_config_warning(rendered, config_source)):
-            sys.stderr.write(f'Warning: {warning}\n')
 
         file_identity_required = bool(paths)
 

@@ -2,8 +2,6 @@
 
 from copy import deepcopy
 import os
-from contextlib import redirect_stderr
-from io import StringIO
 import json
 import tempfile
 import unittest
@@ -126,46 +124,6 @@ class DeploymentIntentTests(unittest.TestCase):
             '/config.toml',
             read_record(self.run / 'inputs/startup-plan.json')['provider']['config_source']
         )
-
-    def test_status_path_drift_warns_without_blocking_startup_planning(self) -> None:
-        """An inherited label can select the wrong file even when both paths are mounted."""
-        provider_service = self.model['services']['provider']
-        provider_service['volumes'] = [{'type': 'bind', 'source': '/selected', 'target': '/config', 'read_only': True}]
-        provider_service['command'] = ['--config', '/config/provider.toml', '--', '--config', 'private-child-argument']
-
-        write_record(self.run / 'inputs/rendered.json', self.model)
-
-        with redirect_stderr(StringIO()) as warnings:
-            deployment_intent.startup_probes(self.run)
-
-        self.assertIn("status_config='/config.toml' differs from startup", warnings.getvalue())
-        self.assertNotIn('private-child-argument', warnings.getvalue())
-
-        self.assertEqual(
-            '/config.toml',
-            read_record(self.run / 'inputs/startup-plan.json')['provider']['config_source']
-        )
-
-    def test_positional_provider_config_is_compared_before_probing(self) -> None:
-        """Positional providers can also inherit a stale status label."""
-        self.model['services']['provider']['command'] = ['run', '--', '/selected.toml']
-
-        write_record(self.run / 'inputs/rendered.json', self.model)
-
-        with redirect_stderr(StringIO()) as warnings:
-            deployment_intent.startup_probes(self.run)
-
-        self.assertIn('differs from startup', warnings.getvalue())
-
-    def test_status_path_requires_a_grant_even_without_launcher_options(self) -> None:
-        """A status path inside the image cannot identify a missing deployment bind."""
-        self.model['services']['provider'].pop('configs')
-        write_record(self.run / 'inputs/rendered.json', self.model)
-
-        with redirect_stderr(StringIO()) as warnings:
-            deployment_intent.startup_probes(self.run)
-
-        self.assertIn('read-only configuration grant', warnings.getvalue())
 
     def test_provider_bootstrap_change_leaves_worker_intent_stable(self) -> None:
         """Credential rotation invalidates the provider without recreating workers."""
@@ -391,7 +349,47 @@ class ConfigurationActivationTests(unittest.TestCase):
         self.assertEqual(self.grants['services']['provider']['volumes'][1], rendered['services']['provider']['volumes'][1])
         self.assertEqual(rendered['services']['provider']['volumes'][:1], overrides['services']['provider']['volumes'])
         self.assertEqual(rendered['configs'], overrides['configs'])
+
         return overrides
+
+    def test_stale_status_label_cannot_leave_the_launcher_on_a_live_checkout_bind(self) -> None:
+        """Both files exist. Only the labelled directory would survive checkout changes."""
+        provider_service = self.grants['services']['provider']
+
+        provider_service['volumes'].append({
+            'type': 'bind',
+            'source': str(self.checkout / 'other'),
+            'target': '/other',
+            'read_only': True,
+        })
+
+        (self.checkout / 'other').mkdir()
+        (self.checkout / 'other/provider.toml').write_text('workers = 2\n')
+
+        for startup_arguments in (
+            ['--config', '/other/provider.toml', '--', '--config', 'private-child-argument'],
+            ['--config=/other/provider.toml'],
+            ['run', '/other/provider.toml'],
+            ['run', '--', '/other/provider.toml'],
+        ):
+            with self.subTest(launcher=startup_arguments):
+                provider_service['command'] = startup_arguments
+
+                with self.assertRaisesRegex(ValueError, 'differs from startup') as refusal:
+                    self.capture()
+
+                self.assertNotIn('private-child-argument', str(refusal.exception))
+
+        provider_service['command'] = ['--config', '/config/provider.toml', '--', '--config', 'private-child-argument']
+
+        self.capture()
+
+    def test_status_path_requires_a_grant_even_without_launcher_options(self) -> None:
+        """A status label alone cannot grant access to an image-internal file."""
+        self.grants['services']['provider']['volumes'].pop(0)
+
+        with self.assertRaisesRegex(ValueError, 'exactly one declared host source'):
+            deployment_intent.capture_configuration(self.grants, checkout_root=self.checkout, revision=self.revision)
 
     def test_required_external_mount_must_exist_before_probes_are_created(self) -> None:
         """Check the deployment host without reading or copying credential bytes."""
