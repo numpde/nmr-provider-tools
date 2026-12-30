@@ -814,3 +814,171 @@ No checks were suppressed.
 The trial stacks and private volumes were removed. Cleanup matched private
 tags to their build records and verified the original local model tags.
 No deployed endpoint was contacted by the provider rehearsal.
+
+Local follow-up, 2026-12-30
+---------------------------
+
+Keep a checkout locked through final inspection, preserve per-profile
+retry and cancellation, and avoid restarting a worker or retaining a
+copy of settings for a probe. No reviewer received a target score.
+
+Changes and evidence
+
+    c83369fb    Keep new qualification settings in the probe workspace.
+                The regression exposed a copy left behind after the
+                probes retired. Existing generations still undergo
+                verification. Uncertain cleanup retains its inputs.
+                Only up publishes new generations.
+
+    214bbab7    Keep the checkout's original directory descriptor through
+                build handoffs and automatic retirement. Each borrower
+                rechecks the inode and reasserts exclusion. Removed the
+                duplicate descriptor, ownership flag and unused keep-lease
+                mode, saving 13 shell lines net. A second Make client
+                received flock status 1 during the Simply2D upgrade.
+
+    89c1d2a7    Address each mounted file or directory independently.
+                Check every grant at the same revision and verify existing
+                generations before publishing any of them. A transition
+                from a combined snapshot may replace affected containers
+                once. No new operator commands.
+
+Why a separate generation per mount
+
+The first NMRNet++ rehearsal proved a provider-only Hello interval change
+also replaced the prediction worker. Its image stayed the same while its
+model and source mounts moved. The regression with a directory grant and
+an overlapping file grant failed against that host. One reviewer gave 8/10
+and read the first run as showing only a provider replacement. The first
+eight characters of the prediction container ID actually changed from
+4e6c0a8c to 88e1ea14. The image ID alone cannot establish continuity.
+On the rerun the prediction ID stayed 4c2b3cca through the settings
+change and rollback. Reader and SMILES worker IDs remained stable too.
+
+A second reviewer gave activation and simplicity 8 each. They identified
+a publication side effect in a comprehension. The host could publish a new
+provider snapshot before discovering damage in an existing worker grant.
+An assertion on the store caught the extra directory. The explicit loop
+now publishes only after all grants pass. The test verifies an unchanged
+store, service plan and previous provider files, no repair under a live
+mount and successful retry with a corrected revision.
+
+Six processes captured four NMRNet++ mounts in one store. In a separate
+fresh store, forced process exit after the first rename left one complete
+generation and a staging directory. Six retries produced four verified
+generations. Repeated capture preserved their inodes. The first harness
+expected the checkout directory mode 0775. The corrected comparison
+requires 0755 for directories, 0644 for files and identical file bytes.
+Each rename is atomic. I/O failure between renames can leave unused
+generations. Neither power loss nor atomic Compose replacement is proven.
+
+The final settings reviewer gave isolation 9, storage 8, safe reuse and
+retry 8, simplicity 8 and cost 7. We alternated both implementations on
+the same seven rendered plans, timing capture only. Each median covers
+six repetitions after the first capture, with other local checks running.
+
+    Settings unit       Generations   Files   Bytes   Allocated   Median
+    Combined                     7      16   75483     244 KiB   122 ms
+    Per mount                   13      16   75483     280 KiB   149 ms
+
+Overlapping selectors can duplicate files. The seven current definitions
+did not. The 36 KiB and 27 ms increases across all seven avoid an extra
+worker restart. Long-term storage remains unbounded across distinct up
+settings. Age and one engine's inventory cannot exclude stopped borrowers
+on an offline engine. Automatic deletion would risk breaking restart.
+
+Other panel findings
+
+At 7beba04c lock and retention each scored 8. Uncertain delivery volume
+recovery remains a separate operation. At a84fc09d retention scored 8.
+The lock reviewer gave 6, then 5, interpreting handoff as skipping
+retirement. After checking two retirement children each removing an old
+image they revised that to 8. The ownership flag was ambiguous even
+though retirement ran. The final regression checks both outcomes. Fresh
+review of 214bbab7 gave lock handling 9, citing contention, SIGTERM and
+retry coverage with abrupt exit limits. Retention scored 7 overall and
+8 for qualification and repeat up.
+
+Isolated service rehearsals
+
+The local engine used disposable clones with distinct project names,
+synthetic grants, private sockets, no container network and restart
+disabled. A local TLS fixture answered Hello, inventory and empty Job
+feeds. The service transitions used build, qualify, up, status and down.
+Initial trials used host 0.17.66 and provider runtime 0.17.62.
+Workers started on 0.17.56 except NMRNet++ where all roles used 0.17.62.
+Each candidate ran SDK 0.17.66. The following identifiers distinguish
+disposable host builds under the same unpublished version 0.17.70.
+
+    Host source    Service checks
+    b7b837ef       Simply2D, NMRPeak, Magnet, ChefNMR2, NMRNet++ first run
+    03efd1b3       NMRNet++ mount change and SECS
+    ac75a6a4       Simply2D mount change and MolDeTr
+
+The last archive passed the five release checks. Its SHA-256 was
+d785d600a1503f274470bdc329f9879bd2a1bfc4461f8759217d85e862c519f6.
+The three assets were the host archive, release record and checksums.
+The runtime reference matched the published 0.17.66 wheel byte digest.
+All seven private checkouts imported and qualified this archive. Every
+changed host file compared equal to 89c1d2a7. The host-only upgrades reused
+the existing images. No SDK or host release was published in this round.
+
+Rendering all seven maintained production definitions with stand-ins
+for external binds preserved the expected service declarations and
+unless-stopped restart policies. The first local render without stand-ins
+refused a missing remote credential as expected. Rendering says nothing
+about the current services on the target machine.
+
+The rehearsal caught fixture errors too. The Simply2D check initially
+expected one SDK version across both roles. NMRPeak needed its own TOML
+path for the interval. SECS refused a misplaced CA. With that corrected,
+the full SECS worker failed at startup reading the missing candidate
+index. The local demo uses the native CPU worker and the documented
+eight-molecule index. MolDeTr rejected a fixture reply naming another
+provider. The fixture now takes that identity from the test checkout.
+ChefNMR2 and SECS used CPU profiles. No GPU execution was tested.
+
+The migration reviewer initially scored the six completed transitions
+7/10 for local evidence and 1 for production. MolDeTr was still missing
+from this round. The reviewer distinguished container IDs from image IDs
+but gave conflicting descriptions of the NMRNet++ image transition. The
+first transition changed SDK images. The later mount transition kept
+the same images. No image replacement is inferred from a new container.
+
+After reviewing the completed MolDeTr and Simply2D checks, all seven
+pins and the per-phase image IDs, the reviewer corrected that comparison
+and scored local migration 8 and production 1. Across 20 services the
+candidate status snapshots showed connected providers, ready workers,
+zero restarts and no unexpected containers. Every successful sequence
+preserved all IDs on repeat up and provider restart. Qualification added
+no generation. Restart showed 3600 after editing the checkout. Activation
+showed 3601, rollback restored 3600 and the original mount. Both changed
+only the provider container. NMRNet++ also covered qualification while
+the provider was stopped. No live Job, scientific result, sustained
+traffic, downtime bound, engine reboot or production rollout was tested.
+
+Verification
+
+The four changed shell files passed Ruffer. The five Python files still
+have findings. On changed lines Ruffer reported 18 local names for review,
+six exception-message style findings and the existing complexity of
+capture_configuration (11 against 10). Kept the shared selector vocabulary,
+local names in comprehensions and tests, and direct ValueError diagnostics.
+The grant selection still belongs together. No rule was suppressed.
+
+During overlapping checks the build contention case and two deployment
+cases exceeded the 20-second subprocess deadline. The latter covered a
+lost stop acknowledgement and repeat up. Each passed on rerun at the
+original deadline. Load may have contributed. The exact cause remains unproven.
+An incorrect retirement test filename initially selected no cases.
+The corrected selector ran the intended suite.
+
+Across the focused suites, 61 operation, 24 image retirement, 16 recovery
+and 8 deployment build cases passed on the handoff change. The final
+settings change passed 21 deployment intent cases and 33 deployment
+cases. Those 163 cases span multiple revisions. The full repository
+suite was outside this run.
+
+Cleanup matched private image references to build records and verified
+that existing model tags survived. No trial containers or private volumes
+remained. No general image or build cache prune was performed.
