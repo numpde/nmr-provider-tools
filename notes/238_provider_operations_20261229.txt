@@ -2592,3 +2592,143 @@ Capacity admission, December 31
     image. Moving that into the application would require new images.
     These are concrete admission fixes. The broader simplification
     criteria remain unmet.
+
+Worker results and package acquisition, December 31
+---------------------------------------------------
+
+    Keep the existing enrollment design. All seven applications still
+    own a shell callback and a Python dispatcher. Simply2D needs neither
+    of the two capacity phases. MolDeTr needs both. Moving those choices
+    to the host would add a second place to describe the application.
+    Keep packages/tool on a cold pool. complete_environment.py captures
+    and verifies the independently pinned tool before lock or acquisition.
+    Removing the step from the example leaves a cold checkout incomplete
+    (note 237). No command, setting, protocol or regular chore added.
+
+    2faef04a. On 21d6f295 and installed host 0.17.69, a successful
+    attachment could hide worker exit 23 and allow Compose up. With
+    the same false client success the host now refuses before the effect.
+    Keep the original nonzero client status if both fail. The inspected
+    terminal receipt already exists. Compare its exact bytes against
+    the expected result in the attachment and acquisition Compose paths.
+    Keep attached output and retained engine logs separate. Neither
+    covers all failures of the other.
+
+    The regression failed before the fix. Tested missing, malformed,
+    truncated, noncanonical, running and contradictory receipts. In a
+    local worker trial the source used nine engine calls before and
+    after, installed host ten. Client 0, worker 23 and log error 17
+    refused with status 2. Client 17 with worker 23 returned 17.
+    SIGTERM returned 143. Checked retirement, repeat and reversal.
+    In isolated shell traces successful attachment plus logged execution
+    went from ten clones to eight, Compose from five to four. Truncated
+    receipts cost one extra clone because cmp also runs on that path.
+
+    9e66ef39. Skip the outer UID/GID projection on tool, prepare, stage,
+    lock and acquire-debian. The online owner already maps its user.
+    Keep it early on check, build and mixed acquire. A private alternative
+    deferred projection until package_check. An injected identity error
+    then came after the cache write opportunity, at 114 client calls
+    instead of 37. Reject that ordering. ChefNMR2 prepare_antlr and
+    NMRNet UniCore do reach package_check before consuming package_user.
+    The reviewer's suspected uninitialized use did not reproduce. The
+    dependence on call order was real. The explicit action list still
+    costs a decision when adding an action.
+
+    43a68092. One online worker diagnostic covers the phase, status
+    and relative private log. It replaces the Debian-only wrapper.
+    A bad cached tool plus an injected Docker logs error used to report
+    failed removal despite confirmed absence. Leave removal diagnosis
+    to the owner that actually checks it. Preserve the hash mismatch,
+    worker status 1 and incomplete-capture warning in the private log.
+    Six injected setup failures across the online calls kept the cause
+    private, identified the correct phase log and launched no payload.
+
+    Repeat the bad-cache case with rm returning 19 after removal and
+    then with removal refused. The former confirmed absence. The latter
+    retained the operation in progress, an exited worker and two running
+    route containers. The outer record points to logs/tool.log for the
+    inner owner and label. Verified private CIDs and ownership, retired
+    those three containers and retried successfully. Recovery in this
+    uncertain case still requires inspection. Separately interrupted
+    the controller at attachment, observed 143, absence and a clean retry.
+    These trials used a real local engine and selective client faults.
+    No hard kill, power loss, remote registry or live service trial.
+
+    Panel                         A      B      C      D      E      F
+    Worker result, first          9      9      8      9      9      9
+    Second                        9      8      8      9      9      8
+    2faef04a                      9      9      9      9      9      9
+    Deferred projection           9      8      9      9      9      9
+    9e66ef39                      9      9      8      9     10      9
+    Acquisition diagnostics       9      9      9      9      7      8
+    Combined fault only                                             7
+    43a68092                      9      9      8      9      9      8
+    With removal evidence                       8      9     10      9
+
+    Blanks indicate no reassessment. The final execution reviewer also
+    suggested 8.5 with fractional grading. Retain 8. Injected failures
+    do not cover the range of online interruptions. The safety reviewer
+    credited recovery after inspecting the refusal and lost reply.
+    Manual recovery remains a cost. No whole-system acceptance.
+
+    Local checks on science, make tests/repository with PRIVACY_TESTS=1
+    and TEST_PATTERN per file. Deployment 37, operation logs 24,
+    acquisition scope 52, package application 12, deployment build 8
+    and OS package selection 8 passed at their respective changes.
+    Repeated acquisition scope after the final wording fix. Test records
+    under tmp dated 20261231, UTC starts 100354, 100414, 102238, 101840,
+    101550 and 101553 respectively. Ruffer rules/check with DETAILS=1
+    clean on changed shell files. Removed six new test findings. The
+    engine fixture and deployment suite retain the baseline 100 and 262
+    findings, including naming, guarded imports and a secret canary.
+    No broad rewrite of unrelated tests.
+
+    Rehearsed build, publish/prepare, hub/import, hub/bootstrap/update
+    and hub/verify privately. Compared all six changed files with the
+    issuer checkout. Trial archive SHA-256
+    ab46c2fb4def2a897fccfa972fe12ff6a3bc83316bcbcb17e946f88766ca7bb1
+    includes private release metadata. Each of seven isolated adoptions
+    changes hub/release.json, hub/bootstrap/acquisition-manifest.json
+    and hub/bootstrap/acquisition_tool/context.py. This includes earlier
+    unreleased work. Verified reversal to the installed archive and
+    readoption. No publication or rollout. Real host 0.17.69 and SDK
+    0.17.66 pins unchanged.
+
+    Cached packages/tool on loopback, counted Docker client invocations.
+    Installed Simply2D 117. Source control with the worker fix 115 each
+    for Simply2D and MolDeTr. Final Simply2D 79, remaining six 81 each.
+    Readiness varies. One fewer identity probe and 42 to 21 info calls
+    on matched controls. Offline packages/check stayed at 44 on all
+    seven. With 23 cached Magnet archives, packages/acquire-debian used
+    4, 37, 4 across change, reversal and repeat. Simply2D mixed acquire
+    with 18 cached wheels preserved the mapped user on all six creates
+    despite a conflicting ambient package_user. These are warm paths.
+    No claim about cold download time or a full new provider deployment.
+
+Idle discovery decision, December 31
+-------------------------------------
+
+    Keep the cadence. Note 236 measured 482 feed reads in five minutes
+    and 971,429 over the previous week. Exercise the installed SDK's
+    _discover and _pause_discovery with a virtual clock. job_service.py
+    matched source. Model five single-feed installations and one each
+    with two and three feeds. Change only the idle delay, preserve jitter.
+
+    Idle wait   Reads/day    p95 seconds to first start_job call
+                              1 feed     2 feeds     3 feeds
+       5 s       139320         6.10        6.40        6.77
+      10 s        77072        10.69       11.23       11.53
+      20 s        40725        20.22       20.61       21.04
+
+    Simulated 900000 idle seconds per topology and 3000 three-job
+    bursts on the last feed, 120-240 seconds apart. Seed jitter with
+    106 plus feed count, arrivals with 652 plus feed count. Assume
+    400 ms per read, no contention and 150 ms per dispatch. The last
+    job adds 300 ms by construction. At 100 and 800 ms per read the
+    same tradeoff holds. This estimates dispatch delay only. Server
+    START latency, CPU and energy savings remain unmeasured here.
+    Saving 45% or 71% of reads costs about five or fourteen seconds
+    at p95. Ten simultaneous long polls also exceed eight exchange
+    slots. Neither option preserves the current pickup and admission
+    behavior under the existing protocol.
