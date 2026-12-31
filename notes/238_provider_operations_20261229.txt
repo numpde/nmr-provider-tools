@@ -2987,3 +2987,142 @@ Native commands and Docker retirement, December 31
     includes both inventories. The fresh 8s reflect explicit adoption
     and coordination. The 9.5 target was missed. Local trials do not
     cover live rollouts, power loss or a controller that never finishes.
+
+Offline image builds and shared image retirement, December 31
+-------------------------------------------------------------
+
+    Compared 14c61f81 with 509acd95, bcb628cd and 614bb1c5. The
+    host grew by 33 lines and the tests by 86. No new target, setting,
+    deployment step, daemon, release or change to a provider pin.
+
+    Docker CLI calls                                 Before    After
+    Cached backend build, each of two runs             64       57
+    Provider staging through the Bake boundary          52       45
+    Runnable identity and cache exercise               240      218
+        image inspect                                   83       77
+        image ls                                        49       39
+        ps                                              32       26
+        image rm                                        20       20
+
+    One Wheelhouse check, bcb628cd
+
+    Wheelhouse 0.3.3 already emits both the checked JSON selection and
+    a hashed requirements file. The host compares each URI and hash in
+    order, checks for extra or missing entries and verifies the copied
+    bytes before writing relocated requirements. One worker and seven
+    Docker calls go away. A change to this file format would require a
+    coordinated update. Lock and replay formats are unchanged.
+    ChefNMR2's independent ANTLR preparation still uses its own
+    destination map. Preparation and reuse both passed.
+
+    Dropping one wheel from both attached JSON lists let the JSON-only
+    alternative reach Bake with 17 wheels instead of 18. The separate
+    file caught it. The host also rejected reordering, renaming
+    and a wrong hash before Bake. Changing Docker logs alone changed the
+    evidence but left the attached worker result untouched.
+
+    Both backend runs of make build PROFILE=backend reproduced image
+    d11385e3a2b6. In disposable provider checkouts, stopped just before
+    Bake on Magnet's test profile, the other six provider profiles
+    and NMRNet worker-cpu with project-local UniCore. All 222 files
+    matched by SHA-256, including 190 wheels, 16 layer requirements,
+    eight selections and eight locks.
+
+    Three alternating pairs with other tests running gave staging medians
+    of 6.43 to 4.95 seconds on ChefNMR2 and 7.63 to 5.48 on NMRNet
+    worker-cpu. These local times include the deliberate stop before
+    Bake. They do not predict cold builds or production throughput.
+
+    Image ownership, 509acd95 and 614bb1c5
+
+    One rule selects removable IDs and individual references. The old
+    rule accepted malformed ownership on a multi-tag image. A conflicting
+    second observation for one ID led to a removal in the fake engine.
+    Reject both. Check borrowers and eligibility before each removal.
+
+    A complete listing that shows an ID gone cancels all remaining
+    actions for it in that pass. Previously a later ID recheck could
+    remove a returned image. A failed lookup or a skipped stale action
+    needs a new listing before releasing build records. A later confirmed
+    removal supplies one. Without that refresh, all three return cases
+    incorrectly retired a build record. They cover initial inspection,
+    recheck and removal of a private tag.
+
+    In make tests/images/identity, automatic cleanup released the
+    same 11 references. Failed lookups fell from 11 to five. Single
+    and double ID removals still need two and three listings respectively.
+    Refreshing whenever any planned ID was missing cost four in the
+    two-image case. On a failed second confirmation, keep the first
+    receipt and retire neither record. The original two-image fixture
+    mistakenly expected no receipt. Failure of the final refresh returned
+    19 and kept ownership in all three return cases.
+
+    The last successful complete observation is the boundary. Recreating
+    an ID after that observation cannot be detected by the completed
+    query. A later observation in the same pass kept a returned image.
+    Adding a query to every deliberate removal moves the same race and
+    can cost several seconds per listing. Docker supplies no transaction
+    spanning reinspection, removal and record publication.
+
+    Alternatives and adoption
+
+    Combining the build identity and digest queries saved one call. The
+    narrow response exceeded 4096 bytes on an alias set that previously
+    fit in 4061. The shared inventory captured extra tags and raised the
+    limit to 2 MiB. Kept the two small reads. Batched deletion would need
+    a new way to establish partial success and borrower safety.
+
+    Replayed container-tools 6393161 to 1164c17. Git archive and the two
+    upstream hashes reproduced both scripts. Applying a diff worked on
+    clean copies but preserved an unrelated local edit. Keep the explicit
+    pins and offline copies. Only the supervisor enters cold bootstrap.
+    The private archives had 155 files each. Five host files and the
+    manifest changed. All eight checkouts restored all 33 original hub
+    files on rollback and reproduced the upgrade on readoption.
+
+    Review and verification
+
+    Independent scores out of ten. Blank cells were outside that review.
+
+                                 Upkeep    Offline   Operations    Safety
+    Build proposal                7 to 9    8 to 9      7 to 9     7 to 9
+    Build draft                        7       8.5      6 to 8          8
+    Build precommit                    9         9           9          9
+    Ownership decision                 8                           5 to 9
+    Ownership fresh review             9                     9          9
+    Disappearance proposal             7       8.5           8          8
+    Recheck only                       8         9           9          8
+    All disappearance cases       7 to 8         *           8          *
+    Before two-ID correction           8         9           9          7
+    Integrated                         7         8           8          9
+
+    * The reviewer withdrew 7 and 5 after checking the exact run.
+    In both corrections, reviewers cited failures from earlier controls.
+    None of the grades establishes production performance. The integrated
+    result misses 9.5. The extra selection check and the handoff of
+    missing IDs from Python to Bash carry a real maintenance cost.
+
+    One critic expected a Wheelhouse release. The pinned release already
+    supports both outputs. Two intermediate designs scored 7 and 8 for
+    upkeep and 8 each for selection. The narrow and broad image reads
+    scored 7 and 9 for upkeep, 8 and 9 for operations, 7 and 8 for safety.
+    The broad read later scored 6 for privacy and 5 for bounds. A reviewer
+    questioned the extra listing. Removing it failed the three record
+    checks. Another challenged the deliberate ID removal boundary and
+    prompted the two-ID trial.
+
+    Ruffer checked all eight changed files. Both shell files passed.
+    Python findings rose from 1014 to 1020. Kept the inline exceptions
+    naming mismatched values and two direct failure conditions to avoid
+    double negatives. The test table replaces the branches that inferred
+    removal and inspection counts. Existing complexity findings remain.
+
+    The private host passed 15 acquisition identity checks, real context
+    selection, the image identity exercise and 202 release tests. The
+    provider trials used local archives throughout. No production run.
+
+    Ran make tests/repository with PRIVACY_TESTS=1 on both engines.
+    All 750 tests passed on science with the existing 0.17.69 pin and
+    on generic with the privately installed candidate. The same host and
+    test sources were committed. The source checkout retained the
+    20261231-180154-828352_test record under tmp.
