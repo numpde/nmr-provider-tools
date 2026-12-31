@@ -71,13 +71,13 @@ override provider_profiles := $(provider_declaration) | $(provider_query) profil
 #   Send deployment inspection through the existing domain Compose callback.
 
 .PHONY: packages/tool packages/prepare packages/lock packages/stage packages/apply packages/acquire packages/acquire-debian packages/check build
-packages/tool: ## Acquire the declared Wheelhouse release; select PROFILE, WHEELHOUSE, DOCKER_CONTEXT and NETWORK_INTERFACE.
+packages/tool: ## Verify Wheelhouse in WHEELHOUSE for PROFILE and DOCKER_CONTEXT. Select NETWORK_INTERFACE to fetch a missing tool.
 packages/prepare: ## Acquire exact declared source wheels before resolving an environment.
 packages/lock: ## Lock Python wheels, or select DEBIAN_SNAPSHOT=YYYYMMDDThhmmssZ to lock OS packages.
 packages/stage: ## Resolve and retain a complete environment for review without replacing its lock.
 packages/apply: ## Apply a compatible reviewed stage; select STAGE only when needed. No wheel pool is required.
 packages/acquire: ## Acquire the locked wheels and Debian archives into WHEELHOUSE.
-packages/acquire-debian: ## Acquire only the locked Debian archives. Use an empty WHEELHOUSE to test recovery.
+packages/acquire-debian: ## Verify locked Debian archives. Select NETWORK_INTERFACE to fetch missing or damaged archives.
 packages/check: ## Verify the locked wheels and Debian archives offline.
 build: ## Build PROFILE or the missing images for DEPLOYMENT offline from committed inputs.
 packages/tool packages/prepare packages/lock packages/stage packages/apply packages/acquire packages/acquire-debian packages/check build:

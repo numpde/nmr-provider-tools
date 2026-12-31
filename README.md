@@ -184,9 +184,20 @@ make packages/tool/update VERSION=0.3.3 NETWORK_INTERFACE=<host-network-device>
 
 This verifies the publisher's `SHA256SUMS` against the downloaded standalone
 Tool before generating `builds/wheelhouse-release.json`. It needs no image
-profile, wheel cache or Docker engine. Ordinary `packages/tool` continues to
-acquire the exact committed descriptor; dependency resolution and its reviewed
-complete locks remain separate commands.
+profile, wheel cache or Docker engine.
+
+With the host tools from this checkout, `make packages/tool` checks the
+committed digest in `WHEELHOUSE` before starting any containers. Only a
+missing file needs a network worker. The worker writes to private scratch.
+After it exits, the host verifies the bytes and publishes without overwriting
+another writer's file. The pool must support hard links within one directory.
+If the digest differs, inspect `logs/tool.log` in the operation record and
+set the suspect file aside before retrying.
+
+In noninteractive runs, omit `NETWORK_INTERFACE` for a cache-only
+`packages/tool`, `packages/acquire-debian` or `packages/acquire`. Supply it
+to allow downloads. An explicit interface is always checked. Interactive
+runs still ask for the interface before taking the checkout lock.
 
 The source bundle also owns the shared host workflow helpers, `hub/work.py`
 and `tools/operator.sh`. They use the standard library and Bash without importing
@@ -756,8 +767,8 @@ set and its hashes. An older cutoff will continue to select older packages,
 including older security revisions. Advance the cutoff to take fixes.
 
 `make packages/acquire NETWORK_INTERFACE=system` obtains missing archives and
-repairs corrupt entries. Without an interface, noninteractive acquisition
-requires a complete cache. `packages/check` and `build` work offline. Keep the
+repairs corrupt entries. `packages/acquire-debian` verifies the complete
+archive set again after a repair. `packages/check` and `build` work offline. Keep the
 wheel pool, including its `debian` directory, to rebuild during archive outages.
 An empty cache requires the selected snapshot service to remain available.
 
