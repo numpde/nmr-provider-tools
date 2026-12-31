@@ -59,9 +59,10 @@ def prepare_installation(operation_run: Path, artifacts: list[tuple[str, bytes]]
     for (wheel_filename, wheel_contents) in artifacts:
         wheel_hash = hashlib.sha256(wheel_contents).hexdigest()
 
-        source_path = Path('/pool') / wheel_filename
-        selected_entries.append({'filename': wheel_filename, 'sha256': wheel_hash, 'source_path': str(source_path)})
-        requirement_lines.append(f'{source_path.as_uri()} --hash=sha256:{wheel_hash}\n')
+        pool_wheel = Path('/pool') / wheel_filename
+
+        selected_entries.append({'filename': wheel_filename, 'sha256': wheel_hash, 'source_path': str(pool_wheel)})
+        requirement_lines.append(f'{pool_wheel.as_uri()} --hash=sha256:{wheel_hash}\n')
         (operation_run / 'pool' / wheel_filename).write_bytes(wheel_contents)
 
     if not (captured_inputs / 'request.json').exists():

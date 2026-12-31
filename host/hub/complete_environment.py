@@ -953,13 +953,13 @@ def install_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Pa
     checked_lines: list[tuple[SelectedWheel, str]] = []
 
     with open_regular_file(scratch_directory / 'selected.txt') as checked_requirements:
-        for (line_number, wheel) in enumerate(wheels, start=1):
+        for (requirement_number, wheel) in enumerate(wheels, start=1):
             source_uri = Path(wheel['source_path']).as_uri()
             expected_line = f"{source_uri} --hash=sha256:{wheel['sha256']}\n".encode()
             requirement_line = checked_requirements.read(len(expected_line))
 
             if not (requirement_line == expected_line):
-                raise ValueError(f'Cannot relocate Wheelhouse requirements: line {line_number} must identify {source_uri} with its checked hash')
+                raise ValueError(f'Cannot relocate Wheelhouse requirements: line {requirement_number} must identify {source_uri} with its checked hash')
 
             destination_uri = (Path('/wheels') / wheel['filename']).as_uri()
 

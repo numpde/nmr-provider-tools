@@ -32,6 +32,7 @@ class InstallationLayersTests(unittest.TestCase):
 
     def install(self, operation_run: Path) -> None:
         """Exercise the same entry point as a build."""
+
         complete_environment.install_wheels(
             repository_root=operation_run.parent.parent,
             run_directory=operation_run,
@@ -82,6 +83,7 @@ class InstallationLayersTests(unittest.TestCase):
 
         operation_run = self.prepare_run(artifacts)
         captured_inputs = operation_run / 'inputs'
+
         self.install(operation_run)
         complete_lines = (captured_inputs / 'scratch/install.txt').read_text().splitlines(keepends=True)
 

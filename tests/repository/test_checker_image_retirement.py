@@ -790,7 +790,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
 
         return (engine_script, state_path)
 
-    def _assert_retirement_scenario(self, scenario_name: str, *, recorded_engine: str = 'unix:///fixture.sock') -> None:
+    def _assert_retirement_scenario(self, scenario_name: str, *, recorded_engine: str | None = None) -> None:
         """Run one native scenario and verify its exact retained result."""
         engine_endpoint = 'unix:///fixture.sock'
         old_id = 'sha256:' + 'a' * 64
@@ -827,7 +827,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
 
             (expected_exit_status, expected_outcome, old_remains, expected_removed_ids, inspections, inventories) = expected_results[scenario_name]
 
-            hub_environment = self._seed_checkout(checkout_root, recorded_engine)
+            hub_environment = self._seed_checkout(checkout_root, recorded_engine or engine_endpoint)
             tools_directory = self._prepare_owner_tools(fixture_root)
             (engine_script, state_path) = self._write_fake_engine(fixture_root)
             call_path = fixture_root / 'calls.jsonl'

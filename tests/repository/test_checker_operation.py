@@ -1413,6 +1413,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         write_record(build_run / 'inputs/base-observed', {'id': 'sha256:' + 'c' * 64, 'os': 'linux', 'architecture': 'amd64'})
         captured_inputs = build_run / 'inputs'
+
         prepare_installation(build_run, [('fixture-1.0-py3-none-any.whl', b'fixture wheel')])
         image_build.complete_environment.install_wheels(repository_root=project, run_directory=build_run, wheel_pool=build_run / 'pool')
         archive_context = captured_inputs / 'os_packages'

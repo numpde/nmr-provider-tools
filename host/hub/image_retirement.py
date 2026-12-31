@@ -289,11 +289,13 @@ def confirmed_disappearances(captured_inputs: Path, image_id: str, removed_refer
 def removal_plan(eligible_targets: list[tuple[str, str]]) -> list[tuple[str, str]]:
     """Prefer whole images. Recheck each other ID once after releasing its private aliases."""
     whole_images = {image_id for (image_id, image_reference) in eligible_targets if image_id == image_reference}
+
     first_pass = [
         (image_id, image_reference)
         for (image_id, image_reference) in eligible_targets
         if (image_id == image_reference) or (image_id not in whole_images)
     ]
+
     recheck_ids = dict.fromkeys(image_id for (image_id, _) in first_pass if image_id not in whole_images)
 
     return first_pass + [(image_id, image_id) for image_id in recheck_ids]
