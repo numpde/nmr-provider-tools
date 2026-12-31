@@ -259,6 +259,33 @@ def removal_targets(inspected_images: list[dict[str, Any]], image_ownership: dic
     return list(dict.fromkeys(removal_candidates))
 
 
+def confirmed_disappearances(captured_inputs: Path, image_id: str, removed_reference: str | None = None) -> list[str]:
+    """Confirm the requested absence and cancel stale work for all missing IDs."""
+    image_id = image_identity(image_id)
+    present_ids = set(engine_image_ids((captured_inputs / 'absence-image-ids').read_text()))
+
+    if image_id in present_ids:
+        if (removed_reference is None) or (removed_reference == image_id):
+            raise ValueError(f'Cannot confirm removal of {image_id=}: it is still present')
+
+        (observed_image,) = metadata((captured_inputs / 'after-removal.jsonl').read_text())
+        observed_id = observed_image['Id']
+
+        if not (observed_id == image_id):
+            raise ValueError(f'Cannot confirm removal of {removed_reference=}: {observed_id=} should match {image_id=}')
+
+        observed_aliases = observed_image['RepoTags'] + observed_image['RepoDigests']
+
+        if removed_reference in observed_aliases:
+            raise ValueError(f'Cannot confirm removal of {removed_reference=}: it remains bound to {image_id=}')
+
+    return [
+        planned_id
+        for planned_id in engine_image_ids((captured_inputs / 'owned-image-ids').read_text())
+        if planned_id not in present_ids
+    ]
+
+
 def main() -> None:
     """Project owned images and admit observed removals for the shell owner."""
     argument_parser = argparse.ArgumentParser(description=__doc__)
@@ -328,21 +355,9 @@ def main() -> None:
                 )
             )
         case 'absent':
-            (image_id, *references) = command_options.arguments
-            image_id = image_identity(image_id)
-            image_is_absent = (image_id not in engine_image_ids((captured_inputs / 'absence-image-ids').read_text()))
+            vanished_ids = confirmed_disappearances(captured_inputs, *command_options.arguments)
 
-            if not image_is_absent:
-                reference = references[0] if references else image_id
-
-                if reference != image_id:
-                    (observed_image,) = metadata((captured_inputs / 'after-removal.jsonl').read_text())
-                    observed_aliases = observed_image['RepoTags'] + observed_image['RepoDigests']
-
-                    if (observed_image['Id'] == image_id) and (reference not in observed_aliases):
-                        return
-
-                raise ValueError(f'Cannot confirm removal of {reference=}: it remains bound to {image_id=}')
+            sys.stdout.writelines((image_id + '\n') for image_id in vanished_ids)
         case 'mark-retired':
             (repository_directory, engine_endpoint, inventory_filename) = command_options.arguments
 

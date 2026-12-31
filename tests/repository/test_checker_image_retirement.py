@@ -539,6 +539,13 @@ class ImageRetirementOwnerTests(unittest.TestCase):
         """A failed rm with a still-present ID retains the unfinished operation."""
         self._assert_retirement_scenario('fail-present')
 
+    def test_reintroduced_image_waits_for_a_new_ownership_decision(self) -> None:
+        """Keep the returned image and its build record when an old reference reappears."""
+
+        for scenario_name in ('reappeared-initial', 'reappeared', 'reappeared-after-release'):
+            with self.subTest(scenario_name=scenario_name):
+                self._assert_retirement_scenario(scenario_name)
+
     def test_cancellation_survives_absence_reconciliation(self) -> None:
         """Interruption stops later work even when the image is already absent."""
 
@@ -615,9 +622,10 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             )
 
             receipt = build_run / 'inputs/image.id'
+            image_tags = [image_tag, image_identity.build_output_tag(checkout_root, 'provider')]
 
             receipt.write_text(image_id + '\n')
-            work.publish_images(checkout_root, build_run, receipt, [image_tag], digest_names=['provider@' + image_id])
+            work.publish_images(checkout_root, build_run, receipt, image_tags, digest_names=['provider@' + image_id])
 
         return hub_environment
 
@@ -675,7 +683,12 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                 if mode == 'query-fail' and state['list_calls'] == 2:
                     print('injected inventory failure', file=sys.stderr)
                     raise SystemExit(19)
+                if mode == 'reappeared-after-release' and state['list_calls'] == 2:
+                    state['images'].remove(os.environ['RETIREMENT_OLD_ID'])
                 print('\\n'.join(state['images']))
+                if mode.startswith('reappeared') and state['list_calls'] == 2:
+                    state['images'].append(os.environ['RETIREMENT_OLD_ID'])
+                    state_path.write_text(json.dumps(state))
             elif arguments[:2] == ['image', 'inspect']:
                 tags = {
                     os.environ['RETIREMENT_OLD_ID']: 'provider:old',
@@ -695,8 +708,8 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                             os.kill(int(os.environ['RETIREMENT_PARENT']), signal.SIGTERM)
                             signal.pause()
                         if (
-                            (mode == 'initial-inspect' and state['old_inspections'] == 1)
-                            or (mode == 'recheck-inspect' and state['old_inspections'] == 2)
+                            (mode in ('initial-inspect', 'reappeared-initial') and state['old_inspections'] == 1)
+                            or (mode in ('recheck-inspect', 'reappeared') and state['old_inspections'] == 2)
                         ):
                             state['images'].remove(image_id)
                             state['external_removals'] = [image_id]
@@ -704,11 +717,17 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                             print('No such image: ' + image_id, file=sys.stderr)
                             raise SystemExit(1)
                         state_path.write_text(json.dumps(state))
+                    image_tags = [tags[image_id]]
+                    if (
+                        (mode == 'reappeared' and state['old_inspections'] == 1)
+                        or (mode == 'reappeared-after-release' and state['old_inspections'] < 3)
+                    ):
+                        image_tags.append(os.environ['RETIREMENT_PRIVATE_TAG'])
                     print(json.dumps({
                         'Id': image_id,
                         'Labels': {},
-                        'RepoTags': [tags[image_id]],
-                        'RepoDigests': ['provider@' + image_id] + (
+                        'RepoTags': image_tags,
+                        'RepoDigests': [] if mode.startswith('reappeared') else ['provider@' + image_id] + (
                             ['foreign/retained@' + image_id]
                             if mode == 'foreign-digest' or (mode == 'raced-digest' and state.get('old_inspections', 0) == 2)
                             else []
@@ -725,6 +744,8 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                     print('d' * 64)
             elif arguments[:2] == ['image', 'rm']:
                 image_id = arguments[-1]
+                if mode == 'reappeared-after-release' and image_id == os.environ['RETIREMENT_PRIVATE_TAG']:
+                    raise SystemExit(0)
                 if image_id != os.environ['RETIREMENT_OLD_ID']:
                     raise SystemExit('owner attempted to remove a noncandidate image')
                 if mode != 'fail-present':
@@ -769,29 +790,35 @@ class ImageRetirementOwnerTests(unittest.TestCase):
         current_id = 'sha256:' + 'b' * 64
         foreign_id = 'sha256:' + 'c' * 64
 
-        expected_results = {
-            'normal': (0, 'success', False),
-            'lost-ack': (0, 'success', False),
-            'already-absent': (0, 'success', False),
-            'initial-inspect': (0, 'success', False),
-            'recheck-inspect': (0, 'success', False),
-            'raced-rm': (0, 'success', False),
-            'cancel-inspect': (143, 'failure', False),
-            'cancel-rm': (143, 'failure', False),
-            'fail-present': (7, None, True),
-            'query-fail': (7, None, False),
-            'partial-inspect': (19, 'failure', True),
-            'conflicting-recheck': (1, 'failure', True),
-            'foreign-digest': (0, 'success', True),
-            'raced-digest': (0, 'success', True),
-            'borrowed': (0, 'success', True),
-        }
-
-        (expected_exit_status, expected_outcome, old_remains) = expected_results[scenario_name]
-
         with tempfile.TemporaryDirectory() as temporary_name:
             fixture_root = pathlib.Path(temporary_name)
             checkout_root = fixture_root / 'project'
+            private_tag = image_identity.build_output_tag(checkout_root, 'provider')
+
+            # Exit, outcome, old image remains, attempted removals, inspections, inventories.
+            expected_results = {
+                'normal': (0, 'success', False, [old_id], 2, 2),
+                'lost-ack': (0, 'success', False, [old_id], 2, 2),
+                'already-absent': (0, 'success', False, [], 0, 1),
+                'initial-inspect': (0, 'success', False, [], 1, 3),
+                'recheck-inspect': (0, 'success', False, [], 2, 3),
+                'reappeared-initial': (0, 'success', True, [], 1, 3),
+                'reappeared': (0, 'success', True, [], 2, 3),
+                'reappeared-after-release': (0, 'success', True, [private_tag], 3, 3),
+                'raced-rm': (0, 'success', False, [old_id], 2, 2),
+                'cancel-inspect': (143, 'failure', False, [], 2, 1),
+                'cancel-rm': (143, 'failure', False, [old_id], 2, 2),
+                'fail-present': (7, None, True, [old_id], 2, 2),
+                'query-fail': (7, None, False, [old_id], 2, 2),
+                'partial-inspect': (19, 'failure', True, [], 1, 2),
+                'conflicting-recheck': (1, 'failure', True, [], 2, 1),
+                'foreign-digest': (0, 'success', True, [], 1, 1),
+                'raced-digest': (0, 'success', True, [], 2, 1),
+                'borrowed': (0, 'success', True, [], 1, 1),
+            }
+
+            (expected_exit_status, expected_outcome, old_remains, expected_removed_ids, inspections, inventories) = expected_results[scenario_name]
+
             hub_environment = self._seed_checkout(checkout_root, engine_endpoint)
             tools_directory = self._prepare_owner_tools(fixture_root)
             (engine_script, state_path) = self._write_fake_engine(fixture_root)
@@ -813,6 +840,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                     'RETIREMENT_CURRENT_ID': current_id,
                     'RETIREMENT_FOREIGN_ID': foreign_id,
                     'RETIREMENT_PROJECT': str(checkout_root),
+                    'RETIREMENT_PRIVATE_TAG': private_tag,
                 }
             )
 
@@ -871,32 +899,8 @@ exec bash "$@"
                 if engine_arguments[:2] == ['image', 'rm']
             ]
 
-            expected_removed_ids = (
-                []
-                if scenario_name
-                in (
-                    'partial-inspect',
-                    'conflicting-recheck',
-                    'already-absent',
-                    'initial-inspect',
-                    'recheck-inspect',
-                    'cancel-inspect',
-                    'foreign-digest',
-                    'raced-digest',
-                    'borrowed',
-                )
-                else [old_id]
-            )
-
-            expected_inspected_ids = [old_id, old_id]
-
-            if scenario_name == 'already-absent':
-                expected_inspected_ids = []
-            elif scenario_name in ('partial-inspect', 'initial-inspect', 'foreign-digest', 'borrowed'):
-                expected_inspected_ids = [old_id]
-
-            self.assertEqual(expected_inspected_ids, inspected_ids)
             self.assertEqual(expected_removed_ids, removed_ids)
+            self.assertEqual([old_id] * inspections, inspected_ids)
             self.assertEqual(expected_exit_status, retirement_process.returncode, msg=retirement_process.stderr)
             engine_state = json.loads(state_path.read_text())
 
@@ -906,11 +910,6 @@ exec bash "$@"
 
             if scenario_name in ('initial-inspect', 'recheck-inspect', 'raced-rm'):
                 self.assertEqual([old_id], engine_state['external_removals'])
-
-            # One complete listing, refreshed only on removal or failed inspection.
-            refresh_required = bool(removed_ids) or (scenario_name in ('initial-inspect', 'recheck-inspect', 'partial-inspect'))
-
-            self.assertEqual(2 if refresh_required else 1, engine_state['list_calls'])
 
             build_records = [
                 work.read_record(run_directory / 'images.json')
@@ -935,6 +934,8 @@ exec bash "$@"
             )
 
             self.assertNotIn('images_retired', current_output)
+
+            self.assertEqual(inventories, engine_state['list_calls'])
 
             retirement_runs = list((checkout_root / 'tmp').glob('*_retire*'))
 

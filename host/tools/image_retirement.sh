@@ -29,21 +29,31 @@ retirement_inventory() {
     latest_inventory=$retirement_run/inputs/$destination
 }
 
+retirement_confirm_absence() {
+    local absent_id
+    retirement_inventory 'observe engine images' absence-image-ids || return "$?"
+    operation_call 'confirm image or reference absence' 30 stdio python3 -I -S -B \
+        "$retirement_tools/../hub/image_retirement.py" absent "$retirement_run" "$@" \
+        > "$retirement_run/inputs/vanished-image-ids" || return "$?"
+    while IFS= read -r absent_id; do
+        vanished_images[$absent_id]=1
+    done < "$retirement_run/inputs/vanished-image-ids"
+}
+
 retirement_confirm_removal() {
     local identifier=$1 reference=$2
-    retirement_inventory 'observe image reference removal' absence-image-ids || return "$?"
     if [[ $reference != "$identifier" ]]; then
         # An image may remain under another producer's reference. Inspect by
         # immutable ID so a rebound mutable name cannot stand in for this fact.
         retirement_inspect_or_absent "$identifier" "$retirement_run/inputs/after-removal.jsonl" || return "$?"
+        # A failed lookup already required a fresh, complete inventory.
+        if [[ -v vanished_images[$identifier] ]]; then return 0; fi
     fi
-    operation_call 'confirm reference removal' 30 stdio python3 -I -S -B \
-        "$retirement_tools/../hub/image_retirement.py" absent "$retirement_run" "$identifier" "$reference"
+    retirement_confirm_absence "$identifier" "$reference"
 }
 
 retirement_inspect_or_absent() {
     local identifier=$1 inspection_path=$2 inspection_status=0
-    retirement_image_present=true
     retirement_inspect "$identifier" > "$inspection_path" 2>> "$retirement_run/logs/image-commands.log" || inspection_status=$?
     if [[ $inspection_status == 0 ]]; then return; fi
     printf 'Image inspection for %s exited with status %s.\n' "$identifier" "$inspection_status" >> "$retirement_run/logs/image-commands.log"
@@ -51,10 +61,8 @@ retirement_inspect_or_absent() {
     # Other owners share this engine. A stale inventory is harmless only when
     # a fresh successful observation proves this exact image already absent.
     if "$inference_retirement_confirmed" && ! "$retain_operation" \
-        && retirement_inventory 'observe failed image inspection' absence-image-ids \
-        && operation_call 'confirm inspected image absence' 30 stdio python3 -I -S -B \
-            "$retirement_tools/../hub/image_retirement.py" absent "$retirement_run" "$identifier"; then
-        retirement_image_present=false
+        && retirement_confirm_absence "$identifier"; then
+        latest_inventory=
         printf 'Confirmed %s already absent; no removal will be attempted.\n' "$identifier" >> "$retirement_run/logs/image-commands.log"
         return
     fi
@@ -62,12 +70,16 @@ retirement_inspect_or_absent() {
 }
 
 retirement_release_candidates() {
-    local identifier reference target_index eligible_index removal_status removal_cancellation eligible retirement_image_present
+    local identifier reference target_index eligible_index removal_status removal_cancellation eligible
+    # Absence cancels the remaining plan for an ID, even if a later
+    # inventory finds the same content under the same name again.
+    local -A vanished_images=()
     local -a candidates=() eligible_targets=()
     : > "$retirement_run/inputs/images.jsonl"
     for identifier in "$@"; do
+        [[ ! -v vanished_images[$identifier] ]] || continue
         retirement_inspect_or_absent "$identifier" "$retirement_run/inputs/current-image.jsonl"
-        if "$retirement_image_present"; then
+        if [[ ! -v vanished_images[$identifier] ]]; then
             cat -- "$retirement_run/inputs/current-image.jsonl" >> "$retirement_run/inputs/images.jsonl"
         fi
     done
@@ -77,11 +89,15 @@ retirement_release_candidates() {
     mapfile -d '' -t candidates < "$retirement_run/inputs/candidates"
     for ((target_index=0; target_index<${#candidates[@]}; target_index+=2)); do
         identifier=${candidates[target_index]} reference=${candidates[target_index+1]}
+        if [[ -v vanished_images[$identifier] ]]; then
+            latest_inventory=
+            continue
+        fi
         operation_read 'inspect image borrowers' "${engine[@]}" ps --all --quiet --no-trunc \
             --filter "ancestor=$identifier" > "$retirement_run/inputs/borrowers"
         [[ ! -s $retirement_run/inputs/borrowers ]] || continue
         retirement_inspect_or_absent "$identifier" "$retirement_run/inputs/current-image.jsonl"
-        "$retirement_image_present" || continue
+        [[ ! -v vanished_images[$identifier] ]] || continue
         operation_call 'recheck image eligibility' 30 stdio python3 -I -S -B \
             "$retirement_tools/../hub/image_retirement.py" eligible "$retirement_run" "$retirement_run/inputs/current-image.jsonl" \
             > "$retirement_run/inputs/eligible"
@@ -114,6 +130,11 @@ retirement_release_candidates() {
         operation_call 'record removed image' 30 stdio python3 -I -S -B \
             "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$reference"
     done
+    # A failed lookup or a skipped action may outlive its absence proof.
+    # A later confirmed removal already supplied a fresh listing.
+    if [[ -z $latest_inventory ]]; then
+        retirement_inventory 'refresh engine images after disappearance' absence-image-ids
+    fi
 }
 
 image_retirement_run() {
@@ -144,8 +165,6 @@ image_retirement_run() {
     if ((${#identifiers[@]})); then
         retirement_release_candidates "${identifiers[@]}"
     fi
-    # Every removal and vanished image already required a fresh, complete
-    # inventory. Failed observations stop before ownership can be released.
     operation_call 'mark fully absent build outputs retired' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" mark-retired "$retirement_run" \
         "$retirement_root" "$endpoint" "$latest_inventory" \
