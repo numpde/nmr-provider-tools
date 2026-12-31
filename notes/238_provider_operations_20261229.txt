@@ -2732,3 +2732,135 @@ Idle discovery decision, December 31
     at p95. Ten simultaneous long polls also exceed eight exchange
     slots. Neither option preserves the current pickup and admission
     behavior under the existing protocol.
+
+Docker identity and acquisition recovery, December 31
+----------------------------------------------------
+
+    Check the Tool cache before starting containers. A hit now avoids
+    an identity probe, gateway, relay and worker, including every way
+    those resources could fail to retire. A few seconds on a maintenance
+    command would not justify changing the trust or recovery model.
+
+    Docker CLI calls, Simply2D on the same local rootless engine.
+    The installed pin and the source baseline differ because a49d443b
+    already includes earlier unreleased changes.
+
+    Operation                       0.17.69   a49d443b   26d7c9a7
+    packages/tool, cached                117         83          4
+    packages/tool, missing               117         83         80
+    repeat after fetch                   117         83          4
+    truncated transfer                   116         82         82
+    packages/check, 18 cached wheels      44         44         44
+
+    The four remaining calls select the endpoint, read the profile
+    options, project the captured declaration under lease and inspect
+    the base image. A menu read cannot authenticate the later snapshot.
+    The loopback HTTPS fixture served Wheelhouse 0.3.3, 582295 bytes.
+    All three refused a transfer truncated to 8192 bytes and left the
+    pool empty. Readiness varies. No general or cold speedup claim.
+
+    A separate trace counted 3163, 2714 and 281 successful host execs
+    on a hit, including wrappers and 1923, 1645 and 126 sleeps. Offline
+    checks took 949, 893 and 910. Tracing itself slows polling. Repeated
+    all six after a tracer error. A new signalling protocol to replace
+    sleeps would add another failure mode to native retirement.
+
+    Decisions and counterexamples
+
+    Keep linux-idmap's endpoint and daemon checks. One probe took 21
+    info calls. A changed daemon ID on the second stopped dispatch.
+    A mismatched CPU limit prevented probe startup. Use the existing
+    explicit mapping interface for both directions. The normal probe
+    has no network, 64 MiB memory and swap limits, 16 PIDs and one CPU.
+    Each operation still obtains fresh namespace evidence.
+
+    Tool and Debian share the missing list, scratch, acquisition receipt
+    and publication sequence. Repair damaged hash-named Debian objects
+    from their lock. Preserve an unexpected named Tool. Automatically
+    moving it aside could displace another writer's valid file.
+    Noninteractive hits need no interface. Explicit choices are checked.
+    Moving the interactive question inside the lease blocked a second
+    reader until the operator answered. Rejected that change.
+
+    Magnet opened 23 cached archives once each, down from twice each.
+    Keep the full recheck after repairs. A worker fixture supplied
+    locked bytes in place of HTTP. Bad scratch bytes and a second
+    archive changed during repair both failed. ChefNMR2's ANTLR lane
+    still needs the standalone adapter. It rejected a corrupt cache
+    and accepted matching local inputs.
+
+    The Tool worker sees a read-only pool. After retirement, the host
+    verifies a copy and publishes with a same-directory hard link.
+    Racing files kept their inodes. Only matching bytes were accepted.
+    Injecting ENOSPC or EOPNOTSUPP at linkat failed without publication.
+    The pool needs hard links. SIGTERM while receiving prevented
+    publication. SIGKILL at linkat left one hidden .artifact- file.
+    A retry succeeded with that file untouched. An unnamed temporary
+    worked on two local filesystems. It would require another filesystem
+    capability or a fallback. A sweeper could delete another writer's work.
+
+    A parent with no creations checks nested receipts without listing
+    its own label. An incomplete list once allowed removal of a gateway
+    under a relay. Repeated omission also hid an exited worker from both
+    unordered lists. Validate ordered membership before removal and
+    require exact ID absence for early releases. Remove only by original
+    CID and exact owner. The route fixture now uses the full label.
+
+    A good transfer stayed unpublished on lost removal acknowledgement,
+    refusal, false success, failed absence lookup or failed log capture.
+    A compound trial retained the digest failure, log capture status 17,
+    removal status 19 and lookup status 23. Both helpers remained until
+    the harness verified ownership and removed them. No injected private
+    cause escaped. Nested log paths survived the parent record rename.
+    A TLS fixture marker initially suppressed the lookup fault. Repeated
+    the entire sequence after fixing the trigger and verified each hit.
+
+    Local qualification through cbd1a029
+
+    No release or real pin changes. Private publish/prepare archive
+    4cd78e5dd186a29b4571f2ab7c35a6750eb1d302391579e216892fc5f93f6c1d.
+    Ran hub/import, hub/bootstrap/update and hub/verify in disposable
+    copies of Simply2D, MolDeTr, SECS, NMRNet++, NMRPeak, ChefNMR2 and
+    Magnet. Four calls for packages/tool and 44 for packages/check on
+    each. Verified rollback and readoption on all seven. Simply2D
+    returned to 115 calls and back to four.
+
+    The delivery build temporarily moved the shared local tag. Restored
+    the prior ID and used the trial ID directly. Both signed HTTPS routes
+    passed, including UID isolation, no direct fallback and stale-socket
+    restart. Removed three checkout-specific build tags after checking
+    IDs and borrowers. Matched 74 retained container IDs to removals
+    across the fault trials. Removed 141 verified scratch directories.
+
+    make tests/repository on science with PRIVACY_TESTS=1 passed twice,
+    812 tests each. UTC records 20261231-122615 on 54ba65f0 and 123108
+    on the working copy with the exact ID check. The latter predates
+    final diagnostic and help edits. Focused checks passed for logs
+    (24), acquisition scope (52), operations (63), host workflows (56),
+    ordered retirement (8), bundle (14), DNS (7), source updates (68)
+    and package commands (16). Final archive passed identity (2 host
+    and 13 probe tests) and repeated shared-network acquisition.
+
+    Ruffer rules/check with DETAILS=1 on 17 supported changed paths.
+    Findings fell from 2211 to 2182. Shell scripts and Make help clean.
+    The existing image_build.main dispatcher gained two branches and
+    five statements. C901 went from 55 to 57. Explicit host and worker
+    actions keep the grants visible. Existing naming, complexity and
+    guarded import findings remain. Markdown is outside the checker.
+
+    Independent scores, criteria fixed before grading
+
+    Review                 Simplicity   Work   Trust   Recovery   Diagnostics
+    Source baseline             7         6      8         7            7
+    After exact ID check        7         8      9         9            9
+    Fresh review                7         8      8         9            8
+    Corrected replay            7         8      9         9            8
+    Reporting and joint fault   7         8      9         9            9
+
+    The 9.5 floor was missed. The panel questioned manual handling of
+    suspect files and ongoing maintenance. Compared with a49d443b,
+    operational files grew by 85 lines and tests by 140. The common
+    path does less work. No new command, cache, service or protocol.
+    Byte and socket limits do not establish a total transfer deadline.
+    Cancellation still has to wait for controller retirement. No claim
+    about power loss or every engine, filesystem and combination of faults.
