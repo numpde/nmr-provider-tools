@@ -404,18 +404,16 @@ operation_create() {
 }
 
 operation_attach() {
-    local identifier=$1 budget=$2 status=0 running exit_code extra
+    local identifier=$1 budget=$2 status=0
     operation_call 'container attachment' "$budget" stdio "${engine[@]}" start --attach "$identifier" || status=$?
     "$inference_retirement_confirmed" || return 2
     docker_inspect_container_state "$operation_directory/attached-state" "$identifier" || return "$?"
-    if ! read -r running exit_code extra < "$operation_directory/attached-state" ||
-        [[ $running != false || ! $exit_code =~ ^[0-9]+$ || -n $extra || $exit_code != "$status" ]] ||
-        ! cmp -s "$operation_directory/attached-state" <(printf '%s %s\n' "$running" "$exit_code"); then
+    if ! cmp -s "$operation_directory/attached-state" - <<< "false $status"; then
         printf -v operation_diagnostic '%sCannot admit container %s terminal result: client status %s disagrees with its exact private state receipt at %q.\n' \
             "$operation_diagnostic" "$identifier" "$status" "$operation_directory/attached-state"
         return 2
     fi
-    operation_attached_status=$exit_code
+    operation_attached_status=$status
 }
 
 operation_run() {
@@ -505,7 +503,12 @@ operation_run() {
         operation_call 'container attachment' "$budget" stdio "${engine[@]}" start --attach "$operation_container" || status=$?
     fi
     if [[ -n $operation_log_root ]] && "$inference_retirement_confirmed" && ! "$retain_operation"; then
-        if operation_capture_worker "$status"; then :; else capture_status=$?; fi
+        operation_capture_worker "$status" || capture_status=$?
+        if [[ $operation_worker_container_status != unknown && $operation_worker_container_status != "$status" ]]; then
+            printf -v operation_diagnostic '%sContainer %s reported status %s despite client status %s. Inspect %s under the operation logs before retrying.\n' \
+                "$operation_diagnostic" "$operation_container" "$operation_worker_container_status" "$status" "${operation_log_directory##*/}"
+            if [[ $status == 0 ]]; then status=2; fi
+        fi
         if [[ $status == 0 ]]; then status=$capture_status; fi
         operation_worker_status=$status
     fi
@@ -601,8 +604,8 @@ operation_collect_logs() {
         docker_inspect_container_state "$state" "$operation_worker_container" || return "$?"
         read -r running exit_code extra < "$state" || return 2
     fi
-    [[ $running == false && $exit_code =~ ^[0-9]+$ && -z $extra ]] || return 2
-    cmp -s "$state" <(printf 'false %s\n' "$exit_code") || return 2
+    [[ $running == false && $exit_code =~ ^(0|[1-9][0-9]*)$ && -z $extra ]] || return 2
+    cmp -s "$state" - <<< "false $exit_code" || return 2
     operation_worker_container_status=$exit_code
     # Bash counts -f in 1024-byte blocks. Reserve half the remaining budget
     # for each of stdout and stderr, then apply the per-file cap.

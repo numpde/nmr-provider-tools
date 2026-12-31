@@ -57,7 +57,7 @@ _acq_compose_worker() {
     _acq_compose_command
     # Record cleanup intent before the first command that can create containers.
     operation_compose_begin "$operation_compose_project" "${_acq_compose[@]}" || return 2
-    local _acq_status=0 _acq_worker_exit= _acq_running= _acq_extra=
+    local _acq_status=0
     if [[ $_acq_mode == online ]]; then
         [[ -n $_acq_route ]] || { _acq_fail 'Select an acquisition route before online Compose work.'; return 2; }
         _acq_capture_resolver "$_acq_compose_directory/resolv.conf" || return 2
@@ -81,16 +81,14 @@ _acq_compose_worker() {
         --name "$_acq_worker_name" "$_acq_service" || _acq_status=$?
     "$inference_retirement_confirmed" || return 2
     docker_inspect_container_state "$_acq_compose_directory/result" "$_acq_worker_name" || return 2
-    read -r _acq_running _acq_worker_exit _acq_extra < "$_acq_compose_directory/result" || return 2
-    [[ $_acq_running == false && $_acq_worker_exit =~ ^[0-9]+$ && -z $_acq_extra && $_acq_worker_exit == "$_acq_status" ]] || {
+    cmp -s "$_acq_compose_directory/result" - <<< "false $_acq_status" || {
         _acq_fail 'Cannot admit acquisition Compose worker result: client and terminal state disagree.'
         return 2
     }
-    cmp -s "$_acq_compose_directory/result" <(printf '%s %s\n' "$_acq_running" "$_acq_worker_exit") || return 2
     operation_effect_pending=false
     operation_compose_finish || {
-        _acq_fail "Acquisition Compose worker completed with status $_acq_worker_exit; cleanup is unresolved."
+        _acq_fail "Acquisition Compose worker completed with status $_acq_status; cleanup is unresolved."
         return 2
     }
-    printf -v "$_acq_result_name" '%s' "$_acq_worker_exit"
+    printf -v "$_acq_result_name" '%s' "$_acq_status"
 }

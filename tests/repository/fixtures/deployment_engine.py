@@ -201,6 +201,12 @@ elif args[0] == 'start':
         while True:
             time.sleep(0.01)
 
+    if (failure == 'client-success') and (name == 'config'):
+        record['exit'] = 23
+
+        path.write_text(json.dumps(record))
+        sys.exit(0)
+
     record['exit'] = 23 if failure == name else 0
 
     path.write_text(json.dumps(record))

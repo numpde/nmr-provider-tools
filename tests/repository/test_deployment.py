@@ -692,6 +692,20 @@ printf 'unreachable\n' > "$root/after-owner"
                 self.assertIn('non-root numeric UID:GID', admission_result.stderr)
                 self.assertFalse(any(('create' in engine_call) for engine_call in self.commands()))
 
+    def test_successful_client_cannot_admit_a_failed_configuration_worker(self) -> None:
+        """A configuration probe has no reply body to contradict false client success."""
+        admission_result = self.execute(TEST_FAILURE='client-success')
+        configuration_worker = read_record(self.run_directory() / 'deployment.json')['workers'][-1]
+
+        self.assertEqual(0, configuration_worker['client_exit_status'])
+        self.assertEqual(23, configuration_worker['container_exit_status'])
+        self.assertNotEqual(0, admission_result.returncode, admission_result.stderr)
+        self.assertIn('logs/config.stderr', admission_result.stderr)
+        self.assertIn('status 23 despite client status 0', admission_result.stderr)
+        self.assertIn(Path(configuration_worker['logs']).name, admission_result.stderr)
+        self.assertFalse(any((('up' in engine_call) or ('stop' in engine_call)) for engine_call in self.commands()))
+        self.assertFalse(any((self.root / 'engine-workers').glob('*.json')))
+
     def test_truncated_probe_output_cannot_admit_services_even_when_attachment_succeeds(self) -> None:
         """A successful client exit can hide a short write to either file."""
 
