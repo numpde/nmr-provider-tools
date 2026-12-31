@@ -56,14 +56,13 @@ def metadata(inspection_output: str) -> list[dict[str, Any]]:
         for alias_field in ('RepoTags', 'RepoDigests'):
             image_aliases = inspected_image[alias_field]
 
-            if not (
-                (image_aliases is None) or
-                (
-                    isinstance(image_aliases, list) and
-                    all(
-                        isinstance(image_alias, str)
-                        for image_alias in image_aliases
-                    )
+            if image_aliases is None:
+                inspected_image[alias_field] = []
+            elif not (
+                isinstance(image_aliases, list) and
+                all(
+                    isinstance(image_alias, str)
+                    for image_alias in image_aliases
                 )
             ):
                 raise ValueError(f'Cannot retire images: malformed {alias_field} in engine inspection')
@@ -206,35 +205,6 @@ def retirement_image_ids(image_listing: str, image_ownership: dict[str, Any]) ->
     ]
 
 
-def select_images(inspected_images: list[dict[str, Any]], image_ownership: dict[str, Any]) -> list[str]:
-    """Retire only exact owned outputs whose remaining aliases are also owned."""
-    protected_images = {image_identity(image_id) for image_id in image_ownership['protected']}
-    obsolete_images = []
-
-    for inspected_image in inspected_images:
-        image_id = inspected_image['Id']
-
-        if (image_id not in image_ownership['owned']) or (image_id in protected_images):
-            continue
-
-        # Docker refuses removal by ID while several tags still name it. Never
-        # force removal or turn this lane into a second tag-management owner.
-        if len(inspected_image['RepoTags'] or []) > 1:
-            continue
-
-        known_aliases = image_ownership['owned'][image_id]
-
-        if not (isinstance(known_aliases, list) and all(isinstance(image_alias, str) for image_alias in known_aliases)):
-            raise ValueError('Cannot retire images: ownership must declare its exact original aliases')
-
-        observed_aliases = (inspected_image['RepoTags'] or []) + (inspected_image['RepoDigests'] or [])
-
-        if all((image_alias in known_aliases) for image_alias in observed_aliases):
-            obsolete_images.append(image_id)
-
-    return list(dict.fromkeys(obsolete_images))
-
-
 def reference_repository(reference: str) -> str:
     """Group tag and digest names affected together by Docker untagging."""
     repository = reference.split('@', 1)[0]
@@ -252,35 +222,41 @@ def removal_targets(inspected_images: list[dict[str, Any]], image_ownership: dic
     alongside a digest. Every observed reference in that repository must belong
     to this producer before any member can be removed.
     """
-    removable_images = set(select_images(inspected_images, image_ownership))
-    targets = []
+    protected_images = {image_identity(image_id) for image_id in image_ownership['protected']}
+    removal_candidates = []
 
     for inspected_image in inspected_images:
         image_id = inspected_image['Id']
 
-        if image_id in removable_images:
-            targets.append((image_id, image_id))
-
-        if (image_id not in image_ownership['owned']) or (image_id in image_ownership['protected']):
+        if (image_id not in image_ownership['owned']) or (image_id in protected_images):
             continue
 
-        known_aliases = set(image_ownership['owned'][image_id])
-        observed_aliases = (inspected_image['RepoTags'] or []) + (inspected_image['RepoDigests'] or [])
-        blocked_repositories = {reference_repository(alias) for alias in observed_aliases if alias not in known_aliases}
+        owned_aliases = image_ownership['owned'][image_id]
 
-        targets.extend(
-            (image_id, alias)
-            for alias in observed_aliases
+        if not (isinstance(owned_aliases, list) and all(isinstance(image_alias, str) for image_alias in owned_aliases)):
+            raise ValueError(f'Cannot retire {image_id}: ownership must list its exact original aliases')
+
+        known_aliases = set(owned_aliases)
+        observed_aliases = inspected_image['RepoTags'] + inspected_image['RepoDigests']
+        blocked_repositories = {reference_repository(image_alias) for image_alias in observed_aliases if image_alias not in known_aliases}
+
+        # Docker refuses whole-image removal by ID while multiple tags remain.
+        if (len(inspected_image['RepoTags']) <= 1) and (not blocked_repositories):
+            removal_candidates.append((image_id, image_id))
+
+        removal_candidates.extend(
+            (image_id, image_alias)
+            for image_alias in observed_aliases
             if
-            (alias in known_aliases) and
-            (reference_repository(alias) not in blocked_repositories) and
+            (image_alias in known_aliases) and
+            (reference_repository(image_alias) not in blocked_repositories) and
             (
-                is_build_repository(reference_repository(alias)) or
-                ((not blocked_repositories) and (alias in (inspected_image['RepoDigests'] or [])))
+                is_build_repository(reference_repository(image_alias)) or
+                ((not blocked_repositories) and (image_alias in inspected_image['RepoDigests']))
             )
         )
 
-    return list(dict.fromkeys(targets))
+    return list(dict.fromkeys(removal_candidates))
 
 
 def main() -> None:
@@ -332,19 +308,17 @@ def main() -> None:
                     if (image_id == reference) or (image_id not in whole_images)
                 ]
 
-                # Recheck the ID after releasing its private aliases. A single
-                # remaining public tag can then use the original ID-only lane.
-                selected_targets = list(
-                    dict.fromkeys(
-                        [
-                            *selected_targets,
-                            *(
-                                (image_id, image_id)
-                                for (image_id, _reference) in selected_targets
-                            ),
-                        ]
-                    )
+                # Recheck each ID once after releasing its private references.
+                # A single remaining public tag can then use ID-only removal.
+                recheck_ids = dict.fromkeys(
+                    image_id
+                    for (image_id, image_reference) in selected_targets
+                    if image_id != image_reference
                 )
+
+                selected_targets.extend((image_id, image_id) for image_id in recheck_ids)
+            elif not (len(inspected_images) == 1):
+                raise ValueError(f'Cannot recheck image removal: Docker returned {len(inspected_images)} images for one ID')
 
             sys.stdout.buffer.write(
                 b''.join(
@@ -363,7 +337,7 @@ def main() -> None:
 
                 if reference != image_id:
                     (observed_image,) = metadata((captured_inputs / 'after-removal.jsonl').read_text())
-                    observed_aliases = (observed_image['RepoTags'] or []) + (observed_image['RepoDigests'] or [])
+                    observed_aliases = observed_image['RepoTags'] + observed_image['RepoDigests']
 
                     if (observed_image['Id'] == image_id) and (reference not in observed_aliases):
                         return

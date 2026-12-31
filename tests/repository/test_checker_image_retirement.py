@@ -41,10 +41,10 @@ class ImageRetirementTests(unittest.TestCase):
 
     def test_obsolete_image_is_eligible_without_age_grace(self) -> None:
         """An obsolete owned output needs no age delay before retirement."""
-        newly_created = self.image | {'Created': '2099-01-01T00:00:00Z'}
+        newly_created = self.image | {'Created': '2099-01-01T00:00:00Z', 'RepoTags': None, 'RepoDigests': None}
         inspected_images = image_retirement.metadata(json.dumps(newly_created))
 
-        self.assertEqual([self.image_id], image_retirement.select_images(inspected_images, self.ownership))
+        self.assertEqual([(self.image_id, self.image_id)], image_retirement.removal_targets(inspected_images, self.ownership))
 
     def test_build_keeps_one_reference_per_id_and_reuses_redundant_cache_hits(self) -> None:
         """A changed build cannot erase the old selection before retirement."""
@@ -147,6 +147,15 @@ class ImageRetirementTests(unittest.TestCase):
         self.assertIn((self.image_id, private_tag), image_retirement.removal_targets([initial_image], ownership))
         self.assertIn((self.image_id, private_tag), image_retirement.removal_targets([remaining_image], ownership))
 
+    def test_multiple_tags_cannot_turn_a_malformed_alias_record_into_removal_authority(self) -> None:
+        """Only an admitted list of aliases can grant removal of a private tag."""
+        private_tag = image_identity.build_output_tag(pathlib.Path('/fixture/owner'), 'provider')
+        shared_image = self.image | {'RepoTags': [self.owned_tag, private_tag]}
+        malformed_ownership = {'owned': {self.image_id: {private_tag: False}}, 'protected': []}
+
+        with self.assertRaisesRegex(ValueError, 'ownership'):
+            image_retirement.removal_targets([shared_image], malformed_ownership)
+
     def test_public_mutable_names_are_never_reference_removal_targets(self) -> None:
         """An engine name that another checkout can rebind grants no deletion authority."""
         private_tag = image_identity.build_output_tag(pathlib.Path('/fixture/owner'), 'provider')
@@ -240,7 +249,10 @@ class ImageRetirementTests(unittest.TestCase):
         native_alias = self.owned_tag.rsplit(':', 1)[0] + '@' + self.image_id
         ownership = {'owned': {self.image_id: [self.owned_tag, native_alias]}, 'protected': []}
 
-        for (additional_alias, expected_ids) in ((None, [self.image_id]), ('foreign/retained@' + self.image_id, [])):
+        for (additional_alias, expected_targets) in (
+            (None, [(self.image_id, self.image_id), (self.image_id, native_alias)]),
+            ('foreign/retained@' + self.image_id, []),
+        ):
             with self.subTest(additional_alias=additional_alias):
                 inspected_images = image_retirement.metadata(
                     json.dumps(
@@ -248,7 +260,7 @@ class ImageRetirementTests(unittest.TestCase):
                     )
                 )
 
-                self.assertEqual(expected_ids, image_retirement.select_images(inspected_images, ownership))
+                self.assertEqual(expected_targets, image_retirement.removal_targets(inspected_images, ownership))
 
     def test_cache_hit_and_compaction_preserve_earlier_digest_ownership(self) -> None:
         """A newer cache hit cannot erase older distinct ownership facts."""
@@ -282,9 +294,9 @@ class ImageRetirementTests(unittest.TestCase):
 
             self.assertIn(native_alias, ownership['owned'][self.image_id])
 
-            self.assertEqual(
-                [self.image_id],
-                image_retirement.select_images([self.image | {'RepoDigests': [native_alias]}], ownership),
+            self.assertIn(
+                (self.image_id, self.image_id),
+                image_retirement.removal_targets([self.image | {'RepoDigests': [native_alias]}], ownership),
             )
 
     def test_engine_inventory_omits_foreign_and_missing_images_and_deduplicates_aliases(self) -> None:
@@ -481,7 +493,7 @@ class ImageRetirementTests(unittest.TestCase):
         inspected_images = image_retirement.metadata(json.dumps(self.image))
         current_output = self.ownership | {'protected': [self.image_id]}
 
-        self.assertEqual([], image_retirement.select_images(inspected_images, current_output))
+        self.assertEqual([], image_retirement.removal_targets(inspected_images, current_output))
 
         for foreign_reference in (
             {'RepoTags': ['foreign/retained:latest']},
@@ -491,7 +503,7 @@ class ImageRetirementTests(unittest.TestCase):
             with self.subTest(reference=foreign_reference):
                 inspected_images = image_retirement.metadata(json.dumps(self.image | foreign_reference))
 
-                self.assertEqual([], image_retirement.select_images(inspected_images, self.ownership))
+                self.assertEqual([], image_retirement.removal_targets(inspected_images, self.ownership))
 
 
 class ImageRetirementOwnerTests(unittest.TestCase):
@@ -541,6 +553,10 @@ class ImageRetirementOwnerTests(unittest.TestCase):
     def test_partial_metadata_failure_stops_before_image_removal(self) -> None:
         """A failed batch inspection cannot authorize deletion from its partial output."""
         self._assert_retirement_scenario('partial-inspect')
+
+    def test_conflicting_image_inspection_cannot_authorize_removal(self) -> None:
+        """One ID cannot be both fully owned and held under a foreign digest."""
+        self._assert_retirement_scenario('conflicting-recheck')
 
     def test_automatic_retirement_defers_before_dispatch_when_the_checkout_is_busy(self) -> None:
         """A competing checkout lease defers automatic cleanup without touching the engine."""
@@ -698,6 +714,9 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                             else []
                         ),
                     }))
+                    if mode == 'conflicting-recheck' and state['old_inspections'] == 2:
+                        print(json.dumps({'Id': image_id, 'RepoTags': [tags[image_id]],
+                                          'RepoDigests': ['foreign/retained@' + image_id]}))
                     if mode == 'partial-inspect':
                         print('injected partial inspection failure', file=sys.stderr)
                         raise SystemExit(19)
@@ -762,6 +781,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             'fail-present': (7, None, True),
             'query-fail': (7, None, False),
             'partial-inspect': (19, 'failure', True),
+            'conflicting-recheck': (1, 'failure', True),
             'foreign-digest': (0, 'success', True),
             'raced-digest': (0, 'success', True),
             'borrowed': (0, 'success', True),
@@ -829,7 +849,6 @@ exec bash "$@"
                 for retained_path in retained_paths.groups():
                     self.addCleanup(shutil.rmtree, retained_path, ignore_errors=True)
 
-            self.assertEqual(expected_exit_status, retirement_process.returncode, msg=retirement_process.stderr)
             self.assertEqual('0\n', report_lock.read_text(), retirement_process.stderr)
 
             if expected_exit_status == 0:
@@ -857,6 +876,7 @@ exec bash "$@"
                 if scenario_name
                 in (
                     'partial-inspect',
+                    'conflicting-recheck',
                     'already-absent',
                     'initial-inspect',
                     'recheck-inspect',
@@ -877,6 +897,7 @@ exec bash "$@"
 
             self.assertEqual(expected_inspected_ids, inspected_ids)
             self.assertEqual(expected_removed_ids, removed_ids)
+            self.assertEqual(expected_exit_status, retirement_process.returncode, msg=retirement_process.stderr)
             engine_state = json.loads(state_path.read_text())
 
             self.assertIn(current_id, engine_state['images'])
