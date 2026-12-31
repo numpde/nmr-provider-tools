@@ -189,7 +189,7 @@ operation_reserve_acquisition_receipt() {
 }
 
 operation_acquisition_retired() {
-    [[ -f $1 && ! -L $1 ]] && cmp -s -- "$1" <(printf 'retired\n')
+    [[ -f $1 && ! -L $1 ]] && cmp -s -- "$1" - <<< retired
 }
 
 operation_can_dispatch() {
@@ -516,7 +516,7 @@ operation_run() {
 }
 
 operation_remove() {
-    local identifier=$1 observed_owner status=0 capture_status=0 created_index cid_receipt=
+    local identifier=$1 status=0 capture_status=0 created_index cid_receipt=
     docker_full_container_id "$identifier" || return 2
     case ${operation_removal_state[$identifier]-} in
         removed) return 0 ;;
@@ -539,9 +539,9 @@ operation_remove() {
     fi
     operation_metadata "$operation_directory/remove-owner" inspect --format \
         '{{index .Config.Labels "org.nmr-provider-tools.operation"}}' "$identifier" || return "$?"
-    read -r observed_owner < "$operation_directory/remove-owner" || return 2
-    [[ $observed_owner == "${operation_label#*=}" ]] || {
-        printf -v operation_diagnostic '%sCannot remove container %s: it does not belong to this operation.\n' "$operation_diagnostic" "$identifier"
+    cmp -s "$operation_directory/remove-owner" - <<< "${operation_label#*=}" || {
+        printf -v operation_diagnostic '%sCannot remove container %s: Docker did not confirm the exact owner label. Inspect %q.\n' \
+            "$operation_diagnostic" "$identifier" "$operation_directory/remove-owner"
         retain_operation=true
         return 2
     }
@@ -554,8 +554,13 @@ operation_remove() {
     operation_removal_state[$identifier]=uncertain
     operation_call 'container removal' 30 discard "${engine[@]}" rm --force --volumes "$identifier" || status=$?
     "$inference_retirement_confirmed" || { retain_operation=true; return 2; }
-    operation_metadata "$operation_directory/remove-residue" ps --all --quiet --no-trunc --filter "id=$identifier" || { retain_operation=true; return 2; }
-    [[ ! -s $operation_directory/remove-residue ]] || { retain_operation=true; return 2; }
+    if ! operation_metadata "$operation_directory/remove-residue" ps --all --quiet --no-trunc --filter "id=$identifier" ||
+        [[ -s $operation_directory/remove-residue ]]; then
+        printf -v operation_diagnostic '%sCannot confirm absence of container %s after removal returned status %s. Inspect %q and its stderr before retrying.\n' \
+            "$operation_diagnostic" "$identifier" "$status" "$operation_directory/remove-residue"
+        retain_operation=true
+        return 2
+    fi
     operation_removal_state[$identifier]=removed
     if [[ $status != 0 ]]; then
         printf -v operation_diagnostic '%sRemoval of container %s returned status %s; absence confirmed.\n' "$operation_diagnostic" "$identifier" "$status"
@@ -831,16 +836,13 @@ operation_finish() {
             if [[ $status == 0 ]]; then status=$operation_log_status; fi
         fi
     fi
-    if ! "$operation_engine_enabled" && [[ $container_sequence == 0 && ${#operation_acquisition_receipts[@]} == 0 ]] \
-        && "$inference_retirement_confirmed" && ! "$retain_operation"; then
-        # Host-only commands use the same joined process and publication owner,
-        # without preparing a Docker client or inspecting unrelated resources.
-        :
-    elif [[ $container_sequence == 0 && ${#operation_acquisition_receipts[@]} == 0 && -n $docker_client_directory ]] \
-        && "$inference_retirement_confirmed" && ! "$retain_operation"; then
-        # No create or acquisition scope could have labeled an engine borrower.
-        :
-    elif "$inference_retirement_confirmed" && [[ -n $docker_client_directory ]]; then
+    if ! "$inference_retirement_confirmed"; then
+        failed=true
+    elif [[ $container_sequence == 0 ]]; then
+        # Only operation_create grants this label. Nested acquisitions own
+        # their containers and must prove retirement through the receipts above.
+        if "$operation_engine_enabled" && [[ -z $docker_client_directory && $status == 0 ]]; then status=2; fi
+    elif [[ -n $docker_client_directory ]]; then
         if operation_teardown ps --all --quiet --no-trunc --filter "label=$operation_label" > "$operation_directory/containers"; then
             mapfile -t identifiers < "$operation_directory/containers"
             if [[ ${#identifiers[@]} != 0 ]] && ! cmp -s "$operation_directory/containers" <(printf '%s\n' "${identifiers[@]}"); then
@@ -898,12 +900,6 @@ operation_finish() {
         else
             failed=true
         fi
-    elif [[ -z $docker_client_directory && $container_sequence == 0 ]] \
-        && "$inference_retirement_confirmed" && ! "$retain_operation"; then
-        # Preparation failed before any owned dispatch could be admitted.
-        # Its separate private cause is retained by docker_client_prepare;
-        # our unused operation scratch has never been borrowed by an engine.
-        if [[ $status == 0 ]]; then status=2; fi
     else
         failed=true
     fi

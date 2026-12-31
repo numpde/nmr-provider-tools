@@ -66,6 +66,7 @@ operation_metadata() {
   local receipt=$1; shift
   if [[ $1 == inspect ]]; then
     printf '%s\n' "${operation_label#*=}" > "$receipt"
+    if [[ $RETIREMENT_FAULT == conflicting-owner ]]; then printf 'another-owner\n' >> "$receipt"; fi
   else
     operation_teardown "$@" > "$receipt"
   fi
@@ -124,6 +125,16 @@ operation_exit "$PRIMARY"
 
         self.assertEqual(2, retirement_run.returncode, msg=retirement_run.stderr)
         self.assertEqual(["a", "b"], removal_attempts)
+        self.assertIn("absence", retirement_run.stderr)
+
+    def test_conflicting_owner_output_cannot_authorize_removal(self) -> None:
+        """The expected first line alone cannot establish exclusive ownership."""
+        (retirement_run, removal_attempts) = self.exercise("conflicting-owner")
+
+        self.assertEqual(2, retirement_run.returncode, msg=retirement_run.stderr)
+        self.assertEqual([], removal_attempts)
+        self.assertIn("owner", retirement_run.stderr)
+        self.assertNotIn("another-owner", retirement_run.stderr)
 
     def test_failed_relay_keeps_gateway(self) -> None:
         (retirement_run, removal_attempts) = self.exercise("relay-failure")

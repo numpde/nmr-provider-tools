@@ -598,6 +598,7 @@ exit "$status"
         )
 
         self.assertEqual(["0", "17", "29", "true"], (self.directory / "identity-result").read_text().splitlines())
+        self.assertFalse((self.directory / "calls").exists())
         self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
 
     def assert_identity_receipt_blocks_dispatch(self, scenario):
@@ -612,6 +613,7 @@ exit "$status"
         )
 
         self.assertTrue(all(owned_path.is_dir() for owned_path in self.owned_paths()))
+        self.assertFalse((self.directory / "calls").exists())
         self.assertIn("Cannot dispatch after an unresolved operation effect", probe_process.stderr)
 
     def test_missing_identity_receipt_blocks_dispatch_and_retains_inputs(self):
@@ -630,6 +632,7 @@ exit "$status"
             (self.directory / "identity-result").read_text().splitlines(),
         )
 
+        self.assertFalse((self.directory / "calls").exists())
         self.assertTrue(all(not owned_path.exists() for owned_path in self.owned_paths()))
 
     def test_settled_identity_failure_preserves_status_and_prior_ids(self):
