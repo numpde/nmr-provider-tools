@@ -28,7 +28,7 @@ delivery_admit_release "$image"
 project="route-proof-${operation_directory##*/}"
 project=${project,,}
 project=${project//./-}
-operation=${operation_directory##*/}
+operation=${operation_label#*=}
 evidence_volume=$project-evidence
 route_volume=
 shared_volume=$project-shared
@@ -100,7 +100,10 @@ fixture_call() {
 operation_metadata "$operation_directory/created-volume" volume create --label "$operation_label" "$evidence_volume"
 cmp -s "$operation_directory/created-volume" <(printf '%s\n' "$evidence_volume") || exit 2
 operation_metadata "$operation_directory/volume-owner" volume inspect --format '{{.Name}} {{index .Labels "org.nmr-provider-tools.operation"}}' "$evidence_volume"
-cmp -s "$operation_directory/volume-owner" <(printf '%s %s\n' "$evidence_volume" "$operation") || exit 2
+cmp -s "$operation_directory/volume-owner" - <<< "$evidence_volume $operation" || {
+    printf 'Cannot confirm that volume %q belongs to operation %q. Check its Docker labels before retrying.\n' "$evidence_volume" "$operation" >&2
+    exit 2
+}
 operation_run 30 "${worker[@]}" --network none --user 0:0 --cap-add CHOWN \
     --mount "type=volume,src=$evidence_volume,dst=/route,volume-nocopy" \
     --entrypoint "$python" "$image" -I -B -m provider_core.deployment_route initialize --uid 65532 --gid 65532
