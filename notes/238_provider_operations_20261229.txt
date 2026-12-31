@@ -27,8 +27,8 @@ December 30 outcome
                           Full-index SECS, GPU, reboot and late engine
                           actions remain outside the evidence.
 
-See the last section for the test inventory and panel scores. The
-adapter comparison starts at What is actually specific to each provider?
+See the December 31 review at the end for the current acceptance criteria.
+The adapter comparison starts at What is actually specific to each provider?
 
 The initial implementation ran from 54cc064b through 625cce24.
 The checks below are historical at the stated revisions.
@@ -2353,3 +2353,145 @@ Final assessment
     Removed the private trial tree, 86 temporary image tags and eleven
     empty directories identified by the reconciled records. Verified
     the shared image IDs and the external prepared data directory.
+
+December 31 review of provider operations and enrollment
+========================================================
+
+Baseline
+
+    nmr-provider-tools bbe84e98    chefnmr2-repro aa0cada5
+    magnet-deploy      b13dd246    moldetr-repro  2011105f
+    nmrnet-repro       d8b1bce1    nmrpeak-repro 08a7cc6f
+    secs-repro         5cf179e6    simply2d-repro 043503ee
+
+    make hub/verify authenticated the same installed host 0.17.69
+    in all seven checkouts. Compare each candidate separately with
+    that installation and the source above. An existing source change
+    earns no credit a second time. Host verification says nothing
+    about the contents of running images.
+
+Grounds for rejection
+
+    Keep the baseline unless we can name what disappears, for whom
+    and on which path. Try deleting redundant work first. Reject a
+    new concept, command, protocol, configuration choice or recurring
+    chore, including private conventions between the host and adapters.
+    Moving a decision behind a wrapper still counts. Include tests,
+    migration, diagnosis and recovery. No provider or failure path may
+    get harder to operate to improve the average.
+
+    Require a strict improvement for the part being changed and no
+    regression elsewhere. Report unchanged dimensions. Whole-system
+    success requires fewer concepts, commands to remember, operations
+    and failure opportunities with every guarantee preserved. A smaller
+    diff, fewer Docker calls or a review score cannot establish this.
+
+    Block acceptance on a weaker guarantee or missing decisive proof.
+    For a candidate, compare identical inputs on the exact integrated
+    revisions. Exercise all seven adapters locally, with fault cases
+    at each changed boundary. Keep release, migration rehearsal, live
+    behavior and model correctness separate. Do not infer one from
+    the others.
+
+Six independent assessments
+
+    A  Who owns each decision? Trace the projection, native check and
+       skip from application policy to host execution. A change to one
+       rule should not need matching branches in several dispatchers.
+       List the actual owners and handoffs before and after.
+
+    B  What must a person learn and do? Replay deployment enrollment
+       for Simply2D and a capacity provider. List authored decisions,
+       files to keep in sync, commands and repairs. Check the other
+       topologies. A shorter guide can still leave two files to edit.
+
+    C  What runs? Compare cold, repeat and refused operations by provider
+       and path. Count planners, workers, engine calls, subprocesses and
+       file handoffs. A saved engine call can conceal new work per probe.
+       Distinguish source counts from measurements.
+
+    D  Can a bad plan pass or a valid mode fail? Verify the same images,
+       inputs and least privileges through admission and use. Exercise
+       valid, missing, contradictory, malformed and truncated evidence.
+       Only explicit null excuses native capacity. Only a worker-free
+       SECS topology excuses its worker. Refuse before service changes.
+
+    E  What survives interruption? Bound worker and capture resources.
+       Interrupt around consequential effects, lose an acknowledgement
+       and retry. Compare owned resources, identities and outcomes on
+       repeat and rollback. Success with leaked workers or a repeated
+       durable effect fails.
+
+    F  Can an operator diagnose a refusal safely? Inject both a primary
+       and a reporting failure. Check the private cause, affected role,
+       phase, recovery state and next action against public output.
+       Reject lost causes and disclosure of private inputs, secrets or
+       host paths outside the authorized audience.
+
+    Two critics challenged the criteria first. Separate human work
+    from machine work and ordinary costs from recovery. Check affected
+    paths across all seven without requiring unrelated scientific runs.
+    Retain the ban on new commands even for a proposed migration shortcut.
+
+    Six fresh reviewers each own one assessment. They see the source
+    and installed host without prior verdicts or the acceptance target.
+    A 10 demonstrates the simplest sufficient design in scope, 9 leaves
+    minor bounded friction, 7 leaves material avoidable work or limited
+    proof, 5 needs recurring intervention or has a substantial blind
+    spot, 0 defeats the purpose. Require 9.5/10 on every criterion,
+    without rounding or averaging. Record dissent and recheck evidence
+    on changed revisions. Baseline scores grant no implementation credit.
+
+Source baseline, read-only panel
+
+    A  7/10  Applications select source policy. The host binds it to
+       Compose and the SDK adds reader staging and checks capacity.
+       Keep these owners. Two adapters still coordinate the same phases,
+       files and result check. ChefNMR2 already omits this path, so
+       the proposed deletion there saves nothing.
+
+    B  7/10  Even Simply2D asks an author to adapt both a shell callback
+       and a Python dispatcher (examples/enrollment.txt, lines 171-178).
+       All seven have this pair. Preserve real differences, including
+       NMRPeak runner contracts and SECS worker selection. Reject the
+       suggested manifest. It would add another contract.
+
+    C  8/10  The reviewer retained 8 after tracing deployment. On normal
+       qualification host/tools/container_operation.sh implies seven
+       engine calls per logged probe plus two cleanup inventories, before
+       setup, image and volume inspections. Repeat up admits before
+       checking convergence. These are source counts. No new timing
+       trial. The proposed image-id size check deletion affects a
+       different path. Source bounds each direct probe stream at 256 KiB.
+       The installed host lacks that check.
+
+    D  8.5/10  Probes use inspected IDs before mutation. The SDK proves
+       declared allowances fit, without reserving memory. Startup
+       digests exclude worker data managed by model updates. Keep these
+       boundaries. The reviewer found no bypass. Validating contradictory
+       plans still needs fault tests, including a skip beside a plan.
+
+    E  8/10  The same reviewer kept 8 after extending the run ownership
+       review to deployment. tests/repository/test_deployment.py covers
+       lost up and stop acknowledgements and cancellation. No equivalent
+       down case found. Automatic deployment recovery in hub.work._same_retry
+       accepts only up. Test rollback by reapplying old inputs. Check
+       limits per service. Fixed capacity limits do not cover every
+       probe or bound attachment time.
+
+    F  7/10  SDK tests separate operator counts from public evidence.
+       Confirmed host/tools/inference_native.sh retains scratch on failed
+       FIFO setup and labels captured output as capped without indicating
+       actual truncation. This affects captured commands, not the stdio
+       probe attachment. Test a failed diagnostic write during a capacity
+       rejection before claiming the original cause is lost.
+
+    First deletion to investigate
+
+       MolDeTr containers/provider/application.py always selects input-worker.
+       Its adapter, README and tests still allow null to skip the check.
+       SECS legitimately returns null for Hello-only or a mock runner.
+       Check supported image combinations before removing a branch.
+       The host also accepts None in capacity_probe, writing two empty
+       files. Neither current adapter calls that path. Check its contract
+       and callers before counting any saving.
