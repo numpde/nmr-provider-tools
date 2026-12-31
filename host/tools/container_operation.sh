@@ -794,6 +794,51 @@ operation_exit() {
     exit "$status"
 }
 
+operation_container_inventory() {
+    local inventory=$operation_directory/$1 status
+    operation_read 'container inventory' "${engine[@]}" ps --all --quiet --no-trunc --filter "label=$operation_label" \
+        > "$inventory" 2> "$inventory.stderr" || {
+        status=$?
+        printf -v operation_diagnostic '%sCannot list owned containers (status %s). Inspect %q before retrying.\n' \
+            "$operation_diagnostic" "$status" "$inventory.stderr"
+        return "$status"
+    }
+}
+
+operation_pending_containers() {
+    local -n pending_containers=$1
+    local identifier inventory=$operation_directory/containers
+    local -A present=()
+    local -a listed=()
+    mapfile -t listed < "$inventory" || return "$?"
+    if [[ -s $inventory ]]; then
+        cmp -s "$inventory" <(printf '%s\n' "${listed[@]}") || return 2
+    fi
+    for identifier in "${listed[@]}"; do
+        docker_full_container_id "$identifier" || return 2
+        [[ ${operation_removal_state[$identifier]-} == pending && -z ${present[$identifier]-} ]] || return 2
+        present[$identifier]=true
+    done
+    # Delivery can remove its attachments before releasing named volumes.
+    if ! "$ordered_container_retirement"; then
+        pending_containers=("${listed[@]}")
+        return 0
+    fi
+    # A missing borrower in an ordered scope would expose its dependencies.
+    for identifier in "${!operation_removal_state[@]}"; do
+        [[ ${operation_removal_state[$identifier]} == removed || -n ${present[$identifier]-} ]] || return 2
+    done
+    for identifier in "${operation_retire_order[@]}"; do
+        [[ -n $identifier ]] || continue
+        docker_full_container_id "$identifier" || return 2
+        [[ ${operation_removal_state[$identifier]-} != removed ]] || continue
+        [[ -n ${present[$identifier]-} ]] || return 2
+        unset 'present[$identifier]'
+        pending_containers+=("$identifier")
+    done
+    [[ ${#present[@]} == 0 ]]
+}
+
 # Terminal exits ignore signals through final reporting. Between operations
 # remember cancellation until the current result and its cleanup have settled.
 operation_finish() {
@@ -842,66 +887,30 @@ operation_finish() {
         # Only operation_create grants this label. Nested acquisitions own
         # their containers and must prove retirement through the receipts above.
         if "$operation_engine_enabled" && [[ -z $docker_client_directory && $status == 0 ]]; then status=2; fi
-    elif [[ -n $docker_client_directory ]]; then
-        if operation_teardown ps --all --quiet --no-trunc --filter "label=$operation_label" > "$operation_directory/containers"; then
-            mapfile -t identifiers < "$operation_directory/containers"
-            if [[ ${#identifiers[@]} != 0 ]] && ! cmp -s "$operation_directory/containers" <(printf '%s\n' "${identifiers[@]}"); then
-                failed=true
-                identifiers=()
+    elif [[ -z $docker_client_directory ]] || "$create_pending" || "$retain_operation" || "$failed"; then
+        failed=true
+    elif ! operation_container_inventory containers; then
+        failed=true
+    elif ! operation_pending_containers identifiers; then
+        printf -v operation_diagnostic '%sCannot reconcile the Docker inventory with pending creations and their retirement order. Inspect %q and the private CID receipts before retrying.\n' \
+            "$operation_diagnostic" "$operation_directory/containers"
+        failed=true
+    else
+        for identifier in "${identifiers[@]}"; do
+            removal_status=0
+            operation_remove "$identifier" > /dev/null || removal_status=$?
+            if [[ $removal_status != 0 ]]; then
+                if [[ ${operation_removal_state[$identifier]-} != removed ]]; then failed=true; break; fi
+                if [[ $status == 0 ]]; then status=$removal_status; fi
             fi
-            if [[ $ordered_container_retirement == true ]]; then
-                # Refuse all removal if an unverified create may add a borrower,
-                # or if the census contains any container outside the order.
-                local -A ordered=()
-                if "$create_pending" || "$retain_operation"; then failed=true; fi
-                for identifier in "${operation_retire_order[@]}"; do
-                    [[ -z $identifier ]] && continue
-                    if ! docker_full_container_id "$identifier" || [[ -n ${ordered[$identifier]:-} ]]; then
-                        failed=true
-                    else
-                        ordered[$identifier]=expected
-                    fi
-                done
-                for identifier in "${identifiers[@]}"; do
-                    if ! docker_full_container_id "$identifier" ||
-                        [[ ${ordered[$identifier]-} != expected || ${operation_removal_state[$identifier]-} != pending ]]; then
-                        failed=true
-                    else
-                        ordered[$identifier]=present
-                    fi
-                done
-                identifiers=()
-                if ! "$failed"; then
-                    for identifier in "${operation_retire_order[@]}"; do
-                        [[ -n $identifier && ${ordered[$identifier]-} == present ]] || continue
-                        identifiers+=("$identifier")
-                    done
-                fi
-            fi
-            # operation_remove verifies the original CID and label, then checks
-            # absence by ID before permitting the next dependency to retire.
-            for identifier in "${identifiers[@]}"; do
-                if ! docker_full_container_id "$identifier"; then
-                    failed=true
-                    continue
-                fi
-                removal_status=0
-                operation_remove "$identifier" > /dev/null || removal_status=$?
-                if [[ $removal_status != 0 ]]; then
-                    if [[ ${operation_removal_state[$identifier]-} != removed ]]; then failed=true; break; fi
-                    if [[ $status == 0 ]]; then status=$removal_status; fi
-                fi
-            done
-            if operation_teardown ps --all --quiet --no-trunc --filter "label=$operation_label" > "$operation_directory/residue"; then
-                if [[ -s $operation_directory/residue ]]; then failed=true; fi
-            else
-                failed=true
-            fi
-        else
+        done
+        if "$failed" || ! operation_container_inventory residue; then
+            failed=true
+        elif [[ -s $operation_directory/residue ]]; then
+            printf -v operation_diagnostic '%sDocker still lists owned containers. Inspect %q before retrying.\n' \
+                "$operation_diagnostic" "$operation_directory/residue"
             failed=true
         fi
-    else
-        failed=true
     fi
     if ! "$create_pending" && ! "$retain_operation" && ! "$failed"; then
         local alias_index image_identifier image_alias

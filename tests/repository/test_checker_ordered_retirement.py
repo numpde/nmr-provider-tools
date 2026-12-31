@@ -49,7 +49,11 @@ operation_teardown() {
   case "$1" in
     ps)
       if [[ "$*" == *"label="* ]]; then
-        for id in "$gateway" "$worker" "$relay" "$unknown"; do [[ ! -e "$operation_directory/$id" ]] || printf '%s\n' "$id"; done
+        if [[ $RETIREMENT_FAULT == list-failure ]]; then echo private-cause >&2; return 27; fi
+        for id in "$gateway" "$worker" "$relay" "$unknown"; do
+          if [[ $RETIREMENT_FAULT == incomplete && $id == "$relay" ]]; then continue; fi
+          [[ ! -e "$operation_directory/$id" ]] || printf '%s\n' "$id"
+        done
       else
         id=${*: -1}; id=${id#id=}
         [[ ! -e "$operation_directory/$id" ]] || printf '%s\n' "$id"
@@ -62,6 +66,7 @@ operation_teardown() {
       rm -f "$operation_directory/$id" ;;
   esac
 }
+operation_read() { shift 2; operation_teardown "$@"; }
 operation_metadata() {
   local receipt=$1; shift
   if [[ $1 == inspect ]]; then
@@ -78,6 +83,10 @@ operation_call() {
 }
 docker_client_cleanup() { :; }
 touch "$operation_directory/$worker" "$operation_directory/$relay" "$operation_directory/$gateway"
+if [[ $RETIREMENT_FAULT == external-cleanup ]]; then
+  ordered_container_retirement=false
+  rm "$operation_directory/$worker" "$operation_directory/$relay" "$operation_directory/$gateway"
+fi
 if [[ $RETIREMENT_FAULT == reappeared ]]; then operation_removal_state[$relay]=removed; fi
 if [[ $RETIREMENT_FAULT == unexpected ]]; then touch "$operation_directory/$unknown"; fi
 operation_exit "$PRIMARY"
@@ -142,10 +151,27 @@ operation_exit "$PRIMARY"
         self.assertEqual(2, retirement_run.returncode, msg=retirement_run.stderr)
         self.assertEqual(["a", "b"], removal_attempts)
 
+    def test_delivery_can_release_attachments_before_its_named_volumes(self) -> None:
+        """An unordered owner can finish after releasing its own attachments."""
+        (retirement_run, removal_attempts) = self.exercise("external-cleanup")
+
+        self.assertEqual(0, retirement_run.returncode, msg=retirement_run.stderr)
+        self.assertEqual([], removal_attempts)
+
+    def test_inventory_failure_keeps_private_cause_off_the_terminal(self) -> None:
+        """Report how to find the failed inventory without echoing Docker stderr."""
+        (retirement_run, removal_attempts) = self.exercise("list-failure")
+
+        self.assertEqual(2, retirement_run.returncode, msg=retirement_run.stderr)
+        self.assertEqual([], removal_attempts)
+        self.assertIn("status 27", retirement_run.stderr)
+        self.assertIn("containers.stderr", retirement_run.stderr)
+        self.assertNotIn("private-cause", retirement_run.stderr)
+
     def test_ambiguous_container_inventory_preserves_everything(self) -> None:
         """Validate the entire inventory before issuing the first removal."""
 
-        for retirement_fault in ("unexpected", "pending", "reappeared"):
+        for retirement_fault in ("unexpected", "pending", "reappeared", "incomplete"):
             with self.subTest(retirement_fault=retirement_fault):
                 (retirement_run, removal_attempts) = self.exercise(retirement_fault)
 
