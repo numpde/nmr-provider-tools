@@ -88,7 +88,12 @@ package_worker() {
         operation_call --controller --acquisition-receipt "$package_run/logs/$label.retired" 'package acquisition' untimed stdio \
             bash "$package_tools/acquire.sh" "$NMR_SELECTED_DOCKER_ENDPOINT" "$image" "$package_route" \
             --retired-receipt "$package_run/logs/$label.retired" "${grants[@]}" --entrypoint python -- "$@" \
-            > "$package_run/logs/$label.json" 2> "$package_run/logs/$label.log"
+            > "$package_run/logs/$label.json" 2> "$package_run/logs/$label.log" || {
+            local status=$?
+            printf -v operation_diagnostic '%sPackage acquisition failed at %q with status %s. Inspect logs/%s.log for the cause.\n' \
+                "$operation_diagnostic" "$label" "$status" "$label"
+            return "$status"
+        }
     else
         operation_run untimed --pull never --network none --user "$package_user" "${grants[@]}" \
             --entrypoint python "$image" "$@" \
@@ -136,11 +141,7 @@ package_acquire_os() {
     [[ -e $package_stage/os-pool.txt ]] || return 0
     package_project os-missing "$package_run"
     [[ -e $package_stage/missing.json ]] || return 0
-    package_worker online "$package_base" false os-packages -B /stage/hub/hub/image_build.py os-download || {
-        local status=$?
-        operation_diagnostic+=$'Debian download failed. See logs/os-packages.log in the operation record for the archive and cause.\n'
-        return "$status"
-    }
+    package_worker online "$package_base" false os-packages -B /stage/hub/hub/image_build.py os-download || return "$?"
     # Verify worker output independently and atomically publish immutable blobs.
     operation_call --controller 'OS package cache publication' untimed stdio \
         bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
