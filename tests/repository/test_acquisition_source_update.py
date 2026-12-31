@@ -1820,43 +1820,70 @@ class VerifiedPublicArtifactTests(unittest.TestCase):
 
         self.assertEqual(self.payload, target.read_bytes())
 
-    def test_cached_fifo_refuses_with_a_bounded_subprocess(self):
-        os.mkfifo(self.pool / self.name)
-        program = "import pathlib,runpy,sys; module=runpy.run_path(sys.argv[1]); module['fetch_verified_artifact'](pathlib.Path(sys.argv[2]),sys.argv[3],sys.argv[4],sys.argv[5])"
+    def _run_standalone_adapter(self) -> subprocess.CompletedProcess[str]:
+        """Run the captured script as ChefNMR2 does, outside the installed package."""
+        copied_adapter = self.pool / "public_release.py"
+        declaration_path = self.pool / "source.json"
 
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                "-c",
-                program,
-                public_release.__file__,
-                str(self.pool),
-                self.url,
-                self.name,
-                self.digest,
-            ],
+        shutil.copyfile(public_release.__file__, copied_adapter)
+        declaration_path.write_text(json.dumps({"url": self.url, "name": self.name, "sha256": self.digest}))
+
+        return subprocess.run(
+            [sys.executable, "-I", "-S", str(copied_adapter), "--declaration", str(declaration_path), "--pool", str(self.pool)],
             capture_output=True,
             text=True,
             timeout=5,
+            check=False,
         )
 
-        self.assertNotEqual(0, result.returncode)
-        self.assertIn("not a regular file", result.stderr)
+    def test_cached_fifo_refuses_with_a_bounded_subprocess(self):
+        os.mkfifo(self.pool / self.name)
+        cache_refusal = self._run_standalone_adapter()
 
-    def test_cli_selects_exact_declaration_and_pool(self):
-        declaration = self.pool / "artifact.json"
+        self.assertNotEqual(0, cache_refusal.returncode)
+        self.assertIn("not a regular file", cache_refusal.stderr)
 
-        declaration.write_text(json.dumps({"url": self.url, "name": self.name, "sha256": self.digest}))
+    def test_publisher_verifies_worker_output_without_network_access(self) -> None:
+        """Neither an untrusted file nor an indirect reference can enter the pool."""
+        worker_scratch = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        downloaded = worker_scratch / self.name
+        published_tool = self.pool / self.name
+        tool_release = {"name": self.name, "url": self.url, "sha256": self.digest}
 
-        with (
-            patch.object(
-                sys,
-                "argv",
-                ["public_release.py", "--declaration", str(declaration), "--pool", str(self.pool)]
-            ),
-            patch.object(public_release, "fetch_verified_artifact") as fetch,
-        ):
-            public_release.main()
+        with patch.object(public_release.urllib.request, "build_opener", side_effect=AssertionError("host network")):
+            downloaded.write_bytes(b"corrupt worker output")
 
-        fetch.assert_called_once_with(self.pool, self.url, self.name, self.digest)
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                public_release.publish_download(tool_release, artifact_pool=self.pool, worker_scratch=worker_scratch)
+
+            self.assertFalse(list(self.pool.iterdir()))
+            downloaded.unlink()
+            link_target = worker_scratch / "link_target"
+
+            link_target.write_bytes(self.payload)
+            downloaded.symlink_to(link_target)
+
+            with self.assertRaises(OSError):
+                public_release.publish_download(tool_release, artifact_pool=self.pool, worker_scratch=worker_scratch)
+
+            self.assertFalse(list(self.pool.iterdir()))
+            downloaded.unlink()
+            downloaded.write_bytes(self.payload)
+            public_release.publish_download(tool_release, artifact_pool=self.pool, worker_scratch=worker_scratch)
+            self.assertEqual(self.payload, published_tool.read_bytes())
+            self.assertFalse(downloaded.exists())
+
+    def test_standalone_adapter_rejects_unverified_consumer_cache(self) -> None:
+        """ChefNMR2 runs a captured copy in an otherwise empty worker directory."""
+        cached_source = self.pool / self.name
+
+        cached_source.write_bytes(b"unexpected archive")
+        cache_refusal = self._run_standalone_adapter()
+
+        self.assertNotEqual(0, cache_refusal.returncode)
+        self.assertIn("different SHA-256", cache_refusal.stderr)
+        self.assertEqual(b"unexpected archive", cached_source.read_bytes())
+        cached_source.write_bytes(self.payload)
+        verification = self._run_standalone_adapter()
+
+        self.assertEqual(0, verification.returncode, verification.stderr)

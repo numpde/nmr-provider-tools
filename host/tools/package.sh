@@ -150,15 +150,24 @@ package_install() {
     package_project os-capture "$package_run"
 }
 
-package_acquire_os() {
-    [[ -e $package_stage/os-pool.txt ]] || return 0
-    package_project os-missing "$package_run"
+package_acquire_missing() {
+    local kind=$1 label=$1 status
+    if [[ $kind == os ]]; then
+        label=os-packages
+        [[ -e $package_stage/os-pool.txt ]] || return 0
+        package_project os-missing "$package_run" || return "$?"
+    fi
     [[ -e $package_stage/missing.json ]] || return 0
-    package_worker online "$package_base" false os-packages -B /stage/hub/hub/image_build.py os-download || return "$?"
-    # Verify worker output independently and atomically publish immutable blobs.
-    operation_call --controller 'OS package cache publication' untimed stdio \
+    package_worker online "$package_base" false "$label" -B /stage/hub/hub/image_build.py "$kind-download" || return "$?"
+    # Only the host can publish, after the routed worker retires.
+    operation_call --controller 'package cache publication' untimed stdio \
         bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
-        python3 -I -S -B "$package_tools/../hub/image_build.py" os-publish "$package_run"
+        python3 -I -S -B "$package_tools/../hub/image_build.py" "$kind-publish" "$package_run" \
+        2>> "$package_run/logs/$label.log" || {
+        status=$?
+        operation_diagnostic+="Cannot publish $label to WHEELHOUSE. See logs/$label.log for the cause."$'\n'
+        return "$status"
+    }
 }
 
 package_resolver() {
@@ -221,10 +230,7 @@ package_main() {
     fi
     package_begin "$package_action" "$checkout_root" "$engine_endpoint" "$wheel_pool" "${selection_arguments[@]}"
     case $package_action in
-        tool)
-            [[ -e $package_stage/missing.json ]] || return 0
-            package_worker online "$package_base" true tool -B /stage/hub/acquisition_tool/adapters/public_release.py --declaration /stage/tool.json --pool /pool
-            ;;
+        tool) package_acquire_missing tool ;;
         apply)
             if [[ $stage_supplied == false ]]; then
                 local -a compatible_stages=()
@@ -269,12 +275,12 @@ package_main() {
             done
             ;;
         acquire-debian)
-            package_acquire_os
+            package_acquire_missing os
             package_project os-check "$package_run"
             ;;
         acquire|check)
             if [[ $package_action == acquire && $package_route != none ]]; then
-                package_acquire_os
+                package_acquire_missing os
                 package_worker online "$package_base" true acquire -B /stage/wheelhouse.pyz acquire --lock /stage/wheelhouse.lock --pool /pool
             elif [[ -e $package_stage/os-pool.txt ]]; then
                 package_project os-check "$package_run"

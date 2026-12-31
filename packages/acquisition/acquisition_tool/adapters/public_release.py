@@ -1,7 +1,7 @@
 """Download public HTTPS artifacts without a Git or GitHub CLI identity."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 import fcntl
 from email.message import Message
 import hashlib
@@ -236,52 +236,92 @@ def cached_artifact(cached_path: pathlib.Path, *, artifact_url: str, expected_sh
 
         cached_sha256 = _copy_artifact(cached_file)
 
-    if cached_sha256 != expected_sha256:
-        raise ValueError(
-            f"Cannot use cached artifact: {cached_path.name=} has a different SHA-256. "
-            f"{cached_sha256=} should match {expected_sha256=}"
-        )
-
+    _check_digest(artifact_name=cached_path.name, observed_sha256=cached_sha256, expected_sha256=expected_sha256)
     logging.info("Verified cached %s", cached_path.name)
 
     return True
 
 
+def _check_digest(*, artifact_name: str, observed_sha256: str, expected_sha256: str) -> None:
+    """Reject bad bytes even when another caller publishes a valid file meanwhile."""
+
+    if not (observed_sha256 == expected_sha256):
+        raise ValueError(f"{artifact_name=} has a different SHA-256. {observed_sha256=} should match {expected_sha256=}")
+
+
 def fetch_verified_artifact(pool: pathlib.Path, url: str, name: str, sha256: str) -> None:
-    """Recheck the shared pool before downloading and atomically publishing a small artifact."""
+    """Fetch and publish directly for callers that own their pool."""
 
-    destination = artifact_path(pool, name)
+    _publish(
+        artifact_path(pool, name),
+        artifact_url=url,
+        expected_sha256=sha256,
+        open_source=lambda: open_https(url, timeout=120),
+    )
 
-    if cached_artifact(destination, artifact_url=url, expected_sha256=sha256):
+
+def download_missing(tool_release: dict[str, str], *, artifact_pool: pathlib.Path, worker_scratch: pathlib.Path) -> None:
+    """Recheck the read-only pool before writing to private scratch."""
+    cached_path = artifact_path(artifact_pool, tool_release["name"])
+    artifact_url = tool_release["url"]
+    expected_sha256 = tool_release["sha256"]
+
+    if cached_artifact(cached_path, artifact_url=artifact_url, expected_sha256=expected_sha256):
         return
 
-    opener = urllib.request.build_opener(_HttpsRedirects())
+    with open_https(artifact_url, timeout=120) as response, (worker_scratch / cached_path.name).open("xb") as download:
+        downloaded_sha256 = _copy_artifact(response, download)
 
-    with tempfile.NamedTemporaryFile(dir=pool, prefix=".artifact-", delete=False) as output:
-        temporary = pathlib.Path(output.name)
+    _check_digest(artifact_name=cached_path.name, observed_sha256=downloaded_sha256, expected_sha256=expected_sha256)
+
+
+def publish_download(tool_release: dict[str, str], *, artifact_pool: pathlib.Path, worker_scratch: pathlib.Path) -> None:
+    """Publish a verified copy of regular scratch bytes after worker retirement."""
+    cached_path = artifact_path(artifact_pool, tool_release["name"])
+    downloaded_path = worker_scratch / cached_path.name
+
+    _publish(
+        cached_path,
+        artifact_url=tool_release["url"],
+        expected_sha256=tool_release["sha256"],
+        open_source=lambda: _transfer_file(downloaded_path, os.O_RDONLY),
+    )
+
+    downloaded_path.unlink(missing_ok=True)
+
+
+def _publish(
+    cached_path: pathlib.Path,
+    *,
+    artifact_url: str,
+    expected_sha256: str,
+    open_source: Callable[[], AbstractContextManager[BinaryIO]],
+) -> None:
+    """Accept an existing verified winner without opening the source."""
+
+    if cached_artifact(cached_path, artifact_url=artifact_url, expected_sha256=expected_sha256):
+        return
+
+    with tempfile.NamedTemporaryFile(dir=cached_path.parent, prefix=".artifact-", delete=False) as staging_file:
+        temporary = pathlib.Path(staging_file.name)
 
         try:
-            logging.info("Downloading %s", name)
+            with open_source() as artifact_stream:
+                staged_sha256 = _copy_artifact(artifact_stream, staging_file)
 
-            with opener.open(url, timeout=120) as response:
-                downloaded_digest = _copy_artifact(response, output)
-
-            output.close()
-
-            if downloaded_digest != sha256:
-                raise ValueError(f"Cannot publish downloaded artifact: {name=} has a different SHA-256")
-
+            staging_file.close()
+            _check_digest(artifact_name=cached_path.name, observed_sha256=staged_sha256, expected_sha256=expected_sha256)
             temporary.chmod(0o644)
 
             try:
-                os.link(temporary, destination, follow_symlinks=False)
+                os.link(temporary, cached_path, follow_symlinks=False)
             except FileExistsError:
-                if not cached_artifact(destination, artifact_url=url, expected_sha256=sha256):
+                if not cached_artifact(cached_path, artifact_url=artifact_url, expected_sha256=expected_sha256):
                     raise
 
                 return
 
-            logging.info("Downloaded and verified %s", name)
+            logging.info("Published verified %s", cached_path.name)
         finally:
             temporary.unlink(missing_ok=True)
 

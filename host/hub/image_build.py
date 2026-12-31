@@ -40,6 +40,8 @@ from hub.work import (
     write_record,
 )
 
+from acquisition_tool.adapters import public_release
+
 from acquisition_tool.context import (
     materialize_git,
     materialize_gitlink,
@@ -2139,6 +2141,20 @@ def main(phase_arguments: list[str]) -> None:
             complete_environment.installation_layers(Path(operation_directory))
         case ['os-lock']:
             debian.resolve(Path('/stage'), Path('/scratch/os-packages.lock'))
+        case ['tool-download']:
+            public_release.download_missing(
+                read_record(Path('/stage/tool.json')),
+                artifact_pool=Path('/pool'),
+                worker_scratch=Path('/scratch'),
+            )
+        case ['tool-publish', operation_directory]:
+            captured_inputs = Path(operation_directory) / 'inputs'
+
+            public_release.publish_download(
+                read_record(captured_inputs / 'tool.json'),
+                artifact_pool=Path(read_record(captured_inputs / 'request.json')['wheelhouse']),
+                worker_scratch=captured_inputs / 'scratch',
+            )
         case ['os-download']:
             debian.download(Path('/stage'), Path('/scratch'))
         case ['os-publish', operation_directory]:

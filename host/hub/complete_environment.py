@@ -338,6 +338,7 @@ def _capture_package_workers(
 
     if package_action == 'tool':
         if not public_release.cached_artifact(tool_path, artifact_url=tool_release['url'], expected_sha256=tool_release['sha256']):
+            (captured_inputs / 'scratch').mkdir(mode=0o700)
             write_record(captured_inputs / 'missing.json', [tool_path.name])
 
         return
