@@ -94,6 +94,10 @@ package_worker() {
         grants+=(--mount "type=bind,src=$package_stage/scratch,dst=/scratch" --env UV_CACHE_DIR=/scratch)
     fi
     if [[ $mode == online ]]; then
+        if [[ $package_route == none ]]; then
+            operation_diagnostic+=$'No network route selected. See inputs/missing.json for missing artifacts and retry with NETWORK_INTERFACE=<device>.\n'
+            return 2
+        fi
         operation_call --controller --acquisition-receipt "$package_run/logs/$label.retired" 'package acquisition' untimed stdio \
             bash "$package_tools/acquire.sh" "$NMR_SELECTED_DOCKER_ENDPOINT" "$image" "$package_route" \
             --retired-receipt "$package_run/logs/$label.retired" "${grants[@]}" --entrypoint python -- "$@" \

@@ -99,7 +99,7 @@ packages/tool packages/prepare packages/lock packages/stage packages/apply packa
 	profile=$$(choose PROFILE "$$profiles"); wheel_pool=-; \
 	if [[ $$package_action == build ]]; then needs_pool=$$($(provider_query) package-required "$$profile" <<< "$$declaration"); fi; \
 	if [[ $$package_action != apply && $$needs_pool == true ]]; then wheel_pool=$$(choose WHEELHOUSE); fi; \
-	if [[ $$package_action == acquire && $$NETWORK_INTERFACE_INPUT_ORIGIN != 'command line' && ! -t 0 ]]; then route=none; \
+	if [[ $$package_action =~ ^(tool|acquire|acquire-debian)$$ && $$NETWORK_INTERFACE_INPUT_ORIGIN != 'command line' && ! -t 0 ]]; then route=none; \
 	else case $$package_action in tool|prepare|lock|stage|acquire|acquire-debian) route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN");; esac; fi; \
 	if [[ $$package_action == apply && " $$REPRO_EXPLICIT_INPUTS " == *' STAGE '* ]]; then package_options+=(--stage "$$REPRO_STAGE"); fi; \
 	if [[ " $$REPRO_EXPLICIT_INPUTS " == *' UPGRADE_PACKAGE '* ]]; then package_options+=(--upgrade-package "$$(choose UPGRADE_PACKAGE)"); fi; \

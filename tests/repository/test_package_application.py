@@ -9,9 +9,13 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 from tools.container_guard import require_container
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 require_container()
 
@@ -166,10 +170,9 @@ exec bash -c 'pwd -P'
         operation: str,
         profile: str = 'alias',
         declaration: dict | None = None,
-        engine: str | None = None,
-        wheel_pool: Path | None = None,
+        engine: str | None = None
     ) -> Path:
-        """Only tool acquisition needs a pool. Lock selection runs without one."""
+        """Capture only real intent with deliberately absent workers and wheel pool."""
 
         operation_run = work.allocate_run(
             self.checkout_root,
@@ -183,8 +186,8 @@ exec bash -c 'pwd -P'
         complete_environment.capture_package(
             repository_root=self.checkout_root,
             operation_run=operation_run,
-            wheel_pool=wheel_pool or (self.checkout_root / 'nonexistent-pool'),
-            package_action='tool' if operation == 'tool' else 'apply',
+            wheel_pool=self.checkout_root / 'nonexistent-pool',
+            package_action='apply',
             selection_arguments=['--profile', profile],
         )
 
@@ -272,10 +275,12 @@ exec bash -c 'pwd -P'
 
     def test_only_a_missing_tool_requires_acquisition(self) -> None:
         """A corrupt cache must stop before any worker receives write access."""
-        wheel_pool = self.checkout_root / 'pool'
-        cached_tool = wheel_pool / 'wheelhouse.pyz'
+        self.base_reference = 'sha256:' + 'c' * 64
 
-        wheel_pool.mkdir()
+        (_, run_make) = self.package_commands()
+        wheel_pool = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cached_tool = wheel_pool / 'wheelhouse.pyz'
+        tool_arguments = ('packages/tool', f'WHEELHOUSE={wheel_pool}')
 
         (self.checkout_root / 'builds').mkdir()
 
@@ -284,20 +289,25 @@ exec bash -c 'pwd -P'
             {'name': cached_tool.name, 'url': 'https://example.invalid/tool', 'sha256': hashlib.sha256(b'pinned').hexdigest()},
         )
 
-        with patch.object(image_identity, 'acquired_image', return_value='sha256:' + 'c' * 64):
-            cold_run = self.capture(operation='tool', wheel_pool=wheel_pool)
+        missing_tool = run_make(*tool_arguments)
 
-            self.assertEqual([cached_tool.name], work.read_record(cold_run / 'inputs/missing.json'))
-            cached_tool.write_bytes(b'pinned')
-            warm_run = self.capture(operation='tool', wheel_pool=wheel_pool)
+        self.assertNotEqual(0, missing_tool.returncode)
+        self.assertIn('NETWORK_INTERFACE', missing_tool.stderr)
+        failed_run = next((self.checkout_root / 'tmp').glob('*_tool.failed'))
 
-            self.assertFalse((warm_run / 'inputs/missing.json').exists())
-            cached_tool.write_bytes(b'unexpected')
+        self.assertEqual([cached_tool.name], work.read_record(failed_run / 'inputs/missing.json'))
+        cached_tool.write_bytes(b'pinned')
+        verified_tool = run_make(*tool_arguments)
 
-            with self.assertRaisesRegex(ValueError, 'SHA-256'):
-                self.capture(operation='tool', wheel_pool=wheel_pool)
+        self.assertEqual(0, verified_tool.returncode, verified_tool.stderr)
+        cached_tool.write_bytes(b'unexpected')
+        corrupt_tool = run_make(*tool_arguments)
 
-            self.assertEqual(b'unexpected', cached_tool.read_bytes())
+        self.assertNotEqual(0, corrupt_tool.returncode)
+        self.assertIn('logs/tool.log', corrupt_tool.stderr)
+        self.assertNotIn('Traceback', corrupt_tool.stderr)
+        self.assertEqual(b'unexpected', cached_tool.read_bytes())
+        self.assertFalse(list((self.checkout_root / 'tmp').glob('*_tool.in-progress')))
 
     def test_test_environment_capture_keeps_os_inputs_without_requiring_a_resolver(self) -> None:
         """The test owner materializes images after its shared check capture."""
@@ -537,8 +547,8 @@ exec bash -c 'pwd -P'
 
                 self.assertEqual(b'previous reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
 
-    def test_real_apply_owner_automatically_selects_one_stage_without_a_pool_or_images(self) -> None:
-        """The actual shared CLI requires no package runtime for an exact file apply."""
+    def package_commands(self) -> tuple[Path, Callable[..., subprocess.CompletedProcess[str]]]:
+        """Run installed package recipes with a local engine that refuses worker launches."""
         hub_environment = issued_hub(self, self.checkout_root)
 
         work.write_record(
@@ -564,7 +574,6 @@ exec bash -c 'pwd -P'
             },
         )
 
-        selected_stage = self.stage()
         owner_root = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'owner'
 
         shutil.copytree(hub_environment['HUB_RELEASE_ROOT'], owner_root)
@@ -590,43 +599,13 @@ from pathlib import Path
 arguments=sys.argv[1:]
 if arguments[0]=='compose':
     print(Path(arguments[arguments.index('-f')+1]).read_text())
+elif arguments[:2]==['image','inspect'] and arguments[-1]=='sha256:'+'c'*64:
+    print(json.dumps({'id':arguments[-1],'os':'linux','architecture':'amd64'}))
 elif arguments[0]=='ps':
     pass
 else:
     raise SystemExit('Unexpected execution prerequisite: '+repr(arguments))
 ''')
-
-        program = r'''set -euo pipefail
-git() { printf '%s\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; }
-export -f git
-exec bash "$1/tools/package.sh" "$2" unix:///fixture.sock apply - none --profile alias
-'''
-
-        applied = (
-            subprocess.run(  # ruffer: ignore[ruff-S603] -- Actual owner with only the engine process port replaced.
-                ['/bin/bash', '-c', program, 'package-apply-fixture', str(owner_root), str(self.checkout_root)],
-                env=os.environ
-                | hub_environment
-                | {
-                    'PROOF_CLIENT': str(owner_root / 'client'),
-                    'PROOF_PYTHON': sys.executable,
-                    'PROOF_ENGINE': str(fake_engine),
-                },
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=30,
-            )
-        )
-
-        self.assertEqual(0, applied.returncode, applied.stderr)
-        self.assertIn(selected_stage, applied.stdout)
-        self.assertEqual(b'new reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
-        apply_run = next((self.checkout_root / 'tmp').glob('*_lock-apply'))
-        result = work.read_record(apply_run / 'result.json')
-
-        self.assertEqual('success', result['outcome'])
-        self.assertEqual(selected_stage, result['source_run'])
 
         makefile = self.checkout_root / 'Makefile'
 
@@ -674,6 +653,12 @@ exec make --no-print-directory -C "$@"
                 timeout=30,
             )
 
+        return (owner_root, run_make)
+
+    def test_build_asks_for_a_pool_only_for_python_profiles(self) -> None:
+        """Only the chosen build target can require a Python wheel pool."""
+        (owner_root, run_make) = self.package_commands()
+
         (owner_root / 'tools/image_build.sh').write_text('printf "%s\\n" "$4"\n')
 
         for (build_result, expected_pool) in (
@@ -691,6 +676,21 @@ exec make --no-print-directory -C "$@"
         ):
             self.assertNotEqual(0, rejected_build.returncode)
             self.assertIn(message, rejected_build.stderr)
+
+    def test_real_apply_owner_automatically_selects_one_stage_without_a_pool_or_images(self) -> None:
+        """The actual shared CLI requires no package runtime for an exact file apply."""
+        (_, run_make) = self.package_commands()
+        selected_stage = self.stage()
+        applied = run_make()
+
+        self.assertEqual(0, applied.returncode, applied.stderr)
+        self.assertIn(selected_stage, applied.stdout)
+        self.assertEqual(b'new reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
+        apply_run = next((self.checkout_root / 'tmp').glob('*_lock-apply'))
+        result = work.read_record(apply_run / 'result.json')
+
+        self.assertEqual('success', result['outcome'])
+        self.assertEqual(selected_stage, result['source_run'])
 
         repeated = run_make()
 
@@ -725,6 +725,9 @@ exec make --no-print-directory -C "$@"
         self.assertIn('declares no x-package environment', no_environment.stderr)
         self.assertEqual(b'first pending bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
 
+    def test_receipt_failure_after_replacement_retries_without_rewriting_the_lock(self) -> None:
+        """The next invocation observes the published bytes even if result recording failed."""
+        (owner_root, run_make) = self.package_commands()
         recovery_stage = self.stage(b'recovered reviewed bytes')
         projection_path = owner_root / 'hub/complete_environment.py'
 
@@ -749,16 +752,10 @@ sys.modules[__name__]=projection
         self.assertIn('injected failure after lock replacement', failed_receipt.stderr)
         self.assertEqual(b'recovered reviewed bytes', (self.checkout_root / 'wheelhouse.lock').read_bytes())
 
-        failed_run = next(
-            candidate
-            for candidate in (self.checkout_root / 'tmp').glob('*_lock-apply.failed')
-            if
-            (candidate / 'inputs/selected-run.json').exists() and
-            (work.read_record(candidate / 'inputs/selected-run.json')['requested_run'] == recovery_stage)
-        )
-
+        (failed_run,) = (self.checkout_root / 'tmp').glob('*_lock-apply.failed')
         observed_result = work.read_record(failed_run / 'result.json')
 
+        self.assertEqual(recovery_stage, work.read_record(failed_run / 'inputs/selected-run.json')['requested_run'])
         self.assertEqual('failure', observed_result['outcome'])
         self.assertEqual(observed_result['selected_sha256'], observed_result['observed_sha256'])
         self.assertFalse(list((self.checkout_root / 'tmp').glob('*_lock-apply.in-progress')))
