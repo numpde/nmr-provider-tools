@@ -876,6 +876,7 @@ operation_run untimed --network none fixture-image
             staged_source_path.parent.mkdir(parents=True, exist_ok=True)
             staged_source_path.write_bytes((ROOT / source_name).read_bytes())
 
+        (source / "requirements/container-tools.json").write_bytes((ROOT / "requirements/container-tools.json").read_bytes())
         installer = json.loads((source / "requirements/installer-release.json").read_text())
         payload = b"qualified installer fixture"
 

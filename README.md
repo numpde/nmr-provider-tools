@@ -858,14 +858,13 @@ operation retains its own admitted dependency before engine execution.
 
 The native supervisor and Docker client are maintained and fault-tested in
 `container-tools`. This checkout carries both scripts verbatim for offline use.
-To adopt a tested commit, extract `tools/inference_native.sh` and
-`tools/docker_client.sh` into `host/` with `git archive`. In `container-tools`,
-derive each expected hash with `git show "$commit:$path" | sha256sum` under
-Bash with `pipefail` enabled. Hashing the destination could admit a local edit.
-Update the source link and both hashes in
-`packages/acquisition/build/build_acquisition_bundle.py`, then run the
-repository checks. The builder checks the bytes it actually packages.
-Commit the pair and pins together so a single revert rolls back adoption.
+To adopt a tested commit, run
+`bash operations/release/adopt-container-tools.sh ../container-tools COMMIT`.
+It reads the committed blobs, protects local edits and writes
+`requirements/container-tools.json` with the revision and both hashes.
+Repeat the same command after interruption. The builder verifies the bytes
+it packages. Run the repository checks and
+commit the scripts and pin together so one revert rolls back adoption.
 Providers receive changes through the ordinary host release and pin update.
 
 Public Make targets remain the supported interface. The separation applies to
