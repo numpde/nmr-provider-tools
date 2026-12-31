@@ -3208,3 +3208,35 @@ Installation, retirement and offline adoption, December 31
     needed an acquisition-bootstrap build. Built it offline and retired
     it after the test. Final container IDs and image inventories matched
     both initial inventories. No deployment.
+
+Image retirement, January 1
+
+    0737b8ad removes one Python phase and 37 lines including tests.
+    Admit claims once, filter once, reopen records under lock for writes.
+    Keep automatic retries. A borrow or a foreign alias can change after
+    a test. Neither of the two repeatedly inspected IDs was safe to delete.
+
+    Five interleaved local replays of 3,309 retained runs against saved
+    Docker observations, two IDs inspected, no eligible removals.
+    Request opens fell from 9,927 to 3,309. Median time fell from 1.43
+    to 0.74 seconds excluding Docker. Claims plus filtered ownership
+    used 5,730 bytes versus 4,974 for the old ownership record.
+    With 3,309 synthetic owners and 64 targets, rebuilding claims per
+    check read 506,277 bytes each. Filtering once reduced this to 41,328
+    versus 41,356 originally. Live checks and removal without force remain
+    separate Docker operations. Another checkout can still race them.
+
+    Independent review out of ten, simplicity / recurring cost / safety
+    Grouped claims 7 / 8 / 8. Per-check merge 7 / 6 / 8.
+    Filter once 7.5 / 8 / 8.5. Tradeoffs include sorting runs and keeping
+    both run claims and eligible aliases. The cost reviewer conflated
+    the two-ID replay with the synthetic workload. Timings above use the
+    replay logs. Neither experiment measures an end-to-end Docker speedup.
+
+    Matched 640 eligibility and 1,280 retirement decisions against e30fc15f.
+    Ruffer counted 585 findings before and after across six paths. Kept
+    two fixture joins flagged by FLY002 to show one image ID per line.
+    Private offline install matched all four changed host files. All 751
+    repository tests and five archive checks passed. Docker identity
+    checks released 11 aliases. Both local engines ended with the same
+    container IDs and image inventories. No release or provider update.
