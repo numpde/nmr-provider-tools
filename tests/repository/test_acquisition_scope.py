@@ -57,7 +57,7 @@ source "$ACQUISITION_SOURCE_ROOT/acquisition_tool/owner.sh"
             'PATH': f'{binary}:{os.environ["PATH"]}',
             'ENGINE_STATE': str(root),
             'IDENTITY_RECEIPT': 'exact',
-            'IDENTITY_OUTPUT': '17 19 23 29\n',
+            'IDENTITY_OUTPUT': '17 19\n',
             'IDENTITY_STATUS': '0',
             'IDENTITY_DIAGNOSTIC': '',
             'ACQUISITION_SOURCE_ROOT': str(self.stage_acquisition_source(directory=root)),
@@ -81,6 +81,36 @@ source "$ACQUISITION_SOURCE_ROOT/acquisition_tool/owner.sh"
 
         return (mapping_process.returncode, stdout, stderr, root)
 
+    @staticmethod
+    def _owner_projection(engine_endpoint: str, *, host_uid: int, host_gid: int) -> list[str]:
+        return [
+            '--endpoint',
+            engine_endpoint,
+            '--image',
+            'fixture:identity',
+            '--interpreter',
+            '/usr/local/bin/python3',
+            '--user-uid',
+            '0',
+            '--user-gid',
+            '0',
+            '--memory-bytes',
+            '67108864',
+            '--pids-limit',
+            '16',
+            '--nano-cpus',
+            '1000000000',
+            '--map',
+            'uid',
+            'inverse',
+            str(host_uid),
+            '--map',
+            'gid',
+            'inverse',
+            str(host_gid),
+            '--retired-receipt',
+        ]
+
     def test_mapping_uses_native_or_explicit_host_owner_pair(self):
         (status, stdout, stderr, root) = self.run_mapping(
             r'''
@@ -96,28 +126,20 @@ printf '%s %s\n' "$uid" "$gid"
         self.assertEqual(0, status, msg=stderr)
 
         self.assertEqual(
-            (b'17 19\n'
-                b'17 19\n'),
+            b'17 19\n' * 2,
             stdout,
         )
 
         self.assertEqual(
-            [
-                'unix:///selected.sock',
-                'fixture:identity',
-                str(os.geteuid()),
-                str(os.getegid()),
-                'unix:///selected.sock',
-                'fixture:identity',
-                '1007',
-                '2009',
-            ],
+            self._owner_projection('unix:///selected.sock', host_uid=os.geteuid(), host_gid=os.getegid()) +
+            self._owner_projection('unix:///selected.sock', host_uid=1007, host_gid=2009),
             (root / 'identity-arguments').read_text().splitlines(),
         )
 
     def test_generalized_projection_preserves_order_policy_and_retirement(self):
         (status, stdout, stderr, root) = self.run_mapping(
             r'''
+export IDENTITY_OUTPUT=$'17 19 23 29\n'
 values=(unchanged)
 acquisition_project_ids values 4 unix:///selected.sock fixture:identity "$ENGINE_STATE/retired" \
     --interpreter /usr/local/bin/python3 --user-uid 0 --user-gid 0 --userns host \
@@ -130,7 +152,7 @@ printf '%s\n' "${values[*]}"
         self.assertEqual(0, status, msg=stderr)
         self.assertEqual(b'17 19 23 29\n', stdout)
         self.assertEqual('retired\n', (root / 'retired').read_text())
-        arguments = (root / 'identity-projection-arguments').read_text().splitlines()
+        arguments = (root / 'identity-arguments').read_text().splitlines()
 
         self.assertEqual(
             [
@@ -170,7 +192,7 @@ printf '%s\n' "${values[*]}"
                 '0',
                 '--retired-receipt',
             ],
-            arguments[:-1],
+            arguments,
         )
 
     def test_generalized_projection_rejects_malformed_output_without_replacing_values(self):
@@ -221,7 +243,7 @@ printf '%s %s\n' "$status" "${values[*]}"
                 self.assertEqual(2, status, msg=stderr)
                 self.assertEqual(b'', stdout)
                 self.assertIn(b'reserved', stderr)
-                self.assertFalse((root / 'identity-projection-arguments').exists())
+                self.assertFalse((root / 'identity-arguments').exists())
 
     def test_generalized_projection_requires_success_and_exact_retirement(self):
         for (receipt, identity_probe_status, expected_exit_status) in (
@@ -296,16 +318,8 @@ printf '%s %s\n' "$uid" "$gid"
         self.assertEqual(b'17 19\n', stdout)
 
         self.assertEqual(
-            [
-                'unix:///scope.sock',
-                'fixture:identity',
-                '1007',
-                '2009',
-                'unix:///standalone-b.sock',
-                'fixture:identity',
-                '1007',
-                '2009',
-            ],
+            self._owner_projection('unix:///scope.sock', host_uid=1007, host_gid=2009) +
+            self._owner_projection('unix:///standalone-b.sock', host_uid=1007, host_gid=2009),
             (root / 'identity-arguments').read_text().splitlines(),
         )
 

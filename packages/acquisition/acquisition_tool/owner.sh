@@ -52,7 +52,9 @@ acquisition_project_ids() {
     _acq_project_directory=$(umask 077; mktemp -d /tmp/acquisition-map.XXXXXXXX) || return 2
     if controller_native 'acquisition identity probe' untimed stdio bash -eu -c '
         output=$1; shift; umask 077; exec "$@" > "$output" 2> "$output.stderr"
-    ' bash "$_acq_project_directory/output" python3 -I -S -B "$_acq_project_bundle/acquisition_tool/identity_main.py"         --endpoint "$_acq_project_endpoint" --image "$_acq_project_image"         "$@"         --retired-receipt "$_acq_project_directory/retired"; then :; else _acq_project_status=$?; fi
+    ' bash "$_acq_project_directory/output" python3 -I -S -B "$_acq_project_bundle/acquisition_tool/identity_main.py" \
+        --endpoint "$_acq_project_endpoint" --image "$_acq_project_image" "$@" \
+        --retired-receipt "$_acq_project_directory/retired"; then :; else _acq_project_status=$?; fi
     _acq_project_diagnostic=$inference_diagnostic
     if [[ -s $_acq_project_directory/output.stderr ]]; then
         _acq_project_diagnostic+=$(<"$_acq_project_directory/output.stderr")
@@ -117,7 +119,7 @@ acquisition_map_owner() {
         return 2
     }
     local _acq_uid_name=$1 _acq_gid_name=$2 _acq_map_image=$3
-    local _acq_host_uid _acq_host_gid _acq_map_in_scope=false _acq_map_endpoint
+    local _acq_host_uid _acq_host_gid _acq_map_endpoint
     local -a _acq_owner_values=()
     if [[ $# == 3 ]]; then
         _acq_host_uid=$(id -u) || return "$?"
@@ -130,30 +132,17 @@ acquisition_map_owner() {
             return 2
         }
     fi
-    # Keep probe diagnostics and cancellation attached to the calling scope.
-    if [[ -v _acq_active ]]; then
-        case $_acq_active in
-            true) _acq_map_in_scope=true ;;
-            false) ;;
-            *) printf '%s\n' 'Cannot map identity: acquisition scope state is invalid.' >&2; return 2 ;;
-        esac
-    fi
-    if "$_acq_map_in_scope"; then
-        [[ -v _acq_endpoint ]] || {
-            printf '%s\n' 'Identity mapping requires the active scope endpoint.' >&2
-            return 2
-        }
-        _acq_map_endpoint=$_acq_endpoint
+    # Never substitute a standalone endpoint for a broken active scope.
+    if [[ ${_acq_active-false} == true ]]; then
+        _acq_map_endpoint=${_acq_endpoint-}
     else
-        [[ -v NMR_SELECTED_DOCKER_ENDPOINT ]] || {
-            printf '%s\n' 'Identity mapping requires an explicitly selected endpoint.' >&2
-            return 2
-        }
-        _acq_map_endpoint=$NMR_SELECTED_DOCKER_ENDPOINT
+        _acq_map_endpoint=${NMR_SELECTED_DOCKER_ENDPOINT-}
     fi
     [[ -n $_acq_map_endpoint ]] || { printf '%s\n' 'Identity mapping requires an explicitly selected endpoint.' >&2; return 2; }
     acquisition_project_ids _acq_owner_values 2 "$_acq_map_endpoint" "$_acq_map_image" '' \
-        --host-uid "$_acq_host_uid" --host-gid "$_acq_host_gid" || return "$?"
+        --interpreter /usr/local/bin/python3 --user-uid 0 --user-gid 0 \
+        --memory-bytes 67108864 --pids-limit 16 --nano-cpus 1000000000 \
+        --map uid inverse "$_acq_host_uid" --map gid inverse "$_acq_host_gid" || return "$?"
     printf -v "$_acq_uid_name" '%s' "${_acq_owner_values[0]}"
     printf -v "$_acq_gid_name" '%s' "${_acq_owner_values[1]}"
 }

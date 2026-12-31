@@ -59,18 +59,7 @@ class IdentityTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.receipt = pathlib.Path(temporary.name) / "retired"
 
-        self.argv = [
-            "--endpoint",
-            "unix:///fixture/engine.sock",
-            "--image",
-            "fixture:local",
-            "--host-uid",
-            "1000",
-            "--host-gid",
-            "2000",
-            "--retired-receipt",
-            str(self.receipt),
-        ]
+        self.argv = self.mapping_arguments(("uid", "inverse", "1000"), ("gid", "inverse", "2000"))
 
         self.observation = ProbeResult(IdMap([IdRange(0, 1000, 1)]), IdMap([IdRange(0, 2000, 1)]), "a" * 64)
 
@@ -165,7 +154,7 @@ class IdentityTests(unittest.TestCase):
 
         cases = (
             missing_ceiling,
-            complete + ["--host-uid", "1000", "--host-gid", "2000"],
+            self.mapping_arguments(),
             self.mapping_arguments(("uid", "repair", "0")),
             self.mapping_arguments(("pid", "forward", "0")),
             self.mapping_arguments(("uid", "forward", "-1")),
@@ -227,7 +216,7 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(b"retired\n", self.receipt.read_bytes())
         probe_request = probe.call_args.args[0]
 
-        self.assertEqual((0, 0), (probe_request.user_uid, probe_request.user_gid))
+        self.assertEqual(ProbeResources(33554432, 4, 250000000), probe_request.resources)
 
     @patch.object(identity, "probe_identity")
     def test_unmapped_owner_failure_still_records_completed_probe_retirement(self, probe):

@@ -46,6 +46,7 @@ class Cancellation:
 
 def _inputs(args):
     policy = {
+        "maps": args.maps,
         "interpreter": args.interpreter,
         "user_uid": args.user_uid,
         "user_gid": args.user_gid,
@@ -54,33 +55,10 @@ def _inputs(args):
         "nano_cpus": args.nano_cpus,
     }
 
-    if args.maps is None:
-        supplied_policy_fields = [
-            policy_name
-            for (policy_name, policy_setting) in policy.items()
-            if policy_setting is not None
-        ]
-
-        if (args.host_uid is None) or (args.host_gid is None) or (args.userns is not None) or supplied_policy_fields:
-            raise ValueError(
-                f"{args.host_uid=} and {args.host_gid=} should be set; "
-                f"{args.userns=} should be None; {supplied_policy_fields=} should be empty"
-            )
-
-        probe_request = ProbeRequest(args.endpoint, args.image, "/usr/local/bin/python3", 0, 0)
-
-        return (
-            probe_request,
-            (("uid", "inverse", Identifier(args.host_uid)), ("gid", "inverse", Identifier(args.host_gid))),
-        )
-
-    if (args.host_uid is not None) or (args.host_gid is not None):
-        raise ValueError(f"{args.host_uid=} and {args.host_gid=} should both be None with --map")
-
     missing_policy_fields = [policy_name for (policy_name, policy_setting) in policy.items() if policy_setting is None]
 
-    if missing_policy_fields:
-        raise ValueError(f"{missing_policy_fields=} should be empty with --map")
+    if not (missing_policy_fields == []):
+        raise ValueError(f"{missing_policy_fields=} should be empty")
 
     max_projections = 512
 
@@ -137,8 +115,6 @@ def main(argv=None):
 
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--image", required=True)
-    parser.add_argument("--host-uid", type=int)
-    parser.add_argument("--host-gid", type=int)
     parser.add_argument("--map", dest="maps", action="append", nargs=3, metavar=("AXIS", "DIRECTION", "ID"))
     parser.add_argument("--interpreter")
     parser.add_argument("--user-uid", type=int)
