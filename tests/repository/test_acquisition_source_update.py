@@ -1683,6 +1683,32 @@ class VerifiedPublicArtifactTests(unittest.TestCase):
         self.assertEqual(inode, destination.stat().st_ino)
         self.assertEqual([destination], list(self.pool.iterdir()))
 
+    def test_concurrent_publication_keeps_the_winner_and_verifies_its_bytes(self) -> None:
+        """A second publisher can finish after the worker checked the pool."""
+        published_tool = self.pool / self.name
+        concurrent_download = self.pool / "incoming"
+
+        def download(_url: str, *, timeout: float) -> io.BytesIO:
+            self.assertEqual(120, timeout)
+            concurrent_download.rename(published_tool)
+
+            return io.BytesIO(self.payload)
+
+        for winner in (b"foreign", self.payload):
+            with self.subTest(winner=winner), patch.object(public_release.urllib.request, "build_opener") as build_opener:
+                concurrent_download.write_bytes(winner)
+                winner_inode = concurrent_download.stat().st_ino
+                build_opener.return_value.open.side_effect = download
+                expected_outcome = nullcontext() if winner == self.payload else self.assertRaisesRegex(ValueError, "SHA-256")
+
+                with expected_outcome:
+                    self.fetch()
+
+                self.assertEqual(winner, published_tool.read_bytes())
+                self.assertEqual(winner_inode, published_tool.stat().st_ino)
+                self.assertEqual([published_tool], list(self.pool.iterdir()))
+                published_tool.unlink()
+
     def test_wrong_download_never_publishes_and_removes_temporary(self):
         with patch.object(public_release.urllib.request, "build_opener") as opener:
             opener.return_value.open.return_value = io.BytesIO(b"wrong bytes")

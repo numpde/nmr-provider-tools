@@ -188,17 +188,6 @@ def resolve_wheelhouse_release(
     }
 
 
-def _artifact_digest(path: pathlib.Path) -> str:
-    """Hash a bounded regular artifact without following links or opening FIFOs."""
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-
-    with os.fdopen(descriptor, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise ValueError(f"Cannot verify artifact: {path.name=} is not a regular file")
-
-        return _copy_artifact(stream)
-
-
 def _copy_artifact(source, output=None, *, maximum_bytes: int = 8 * 1024 * 1024) -> str:
     """Bound both cached and downloaded bytes before accepting their digest."""
     digest = hashlib.sha256()
@@ -218,35 +207,52 @@ def _copy_artifact(source, output=None, *, maximum_bytes: int = 8 * 1024 * 1024)
     return digest.hexdigest()
 
 
-def fetch_verified_artifact(pool: pathlib.Path, url: str, name: str, sha256: str) -> None:
-    """Reuse or atomically publish one declared small public artifact.
+def artifact_path(artifact_pool: pathlib.Path, artifact_name: str) -> pathlib.Path:
+    """Limit a release to one file in the caller's pool."""
 
-    The acquisition caller owns networking, worker lifetime and the writable
-    pool. This owner verifies bytes; it neither resolves packages nor resumes
-    partial transfers. A failed cached digest is refused rather than replaced.
-    """
-
-    if (not name) or (pathlib.PurePosixPath(name).name != name) or (name in (".", "..")):
+    if (not artifact_name) or (pathlib.PurePosixPath(artifact_name).name != artifact_name) or (artifact_name in (".", "..")):
         raise ValueError("Cannot acquire artifact: name must be one filename")
 
-    if not re.fullmatch("[0-9a-f]{64}", sha256):
+    return artifact_pool / artifact_name
+
+
+def cached_artifact(cached_path: pathlib.Path, *, artifact_url: str, expected_sha256: str) -> bool:
+    """Only absence permits acquisition. Reject invalid declarations and damaged bytes."""
+
+    if not re.fullmatch("[0-9a-f]{64}", expected_sha256):
         raise ValueError("Cannot acquire artifact: sha256 must be 64 lowercase hexadecimal digits")
 
-    if urllib.parse.urlsplit(url).scheme != "https":
+    if urllib.parse.urlsplit(artifact_url).scheme != "https":
         raise ValueError("Cannot acquire artifact: URL must use HTTPS")
 
-    destination = pool / name
-
     try:
-        cached_digest = _artifact_digest(destination)
+        descriptor = os.open(cached_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        pass
-    else:
-        if cached_digest != sha256:
-            raise ValueError(f"Cannot use cached artifact: {name=} has a different SHA-256")
+        return False
 
-        logging.info("Verified cached %s", name)
+    with os.fdopen(descriptor, "rb") as cached_file:
+        if not stat.S_ISREG(os.fstat(cached_file.fileno()).st_mode):
+            raise ValueError(f"Cannot verify artifact: {cached_path.name=} is not a regular file")
 
+        cached_sha256 = _copy_artifact(cached_file)
+
+    if cached_sha256 != expected_sha256:
+        raise ValueError(
+            f"Cannot use cached artifact: {cached_path.name=} has a different SHA-256. "
+            f"{cached_sha256=} should match {expected_sha256=}"
+        )
+
+    logging.info("Verified cached %s", cached_path.name)
+
+    return True
+
+
+def fetch_verified_artifact(pool: pathlib.Path, url: str, name: str, sha256: str) -> None:
+    """Recheck the shared pool before downloading and atomically publishing a small artifact."""
+
+    destination = artifact_path(pool, name)
+
+    if cached_artifact(destination, artifact_url=url, expected_sha256=sha256):
         return
 
     opener = urllib.request.build_opener(_HttpsRedirects())
@@ -266,7 +272,15 @@ def fetch_verified_artifact(pool: pathlib.Path, url: str, name: str, sha256: str
                 raise ValueError(f"Cannot publish downloaded artifact: {name=} has a different SHA-256")
 
             temporary.chmod(0o644)
-            temporary.replace(destination)
+
+            try:
+                os.link(temporary, destination, follow_symlinks=False)
+            except FileExistsError:
+                if not cached_artifact(destination, artifact_url=url, expected_sha256=sha256):
+                    raise
+
+                return
+
             logging.info("Downloaded and verified %s", name)
         finally:
             temporary.unlink(missing_ok=True)

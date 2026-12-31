@@ -58,7 +58,16 @@ package_capture() {
             > "$package_stage/compose.json" 2> "$package_run/logs/declaration.log"
         break
     done
-    package_project capture "$package_root" "$package_run" "$package_pool" "$package_action" "$@"
+    local -a capture=(capture "$package_root" "$package_run" "$package_pool" "$package_action" "$@")
+    if [[ $package_action == tool ]]; then
+        package_project "${capture[@]}" 2> "$package_run/logs/tool.log" || {
+            local status=$?
+            operation_diagnostic+=$'Cannot prepare Wheelhouse. See logs/tool.log. If cached bytes differ from inputs/tool.json, keep the suspect file aside and retry make packages/tool.\n'
+            return "$status"
+        }
+    else
+        package_project "${capture[@]}"
+    fi
     if [[ $package_action == apply || -e $package_stage/no-python-environment ]]; then return; fi
     read -r package_base < "$package_stage/base.txt"
     operation_inspect_build_input "$package_stage/base-observed" "$package_base" \
@@ -209,8 +218,8 @@ package_main() {
     package_begin "$package_action" "$checkout_root" "$engine_endpoint" "$wheel_pool" "${selection_arguments[@]}"
     case $package_action in
         tool)
-            cp -- "$package_tools/../acquisition_tool/adapters/public_release.py" "$package_stage/public_release.py"
-            package_worker online "$package_base" true tool -B /stage/public_release.py --declaration /stage/tool.json --pool /pool
+            [[ -e $package_stage/missing.json ]] || return 0
+            package_worker online "$package_base" true tool -B /stage/hub/acquisition_tool/adapters/public_release.py --declaration /stage/tool.json --pool /pool
             ;;
         apply)
             if [[ $stage_supplied == false ]]; then

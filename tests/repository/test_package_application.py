@@ -166,9 +166,10 @@ exec bash -c 'pwd -P'
         operation: str,
         profile: str = 'alias',
         declaration: dict | None = None,
-        engine: str | None = None
+        engine: str | None = None,
+        wheel_pool: Path | None = None,
     ) -> Path:
-        """Capture only real intent with deliberately absent workers and wheel pool."""
+        """Only tool acquisition needs a pool. Lock selection runs without one."""
 
         operation_run = work.allocate_run(
             self.checkout_root,
@@ -182,8 +183,8 @@ exec bash -c 'pwd -P'
         complete_environment.capture_package(
             repository_root=self.checkout_root,
             operation_run=operation_run,
-            wheel_pool=self.checkout_root / 'nonexistent-pool',
-            package_action='apply',
+            wheel_pool=wheel_pool or (self.checkout_root / 'nonexistent-pool'),
+            package_action='tool' if operation == 'tool' else 'apply',
             selection_arguments=['--profile', profile],
         )
 
@@ -268,6 +269,35 @@ exec bash -c 'pwd -P'
         self.assertFalse(work.read_record(repeat_run / 'result.json')['changed'])
         self.assertEqual(original_identity, (lock_path.stat().st_ino, lock_path.stat().st_mtime_ns))
         self.assertEqual(b'new reviewed bytes', lock_path.read_bytes())
+
+    def test_only_a_missing_tool_requires_acquisition(self) -> None:
+        """A corrupt cache must stop before any worker receives write access."""
+        wheel_pool = self.checkout_root / 'pool'
+        cached_tool = wheel_pool / 'wheelhouse.pyz'
+
+        wheel_pool.mkdir()
+
+        (self.checkout_root / 'builds').mkdir()
+
+        work.write_record(
+            self.checkout_root / 'builds/wheelhouse-release.json',
+            {'name': cached_tool.name, 'url': 'https://example.invalid/tool', 'sha256': hashlib.sha256(b'pinned').hexdigest()},
+        )
+
+        with patch.object(image_identity, 'acquired_image', return_value='sha256:' + 'c' * 64):
+            cold_run = self.capture(operation='tool', wheel_pool=wheel_pool)
+
+            self.assertEqual([cached_tool.name], work.read_record(cold_run / 'inputs/missing.json'))
+            cached_tool.write_bytes(b'pinned')
+            warm_run = self.capture(operation='tool', wheel_pool=wheel_pool)
+
+            self.assertFalse((warm_run / 'inputs/missing.json').exists())
+            cached_tool.write_bytes(b'unexpected')
+
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                self.capture(operation='tool', wheel_pool=wheel_pool)
+
+            self.assertEqual(b'unexpected', cached_tool.read_bytes())
 
     def test_test_environment_capture_keeps_os_inputs_without_requiring_a_resolver(self) -> None:
         """The test owner materializes images after its shared check capture."""

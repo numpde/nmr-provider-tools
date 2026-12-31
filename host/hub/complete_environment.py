@@ -11,6 +11,7 @@ import tomllib
 from pathlib import Path, PurePosixPath
 from typing import Any, NotRequired, TypedDict
 
+from acquisition_tool.adapters import public_release
 from acquisition_tool.context import (
     open_regular_file,
     read_regular_file,
@@ -327,27 +328,27 @@ def _capture_package_workers(
 
         if package_action == 'acquire-debian':
             (captured_inputs / 'scratch').mkdir(mode=0o700)
+
             return
 
     tool_release = json.loads(read_regular_file(repository_root / 'builds/wheelhouse-release.json')[0])
-    tool_filename = tool_release['name']
-
-    if not (Path(tool_filename).name == tool_filename):
-        raise ValueError('Wheelhouse release name must be a filename in the selected pool')
+    tool_path = public_release.artifact_path(wheel_pool, tool_release['name'])
 
     write_record(captured_inputs / 'tool.json', tool_release)
 
-    # Bootstrap must work before source-built dependencies or the tool exist.
     if package_action == 'tool':
+        if not public_release.cached_artifact(tool_path, artifact_url=tool_release['url'], expected_sha256=tool_release['sha256']):
+            write_record(captured_inputs / 'missing.json', [tool_path.name])
+
         return
 
     tool_sha256 = artifacts.copy_input(
-        input_path=wheel_pool / tool_filename,
+        input_path=tool_path,
         captured_path=captured_inputs / 'wheelhouse.pyz'
     )
 
     if not (tool_sha256 == tool_release['sha256']):
-        raise ValueError(f'Cannot use Wheelhouse {tool_filename}: captured bytes differ from its release SHA-256')
+        raise ValueError(f'Cannot use Wheelhouse {tool_path.name}: captured bytes differ from its release SHA-256')
 
     environment_inputs['tool_sha256'] = tool_sha256
 
