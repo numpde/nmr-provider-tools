@@ -309,6 +309,28 @@ exec bash -c 'pwd -P'
         self.assertEqual(b'unexpected', cached_tool.read_bytes())
         self.assertFalse(list((self.checkout_root / 'tmp').glob('*_tool.in-progress')))
 
+    def test_debian_acquisition_keeps_the_lock_failure_in_its_operation_log(self) -> None:
+        """A rejected snapshot identifies the private cause without printing lock contents."""
+        self.base_reference = 'sha256:' + 'c' * 64
+
+        (_, run_make) = self.package_commands()
+        wheel_pool = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        compose_path = self.checkout_root / 'compose/images.yaml'
+        compose_document = work.read_record(compose_path)
+
+        compose_document['x-build-targets']['alias']['x-package']['os-packages'] = {'lock': '../os.lock', 'packages': ['git']}
+
+        work.write_record(compose_path, compose_document)
+        work.write_record(self.checkout_root / 'os.lock', {'snapshot': 'private-invalid-snapshot'})
+        acquisition = run_make('packages/acquire-debian', f'WHEELHOUSE={wheel_pool}')
+
+        self.assertNotEqual(0, acquisition.returncode)
+        self.assertNotIn('private-invalid-snapshot', acquisition.stdout + acquisition.stderr)
+        self.assertIn('logs/os-packages.log', acquisition.stderr)
+        failed_run = next((self.checkout_root / 'tmp').glob('*_acquire-debian.failed'))
+
+        self.assertIn('private-invalid-snapshot', (failed_run / 'logs/os-packages.log').read_text())
+
     def test_test_environment_capture_keeps_os_inputs_without_requiring_a_resolver(self) -> None:
         """The test owner materializes images after its shared check capture."""
         pool = self.checkout_root / 'pool'

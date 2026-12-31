@@ -138,6 +138,15 @@ package_check() {
     cp -- "$package_run/logs/check.json" "$package_stage/checked.json"
 }
 
+package_verify_archives() {
+    local status
+    package_project "$1" "$package_run" 2>> "$package_run/logs/os-packages.log" || {
+        status=$?
+        operation_diagnostic+=$'Debian archive verification failed. See logs/os-packages.log for the lock or archive error. For missing or damaged archives, retry make packages/acquire-debian with the same PROFILE and WHEELHOUSE and select NETWORK_INTERFACE.\n'
+        return "$status"
+    }
+}
+
 package_install() {
     # Wheelhouse checks the captured complete lock and emits the exact offline
     # installation map. BuildKit consumes only those retained wheel bytes.
@@ -147,15 +156,15 @@ package_install() {
         --lock /stage/wheelhouse.lock --pool /pool --requirements /scratch/install.txt \
         --destination-map /stage/destinations.json
     package_project installation-layers "$package_run"
-    package_project os-capture "$package_run"
+    package_verify_archives os-capture
 }
 
 package_acquire_missing() {
-    local kind=$1 label=$1 status
-    if [[ $kind == os ]]; then
-        label=os-packages
+    local action=$1 kind=tool label=tool status
+    if [[ $action != tool ]]; then
+        kind=os label=os-packages
         [[ -e $package_stage/os-pool.txt ]] || return 0
-        package_project os-missing "$package_run" || return "$?"
+        package_verify_archives os-missing || return "$?"
     fi
     [[ -e $package_stage/missing.json ]] || return 0
     package_worker online "$package_base" false "$label" -B /stage/hub/hub/image_build.py "$kind-download" || return "$?"
@@ -168,6 +177,8 @@ package_acquire_missing() {
         operation_diagnostic+="Cannot publish $label to WHEELHOUSE. See logs/$label.log for the cause."$'\n'
         return "$status"
     }
+    # Recheck the complete Debian selection only after a repair.
+    if [[ $action == acquire-debian ]]; then package_verify_archives os-check; fi
 }
 
 package_resolver() {
@@ -230,7 +241,7 @@ package_main() {
     fi
     package_begin "$package_action" "$checkout_root" "$engine_endpoint" "$wheel_pool" "${selection_arguments[@]}"
     case $package_action in
-        tool) package_acquire_missing tool ;;
+        tool|acquire-debian) package_acquire_missing "$package_action" ;;
         apply)
             if [[ $stage_supplied == false ]]; then
                 local -a compatible_stages=()
@@ -274,16 +285,12 @@ package_main() {
                 package_worker online "$package_base" true "prepare-$package_index" -B /stage/wheelhouse.pyz "${worker_arguments[@]}"
             done
             ;;
-        acquire-debian)
-            package_acquire_missing os
-            package_project os-check "$package_run"
-            ;;
         acquire|check)
             if [[ $package_action == acquire && $package_route != none ]]; then
-                package_acquire_missing os
+                package_acquire_missing "$package_action"
                 package_worker online "$package_base" true acquire -B /stage/wheelhouse.pyz acquire --lock /stage/wheelhouse.lock --pool /pool
             elif [[ -e $package_stage/os-pool.txt ]]; then
-                package_project os-check "$package_run"
+                package_verify_archives os-check
             fi
             package_check
             ;;
