@@ -48,23 +48,28 @@ def wheel_bytes(*, distribution: str, tag: str, value: str, requires: str | None
 
 
 def prepare_installation(operation_run: Path, artifacts: list[tuple[str, bytes]]) -> None:
-    """Give both installation tests the retained wheel selection consumed by installation_layers."""
+    """Supply the checked Wheelhouse outputs and pool to the real export operation."""
     captured_inputs = operation_run / 'inputs'
 
-    (captured_inputs / 'wheels').mkdir(parents=True)
-    (captured_inputs / 'scratch').mkdir()
+    (operation_run / 'pool').mkdir(parents=True)
+    (captured_inputs / 'scratch').mkdir(parents=True)
     selected_entries = []
     requirement_lines = []
 
     for (wheel_filename, wheel_contents) in artifacts:
         wheel_hash = hashlib.sha256(wheel_contents).hexdigest()
 
-        selected_entries.append({'filename': wheel_filename, 'sha256': wheel_hash})
-        requirement_lines.append(f'{(Path("/wheels") / wheel_filename).as_uri()} --hash=sha256:{wheel_hash}\n')
-        (captured_inputs / 'wheels' / wheel_filename).write_bytes(wheel_contents)
+        source_path = Path('/pool') / wheel_filename
+        selected_entries.append({'filename': wheel_filename, 'sha256': wheel_hash, 'source_path': str(source_path)})
+        requirement_lines.append(f'{source_path.as_uri()} --hash=sha256:{wheel_hash}\n')
+        (operation_run / 'pool' / wheel_filename).write_bytes(wheel_contents)
 
-    (captured_inputs / 'request.json').write_text(json.dumps({'wheels': selected_entries}))
-    (captured_inputs / 'scratch/install.txt').write_text(''.join(requirement_lines))
+    if not (captured_inputs / 'request.json').exists():
+        (captured_inputs / 'request.json').write_text('{}')
+        (captured_inputs / 'package.json').write_text('{"input_hashes": {}}')
+
+    (captured_inputs / 'checked.json').write_text(json.dumps({'artifact_entries': selected_entries}))
+    (captured_inputs / 'scratch/selected.txt').write_text(''.join(requirement_lines))
 
 
 def prepare(run: Path, recipe: Path, base_image: str, native_platform: str) -> None:

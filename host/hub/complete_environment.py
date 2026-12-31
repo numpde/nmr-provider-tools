@@ -795,7 +795,20 @@ def wheel_destinations(
     return {'artifacts': destination_entries}
 
 
-def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Path) -> list[dict[str, str]]:
+class SelectedWheel(TypedDict):
+    """The compact wheel identity retained by export and consumed by installation."""
+
+    filename: str
+    sha256: str
+
+
+class CheckedWheel(SelectedWheel):
+    """The live selection also identifies the original pool or project source."""
+
+    source_path: str
+
+
+def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Path) -> list[CheckedWheel]:
     """Retain the verified bytes and return their checked source identities."""
     captured_inputs = run_directory / 'inputs'
     selection_entries = read_record(captured_inputs / 'checked.json')['artifact_entries']
@@ -842,40 +855,6 @@ def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Pat
     return selection_entries
 
 
-def install_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Path) -> None:
-    """Reconcile the attached selection with Wheelhouse's independent file before staging any layer."""
-    selection_entries = export_wheels(repository_root=repository_root, run_directory=run_directory, wheel_pool=wheel_pool)
-    scratch_directory = run_directory / 'inputs/scratch'
-    destinations = wheel_destinations(selection_entries, '/wheels')['artifacts']
-    installation = bytearray()
-
-    with open_regular_file(scratch_directory / 'selected.txt') as checked_requirements:
-        for (requirement_number, wheel) in enumerate(destinations, start=1):
-            source_uri = Path(wheel['source_path']).as_uri()
-            hash_option = f" --hash=sha256:{wheel['sha256']}\n".encode()
-            expected_line = source_uri.encode() + hash_option
-
-            if not (checked_requirements.read(len(expected_line)) == expected_line):
-                raise ValueError(f'Cannot relocate Wheelhouse requirements: line {requirement_number} must identify {source_uri} with its checked hash')
-
-            installation.extend(Path(wheel['destination']).as_uri().encode() + hash_option)
-
-        if not (checked_requirements.read(1) == b''):
-            raise ValueError(f'Cannot relocate Wheelhouse requirements: extra entries after {len(destinations)} checked wheels')
-
-    with (scratch_directory / 'install.txt').open('xb') as installation_file:
-        installation_file.write(installation)
-
-    installation_layers(run_directory)
-
-
-class SelectedWheel(TypedDict):
-    """The compact wheel identity retained by export and consumed by installation."""
-
-    filename: str
-    sha256: str
-
-
 class InstallationFile(TypedDict):
     """One context file supplied as generated text or verified artifact bytes."""
 
@@ -918,7 +897,7 @@ def installation_plan(
     if not (len(remaining_artifacts) == len(selected_artifacts)):
         raise ValueError('Cannot prepare installation layers: each selected wheel must have a distinct destination')
 
-    layer_entries = {'platform': [], 'portable': []}
+    checked_lines = []
 
     for (line_number, requirement_line) in enumerate(requirements.splitlines(keepends=True), start=1):
         requirement_parts = requirement_line.split()
@@ -930,42 +909,70 @@ def installation_plan(
         ):
             raise ValueError(f'Cannot prepare installation layers: {line_number=} must identify one selected wheel with its checked hash')
 
-        layer_name = 'portable' if selected_artifact['filename'].endswith('-none-any.whl') else 'platform'
-
-        layer_entries[layer_name].append((selected_artifact, requirement_line))
+        checked_lines.append((selected_artifact, requirement_line))
 
     if remaining_artifacts:
         missing_wheel_count = len(remaining_artifacts)
 
         raise ValueError(f'Cannot prepare installation layers: {missing_wheel_count=} selected wheels are absent from the complete map')
 
-    contexts: dict[str, InstallationContext] = {}
+    return _installation_contexts(checked_lines, os_archives)
 
-    for (layer_name, selected_lines) in layer_entries.items():
-        contexts[layer_name] = {
-            'mode': 0o700,
-            'files': {
-                'install.txt': {'text': ''.join(
-                    line
-                    for (_artifact, line) in selected_lines
-                ), 'mode': 0o600},
-                **{
-                    artifact['filename']: {'sha256': artifact['sha256'], 'mode': 0o644}
-                    for (artifact, _line) in selected_lines
-                },
-            },
-        }
+
+def _installation_contexts(
+    checked_lines: list[tuple[SelectedWheel, str]],
+    os_archives: dict[str, str],
+) -> dict[str, InstallationContext]:
+    """Keep portable and platform installations independently cacheable."""
+    layer_lines: dict[str, list[str]] = {'platform': [], 'portable': []}
+
+    contexts: dict[str, InstallationContext] = {
+        layer_name: {'mode': 0o700, 'files': {}}
+        for layer_name in layer_lines
+    }
+
+    for (wheel, requirement_line) in checked_lines:
+        wheel_filename = wheel['filename']
+        layer_name = 'portable' if wheel_filename.endswith('-none-any.whl') else 'platform'
+
+        layer_lines[layer_name].append(requirement_line)
+        contexts[layer_name]['files'][wheel_filename] = {'sha256': wheel['sha256'], 'mode': 0o644}
+
+    for (layer_name, requirement_lines) in layer_lines.items():
+        contexts[layer_name]['files']['install.txt'] = {'text': ''.join(requirement_lines), 'mode': 0o600}
 
     contexts['os_packages'] = os_installation_context(os_archives)
 
     return contexts
 
 
-def installation_layers(operation_run: Path) -> None:
-    """Write the same installation projection that image selection replays."""
-    captured_inputs = operation_run / 'inputs'
-    selected_artifacts = read_record(captured_inputs / 'request.json')['wheels']
-    plan = installation_plan(selected_artifacts, (captured_inputs / 'scratch/install.txt').read_text(), {})
+def install_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Path) -> None:
+    """Use one verified selection for both the live layers and the retained build record."""
+    wheels = export_wheels(repository_root=repository_root, run_directory=run_directory, wheel_pool=wheel_pool)
+    scratch_directory = run_directory / 'inputs/scratch'
+    checked_lines: list[tuple[SelectedWheel, str]] = []
+
+    with open_regular_file(scratch_directory / 'selected.txt') as checked_requirements:
+        for (line_number, wheel) in enumerate(wheels, start=1):
+            source_uri = Path(wheel['source_path']).as_uri()
+            expected_line = f"{source_uri} --hash=sha256:{wheel['sha256']}\n".encode()
+            requirement_line = checked_requirements.read(len(expected_line))
+
+            if not (requirement_line == expected_line):
+                raise ValueError(f'Cannot relocate Wheelhouse requirements: line {line_number} must identify {source_uri} with its checked hash')
+
+            destination_uri = (Path('/wheels') / wheel['filename']).as_uri()
+
+            checked_lines.append((wheel, destination_uri + requirement_line[len(source_uri):].decode()))
+
+        if not (checked_requirements.read(1) == b''):
+            raise ValueError(f'Cannot relocate Wheelhouse requirements: extra entries after {len(wheels)} checked wheels')
+
+    with (scratch_directory / 'install.txt').open('xb') as installation_file:
+        installation_file.writelines(line.encode() for (_, line) in checked_lines)
+
+    captured_inputs = run_directory / 'inputs'
+    plan = _installation_contexts(checked_lines, {})
 
     for layer_name in ('platform', 'portable'):
         layer_directory = captured_inputs / 'installation' / layer_name

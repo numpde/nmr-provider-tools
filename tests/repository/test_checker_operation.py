@@ -30,6 +30,7 @@ from hub.work import (  # ruffer: ignore[ruff-E402] -- Container admission.
     write_record,
 )
 
+from tests.repository.fixtures.image_cache import prepare_installation  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.fixtures.hub import issued_hub  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
@@ -1412,22 +1413,8 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
 
         write_record(build_run / 'inputs/base-observed', {'id': 'sha256:' + 'c' * 64, 'os': 'linux', 'architecture': 'amd64'})
         captured_inputs = build_run / 'inputs'
-        build_request = read_record(captured_inputs / 'request.json')
-        wheel_filename = 'fixture-1.0-py3-none-any.whl'
-        wheel = {'filename': wheel_filename, 'sha256': hashlib.sha256(b'fixture wheel').hexdigest()}
-
-        (captured_inputs / 'wheels').mkdir()
-        (captured_inputs / 'wheels' / wheel_filename).write_bytes(b'fixture wheel')
-        (captured_inputs / 'scratch').mkdir()
-
-        (captured_inputs / 'scratch/install.txt').write_text(
-            f'file:///wheels/{wheel_filename} --hash=sha256:{wheel["sha256"]}\n'
-        )
-
-        build_request['wheels'] = [wheel]
-
-        write_record(captured_inputs / 'request.json', build_request)
-        image_build.complete_environment.installation_layers(build_run)
+        prepare_installation(build_run, [('fixture-1.0-py3-none-any.whl', b'fixture wheel')])
+        image_build.complete_environment.install_wheels(repository_root=project, run_directory=build_run, wheel_pool=build_run / 'pool')
         archive_context = captured_inputs / 'os_packages'
 
         archive_context.mkdir(mode=0o700)

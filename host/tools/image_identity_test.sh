@@ -190,7 +190,7 @@ cp -- "$operation_log_directory/stdout.log" "$run/inputs/probe.b64"
 python3 -I -S -B "$source_root/tests/repository/fixtures/image_cache.py" prepare "$run" \
     "$source_root/host/images/python.Dockerfile" "$base_image" "$native_platform"
 for scenario_name in cache-baseline cache-portable cache-platform cache-debian; do
-    package_project installation-layers "$run/inputs/$scenario_name"
+    package_project export "$root" "$run/inputs/$scenario_name" "$run/inputs/$scenario_name/pool"
     build_and_retain "$scenario_name" cache
 done
 python3 -I -S -B "$source_root/tests/repository/fixtures/image_cache.py" check "$run"

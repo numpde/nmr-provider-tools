@@ -2137,8 +2137,6 @@ def main(phase_arguments: list[str]) -> None:
                 run_directory=Path(operation_directory),
                 wheel_pool=Path(wheel_directory),
             )
-        case ['installation-layers', operation_directory]:
-            complete_environment.installation_layers(Path(operation_directory))
         case ['os-lock']:
             debian.resolve(Path('/stage'), Path('/scratch/os-packages.lock'))
         case ['tool-download']:

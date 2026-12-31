@@ -24,11 +24,19 @@ class InstallationLayersTests(unittest.TestCase):
 
     def prepare_run(self, artifacts: list[tuple[str, bytes]]) -> Path:
         """Materialize the checked selection and its existing offline pip map."""
-        operation_run = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        operation_run = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'tmp/build'
 
         prepare_installation(operation_run, artifacts)
 
         return operation_run
+
+    def install(self, operation_run: Path) -> None:
+        """Exercise the same entry point as a build."""
+        complete_environment.install_wheels(
+            repository_root=operation_run.parent.parent,
+            run_directory=operation_run,
+            wheel_pool=operation_run / 'pool',
+        )
 
     def test_project_wheel_requires_its_checked_source_even_with_the_same_filename_and_hash(self) -> None:
         """Relocate exactly the escaped project source, never an equivalent pool name."""
@@ -74,13 +82,14 @@ class InstallationLayersTests(unittest.TestCase):
 
         operation_run = self.prepare_run(artifacts)
         captured_inputs = operation_run / 'inputs'
+        self.install(operation_run)
         complete_lines = (captured_inputs / 'scratch/install.txt').read_text().splitlines(keepends=True)
 
-        complete_environment.installation_layers(operation_run)
         debian.cached(captured_inputs, capture=True)
 
         projection = complete_environment.installation_plan(
-            read_record(captured_inputs / 'request.json')['wheels'],
+            # Historical records follow the requirements order even when the selection differs.
+            list(reversed(read_record(captured_inputs / 'request.json')['wheels'])),
             ''.join(complete_lines),
             read_record(captured_inputs / 'os-archives.json'),
         )
@@ -132,7 +141,7 @@ class InstallationLayersTests(unittest.TestCase):
             with self.subTest(artifacts=artifacts):
                 operation_run = self.prepare_run(artifacts)
 
-                complete_environment.installation_layers(operation_run)
+                self.install(operation_run)
 
                 for layer_name in ('platform', 'portable'):
                     self.assertTrue((operation_run / 'inputs/installation' / layer_name / 'install.txt').is_file())
@@ -143,7 +152,7 @@ class InstallationLayersTests(unittest.TestCase):
         for discrepancy in ('missing', 'duplicate', 'extra', 'hash'):
             with self.subTest(discrepancy=discrepancy):
                 operation_run = self.prepare_run([('helper-1.0-py3-none-any.whl', b'helper')])
-                requirements_path = operation_run / 'inputs/scratch/install.txt'
+                requirements_path = operation_run / 'inputs/scratch/selected.txt'
                 original_requirements = requirements_path.read_text()
 
                 requirements_path.write_text(
@@ -151,15 +160,22 @@ class InstallationLayersTests(unittest.TestCase):
                         'missing': '',
                         'duplicate': original_requirements * 2,
                         'extra': original_requirements
-                        + 'file:///wheels/unselected.whl --hash=sha256:'
+                        + 'file:///pool/unselected.whl --hash=sha256:'
                         + 'f' * 64
                         + '\n',
                         'hash': original_requirements.replace(hashlib.sha256(b'helper').hexdigest(), 'f' * 64),
                     }[discrepancy]
                 )
 
+                with self.assertRaisesRegex(ValueError, 'Cannot relocate Wheelhouse requirements'):
+                    self.install(operation_run)
+
                 with self.assertRaisesRegex(ValueError, 'Cannot prepare installation layers'):
-                    complete_environment.installation_layers(operation_run)
+                    complete_environment.installation_plan(
+                        read_record(operation_run / 'inputs/request.json')['wheels'],
+                        requirements_path.read_text().replace('file:///pool/', 'file:///wheels/'),
+                        {},
+                    )
 
                 self.assertFalse((operation_run / 'inputs/installation').exists())
 
@@ -175,7 +191,7 @@ class InstallationLayersTests(unittest.TestCase):
                 ]
             )
 
-            complete_environment.installation_layers(operation_run)
+            self.install(operation_run)
             platform_directory = operation_run / 'inputs/installation/platform'
 
             observed_platform_inputs.append({path.name: path.read_bytes() for path in platform_directory.iterdir()})
