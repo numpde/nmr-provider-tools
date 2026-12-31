@@ -3126,3 +3126,85 @@ Offline image builds and shared image retirement, December 31
     on generic with the privately installed candidate. The same host and
     test sources were committed. The source checkout retained the
     20261231-180154-828352_test record under tmp.
+
+Installation, retirement and offline adoption, December 31
+
+    Compared 0b75d9d9 with a7d1eab2. The diff adds 84 lines net,
+    11 in the host. No provider commands, services or configuration
+    changed. The host improvements await a release and pin updates.
+
+    3b680d8b   Idle retirement
+
+    Six runs of make images/retire on the same generic engine without
+    local image claims. Order A B B A A B. Seconds include Make.
+
+    A   Baseline     2.44  2.28  2.39    Median 2.39
+    B   Candidate    0.71  0.73  0.71    Median 0.71
+
+    Only A captured Compose declarations and listed images. Both took
+    the lease and checked for unsettled work. Records on another engine
+    caused zero Docker calls in the fixture. The time saved depends on
+    how often a checkout has no claims on the selected engine.
+
+    Withdrawing a private backend declaration allowed retirement to
+    release its image and mark the record. A repeat took the empty path.
+    Python decides the exact ID and reference. Keep live alias and
+    borrower checks before each removal. Skipping scheduled retirement
+    entirely would lose retries after contention and deferred cleanup.
+
+    8e389a20   Wheel installation
+
+    Export changes only the source URI in each checked Wheelhouse line.
+    The same lines supply the saved map and live layers without a reread.
+    The cache proof now runs export. Its installation-layers command is
+    gone. The pinned destination map needs the selection in advance.
+    A project wheel and a pool wheel can share a name and hash, so keep
+    the independent original URI check.
+
+    Rejected a trial that required selection order during replay. Old
+    and new plans matched for all 140 compact records from eight local
+    checkouts, 4,427 wheel entries. Reversing each selection preserved
+    every plan. Older records without embedded maps were outside this
+    comparison. One reviewer questioned duplicate destinations. Injecting
+    a repeated filename failed at exclusive capture before layer creation.
+
+    47d545e4   Native adoption
+
+    One maintainer command replaces extraction, two manual hashes and
+    editing the builder. It costs a 38-line helper and a five-line pin.
+    Git supplies both committed blobs. An offline build verifies both
+    packaged hashes. Review still establishes trust in the chosen commit.
+
+    Replayed 1164c17 to 6393161 and back byte for byte. Invalid revision,
+    missing second blob, staged, unstaged, ignored and untracked changes
+    stopped before replacement. The first helper refused its own partial
+    updates. Injected failure before each of the last two renames.
+    Repeating the command finished both. Each rename is atomic. The set
+    of three is not a transaction. No power-loss or concurrent edit test.
+
+    Review scores out of ten, simplicity then integrity or recovery
+
+    Retirement          9/9 trial, 8/9 precommit
+    Installation        8/8 ordered, 8/8 compatible, 8/8 production path
+    Adoption            8/6 initial, 8/8 retry, 8/9 tracked destinations
+    Integrated          8/8 while both repository suites were running
+
+    Remaining costs include Python per candidate, distinct live and
+    replay validation and maintaining the helper. Ruffer checked 13
+    files, 1,372 findings before and 1,369 after a7d1eab2. Kept inline
+    diagnostics naming mismatched values and explicit zero-call coverage.
+
+    Local verification with privacy checks enabled
+
+    Science    751 passed with the existing host pin on an earlier draft
+               of adoption. Retained 20261231-201329-917806_test.
+    Generic    751 passed with the private host. All 15 changed files
+               matched a7d1eab2. Five archive qualification tests and
+               15 acquisition identity checks passed. The Docker layer
+               and shared-image test released 11 temporary references.
+
+    The first private archive preparation lacked the backend record.
+    Supplied the existing generic record. The isolated acquisition test
+    needed an acquisition-bootstrap build. Built it offline and retired
+    it after the test. Final container IDs and image inventories matched
+    both initial inventories. No deployment.
