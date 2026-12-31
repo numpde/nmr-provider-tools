@@ -515,6 +515,20 @@ operation_run() {
     return "$status"
 }
 
+operation_confirm_absence() {
+    local identifier=$1 reason
+    if operation_metadata "$operation_directory/remove-residue" ps --all --quiet --no-trunc --filter "id=$identifier"; then
+        [[ -s $operation_directory/remove-residue ]] || return 0
+        reason='ID lookup returned nonempty output'
+    else
+        reason="ID lookup failed with status $?"
+    fi
+    printf -v operation_diagnostic '%sCannot confirm absence of container %s %s. %s. Inspect %q and its stderr before retrying.\n' \
+        "$operation_diagnostic" "$identifier" "$2" "$reason" "$operation_directory/remove-residue"
+    retain_operation=true
+    return 2
+}
+
 operation_remove() {
     local identifier=$1 status=0 capture_status=0 created_index cid_receipt=
     docker_full_container_id "$identifier" || return 2
@@ -554,13 +568,7 @@ operation_remove() {
     operation_removal_state[$identifier]=uncertain
     operation_call 'container removal' 30 discard "${engine[@]}" rm --force --volumes "$identifier" || status=$?
     "$inference_retirement_confirmed" || { retain_operation=true; return 2; }
-    if ! operation_metadata "$operation_directory/remove-residue" ps --all --quiet --no-trunc --filter "id=$identifier" ||
-        [[ -s $operation_directory/remove-residue ]]; then
-        printf -v operation_diagnostic '%sCannot confirm absence of container %s after removal returned status %s. Inspect %q and its stderr before retrying.\n' \
-            "$operation_diagnostic" "$identifier" "$status" "$operation_directory/remove-residue"
-        retain_operation=true
-        return 2
-    fi
+    operation_confirm_absence "$identifier" "after removal returned status $status" || return "$?"
     operation_removal_state[$identifier]=removed
     if [[ $status != 0 ]]; then
         printf -v operation_diagnostic '%sRemoval of container %s returned status %s; absence confirmed.\n' "$operation_diagnostic" "$identifier" "$status"
@@ -819,15 +827,17 @@ operation_pending_containers() {
         [[ ${operation_removal_state[$identifier]-} == pending && -z ${present[$identifier]-} ]] || return 2
         present[$identifier]=true
     done
-    # Delivery can remove its attachments before releasing named volumes.
+    for identifier in "${!operation_removal_state[@]}"; do
+        [[ ${operation_removal_state[$identifier]} == removed || -n ${present[$identifier]-} ]] && continue
+        # A missing borrower blocks ordered teardown. Delivery can release
+        # attachments earlier, but a label listing alone cannot prove absence.
+        if "$ordered_container_retirement"; then return 2; fi
+        operation_confirm_absence "$identifier" "after omission from the label inventory" || return "$?"
+    done
     if ! "$ordered_container_retirement"; then
         pending_containers=("${listed[@]}")
         return 0
     fi
-    # A missing borrower in an ordered scope would expose its dependencies.
-    for identifier in "${!operation_removal_state[@]}"; do
-        [[ ${operation_removal_state[$identifier]} == removed || -n ${present[$identifier]-} ]] || return 2
-    done
     for identifier in "${operation_retire_order[@]}"; do
         [[ -n $identifier ]] || continue
         docker_full_container_id "$identifier" || return 2

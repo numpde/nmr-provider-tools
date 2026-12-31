@@ -51,11 +51,12 @@ operation_teardown() {
       if [[ "$*" == *"label="* ]]; then
         if [[ $RETIREMENT_FAULT == list-failure ]]; then echo private-cause >&2; return 27; fi
         for id in "$gateway" "$worker" "$relay" "$unknown"; do
-          if [[ $RETIREMENT_FAULT == incomplete && $id == "$relay" ]]; then continue; fi
+          if [[ $RETIREMENT_FAULT == *incomplete && $id == "$relay" ]]; then continue; fi
           [[ ! -e "$operation_directory/$id" ]] || printf '%s\n' "$id"
         done
       else
         id=${*: -1}; id=${id#id=}
+        if [[ $RETIREMENT_FAULT == lookup-failed && $id == "$relay" ]]; then return 23; fi
         [[ ! -e "$operation_directory/$id" ]] || printf '%s\n' "$id"
       fi ;;
     rm)
@@ -83,6 +84,7 @@ operation_call() {
 }
 docker_client_cleanup() { :; }
 touch "$operation_directory/$worker" "$operation_directory/$relay" "$operation_directory/$gateway"
+if [[ $RETIREMENT_FAULT == unordered-incomplete ]]; then ordered_container_retirement=false; fi
 if [[ $RETIREMENT_FAULT == external-cleanup ]]; then
   ordered_container_retirement=false
   rm "$operation_directory/$worker" "$operation_directory/$relay" "$operation_directory/$gateway"
@@ -128,13 +130,16 @@ operation_exit "$PRIMARY"
         self.assertEqual(0, retirement_run.returncode, msg=retirement_run.stderr)
         self.assertEqual(["a", "b", "c"], removal_attempts)
 
-    def test_relay_still_present_after_a_successful_remove_keeps_gateway(self) -> None:
-        """A borrower still present blocks its dependency even when rm exited zero."""
-        (retirement_run, removal_attempts) = self.exercise("false-success")
+    def test_unconfirmed_relay_removal_keeps_gateway_and_identifies_the_cause(self) -> None:
+        """A successful rm still needs an independent observation of absence."""
 
-        self.assertEqual(2, retirement_run.returncode, msg=retirement_run.stderr)
-        self.assertEqual(["a", "b"], removal_attempts)
-        self.assertIn("absence", retirement_run.stderr)
+        for (retirement_fault, explanation) in (("false-success", "nonempty"), ("lookup-failed", "lookup failed with status 23")):
+            with self.subTest(failure=retirement_fault):
+                (retirement_run, removal_attempts) = self.exercise(retirement_fault)
+
+                self.assertEqual(2, retirement_run.returncode, msg=retirement_run.stderr)
+                self.assertEqual(["a", "b"], removal_attempts)
+                self.assertIn(explanation, retirement_run.stderr)
 
     def test_conflicting_owner_output_cannot_authorize_removal(self) -> None:
         """The expected first line alone cannot establish exclusive ownership."""
@@ -171,7 +176,7 @@ operation_exit "$PRIMARY"
     def test_ambiguous_container_inventory_preserves_everything(self) -> None:
         """Validate the entire inventory before issuing the first removal."""
 
-        for retirement_fault in ("unexpected", "pending", "reappeared", "incomplete"):
+        for retirement_fault in ("unexpected", "pending", "reappeared", "incomplete", "unordered-incomplete"):
             with self.subTest(retirement_fault=retirement_fault):
                 (retirement_run, removal_attempts) = self.exercise(retirement_fault)
 
