@@ -88,14 +88,11 @@ class RunRecoveryTests(unittest.TestCase):
         self.assertEqual('failure', result['outcome'])
         self.assertEqual('unknown', result['original_effect_outcome'])
         self.assertNotIn('images', result)
-        ownership = image_retirement.owned_outputs(
-            repository_root=self.checkout,
-            engine_endpoint=self.endpoint,
-            retirement_run=self.recovery,
-            declared_profiles={'fixture'},
-        )
-        self.assertEqual({image_id: [tag]}, ownership['owned'])
-        self.assertEqual([], ownership['protected'])
+        settled_runs = work.require_settled_engine_runs(self.checkout, self.endpoint, retirement_run=self.recovery)
+        output_claims = image_retirement.image_claims(*settled_runs, self.endpoint)
+        eligible_aliases = image_retirement.retirement_inventory(image_id, output_claims, {'fixture'})
+
+        self.assertEqual({image_id: [tag]}, eligible_aliases)
 
     def test_deployment_recovery_requires_same_up_profile_and_engine(self) -> None:
         """Only the matching native retry may recover an earlier deployment."""

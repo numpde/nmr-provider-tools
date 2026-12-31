@@ -3,19 +3,7 @@
 # Python compares build records with Docker metadata and selects owned targets.
 # This shell rechecks each ID/reference and removes it without force.
 # Commands stay here so cancellation and cleanup use the existing shell owner.
-# A repository may supply its image-ownership facts through retirement_facts.
 retirement_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-
-retirement_facts() {
-    # The exclusive checkout lease fixes declarations and published ownership.
-    # Live engine aliases and container borrowers still refresh per candidate.
-    operation_call 'render image declarations' 30 stdio "${engine[@]}" compose \
-        --project-directory "$retirement_root" --env-file /dev/null \
-        -f "$retirement_root/compose/images.yaml" config --no-path-resolution --format json \
-        > "$retirement_run/inputs/declaration.json" || return "$?"
-    operation_call 'select owned image outputs' 30 stdio python3 -I -S -B \
-        "$retirement_tools/../hub/image_retirement.py" facts "$retirement_run" "$retirement_root" "$NMR_SELECTED_DOCKER_ENDPOINT"
-}
 
 retirement_inspect() {
     operation_read 'inspect exact image' "${engine[@]}" image inspect --format \
@@ -150,13 +138,15 @@ image_retirement_run() {
     fi
     retirement_root=$operation_project_root retirement_run=$operation_record_run
     operation_call 'admit settled image owners' 30 stdio python3 -I -S -B \
-        "$retirement_tools/../hub/image_retirement.py" guard "$retirement_run" "$retirement_root" "$endpoint" \
-        > "$retirement_run/inputs/guard"
-    if [[ $(< "$retirement_run/inputs/guard") == empty ]]; then
+        "$retirement_tools/../hub/image_retirement.py" guard "$retirement_run" "$retirement_root" "$endpoint"
+    if [[ ! -e $retirement_run/inputs/claims.json ]]; then
         operation_success='Image retirement completed. This checkout owns no images on the selected engine.'
         exit 0
     fi
-    retirement_facts > "$retirement_run/inputs/ownership.json"
+    operation_call 'render image declarations' 30 stdio "${engine[@]}" compose \
+        --project-directory "$retirement_root" --env-file /dev/null \
+        -f "$retirement_root/compose/images.yaml" config --no-path-resolution --format json \
+        > "$retirement_run/inputs/declaration.json"
     retirement_inventory 'inventory engine images' image-ids
     operation_call 'select owned engine images' 30 stdio python3 -I -S -B \
         "$retirement_tools/../hub/image_retirement.py" inventory "$retirement_run" \

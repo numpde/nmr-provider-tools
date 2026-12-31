@@ -13,16 +13,14 @@ import re
 import reprlib
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from datetime import datetime
+from typing import Any, TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from hub.image_identity import is_build_repository
 
 from hub.work import (
+    RetainedRun,
     read_record,
     require_settled_engine_runs,
     run_lock,
@@ -70,81 +68,93 @@ def metadata(inspection_output: str) -> list[dict[str, Any]]:
     return inspected_images
 
 
-def owned_outputs(
-    *,
-    repository_root: Path,
+class ImageClaim(TypedDict):
+    """One run can own several images. Only their joint absence retires it."""
+
+    aliases_by_id: dict[str, list[str]]
+    borrowed: bool
+    current_profile: str | None
+
+
+def image_claims(
+    retained_runs: dict[str, RetainedRun],
+    protected_runs: set[str],
     engine_endpoint: str,
-    retirement_run: Path,
-    declared_profiles: set[str]
-) -> dict[str, Any]:
-    """Use published build records; preserve current selections and live borrows."""
-    image_ownership: dict[str, list[str]] = {}
-    latest_builds: dict[str, tuple[datetime, str, set[str]]] = {}
+) -> list[ImageClaim]:
+    """Collect aliases by run and identify the newest unretired build of each profile."""
 
-    with run_lock(repository_root) as run_parent:
-        (retained_runs, protected_runs) = run_snapshot(run_parent)
-
-        for retained_run in retained_runs.values():
-            run_directory = retained_run.run_directory
-            run_request = retained_run.request_facts
-            output_facts = retained_run.output_facts
-
-            if (run_request['engine'] != engine_endpoint) or (run_directory == retirement_run):
-                continue
-
-            image_facts = unretired_image_facts(retained_run)
-
-            if not image_facts:
-                continue
-
-            output_ids = set()
-
-            for (_fact_engine, image_id, image_tag) in image_facts:
-                output_ids.add(image_id)
-                recorded_tags = image_ownership.setdefault(image_id, [])
-
-                if image_tag is not None:
-                    recorded_tags.append(image_tag)
-
-            if not (
-                (run_request['operation'] == 'build') and
-                (output_facts is not None) and
-                (output_facts['outcome'] == 'success')
-            ):
-                continue
-
-            profile_name = run_request['profile']
-            build_selection = (*retained_run.completion_order, output_ids)
-
-            if (
-                (profile_name in declared_profiles) and
-                (
-                    (profile_name not in latest_builds) or (build_selection[:2] > latest_builds[profile_name][:2])
-                )
-            ):
-                latest_builds[profile_name] = build_selection
-
-        # A dependency edge is a real borrow; mere historical retention is not.
-        borrowed_runs = {
-            dependency_name
-            for run_name in protected_runs
-            for dependency_name in retained_runs[run_name].request_facts['dependencies']
-        }
-
-        borrowed_images = {
-            image_id
-            for dependency_name in borrowed_runs
-            for (fact_engine, image_id, _image_tag) in unretired_image_facts(retained_runs[dependency_name])
-            if fact_engine == engine_endpoint
-        }
-
-    protected_images = borrowed_images | {
-        image_id
-        for (_, _, current_image_ids) in latest_builds.values()
-        for image_id in current_image_ids
+    borrowed_runs = {
+        dependency_name
+        for run_name in protected_runs
+        for dependency_name in retained_runs[run_name].request_facts['dependencies']
     }
 
-    return {'owned': image_ownership, 'protected': sorted(protected_images)}
+    output_claims: list[ImageClaim] = []
+    current_profiles = set()
+
+    published_runs = (
+        retained_run
+        for retained_run in retained_runs.values()
+        if (retained_run.output_facts is not None) and (retained_run.request_facts['engine'] == engine_endpoint)
+    )
+
+    for retained_run in sorted(published_runs, key=lambda retained_run: retained_run.completion_order, reverse=True):
+        aliases_by_id: dict[str, list[str]] = {}
+
+        for (_, image_id, image_tag) in unretired_image_facts(retained_run):
+            image_aliases = aliases_by_id.setdefault(image_id, [])
+
+            if image_tag is not None:
+                image_aliases.append(image_tag)
+
+        if not aliases_by_id:
+            continue
+
+        current_profile = None
+        profile_name = retained_run.request_facts['profile']
+
+        if (
+            (profile_name not in current_profiles) and
+            retained_run.successful_for(operation_name='build', engine_endpoint=engine_endpoint, profile_name=profile_name)
+        ):
+            current_profiles.add(profile_name)
+            current_profile = profile_name
+
+        output_claims.append({'aliases_by_id': aliases_by_id, 'borrowed': retained_run.run_directory.name in borrowed_runs, 'current_profile': current_profile})
+
+    return output_claims
+
+
+def checked_aliases(image_id: str, image_aliases: object) -> list[str]:
+    """Only explicit alias lists can grant removal authority."""
+
+    if not (isinstance(image_aliases, list) and all(isinstance(image_alias, str) for image_alias in image_aliases)):
+        raise ValueError(f'Cannot retire {image_id}: ownership must list its exact original aliases')
+
+    return image_aliases
+
+
+def retirement_inventory(image_listing: str, output_claims: list[ImageClaim], declared_profiles: set[str]) -> dict[str, list[str]]:
+    """Only present owned images without a current selection or borrow can be retired."""
+
+    protected_images = {
+        image_identity(image_id)
+        for output_claim in output_claims
+        if output_claim['borrowed'] or (output_claim['current_profile'] in declared_profiles)
+        for image_id in output_claim['aliases_by_id']
+    }
+
+    owned_aliases: dict[str, list[str]] = {}
+
+    for output_claim in output_claims:
+        for (image_id, image_aliases) in output_claim['aliases_by_id'].items():
+            owned_aliases.setdefault(image_id, []).extend(checked_aliases(image_id, image_aliases))
+
+    return {
+        image_id: owned_aliases[image_id]
+        for image_id in engine_image_ids(image_listing)
+        if (image_id in owned_aliases) and (image_id not in protected_images)
+    }
 
 
 def engine_image_ids(image_listing: str) -> list[str]:
@@ -158,10 +168,16 @@ def mark_retired_outputs(
     repository_root: Path,
     engine_endpoint: str,
     image_listing: str,
+    output_claims: list[ImageClaim],
 ) -> list[str]:
     """Mark image-owning runs whose every exact output is absent."""
 
     present_image_ids = set(engine_image_ids(image_listing))
+
+    # Only a whole run can retire. Reopen live records under lock before any write.
+    if all(not present_image_ids.isdisjoint(output_claim['aliases_by_id']) for output_claim in output_claims):
+        return []
+
     marked_runs = []
 
     with run_lock(repository_root) as run_parent:
@@ -172,37 +188,18 @@ def mark_retired_outputs(
             run_request = retained_run.request_facts
             output_facts = retained_run.output_facts
 
-            if not (
-                (run_request['engine'] == engine_endpoint) and
-                (output_facts is not None) and
-                (output_facts.get('images_retired') is not True)
-            ):
+            if (run_request['engine'] != engine_endpoint) or (output_facts is None):
                 continue
 
             image_ids = {image_id for (_fact_engine, image_id, _image_tag) in unretired_image_facts(retained_run)}
 
-            if not image_ids:
-                continue
-
-            if image_ids.isdisjoint(present_image_ids):
+            if image_ids and image_ids.isdisjoint(present_image_ids):
                 output_path = run_directory / run_request['output']
 
                 write_record(output_path, output_facts | {'images_retired': True})
                 marked_runs.append(run_directory.name)
 
     return marked_runs
-
-
-def retirement_image_ids(image_listing: str, image_ownership: dict[str, Any]) -> list[str]:
-    """Inspect present owned outputs only when they are eligible for retirement."""
-
-    protected_images = {image_identity(image_id) for image_id in image_ownership['protected']}
-
-    return [
-        image_id
-        for image_id in engine_image_ids(image_listing)
-        if (image_id in image_ownership['owned']) and (image_id not in protected_images)
-    ]
 
 
 def reference_repository(reference: str) -> str:
@@ -215,28 +212,22 @@ def reference_repository(reference: str) -> str:
     return repository
 
 
-def removal_targets(inspected_images: list[dict[str, Any]], image_ownership: dict[str, Any]) -> list[tuple[str, str]]:
+def removal_targets(inspected_images: list[dict[str, Any]], eligible_aliases: dict[str, list[str]]) -> list[tuple[str, str]]:
     """Release owned references while foreign repositories retain shared bytes.
 
     Docker may remove digest references alongside a tag, or all repository tags
     alongside a digest. Every observed reference in that repository must belong
     to this producer before any member can be removed.
     """
-    protected_images = {image_identity(image_id) for image_id in image_ownership['protected']}
     removal_candidates = []
 
     for inspected_image in inspected_images:
         image_id = inspected_image['Id']
 
-        if (image_id not in image_ownership['owned']) or (image_id in protected_images):
+        if image_id not in eligible_aliases:
             continue
 
-        owned_aliases = image_ownership['owned'][image_id]
-
-        if not (isinstance(owned_aliases, list) and all(isinstance(image_alias, str) for image_alias in owned_aliases)):
-            raise ValueError(f'Cannot retire {image_id}: ownership must list its exact original aliases')
-
-        known_aliases = set(owned_aliases)
+        known_aliases = set(checked_aliases(image_id, eligible_aliases[image_id]))
         observed_aliases = inspected_image['RepoTags'] + inspected_image['RepoDigests']
         blocked_repositories = {reference_repository(image_alias) for image_alias in observed_aliases if image_alias not in known_aliases}
 
@@ -314,29 +305,20 @@ def main() -> None:
     match command_options.phase:
         case 'guard':
             (repository_directory, engine_endpoint) = command_options.arguments
+            settled_runs = require_settled_engine_runs(Path(repository_directory), engine_endpoint, retirement_run=command_options.run)
+            output_claims = image_claims(*settled_runs, engine_endpoint)
 
-            has_images = require_settled_engine_runs(Path(repository_directory), engine_endpoint, retirement_run=command_options.run)
-
-            sys.stdout.write('inspect' if has_images else 'empty')
-        case 'facts':
-            (repository_root, engine_endpoint) = command_options.arguments
-            image_declaration = read_record(captured_inputs / 'declaration.json')
-
-            image_ownership = owned_outputs(
-                repository_root=Path(repository_root),
-                engine_endpoint=engine_endpoint,
-                retirement_run=command_options.run,
-                declared_profiles=set(image_declaration['services']),
-            )
-
-            sys.stdout.write(json.dumps(image_ownership) + '\n')
+            if output_claims:
+                write_record(captured_inputs / 'claims.json', output_claims)
         case 'inventory':
-            present_owned_images = retirement_image_ids(
+            eligible_aliases = retirement_inventory(
                 (captured_inputs / 'image-ids').read_text(),
-                read_record(captured_inputs / 'ownership.json'),
+                read_record(captured_inputs / 'claims.json'),
+                set(read_record(captured_inputs / 'declaration.json')['services']),
             )
 
-            sys.stdout.writelines((image_id + '\n') for image_id in present_owned_images)
+            write_record(captured_inputs / 'ownership.json', eligible_aliases)
+            sys.stdout.writelines((image_id + '\n') for image_id in eligible_aliases)
         case 'eligible':
             (inspection_path, image_id, image_reference) = command_options.arguments
             inspected_images = metadata(Path(inspection_path).read_text())
@@ -365,6 +347,7 @@ def main() -> None:
                 repository_root=Path(repository_directory),
                 engine_endpoint=engine_endpoint,
                 image_listing=Path(inventory_filename).read_text(),
+                output_claims=read_record(captured_inputs / 'claims.json'),
             )
 
             sys.stdout.writelines((run_name + '\n') for run_name in marked_runs)

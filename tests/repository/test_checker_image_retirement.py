@@ -37,7 +37,7 @@ class ImageRetirementTests(unittest.TestCase):
             'RepoDigests': [],
         }
 
-        self.ownership = {'owned': {self.image_id: [self.owned_tag]}, 'protected': []}
+        self.ownership = {self.image_id: [self.owned_tag]}
 
     def test_obsolete_image_is_eligible_without_age_grace(self) -> None:
         """An obsolete owned output needs no age delay before retirement."""
@@ -110,7 +110,7 @@ class ImageRetirementTests(unittest.TestCase):
         private_repository = image_retirement.reference_repository(private_tag)
         private_digest = private_repository + '@' + self.image_id
         foreign_tag = image_identity.build_output_tag(pathlib.Path('/fixture/other-owner'), 'provider')
-        ownership = {'owned': {self.image_id: [self.owned_tag, private_tag, private_digest]}, 'protected': []}
+        ownership = {self.image_id: [self.owned_tag, private_tag, private_digest]}
 
         shared_image = self.image | {
             'RepoTags': [self.owned_tag, private_tag, foreign_tag],
@@ -128,9 +128,11 @@ class ImageRetirementTests(unittest.TestCase):
 
                 self.assertEqual([], image_retirement.removal_targets([protected_group], ownership))
 
+        borrowed = {'aliases_by_id': ownership, 'borrowed': True, 'current_profile': None}
+
         self.assertEqual(
             [],
-            image_retirement.removal_targets([shared_image], ownership | {'protected': [self.image_id]}),
+            image_retirement.removal_targets([shared_image], image_retirement.retirement_inventory(self.image_id, [borrowed], set())),
         )
 
         rebound_image = shared_image | {'Id': 'sha256:' + 'e' * 64}
@@ -140,21 +142,23 @@ class ImageRetirementTests(unittest.TestCase):
     def test_owned_reference_remains_eligible_after_another_owned_alias_is_removed(self) -> None:
         """Untagging must converge even when the remaining image becomes ID-removable."""
         private_tag = image_identity.build_output_tag(pathlib.Path('/fixture/owner'), 'provider')
-        ownership = {'owned': {self.image_id: [self.owned_tag, private_tag]}, 'protected': []}
+        ownership = {self.image_id: [self.owned_tag, private_tag]}
         initial_image = self.image | {'RepoTags': [self.owned_tag, private_tag]}
         remaining_image = self.image | {'RepoTags': [private_tag]}
 
         self.assertIn((self.image_id, private_tag), image_retirement.removal_targets([initial_image], ownership))
         self.assertIn((self.image_id, private_tag), image_retirement.removal_targets([remaining_image], ownership))
 
-    def test_multiple_tags_cannot_turn_a_malformed_alias_record_into_removal_authority(self) -> None:
-        """Only an admitted list of aliases can grant removal of a private tag."""
+    def test_malformed_alias_map_cannot_grant_removal_authority(self) -> None:
+        """Merging claims must never turn mapping keys into owned aliases."""
         private_tag = image_identity.build_output_tag(pathlib.Path('/fixture/owner'), 'provider')
-        shared_image = self.image | {'RepoTags': [self.owned_tag, private_tag]}
-        malformed_ownership = {'owned': {self.image_id: {private_tag: False}}, 'protected': []}
+        output_claim = {'aliases_by_id': {self.image_id: {private_tag: False}}, 'borrowed': False, 'current_profile': None}
 
         with self.assertRaisesRegex(ValueError, 'ownership'):
-            image_retirement.removal_targets([shared_image], malformed_ownership)
+            image_retirement.retirement_inventory(self.image_id, [output_claim], set())
+
+        with self.assertRaisesRegex(ValueError, 'ownership'):
+            image_retirement.removal_targets([self.image], output_claim['aliases_by_id'])
 
     def test_public_mutable_names_are_never_reference_removal_targets(self) -> None:
         """An engine name that another checkout can rebind grants no deletion authority."""
@@ -162,7 +166,7 @@ class ImageRetirementTests(unittest.TestCase):
         public_tags = [self.owned_tag, 'registry.example:5000/provider:previous']
         public_digest = 'registry.example:5000/provider@' + self.image_id
         owned_aliases = [*public_tags, private_tag, public_digest]
-        ownership = {'owned': {self.image_id: owned_aliases}, 'protected': []}
+        ownership = {self.image_id: owned_aliases}
         observed_image = self.image | {'RepoTags': [*public_tags, private_tag], 'RepoDigests': [public_digest]}
 
         self.assertEqual(
@@ -173,7 +177,7 @@ class ImageRetirementTests(unittest.TestCase):
     def test_private_reference_release_plans_a_fresh_id_check_in_the_same_run(self) -> None:
         """Planning may defer an ID target, but live eligibility must still admit it."""
         private_tag = image_identity.build_output_tag(pathlib.Path('/fixture/owner'), 'provider')
-        ownership = {'owned': {self.image_id: [self.owned_tag, private_tag]}, 'protected': []}
+        ownership = {self.image_id: [self.owned_tag, private_tag]}
         initial_image = self.image | {'RepoTags': [self.owned_tag, private_tag]}
 
         with tempfile.TemporaryDirectory() as directory_name:
@@ -250,7 +254,7 @@ class ImageRetirementTests(unittest.TestCase):
     def test_owned_native_digest_retires_but_any_new_foreign_alias_protects_the_output(self) -> None:
         """Digest ownership is exact and does not admit later alias additions."""
         native_alias = self.owned_tag.rsplit(':', 1)[0] + '@' + self.image_id
-        ownership = {'owned': {self.image_id: [self.owned_tag, native_alias]}, 'protected': []}
+        ownership = {self.image_id: [self.owned_tag, native_alias]}
 
         for (additional_alias, expected_targets) in (
             (None, [(self.image_id, self.image_id), (self.image_id, native_alias)]),
@@ -288,14 +292,10 @@ class ImageRetirementTests(unittest.TestCase):
 
             work.clean_runs(checkout_root, now=datetime.now(UTC) + timedelta(days=31))
 
-            ownership = image_retirement.owned_outputs(
-                repository_root=checkout_root,
-                engine_endpoint=endpoint,
-                retirement_run=checkout_root / 'tmp/retirement.in-progress',
-                declared_profiles=set(),
-            )
+            output_claims = image_retirement.image_claims(*work.run_snapshot(checkout_root / 'tmp'), endpoint)
+            ownership = image_retirement.retirement_inventory(self.image_id, output_claims, set())
 
-            self.assertIn(native_alias, ownership['owned'][self.image_id])
+            self.assertIn(native_alias, ownership[self.image_id])
 
             self.assertIn(
                 (self.image_id, self.image_id),
@@ -306,29 +306,20 @@ class ImageRetirementTests(unittest.TestCase):
         """Inspect each present owned ID once, regardless of foreign images or aliases."""
         foreign_image_id = 'sha256:' + 'e' * 64
         missing_image_id = 'sha256:' + 'f' * 64
-        ownership = self.ownership | {'owned': self.ownership['owned'] | {missing_image_id: []}}
+        aliases_by_id = self.ownership | {missing_image_id: []}
+        previous_claim = {'aliases_by_id': aliases_by_id, 'borrowed': False, 'current_profile': None}
+        current_claim = {'aliases_by_id': self.ownership, 'borrowed': False, 'current_profile': 'provider'}
+        image_listing = '\n'.join([foreign_image_id, self.image_id, self.image_id])
 
-        image_listing = (
-            f'{foreign_image_id}\n'
-            f'{self.image_id}\n'
-            f'{self.image_id}\n'
-        )
-
-        self.assertEqual([self.image_id], image_retirement.retirement_image_ids(image_listing, ownership))
-        self.assertEqual([], image_retirement.retirement_image_ids('', ownership))
-
-        self.assertEqual(
-            [],
-            image_retirement.retirement_image_ids(image_listing, ownership | {'protected': [self.image_id]})
-        )
+        self.assertEqual(self.ownership, image_retirement.retirement_inventory(image_listing, [previous_claim], set()))
+        self.assertEqual({}, image_retirement.retirement_inventory('', [previous_claim], set()))
+        self.assertEqual({}, image_retirement.retirement_inventory(image_listing, [previous_claim, current_claim], {'provider'}))
 
     def test_inventory_rejects_malformed_ids_even_when_unowned(self) -> None:
         """A malformed listing cannot prove which images exist or are absent."""
 
         with self.assertRaisesRegex(ValueError, 'full immutable image ID'):
-            image_retirement.retirement_image_ids(self.image_id + '\n'
-                'truncated-id\n',
-                self.ownership)
+            image_retirement.retirement_inventory('\n'.join([self.image_id, 'truncated-id']), [], set())
 
     def test_retirement_marker_waits_for_every_output_id_and_retries(self) -> None:
         """A partial inventory cannot release ownership; a later complete scan can."""
@@ -355,14 +346,15 @@ class ImageRetirementTests(unittest.TestCase):
 
             work.complete_run(checkout_root, build_run, original_facts, 'success')
             published_run = build_run.with_name(build_run.name.removesuffix('.in-progress'))
-            partial_inventory = second_id + '\n'
+            output_claims = image_retirement.image_claims(*work.run_snapshot(checkout_root / 'tmp'), engine_endpoint)
 
             self.assertEqual(
                 [],
                 image_retirement.mark_retired_outputs(
                     repository_root=checkout_root,
                     engine_endpoint=engine_endpoint,
-                    image_listing=partial_inventory,
+                    image_listing=second_id + '\n',
+                    output_claims=output_claims,
                 ),
             )
 
@@ -377,6 +369,7 @@ class ImageRetirementTests(unittest.TestCase):
                     repository_root=checkout_root,
                     engine_endpoint=engine_endpoint,
                     image_listing='',
+                    output_claims=output_claims,
                 ),
             )
 
@@ -450,7 +443,7 @@ class ImageRetirementTests(unittest.TestCase):
             work.clean_runs(checkout_root, now=datetime.now(UTC) + timedelta(days=31))
             self.assertEqual(['request.json'], sorted(path.name for path in (published_run / 'inputs').iterdir()))
             self.assertEqual([], list((published_run / 'logs').iterdir()))
-            (retained_runs, _protected_runs) = work.run_snapshot(checkout_root / 'tmp')
+            (retained_runs, protected_runs) = work.run_snapshot(checkout_root / 'tmp')
             retained_run = retained_runs[published_run.name]
 
             self.assertEqual(
@@ -458,15 +451,10 @@ class ImageRetirementTests(unittest.TestCase):
                 work.unretired_image_facts(retained_run),
             )
 
-            ownership = image_retirement.owned_outputs(
-                repository_root=checkout_root,
-                engine_endpoint=engine_endpoint,
-                retirement_run=checkout_root / 'tmp/retirement.in-progress',
-                declared_profiles=set(),
-            )
+            output_claims = image_retirement.image_claims(retained_runs, protected_runs, engine_endpoint)
+            ownership = image_retirement.retirement_inventory(image_id, output_claims, set())
 
-            self.assertIn(image_id, ownership['owned'])
-            self.assertNotIn(image_id, ownership['protected'])
+            self.assertIn(image_id, ownership)
 
             self.assertEqual(
                 [],
@@ -474,6 +462,7 @@ class ImageRetirementTests(unittest.TestCase):
                     repository_root=checkout_root,
                     engine_endpoint=engine_endpoint,
                     image_listing=image_id + '\n',
+                    output_claims=output_claims,
                 ),
             )
 
@@ -483,6 +472,7 @@ class ImageRetirementTests(unittest.TestCase):
                     repository_root=checkout_root,
                     engine_endpoint=engine_endpoint,
                     image_listing='',
+                    output_claims=output_claims,
                 ),
             )
 
@@ -494,7 +484,8 @@ class ImageRetirementTests(unittest.TestCase):
     def test_current_inputs_and_unknown_aliases_remain(self) -> None:
         """Current, externally tagged and published images stay protected."""
         inspected_images = image_retirement.metadata(json.dumps(self.image))
-        current_output = self.ownership | {'protected': [self.image_id]}
+        current_claim = {'aliases_by_id': self.ownership, 'borrowed': False, 'current_profile': 'provider'}
+        current_output = image_retirement.retirement_inventory(self.image_id, [current_claim], {'provider'})
 
         self.assertEqual([], image_retirement.removal_targets(inspected_images, current_output))
 

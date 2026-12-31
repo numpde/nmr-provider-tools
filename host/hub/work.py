@@ -644,8 +644,8 @@ def require_settled_engine_runs(
     engine_endpoint: str,
     *,
     retirement_run: Path | None = None,
-) -> bool:
-    """Require settled effects under the checkout lease and report remaining image claims.
+) -> tuple[dict[str, RetainedRun], set[str]]:
+    """Return the admitted snapshot after excluding unsettled engine effects.
 
     An unfinished run can outlive its client and may still own engine resources.
     Neither an absent IID nor a readable one establishes retirement.
@@ -653,7 +653,7 @@ def require_settled_engine_runs(
     """
 
     with run_lock(checkout_root) as run_parent:
-        (runs_by_name, _retained_run_names) = run_snapshot(run_parent)
+        (runs_by_name, retained_run_names) = run_snapshot(run_parent)
 
         for retained_run in runs_by_name.values():
             if not (
@@ -663,11 +663,7 @@ def require_settled_engine_runs(
             ):
                 raise RuntimeError(f'Cannot retire images on {engine_endpoint!r}: {retained_run.run_directory} is unfinished')
 
-        return any(
-            unretired_image_facts(retained_run)
-            for retained_run in runs_by_name.values()
-            if retained_run.request_facts['engine'] == engine_endpoint
-        )
+        return (runs_by_name, retained_run_names)
 
 
 def successful_requests(checkout_root: Path) -> list[dict[str, Any]]:

@@ -21,7 +21,7 @@ from typing import Any
 # Direct isolated scripts and package imports use the same dependency root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hub import artifacts, complete_environment, debian, image_identity, image_retirement
+from hub import artifacts, complete_environment, debian, image_identity
 
 # Provider preparation recipes use this import surface across SDK updates.
 from hub.artifacts import copy_input as copy_input, digest as digest
@@ -37,6 +37,7 @@ from hub.work import (
     run_lock,
     run_snapshot,
     selected_output,
+    unretired_image_facts,
     write_record,
 )
 
@@ -718,17 +719,22 @@ def _retention_tag(operation_run: Path, profile_name: str) -> str:
     # Only a redundant, previously published claim may be reused. A name in
     # our namespace alone proves neither ownership nor the current binding.
     if len(tag_bindings) > len(set(tag_bindings.values())):
-        ownership = image_retirement.owned_outputs(
-            repository_root=checkout_root,
-            engine_endpoint=read_record(captured_inputs / 'request.json')['engine'],
-            retirement_run=operation_run,
-            declared_profiles=set(),
-        )
+        engine_endpoint = read_record(captured_inputs / 'request.json')['engine']
+
+        with run_lock(checkout_root) as run_parent:
+            (retained_runs, _) = run_snapshot(run_parent)
+
+        published_aliases = {
+            (image_id, image_alias)
+            for retained_run in retained_runs.values()
+            if retained_run.request_facts['engine'] == engine_endpoint
+            for (_, image_id, image_alias) in unretired_image_facts(retained_run)
+        }
 
         retained_ids = set()
 
         for (private_tag, image_id) in sorted(tag_bindings.items()):
-            if private_tag not in ownership['owned'].get(image_id, []):
+            if (image_id, private_tag) not in published_aliases:
                 continue
 
             if image_id in retained_ids:
