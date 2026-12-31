@@ -286,6 +286,19 @@ def confirmed_disappearances(captured_inputs: Path, image_id: str, removed_refer
     ]
 
 
+def removal_plan(eligible_targets: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Prefer whole images. Recheck each other ID once after releasing its private aliases."""
+    whole_images = {image_id for (image_id, image_reference) in eligible_targets if image_id == image_reference}
+    first_pass = [
+        (image_id, image_reference)
+        for (image_id, image_reference) in eligible_targets
+        if (image_id == image_reference) or (image_id not in whole_images)
+    ]
+    recheck_ids = dict.fromkeys(image_id for (image_id, _) in first_pass if image_id not in whole_images)
+
+    return first_pass + [(image_id, image_id) for image_id in recheck_ids]
+
+
 def main() -> None:
     """Project owned images and admit observed removals for the shell owner."""
     argument_parser = argparse.ArgumentParser(description=__doc__)
@@ -300,7 +313,9 @@ def main() -> None:
         case 'guard':
             (repository_directory, engine_endpoint) = command_options.arguments
 
-            require_settled_engine_runs(Path(repository_directory), engine_endpoint, retirement_run=command_options.run)
+            has_images = require_settled_engine_runs(Path(repository_directory), engine_endpoint, retirement_run=command_options.run)
+
+            sys.stdout.write('inspect' if has_images else 'empty')
         case 'facts':
             (repository_root, engine_endpoint) = command_options.arguments
             image_declaration = read_record(captured_inputs / 'declaration.json')
@@ -320,40 +335,23 @@ def main() -> None:
             )
 
             sys.stdout.writelines((image_id + '\n') for image_id in present_owned_images)
-        case 'select' | 'eligible':
-            (inspection_path,) = command_options.arguments
+        case 'eligible':
+            (inspection_path, image_id, image_reference) = command_options.arguments
             inspected_images = metadata(Path(inspection_path).read_text())
 
-            selected_targets = removal_targets(inspected_images, read_record(captured_inputs / 'ownership.json'))
-
-            if command_options.phase == 'select':
-                whole_images = {image_id for (image_id, reference) in selected_targets if image_id == reference}
-
-                selected_targets = [
-                    (image_id, reference)
-                    for (image_id, reference) in selected_targets
-                    if (image_id == reference) or (image_id not in whole_images)
-                ]
-
-                # Recheck each ID once after releasing its private references.
-                # A single remaining public tag can then use ID-only removal.
-                recheck_ids = dict.fromkeys(
-                    image_id
-                    for (image_id, image_reference) in selected_targets
-                    if image_id != image_reference
-                )
-
-                selected_targets.extend((image_id, image_id) for image_id in recheck_ids)
-            elif not (len(inspected_images) == 1):
+            if not (len(inspected_images) == 1):
                 raise ValueError(f'Cannot recheck image removal: Docker returned {len(inspected_images)} images for one ID')
 
-            sys.stdout.buffer.write(
-                b''.join(
-                    (value.encode() + b'\0')
-                    for target in selected_targets
-                    for value in target
-                )
-            )
+            eligible_targets = removal_targets(inspected_images, read_record(captured_inputs / 'ownership.json'))
+
+            sys.stdout.write('release' if (image_id, image_reference) in eligible_targets else 'keep')
+        case 'select':
+            (inspection_path,) = command_options.arguments
+            inspected_images = metadata(Path(inspection_path).read_text())
+            eligible_targets = removal_targets(inspected_images, read_record(captured_inputs / 'ownership.json'))
+
+            for (image_id, image_reference) in removal_plan(eligible_targets):
+                sys.stdout.buffer.write(image_id.encode() + b'\0' + image_reference.encode() + b'\0')
         case 'absent':
             vanished_ids = confirmed_disappearances(captured_inputs, *command_options.arguments)
 

@@ -184,12 +184,14 @@ class ImageRetirementTests(unittest.TestCase):
             work.write_record(captured_inputs / 'ownership.json', ownership)
             inspection_path = captured_inputs / 'inspection.jsonl'
 
-            for (phase, observed_image, expected) in (
-                ('select', initial_image, [self.image_id, private_tag, self.image_id, self.image_id]),
-                ('eligible', initial_image, [self.image_id, private_tag]),
-                ('eligible', self.image, [self.image_id, self.image_id]),
+            for (phase, observed_image, requested_target, expected) in (
+                ('select', initial_image, [], [self.image_id, private_tag, self.image_id, self.image_id]),
+                ('eligible', initial_image, [self.image_id, private_tag], ['release']),
+                ('eligible', initial_image, [self.image_id, self.image_id], ['keep']),
+                ('eligible', self.image, [self.image_id, self.image_id], ['release']),
+                ('eligible', self.image, ['sha256:' + 'f' * 64, self.image_id], ['keep']),
             ):
-                with self.subTest(phase=phase, observed_image=observed_image):
+                with self.subTest(phase=phase, observed_image=observed_image, requested_target=requested_target):
                     inspection_path.write_text(json.dumps(observed_image) + '\n')
 
                     projected = (
@@ -201,6 +203,7 @@ class ImageRetirementTests(unittest.TestCase):
                                 phase,
                                 str(operation_run),
                                 str(inspection_path),
+                                *requested_target,
                             ],
                             capture_output=True,
                             check=False,
@@ -209,7 +212,7 @@ class ImageRetirementTests(unittest.TestCase):
                     )
 
                     self.assertEqual(0, projected.returncode, projected.stderr)
-                    self.assertEqual(expected, projected.stdout.decode().removesuffix('\0').split('\0'))
+                    self.assertEqual(expected, projected.stdout.decode().rstrip('\0\n').split('\0'))
 
     def test_digest_admission_distinguishes_new_native_aliases_from_existing_and_foreign_names(self) -> None:
         """A build claims only new native aliases of its exact declared output."""
@@ -524,6 +527,10 @@ class ImageRetirementOwnerTests(unittest.TestCase):
         """Confirmed absence completes cleanup while preserving the failed command."""
         self._assert_retirement_scenario('lost-ack')
 
+    def test_other_engine_records_need_no_docker_observation(self) -> None:
+        """Ignore claims belonging to a different engine."""
+        self._assert_retirement_scenario('other-engine', recorded_engine='unix:///other.sock')
+
     def test_absent_old_image_is_retired_from_one_inventory(self) -> None:
         """Only current and foreign images remain. No command can change the inventory."""
         self._assert_retirement_scenario('already-absent')
@@ -783,7 +790,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
 
         return (engine_script, state_path)
 
-    def _assert_retirement_scenario(self, scenario_name: str) -> None:
+    def _assert_retirement_scenario(self, scenario_name: str, *, recorded_engine: str = 'unix:///fixture.sock') -> None:
         """Run one native scenario and verify its exact retained result."""
         engine_endpoint = 'unix:///fixture.sock'
         old_id = 'sha256:' + 'a' * 64
@@ -797,6 +804,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
 
             # Exit, outcome, old image remains, attempted removals, inspections, inventories.
             expected_results = {
+                'other-engine': (0, 'success', True, [], 0, 0),
                 'normal': (0, 'success', False, [old_id], 2, 2),
                 'lost-ack': (0, 'success', False, [old_id], 2, 2),
                 'already-absent': (0, 'success', False, [], 0, 1),
@@ -819,10 +827,12 @@ class ImageRetirementOwnerTests(unittest.TestCase):
 
             (expected_exit_status, expected_outcome, old_remains, expected_removed_ids, inspections, inventories) = expected_results[scenario_name]
 
-            hub_environment = self._seed_checkout(checkout_root, engine_endpoint)
+            hub_environment = self._seed_checkout(checkout_root, recorded_engine)
             tools_directory = self._prepare_owner_tools(fixture_root)
             (engine_script, state_path) = self._write_fake_engine(fixture_root)
             call_path = fixture_root / 'calls.jsonl'
+
+            call_path.touch()
 
             if scenario_name == 'already-absent':
                 work.write_record(state_path, {'images': [current_id, foreign_id], 'list_calls': 0})
@@ -884,7 +894,10 @@ exec bash "$@"
 
             engine_calls = [json.loads(call_line) for call_line in call_path.read_text().splitlines()]
 
-            self.assertEqual(1, sum((arguments[:1] == ['compose']) for arguments in engine_calls))
+            if scenario_name == 'other-engine':
+                self.assertEqual([], engine_calls)
+            else:
+                self.assertEqual(1, sum((arguments[:1] == ['compose']) for arguments in engine_calls))
 
             inspected_ids = [
                 image_id
