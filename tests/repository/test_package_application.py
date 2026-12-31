@@ -62,9 +62,13 @@ class PackageApplicationTests(unittest.TestCase):
 source "$1/package.sh"
 package_run=$PWD package_stage=$PWD/inputs package_base=fixture package_user=1:1 package_pool=/pool
 operation_diagnostic="Earlier evidence. "
+operation_worker_container_status=0
+worker_exit=$3
 trap 'printf "%s" "$operation_diagnostic"' EXIT
 operation_run() {
     echo PRIVATE-WORKER-DETAIL >&2
+    if [[ $worker_exit != unknown ]]; then operation_worker_container_status=$worker_exit; fi
+    if [[ $worker_exit == 0 ]]; then operation_diagnostic+='Client failed after worker success.'; fi
     return 17
 }
 package_project() { exit 99; }
@@ -75,12 +79,13 @@ package_project() { exit 99; }
         (self.checkout_root / 'logs').mkdir()
         (self.checkout_root / 'inputs').mkdir()
 
-        for command, selector in (
-            ('package_check', 'profile'),
-            ('package_install', 'test-environment.profile'),
-            ('package_check', 'standalone'),
+        for (command, selector, worker_exit) in (
+            ('package_check', 'profile', '17'),
+            ('package_check', 'profile', '0'),
+            ('package_install', 'test-environment.profile', '17'),
+            ('package_check', 'standalone', 'unknown'),
         ):
-            with self.subTest(command=command, selector=selector):
+            with self.subTest(command=command, selector=selector, worker_exit=worker_exit):
                 declaration = self.checkout_root / 'inputs/compose.json'
                 test_profile = self.checkout_root / 'inputs/test-environment.profile'
                 if selector != 'standalone':
@@ -89,7 +94,7 @@ package_project() { exit 99; }
                     test_profile.touch()
 
                 result = subprocess.run(
-                    ['/bin/bash', '-c', program, 'bash', str(tools), command],
+                    ['/bin/bash', '-c', program, 'bash', str(tools), command, worker_exit],
                     cwd=self.checkout_root,
                     capture_output=True,
                     text=True,
@@ -98,6 +103,18 @@ package_project() { exit 99; }
 
                 self.assertEqual(17, result.returncode, result.stderr)
                 self.assertIn('Earlier evidence.', result.stdout)
+                declaration.unlink(missing_ok=True)
+                test_profile.unlink(missing_ok=True)
+                self.assertNotIn('PRIVATE-WORKER-DETAIL', result.stdout + result.stderr)
+                self.assertIn('PRIVATE-WORKER-DETAIL', (self.checkout_root / 'logs/check.log').read_text())
+                self.assertFalse((self.checkout_root / 'inputs/checked.json').exists())
+
+                if worker_exit == '0':
+                    self.assertIn('Client failed after worker success.', result.stdout)
+                    self.assertNotIn('packages/acquire', result.stdout)
+                    self.assertNotIn('WHEELHOUSE', result.stdout)
+                    continue
+
                 self.assertIn('logs/check.log', result.stdout)
                 self.assertIn('inputs/request.json', result.stdout)
                 self.assertIn('WHEELHOUSE', result.stdout)
@@ -109,11 +126,6 @@ package_project() { exit 99; }
                 else:
                     self.assertIn('make packages/acquire', result.stdout)
                     self.assertIn(selector, result.stdout)
-                declaration.unlink(missing_ok=True)
-                test_profile.unlink(missing_ok=True)
-                self.assertNotIn('PRIVATE-WORKER-DETAIL', result.stdout + result.stderr)
-                self.assertIn('PRIVATE-WORKER-DETAIL', (self.checkout_root / 'logs/check.log').read_text())
-                self.assertFalse((self.checkout_root / 'inputs/checked.json').exists())
 
     def test_capture_preserves_caller_directory_after_captured_source_is_removed(self) -> None:
         captured_source = self.checkout_root / 'captured-source'
