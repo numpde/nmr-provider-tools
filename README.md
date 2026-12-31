@@ -858,13 +858,15 @@ operation retains its own admitted dependency before engine execution.
 
 The native supervisor and Docker client are maintained and fault-tested in
 `container-tools`. This checkout carries both scripts verbatim for offline use.
-To adopt a tested revision, extract `tools/inference_native.sh` and
-`tools/docker_client.sh` from that commit into `host/` with `git archive`.
-Update the source link and both SHA-256 values in
+To adopt a tested commit, extract `tools/inference_native.sh` and
+`tools/docker_client.sh` into `host/` with `git archive`. In `container-tools`,
+derive each expected hash with `git show "$commit:$path" | sha256sum` under
+Bash with `pipefail` enabled. Hashing the destination could admit a local edit.
+Update the source link and both hashes in
 `packages/acquisition/build/build_acquisition_bundle.py`, then run the
 repository checks. The builder checks the bytes it actually packages.
-Revert the adoption together to roll back. Providers receive changes through
-the ordinary host release and pin update.
+Commit the pair and pins together so a single revert rolls back adoption.
+Providers receive changes through the ordinary host release and pin update.
 
 Public Make targets remain the supported interface. The separation applies to
 source ownership and execution policy, not to the names of published bundle

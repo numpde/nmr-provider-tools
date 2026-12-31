@@ -2864,3 +2864,126 @@ Docker identity and acquisition recovery, December 31
     Byte and socket limits do not establish a total transfer deadline.
     Cancellation still has to wait for controller retirement. No claim
     about power loss or every engine, filesystem and combination of faults.
+
+Native commands and Docker retirement, December 31
+-------------------------------------------------
+
+    container-tools 1164c17 owns the common supervisor, Docker client
+    and fault tests. This host carries two verified copies, 638 lines,
+    to keep standalone checkouts offline. Adoption still requires a
+    maintainer to copy the pair, update the source link and two hashes,
+    then qualify a host release. No new operator target or package.
+
+    Both checkouts inherited helpers from nmrnet-repro. With cleanup
+    ignoring HUP, INT and TERM, container-tools cancelled with 129, 130
+    and 143. The host finished. The common owner preserves ignored
+    signals and numeric deadlines. A failed release write now retires
+    the waiting anchor. A rename can take effect before reporting failure,
+    so a controller with unconfirmed completion still keeps its inputs.
+
+    In a private host installation, failed staging cleared the new
+    effect, borrow or create reservation and allowed the next command in
+    all three trials. Both context adapters kept their own Unix endpoint
+    despite conflicting settings. The host retains its own Compose, log
+    and ordered container cleanup rules.
+
+    Docker CLI calls                                 Before    After
+    Checker cleanup, no created containers                2        0
+    Checker cleanup, one container                        3        4
+    Checker cleanup, two independent containers           4        4
+    container-tools acquisition, worker and proxy         2        3
+    Offline packages/check per provider                  44       44
+
+    A label alone used to grant checker removal. Verify original IDs,
+    private CID files and owner labels before one batch removal. Check
+    labels for unexpected borrowers and IDs for survivors afterwards.
+    Combining filters gave the intersection. Two containers matched the
+    label, one matched the label plus its ID and none matched that same
+    ID plus an absent label. One query would miss a case.
+
+    Three local engine trials injected client faults. After a partial
+    removal the label search hid the survivor. The ID search caught it
+    and the checker kept the inputs on both false success and status 9.
+    Removing both and returning 9 released inputs, preserved failure
+    and kept the cause private. Verified ownership before cleaning up
+    each survivor. Acquisition checks both IDs too. It closes the
+    independent host-network proxy even on failed worker removal,
+    provided the local client has retired.
+
+    Interrupted the real checker during attachment. Make reported
+    recipe errors 129, 130 and 143 for HUP, INT and TERM respectively.
+    A second signal (TERM during cleanup) left the HUP and INT recipe
+    errors intact. No matching ID, label or scratch remained.
+
+    In a separate provider check a successful worker and interrupted
+    client triggered missing-wheel advice. The fix suppresses that
+    advice only on confirmed worker success. Replays preserved failure
+    records with client 130 or 143 and worker zero. A missing-wheel
+    trial kept the advice. Offline retry passed.
+
+    Alternatives tested
+
+    Plain timeout and --foreground both gave 124 for an application
+    exit and a deadline. Success could leave a live child. Killing the
+    docker run --rm client left a live container for another 4.13 seconds.
+    Compose cannot supervise host commands. Keep linux-idmap's separate
+    bootstrap, daemon continuity checks and identity probe.
+
+    A synthetic locked wheel passed 15 bundle and 22 installation tests.
+    Eight source-based retirement tests needed a built host and took 11.4
+    seconds versus 1.4 in one trial. A new distribution adds versioning,
+    publication and lock updates. A submodule needs another checkout.
+
+    A checksum file passed bundle and release checks. Generating it from
+    the destination accepted a one-byte local edit. Reading the expected
+    hashes from Git caught the edit. A reviewer preferred the file with
+    a maintained generator. Keep the two pins in the builder to avoid
+    a generator, parser and separate fixture input. The builder checks
+    captured bytes. The maintainer reviews the commit link.
+
+    Local qualification
+
+    Private publish/prepare produced 155 members before and after. Only
+    five shell files and the manifest changed. One changed client byte
+    blocked archive creation. All seven disposable checkouts installed,
+    upgraded, rolled back and readopted via the offline Make targets.
+    Rollback reproduced all 33 hub files in each. Docker call order
+    matched on Magnet's test profile and the provider profile elsewhere.
+    No publication, real pin change or production operation.
+
+    Compared container-tools 55471f1..db5e053 and nmr-provider-tools
+    42a41414..e36511a0. Product files grew by 29 lines. Tests and
+    fixtures shrank by 2,276 lines and test metadata by another 18.
+    Eight generated bootstrap copies remain, one here and seven in
+    providers.
+
+    container-tools passed 445 repository tests. The package suite ran
+    261 tests with two user namespace tests skipped because unshare was
+    denied. The 69 native cases include host controller faults and
+    interrupted joins with both captured and inherited output.
+
+    Before the reporting fix, all 745 repository tests passed with both
+    the existing host pin and the private trial host. After the fix,
+    16 package application tests and the full 745-test suite passed
+    with the existing pin. The corrected trial host passed 202 release
+    tests, context selection and 15 identity checks. One fixture needed
+    its existing local image acquisition record restored.
+
+    Ruffer checked the changed shell and Python files. Shell was clean.
+    The two new builder warnings concern the inline ValueError reporting
+    the file and both hashes. Keep those facts visible. Test findings
+    include naming, spacing, guard-before-import, process launches and
+    deliberate nonzero utility exits in the fault fixture.
+
+    Independent reviews, out of ten
+
+                                  Baseline   Candidate       Fresh
+    Whole-system maintenance          4       6 then 9          8
+    Offline use and operations        7          9              8
+    Native process supervision        5       7, 8, 9
+    Docker cleanup                    5       8 then 9       9, 7, 9
+
+    The later 7 challenged absence after false success. The final 9
+    includes both inventories. The fresh 8s reflect explicit adoption
+    and coordination. The 9.5 target was missed. Local trials do not
+    cover live rollouts, power loss or a controller that never finishes.
