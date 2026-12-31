@@ -477,12 +477,7 @@ acquisition_scope --endpoint unix:///var/run/docker.sock --bootstrap-image fixtu
         if 'NATIVE_CORRUPT_REMOVAL_ROLE' in injected:
             (binary / 'mv').symlink_to(pathlib.Path(__file__).resolve().parent / 'fixtures/native_command.py')
 
-            injected.update(
-                NATIVE_CONTROL=str(root / 'native-control'),
-                NATIVE_PUBLICATION_FAILURE='none',
-                NATIVE_STATUS_MUTATION='none',
-                NATIVE_CORRUPT_READY='1',
-            )
+            injected['NATIVE_CONTROL'] = str(root / 'native-control')
 
         environment = {
             **os.environ,

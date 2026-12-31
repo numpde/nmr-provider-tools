@@ -326,6 +326,17 @@ def assemble_contents(
         for (member_name, member_bytes) in sorted(archive_members.items())
     }
 
+    # https://github.com/numpde/container-tools/tree/1164c176422ddaadbd4f628a96d3e1e3fb329834/tools
+    # Validate the captured bytes before issuing either bootstrap or release.
+    for (container_tool, expected_sha256) in (
+        ("tools/inference_native.sh", "0f9080963438de72e30a545bf8e68bef3cf3e3d4538ad4197e283011d0e9c7ac"),
+        ("tools/docker_client.sh", "a56c7f5578ef7c6385667f7d0505019b44308f6535157c213be198cae2343cd1"),
+    ):
+        captured_sha256 = payload_inventory[container_tool]["sha256"]
+
+        if not (captured_sha256 == expected_sha256):
+            raise ValueError(f"{captured_sha256=} should match container-tools {expected_sha256=} for host/{container_tool}")
+
     manifest_bytes = (
         json.dumps(
             {

@@ -599,7 +599,7 @@ exec bash -c 'pwd -P'
         owner_root = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'owner'
 
         shutil.copytree(hub_environment['HUB_RELEASE_ROOT'], owner_root)
-        client_path = owner_root / 'tools/docker_client.sh'
+        client_path = owner_root / 'tools/docker_context.sh'
         client_source = client_path.read_text()
 
         client_path.write_text(

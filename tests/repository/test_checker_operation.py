@@ -862,12 +862,12 @@ services: *build-targets
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_text(contents)
 
-        client_source = (bundle / "tools/docker_client.sh").read_text()
+        client_source = (bundle / "tools/docker_context.sh").read_text()
 
         self.assertEqual(1, client_source.count("docker_client_prepare() {"))
         client_source = client_source.replace("docker_client_prepare() {", "fixture_client_prepare() {", 1)
 
-        (bundle / "tools/docker_client.sh").write_text(
+        (bundle / "tools/docker_context.sh").write_text(
             client_source
             + r'''
 docker_client_prepare() {

@@ -933,6 +933,28 @@ operation_run untimed --network none fixture-image
             source_revision="a" * 40,
         )
 
+    def test_changed_container_tool_never_reaches_a_bundle(self) -> None:
+        """Reject local drift before it can become a trusted host release."""
+
+        for member_name in ("host/tools/inference_native.sh", "host/tools/docker_client.sh"):
+            with self.subTest(member_name=member_name), tempfile.TemporaryDirectory() as fixture_directory:
+                fixture_root = pathlib.Path(fixture_directory)
+                (source_tree, core_wheel, _identity, bootstrap_pin) = self.fixture(fixture_root)
+                archive_path = fixture_root / "bundle.tar.gz"
+                container_tool = source_tree / member_name
+                expected_sha256 = hashlib.sha256(container_tool.read_bytes()).hexdigest()
+                changed_script = b"exit 0\n"
+
+                container_tool.write_bytes(changed_script)
+
+                with self.assertRaises(ValueError) as mismatch:
+                    self.build(fixture_root, archive_path, source_tree, core_wheel, bootstrap_pin)
+
+                self.assertIn(member_name, str(mismatch.exception))
+                self.assertIn(expected_sha256, str(mismatch.exception))
+                self.assertIn(hashlib.sha256(changed_script).hexdigest(), str(mismatch.exception))
+                self.assertFalse(archive_path.exists())
+
     def test_rebuild_has_identical_bytes_and_normalized_source_provenance(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)

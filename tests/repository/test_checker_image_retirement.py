@@ -613,7 +613,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
         for owner in ('tools', 'hub'):
             shutil.copytree(ROOT / 'host' / owner, owner_root / owner)
 
-        client_path = tools_directory / 'docker_client.sh'
+        client_path = tools_directory / 'docker_context.sh'
         client_source = client_path.read_text()
 
         self.assertEqual(1, client_source.count('docker_client_prepare() {'))

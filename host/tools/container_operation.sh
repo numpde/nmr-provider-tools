@@ -7,7 +7,7 @@
 # revision and retained runs. State is process-local because its EXIT/signal
 # handlers must join the same operation; invoke it directly, never a subshell.
 operation_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-source "$operation_tools/docker_client.sh"
+source "$operation_tools/docker_context.sh"
 source "$operation_tools/inference_native.sh"
 
 # Metadata projections use this operation's held client and native command owner.
@@ -280,19 +280,6 @@ operation_metadata() {
         exec "$@" > "$receipt" 2> "$receipt.stderr"
     ' bash "$metadata_receipt" "${engine[@]}" "$@" || return "$?"
     operation_private_receipt "$metadata_receipt" && operation_private_receipt "$metadata_receipt.stderr"
-}
-
-operation_private_receipt() {
-    local size
-    [[ -f $1 && ! -L $1 ]] || return 1
-    size=$(stat -c '%s' -- "$1") || return 1
-    [[ $size =~ ^(0|[1-9][0-9]{0,3})$ && $size -lt 4096 ]]
-}
-
-operation_container_receipt() {
-    docker_full_container_id "$1" && [[ -f $2 && ! -L $2 ]] && {
-        cmp -s "$2" <(printf '%s' "$1") || cmp -s "$2" <(printf '%s\n' "$1")
-    }
 }
 
 operation_admit_pending_container() {
@@ -749,7 +736,7 @@ operation_cleanup_client() {
         wait "$drain_pid" || capture_status=$?
         if [[ $client_status != 0 ]]; then exit "$client_status"; fi
         exit "$capture_status"
-    ' bash "$operation_tools/docker_client.sh" "$docker_client_directory" \
+    ' bash "$operation_tools/docker_context.sh" "$docker_client_directory" \
         "$operation_directory/client-cleanup.stderr" || cleanup_status=$?
     operation_diagnostic+=$inference_diagnostic
     if ! "$inference_retirement_confirmed"; then retain_operation=true; fi

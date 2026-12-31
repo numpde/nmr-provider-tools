@@ -1244,7 +1244,7 @@ print(completed/'configuration.json')
 
         shell_environment.write_text(r'''mktemp() {
     local allocated
-    if [[ $# == 2 && $1 == -d && $2 == /tmp/nmrnet-inference-native.XXXXXXXX ]]; then
+    if [[ $# == 2 && $1 == -d && $2 == /tmp/container-tools-inference-native.XXXXXXXX ]]; then
         # Command substitution keeps $$ bound to the actual maintenance shell.
         printf '%s\n' "$$" > "$HUB_TEST_OWNER_PID"
         printf 'ready\n' > "$HUB_TEST_READY"
@@ -1380,7 +1380,7 @@ export -f mktemp
                 scratch = Path(ready.read_text().strip())
 
                 self.assertEqual(Path('/tmp'), scratch.parent)
-                self.assertTrue(scratch.name.startswith('nmrnet-inference-native.'))
+                self.assertTrue(scratch.name.startswith('container-tools-inference-native.'))
 
                 if scratch.exists():
                     self.assertEqual([], list(scratch.iterdir()))

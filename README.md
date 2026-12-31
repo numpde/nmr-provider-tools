@@ -856,6 +856,16 @@ modules. `hub/bootstrap/` contains only the generated cold-start closure.
 The complete authenticated host release stays outside the checkout, and each
 operation retains its own admitted dependency before engine execution.
 
+The native supervisor and Docker client are maintained and fault-tested in
+`container-tools`. This checkout carries both scripts verbatim for offline use.
+To adopt a tested revision, extract `tools/inference_native.sh` and
+`tools/docker_client.sh` from that commit into `host/` with `git archive`.
+Update the source link and both SHA-256 values in
+`packages/acquisition/build/build_acquisition_bundle.py`, then run the
+repository checks. The builder checks the bytes it actually packages.
+Revert the adoption together to roll back. Providers receive changes through
+the ordinary host release and pin update.
+
 Public Make targets remain the supported interface. The separation applies to
 source ownership and execution policy, not to the names of published bundle
 members or the operator CLI.

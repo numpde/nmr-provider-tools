@@ -26,7 +26,7 @@
 # inference_diagnostic returns controlled wrapper text, not cleanup authority.
 # Consume it before another call resets it: callers finish permitted quiet
 # cleanup, then report through their held owner. A terminal reporter failure
-# exits without retry/direct fallback; delivery can fail during bootstrap.
+# exits without retry or direct fallback.
 # Setup, receipt and removal failures return controlled diagnostics without
 # utility stderr delaying caller cleanup. The stdio client keeps its streams;
 # filesystem hangs and unconfirmed retirement remain separate limits.
@@ -79,7 +79,7 @@ native_client() {
             return 2
             ;;
     esac
-    if scratch=$(umask 077; mktemp -d /tmp/nmrnet-inference-native.XXXXXXXX 2>/dev/null); then :; else
+    if scratch=$(umask 077; mktemp -d /tmp/container-tools-inference-native.XXXXXXXX 2>/dev/null); then :; else
         status=$?
         printf -v inference_diagnostic '%sCannot complete %s: private evidence directory creation failed (status %s).\n' "$inference_diagnostic" "$operation" "$status"
         return "$status"
@@ -240,10 +240,9 @@ native_client() {
         fi
     fi
     if "$ready" && [[ $status == 0 && $cancelled == 0 ]]; then
-        # A failing publication may still have released the controller. Record
-        # the attempt before its I/O; only canonical completion then permits KILL.
-        inference_dispatch_attempted=true
+        # Only the rename can release the controller, even if it reports failure.
         if { (umask 077; printf '%s\n' "$leader" > "$scratch/status.release.pending") \
+            && inference_dispatch_attempted=true \
             && mv -- "$scratch/status.release.pending" "$scratch/status.release"; } 2>/dev/null; then
             while [[ ! -e "$scratch/status" && ! -L "$scratch/status" \
                 && ! -e "$scratch/status.deadline" && ! -L "$scratch/status.deadline" \
