@@ -118,7 +118,7 @@ package_check() {
     # Resolution, this check, and installation all use the captured Python base.
     local check_status operation_worker_container_status=unknown
     package_worker offline "$package_base" false check -B /stage/wheelhouse.pyz check \
-        --lock /stage/wheelhouse.lock --pool /pool || {
+        --lock /stage/wheelhouse.lock --pool /pool "$@" || {
         check_status=$?
         # A successful worker leaves only the client or log failure already reported.
         if [[ $operation_worker_container_status == 0 ]]; then return "$check_status"; fi
@@ -150,14 +150,9 @@ package_verify_archives() {
 }
 
 package_install() {
-    # Wheelhouse checks the captured complete lock and emits the exact offline
-    # installation map. BuildKit consumes only those retained wheel bytes.
-    package_check
+    # Capture the hashed requirements from the same check that selects the wheels.
+    package_check --requirements /scratch/selected.txt
     package_project export "$package_root" "$package_run" "$package_pool"
-    package_worker offline "$package_base" false installation -B /stage/wheelhouse.pyz check \
-        --lock /stage/wheelhouse.lock --pool /pool --requirements /scratch/install.txt \
-        --destination-map /stage/destinations.json
-    package_project installation-layers "$package_run"
     package_verify_archives os-capture
 }
 

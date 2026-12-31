@@ -30,6 +30,39 @@ class InstallationLayersTests(unittest.TestCase):
 
         return operation_run
 
+    def test_project_wheel_requires_its_checked_source_even_with_the_same_filename_and_hash(self) -> None:
+        """Relocate exactly the escaped project source, never an equivalent pool name."""
+        wheel_filename = 'helper-1.0+local-py3-none-any.whl'
+        digest = hashlib.sha256(b'helper').hexdigest()
+        project_path = '/stage/intent/private wheels/' + wheel_filename
+        wheel = {'filename': wheel_filename, 'source_path': project_path, 'sha256': digest}
+        hashed_wheel = f'helper-1.0%2Blocal-py3-none-any.whl --hash=sha256:{digest}\n'
+
+        for source_prefix in ('file:///stage/intent/private%20wheels/', 'file:///pool/', ''):
+            with self.subTest(source_prefix=source_prefix):
+                checkout = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                operation_run = checkout / 'tmp/build'
+                captured_inputs = operation_run / 'inputs'
+                local_wheel = captured_inputs / 'intent/private wheels' / wheel_filename
+
+                local_wheel.parent.mkdir(parents=True)
+                local_wheel.write_bytes(b'helper')
+                write_record(captured_inputs / 'package.json', {'input_hashes': {'private wheels/' + wheel_filename: digest}})
+                write_record(captured_inputs / 'checked.json', {'artifact_entries': [wheel]})
+                write_record(captured_inputs / 'request.json', {})
+                (captured_inputs / 'scratch').mkdir()
+                (captured_inputs / 'scratch/selected.txt').write_text(source_prefix + hashed_wheel if source_prefix else '')
+
+                if source_prefix.startswith('file:///stage/'):
+                    complete_environment.install_wheels(repository_root=checkout, run_directory=operation_run, wheel_pool=checkout / 'pool')
+
+                    self.assertEqual('file:///wheels/' + hashed_wheel, (captured_inputs / 'installation/portable/install.txt').read_text())
+                else:
+                    with self.assertRaisesRegex(ValueError, 'line 1 must identify'):
+                        complete_environment.install_wheels(repository_root=checkout, run_directory=operation_run, wheel_pool=checkout / 'pool')
+
+                    self.assertFalse((captured_inputs / 'scratch/install.txt').exists())
+
     def test_exact_partition_preserves_order_and_captured_wheel_bytes_without_copying(self) -> None:
         """Portable Python tags and platform tags produce disjoint complete contexts."""
 

@@ -1025,7 +1025,12 @@ elif a[0]=='start':
     stage=pathlib.Path(stage)
     wheel=pathlib.Path(os.environ['PROOF_POOL'])/'fixture.whl'
     result={'artifact_entries':[{'filename':wheel.name,'source_path':'/pool/'+wheel.name,'sha256':hashlib.sha256(wheel.read_bytes()).hexdigest()}]}
-    if '--requirements' in args: (stage/'scratch/install.txt').write_text('file:///wheels/fixture.whl --hash=sha256:'+result['artifact_entries'][0]['sha256']+'\n')
+    if '--requirements' in args:
+        output=pathlib.Path(args[args.index('--requirements')+1]).relative_to('/scratch')
+        artifact=result['artifact_entries'][0]
+        (stage/'scratch'/output).write_text('file://'+artifact['source_path']+' --hash=sha256:'+artifact['sha256']+'\n')
+    if os.environ.get('PROOF_OMIT_SELECTION'): result['artifact_entries'].clear()
+    if os.environ.get('PROOF_REPLACE_WHEEL'): wheel.write_bytes(b'changed after verification')
     print(json.dumps(result))
 elif a[0]=='inspect':
     if 'org.nmr-provider-tools.operation' in a[a.index('--format')+1]:
@@ -2326,6 +2331,27 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         self.assertEqual('unknown', abandoned['original_effect_outcome'])
         self.assertNotIn('images', abandoned)
 
+    def test_incomplete_worker_output_or_changed_pool_stops_before_bake(self) -> None:
+        """Neither a partial selection nor changed bytes may become build inputs."""
+        build_fixture = self.transaction_fixture()
+
+        for (injected_failure, expected_diagnostic) in (
+            ('PROOF_OMIT_SELECTION', 'extra entries after 0 checked wheels'),
+            ('PROOF_REPLACE_WHEEL', 'retained_sha256='),
+        ):
+            with self.subTest(injected_failure=injected_failure):
+                (build_status, build_run, engine_calls, test_outputs) = self.transaction_case(build_fixture, injected_failure, **{injected_failure: '1'})
+
+                self.assertNotEqual(0, build_status)
+                self.assertIn(expected_diagnostic, (test_outputs / 'stderr').read_text())
+                self.assertFalse(any((engine_call[:2] == ['buildx', 'bake']) for engine_call in engine_calls))
+
+                failed_build = read_record(build_run / 'images.json')
+
+                self.assertEqual('failure', failed_build['outcome'])
+                self.assertNotIn('images', failed_build)
+                self.assertFalse(list((test_outputs / 'containers').iterdir()))
+
     def test_fixed_build_keeps_inputs_through_publication_then_compacts_their_copies(self):
         fixture = self.transaction_fixture()
         (project, pool, environment, command) = fixture
@@ -2380,7 +2406,13 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                 self.assertEqual(hashlib.sha256(captured_bytes).hexdigest(), context_member["sha256"])
 
             self.assertEqual((project / "payload.py").read_bytes(), (captured_source / "payload.py").read_bytes())
-            self.assertTrue((pending_run / "inputs/scratch/install.txt").is_file())
+            checked_sha256 = hashlib.sha256((pool / 'fixture.whl').read_bytes()).hexdigest()
+
+            self.assertEqual(
+                f'file:///wheels/fixture.whl --hash=sha256:{checked_sha256}\n',
+                (pending_run / 'inputs/installation/platform/install.txt').read_text(),
+            )
+
             inspected_runs.append(pending_run)
 
         (status, run, calls, evidence) = self.transaction_case(
@@ -2417,9 +2449,8 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         self.assertIn(["image", "inspect", "--format", "{{.Id}}", "sha256:" + "a" * 64], calls)
         workers = [call for call in calls if call[0] == "create"]
 
-        self.assertEqual(2, len(workers))
-        self.assertNotIn("--requirements", workers[0])
-        self.assertIn("--requirements", workers[1])
+        self.assertEqual(1, len(workers))
+        self.assertIn("--requirements", workers[0])
         invocation_source = run.with_name(run.name + ".in-progress") / "inputs/source-capture/source"
 
         self.assertEqual(

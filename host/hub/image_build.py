@@ -2132,7 +2132,7 @@ def main(phase_arguments: list[str]) -> None:
                 profile_name=profile_name,
             )
         case ['export', repository_directory, operation_directory, wheel_directory]:
-            complete_environment.export_wheels(
+            complete_environment.install_wheels(
                 repository_root=Path(repository_directory),
                 run_directory=Path(operation_directory),
                 wheel_pool=Path(wheel_directory),

@@ -795,12 +795,11 @@ def wheel_destinations(
     return {'artifacts': destination_entries}
 
 
-def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Path) -> None:
-    """Retain the verified selection and its exact relocatable installation map."""
+def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Path) -> list[dict[str, str]]:
+    """Retain the verified bytes and return their checked source identities."""
     captured_inputs = run_directory / 'inputs'
-    selection_entries = json.loads((captured_inputs / 'checked.json').read_text())['artifact_entries']
+    selection_entries = read_record(captured_inputs / 'checked.json')['artifact_entries']
     captured_hashes = read_record(captured_inputs / 'package.json')['input_hashes']
-    wheel_destinations_map = wheel_destinations(selection_entries, '/wheels')
 
     with run_lock(run_directory.parent.parent):
         build_request = read_record(captured_inputs / 'request.json')
@@ -818,9 +817,13 @@ def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Pat
 
     for wheel_artifact in selection_entries:
         selected_source = PurePosixPath(wheel_artifact['source_path'])
+        wheel_filename = wheel_artifact['filename']
 
-        if selected_source == (PurePosixPath('/pool') / wheel_artifact['filename']):
-            source_wheel = wheel_pool / wheel_artifact['filename']
+        if not (selected_source.name == wheel_filename):
+            raise ValueError(f'Cannot export {selected_source} as {wheel_filename=}: the checked filename must match its source')
+
+        if selected_source == (PurePosixPath('/pool') / wheel_filename):
+            source_wheel = wheel_pool / wheel_filename
         else:
             relative_source = selected_source.relative_to('/stage/intent')
 
@@ -829,14 +832,41 @@ def export_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Pat
 
             source_wheel = captured_inputs / 'intent' / relative_source
 
-        retained_wheel = wheels_directory / wheel_artifact['filename']
+        retained_wheel = wheels_directory / wheel_filename
+        retained_sha256 = artifacts.copy_input(input_path=source_wheel, captured_path=retained_wheel)
+        checked_sha256 = wheel_artifact['sha256']
 
-        if not (
-            artifacts.copy_input(input_path=source_wheel, captured_path=retained_wheel) == wheel_artifact['sha256']
-        ):
-            raise ValueError('Cannot export selected wheel: retained bytes differ from the verified SHA-256')
+        if not (retained_sha256 == checked_sha256):
+            raise ValueError(f'Cannot export {wheel_filename=}: {retained_sha256=} must match {checked_sha256=}')
 
-    (captured_inputs / 'destinations.json').write_text(json.dumps(wheel_destinations_map))
+    return selection_entries
+
+
+def install_wheels(*, repository_root: Path, run_directory: Path, wheel_pool: Path) -> None:
+    """Reconcile the attached selection with Wheelhouse's independent file before staging any layer."""
+    selection_entries = export_wheels(repository_root=repository_root, run_directory=run_directory, wheel_pool=wheel_pool)
+    scratch_directory = run_directory / 'inputs/scratch'
+    destinations = wheel_destinations(selection_entries, '/wheels')['artifacts']
+    installation = bytearray()
+
+    with open_regular_file(scratch_directory / 'selected.txt') as checked_requirements:
+        for (requirement_number, wheel) in enumerate(destinations, start=1):
+            source_uri = Path(wheel['source_path']).as_uri()
+            hash_option = f" --hash=sha256:{wheel['sha256']}\n".encode()
+            expected_line = source_uri.encode() + hash_option
+
+            if not (checked_requirements.read(len(expected_line)) == expected_line):
+                raise ValueError(f'Cannot relocate Wheelhouse requirements: line {requirement_number} must identify {source_uri} with its checked hash')
+
+            installation.extend(Path(wheel['destination']).as_uri().encode() + hash_option)
+
+        if not (checked_requirements.read(1) == b''):
+            raise ValueError(f'Cannot relocate Wheelhouse requirements: extra entries after {len(destinations)} checked wheels')
+
+    with (scratch_directory / 'install.txt').open('xb') as installation_file:
+        installation_file.write(installation)
+
+    installation_layers(run_directory)
 
 
 class SelectedWheel(TypedDict):
