@@ -63,9 +63,12 @@ package_capture() {
     read -r package_base < "$package_stage/base.txt"
     operation_inspect_build_input "$package_stage/base-observed" "$package_base" \
         '{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}}}'
-    # Use the existing identity owner rather than guessing rootless UID 0.
-    operation_host_identity "$package_stage/hub" "$package_base" /usr/local/bin/python "$(id -u)" "$(id -g)"
-    package_user=$operation_host_uid:$operation_host_gid
+    # Online workers map their own user. Admit the offline user before
+    # acquisition can write to the pool when both phases share the run.
+    if [[ $package_action == check || $package_action == build || $package_action == acquire ]]; then
+        operation_host_identity "$package_stage/hub" "$package_base" /usr/local/bin/python "$(id -u)" "$(id -g)" || return "$?"
+        package_user=$operation_host_uid:$operation_host_gid
+    fi
 }
 
 package_worker() {
