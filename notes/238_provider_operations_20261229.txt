@@ -2495,3 +2495,100 @@ Source baseline, read-only panel
        The host also accepts None in capacity_probe, writing two empty
        files. Neither current adapter calls that path. Check its contract
        and callers before counting any saving.
+
+Capacity admission, December 31
+-------------------------------
+
+    MolDeTr c747d39 replaces an optional native reader with the actual
+    application requirement. Both overlays depend on input-worker.
+    The application has selected it since 1ffd513. No supported no-reader
+    mode was found. The adapter no longer creates or checks native.skip.
+    A missing role now fails at the projection, before native allocation.
+    The normal path keeps the same commands, planners and workers.
+
+    Panel                         A      B      C      D      E      F
+    Null refusal only             9      8      9      8      9      8
+    c747d39                       9      9      9     10      9      9
+
+    The first review exposed a wrong-reader case. Put two compatible
+    source-cache readers in a synthetic render and project the other
+    reader. Both hosts selected the wrong image. An unknown service
+    surfaced verbatim as a KeyError. The revised adapter binds the
+    projection to input-worker without echoing the received value.
+    This is an agreement check between separately installed application
+    and deployment code. The SDK still owns capacity arithmetic.
+
+    make test/operator passed nine tests, including both rendered
+    overlays. The null regression failed first on 2011105. In a separate
+    shell trial substitute only worker execution, planner supervision
+    and host UID mapping. Exercise 2011105 and c747d39 against both
+    0.17.69 and host source at cb74396e. Each combination ran success,
+    null, false, malformed and empty projection, withheld native.image,
+    numeric, false and trailing native replies, exit 23 and a preexisting
+    skip marker. All 44 paths matched expectations. The first harness
+    looked at the wrong argument and never withheld the image. Corrected
+    it before counting any results.
+
+    Render both committed overlays and run the projection and native
+    reader commands using host source grants on the local science engine.
+    Use inspected IDs, network none, no host mounts, no credentials,
+    no restarts, and committed settings over stdin. Both selected
+    input-worker with 64 MiB retained and 64 MiB working. Both installed
+    readers returned true. This exercises the admission commands only.
+    No live service change, interruption, rollout or SDK release.
+
+    Keep the old host helper's None behavior for now. SECS 6807b84
+    calls capacity_probe directly on capacity_native_request's result
+    and treats an empty image plan as a skip. Deleting the host branch
+    would break that adapter on a host-only update. No current consumer
+    executes it, so there is no recurring work to save there.
+
+    SECS 4abffb0 reproduced and closed the same wrong-reader and
+    diagnostic gap. One list now supplies mock-mode names to both
+    probes. The test drives prepare instead of giving the helper a
+    separate copy of the expected list. Keep the two distinct skips.
+    Hello-only requires neither native capacity nor worker configuration.
+    The mock runner still needs worker configuration. Normal and mock
+    index deployments need both. Absence of a plan proves neither skip.
+
+    Panel                         A      B      C      D      E      F
+    SECS first review             8      8      8      9      7      9
+    With interruption trial                     9             8      9
+
+    The second row lists only reassessed criteria. The two applications
+    still bind a role separately. Adding a host parameter to do this
+    would require adopting a new host to correct the existing adapters.
+    No commands, pins or SDK changes. No ordinary worker or planner
+    savings. The new tests add setup but prove previously missed refusals.
+
+    SECS deployment suite passed seven tests. The canary test first
+    failed with KeyError on 5cf179e. A separate selection of provider
+    tests under the deployment suite matched nothing. Corrected to
+    TEST_SUITE=provider TEST_PATTERN=test_source_capacity.py and all
+    five passed. Both runs use make test PROFILE=provider with the
+    science context. Rendered all five overlays. Used local image IDs
+    and the same isolated capacity check as MolDeTr. All three native
+    cases returned true for 256 MiB retained plus 64 MiB working.
+    The other two returned null. No model or GPU execution.
+
+    For each adapter revision and each host, run the real native planner
+    under deployment_plan in an exclusive host-only operation. Feed a
+    partial projection to a FIFO, signal the owner with SIGTERM while
+    the reader is open, then close the writer. All four returned 143,
+    released the lock, removed scratch and left no image or skip.
+    Also preserve a partial native.json on collision and reject missing
+    byte fields. Compare valid old, retry, repeat and old planner output
+    again in fresh run directories. The six native files matched apart
+    from the temporary request path. The old host has no scratch-parent
+    option, so use the default on both. This tests adapter reversal and
+    normal fresh runs, not reuse of a failed directory or service rollback.
+
+    Ruffer rules/check with DETAILS=1 per changed source and test.
+    MolDeTr 22 to 9 findings and SECS 16 to 7. Both test files clean.
+    Retained direct error literals at their guards instead of new error
+    classes or message variables. Import order remains flagged in both
+    planners. The MolDeTr root parameter follows the shared signature.
+    Its embedded code decodes the captured request inside the installed
+    image. Moving that into the application would require new images.
+    These are concrete admission fixes. The broader simplification
+    criteria remain unmet.
