@@ -473,6 +473,8 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         self.assertEqual("retired\n", (test_run / "logs/acquisition-0.retired").read_text())
         nested_logs = test_run / "logs/acquisition-0.retired.logs/worker-1"
 
+        self.assertIn(f"Operation logs: {nested_logs.parent.relative_to(test_run)} ", lane_process_result.stderr)
+
         for channel in ("stdout", "stderr"):
             self.assertEqual(f"worker {channel}\n", (nested_logs / f"{channel}.log").read_text())
 
@@ -546,6 +548,7 @@ if operation_run untimed --network none fixture-image; then exit 0; else exit "$
         test_result = json.loads((test_run / "result.json").read_text())
 
         self.assertEqual(17, test_result["log_capture_status"])
+        self.assertIn("worker-1 (status 17)", lane_process_result.stderr)
         self.assertFalse(test_result["logs_collected"])
         self.assertFalse((self.fixture_directory / "state").exists())
 

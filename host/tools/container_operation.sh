@@ -656,7 +656,8 @@ operation_capture_worker() {
     operation_worker_container=
     if [[ $capture_status != 0 ]]; then
         if [[ $operation_log_status == 0 ]]; then operation_log_status=$capture_status; fi
-        operation_diagnostic+=$'Operation log collection did not complete; retained output may be partial.\n'
+        printf -v operation_diagnostic '%sOperation log collection did not complete for %s (status %s). Retained output may be partial.\n' \
+            "$operation_diagnostic" "${operation_log_directory##*/}" "$capture_status"
     fi
     return "$capture_status"
 }
@@ -986,7 +987,10 @@ operation_finish() {
     else
         public_error=
         if [[ -n $operation_log_root ]]; then
-            printf -v public_error 'Operation logs: %s (%s).\n' "$operation_log_root" "$log_limits"
+            # The parent can rename its run after this scope reports.
+            local log_location=$operation_log_root
+            if [[ $log_location == *.in-progress/logs/* ]]; then log_location=${log_location##*.in-progress/}; fi
+            printf -v public_error 'Operation logs: %s (%s).\n' "$log_location" "$log_limits"
         fi
     fi
     # Only a checkout operation owns a lease. A handoff keeps it open for
