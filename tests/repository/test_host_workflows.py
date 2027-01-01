@@ -698,11 +698,34 @@ class RunLifecycleTests(unittest.TestCase):
 
     def test_unretired_image_owner_becomes_a_compact_shell_after_expiry(self) -> None:
         """Old image IDs keep only request/output ownership facts after payload expiry."""
-        old_build = self.publish(image_id='sha256:' + 'b' * 64)
-        self.now += timedelta(seconds=1)
-        current_build = self.publish(image_id='sha256:' + 'c' * 64)
+        pending_build = self._captured_build()
+        published_at = self.now
 
-        work.clean_runs(self.root, now=self.now + timedelta(days=31))
+        (pending_build / 'logs/build.log').write_text('build output')
+
+        with patch('hub.work.clean_runs'):
+            work.publish_images(self.root, pending_build, pending_build / 'inputs/image.id', ['provider:old'])
+            self.now += timedelta(seconds=1)
+            current_build = self.publish(image_id='sha256:' + 'c' * 64)
+
+        old_build = pending_build.with_suffix('')
+        input_expiry = published_at + timedelta(days=7)
+
+        with (
+            patch('hub.work.write_record', side_effect=OSError('release interrupted')),
+            self.assertRaisesRegex(OSError, 'release interrupted'),
+        ):
+            work.clean_runs(self.root, now=input_expiry)
+
+        self.assertTrue((old_build / 'inputs/wheels/captured').is_file())
+        self.assertNotIn('inputs_released', work.read_record(old_build / 'images.json'))
+
+        work.clean_runs(self.root, now=input_expiry)
+        self.assertTrue(work.read_record(old_build / 'images.json')['inputs_released'])
+        self.assertEqual('build output', (old_build / 'logs/build.log').read_text())
+
+        (old_build / 'logs/current').symlink_to(current_build / 'inputs', target_is_directory=True)
+        work.clean_runs(self.root, now=published_at + timedelta(days=30))
 
         self.assertTrue(old_build.is_dir())
         self.assertEqual(['request.json'], sorted(input_path.name for input_path in (old_build / 'inputs').iterdir()))
@@ -711,7 +734,7 @@ class RunLifecycleTests(unittest.TestCase):
 
         self.assertTrue(old_facts['inputs_released'])
         self.assertNotIn('images_retired', old_facts)
-        self.assertEqual('sha256:' + 'b' * 64, old_facts['images'][0]['id'])
+        self.assertEqual('sha256:' + 'a' * 64, old_facts['images'][0]['id'])
         self.assertTrue((current_build / 'inputs/payload').is_file())
 
     def test_newer_build_covers_duplicate_image_ownership_facts(self) -> None:

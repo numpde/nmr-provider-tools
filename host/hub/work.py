@@ -759,6 +759,19 @@ def latest_output(
         return selected_result
 
 
+def _prune_run_directory(run_subdirectory: Path, *, retained_names: set[str]) -> None:
+    """Remove disposable entries without following links or replacing the directory."""
+
+    for payload_path in run_subdirectory.iterdir():
+        if payload_path.name in retained_names:
+            continue
+
+        if payload_path.is_symlink() or not payload_path.is_dir():
+            payload_path.unlink()
+        else:
+            shutil.rmtree(payload_path)
+
+
 def _release_run_inputs(retained_run: RetainedRun) -> None:
     """Publish the source-selection boundary before deleting captured inputs."""
 
@@ -769,22 +782,7 @@ def _release_run_inputs(retained_run: RetainedRun) -> None:
         if output_facts.get('inputs_released') is not True:
             write_record(output_path, output_facts | {'inputs_released': True})
 
-    for input_path in (retained_run.run_directory / 'inputs').iterdir():
-        if input_path.name != 'request.json':
-            if input_path.is_dir() and not input_path.is_symlink():
-                shutil.rmtree(input_path)
-            else:
-                input_path.unlink()
-
-
-def _remove_run_logs(run_directory: Path) -> None:
-    """Retain the required logs directory while dropping expired log payloads."""
-
-    for log_path in (run_directory / 'logs').iterdir():
-        if log_path.is_dir() and not log_path.is_symlink():
-            shutil.rmtree(log_path)
-        else:
-            log_path.unlink()
+    _prune_run_directory(retained_run.run_directory / 'inputs', retained_names={'request.json'})
 
 
 def unretired_image_facts(retained_run: RetainedRun) -> set[tuple[str | None, str, str | None]]:
@@ -965,10 +963,7 @@ def _compact_success_inputs(retained_run: RetainedRun, *, inputs_borrowed: bool)
     output_facts = retained_run.output_facts
     operation_name = retained_run.request_facts['operation']
 
-    if inputs_borrowed or run_directory.name.endswith('.in-progress'):
-        return
-
-    if (output_facts is None) or (output_facts['outcome'] != 'success'):
+    if inputs_borrowed or run_directory.name.endswith('.in-progress') or (output_facts is None) or (output_facts['outcome'] != 'success'):
         return
 
     captured_inputs = run_directory / 'inputs'
@@ -994,44 +989,18 @@ def _compact_success_inputs(retained_run: RetainedRun, *, inputs_borrowed: bool)
             if captured_hub.is_dir() and not captured_hub.is_symlink():
                 shutil.rmtree(captured_hub)
 
-            return
-
-    # Older SDK test records predate the common test operation; their published
-    # vocabulary is fixed. Artifact/release operations must retain their inputs.
-    test_operation = (
-        (operation_name == 'test') or
-        (
-            (operation_name in ('sdk-unit', 'sdk-native', 'sdk-contract', 'sdk-integration', 'sdk-fuzz')) and
-            (retained_run.request_facts.get('profile') == 'provider-core')
-        )
-    )
-
-    if not ((operation_name == 'build') or test_operation):
-        return
-
-    kept_names = {'request.json'}
-
-    if operation_name == 'build':
-        if output_facts.get('images_retired') is True:
+        # Older SDK tests predate the common test operation. Preserve other profiles.
+        case {'operation': 'test'} | {
+            'operation': 'sdk-unit' | 'sdk-native' | 'sdk-contract' | 'sdk-integration' | 'sdk-fuzz',
+            'profile': 'provider-core',
+        }:
             _release_run_inputs(retained_run)
 
-            return
-
-        selector_names = _build_selection_inputs(captured_inputs)
-
-        if selector_names is None:
-            return
-
-        kept_names.update(selector_names)
-
-    for input_path in captured_inputs.iterdir():
-        if input_path.name in kept_names:
-            continue
-
-        if input_path.is_dir() and (not input_path.is_symlink()):
-            shutil.rmtree(input_path)
-        else:
-            input_path.unlink()
+        case {'operation': 'build'}:
+            if output_facts.get('images_retired') is True:
+                _release_run_inputs(retained_run)
+            elif (selector_names := _build_selection_inputs(captured_inputs)) is not None:
+                _prune_run_directory(captured_inputs, retained_names=selector_names | {'request.json'})
 
 
 def clean_runs(
@@ -1055,22 +1024,22 @@ def clean_runs(
             for dependency_name in retained_run.request_facts['dependencies']
         }
 
-        for (run_name, retained_run) in runs_by_name.items():
-            _compact_success_inputs(retained_run, inputs_borrowed=(run_name in borrowed_run_names))
+        input_cutoff = now - timedelta(days=7)
+        run_cutoff = now - timedelta(days=30)
 
-            if run_name in retained_run_names:
+        for (run_name, retained_run) in runs_by_name.items():
+            if (run_name in retained_run_names) or (retained_run.completed_at > input_cutoff):
+                _compact_success_inputs(retained_run, inputs_borrowed=(run_name in borrowed_run_names))
                 continue
 
-            retention_age = now - retained_run.completed_at
+            if (retained_run.completed_at <= run_cutoff) and (run_name not in image_owner_runs):
+                shutil.rmtree(retained_run.run_directory)
+                continue
 
-            if retention_age >= timedelta(days=30):
-                if run_name in image_owner_runs:
-                    _release_run_inputs(retained_run)
-                    _remove_run_logs(retained_run.run_directory)
-                else:
-                    shutil.rmtree(retained_run.run_directory)
-            elif retention_age >= timedelta(days=7):
-                _release_run_inputs(retained_run)
+            _release_run_inputs(retained_run)
+
+            if retained_run.completed_at <= run_cutoff:
+                _prune_run_directory(retained_run.run_directory / 'logs', retained_names=set())
 
 
 def timer_units(repository_root: Path, *, engine_endpoint: str | None = None) -> dict[str, str]:
