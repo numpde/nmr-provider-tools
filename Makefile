@@ -346,7 +346,7 @@ help:
 	  ''
 
 tests/delivery/publisher:
-	bash operations/delivery/check_publisher.sh
+	bash operations/delivery/image.sh check
 
 tests/deployment/route:
 	bash operations/delivery/test_routes.sh
@@ -361,10 +361,10 @@ tests/deployment: tests/deployment/proxy-grants
 	bash operations/delivery/test_deployment.sh
 
 delivery/prepare: packages/intent/check
-	bash operations/delivery/prepare.sh
+	bash operations/delivery/image.sh prepare
 
 delivery/image/build:
-	bash operations/delivery/build_image.sh
+	bash operations/delivery/image.sh build
 
 package/build:
 	bash packages/provider-core/sdk_build/provider_core.sh build
@@ -460,7 +460,7 @@ delivery/deployment/up:
 	bash operations/delivery/deploy.sh up
 
 delivery/deployment/update:
-	bash operations/delivery/prepare.sh
+	bash operations/delivery/image.sh prepare
 	bash operations/delivery/deploy.sh up
 
 delivery/deployment/proxy/restart:
