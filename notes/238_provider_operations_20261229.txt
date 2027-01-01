@@ -3282,3 +3282,29 @@ Image selection, January 1
     files and passed 753 repository tests, five archive checks and Docker
     identity. Ruffer counted 554 findings before and 546 after across six
     paths, none new. Both Docker inventories matched. No release or rollout.
+
+Run cleanup, January 1
+
+    Before e10b5cf8, a failed release write left an expired build with
+    wheels already deleted. Cleanup now chooses one action per run.
+    Protected or unexpired runs qualify for early compaction. Unprotected
+    builds release inputs at seven days. Only outstanding image claims
+    keep an expired record past thirty days. A damaged package description
+    no longer blocks expiry. Missing or malformed requests, terminal
+    outputs and invalid image ownership still stopped the sweep.
+
+    Stopped cleanup at the first deletion at both boundaries. Only the
+    revised code had published the release marker. Retry succeeded.
+    Two sweeps over 880 records matched the original results, avoiding
+    three duplicate writes and 26 repeat input scans. In a separate
+    2,865-run replay, 528 fewer listings and 1,116 fewer directory checks
+    saved 23 ms per sweep at the median. History admission was unchanged.
+
+    Initial review scored retention, recovery, simplicity and tests 8/10.
+    After exact boundary and interruption checks, retention and recovery
+    scored 9 and tests 8. Power loss was outside the probes.
+
+    The private host passed 753 repository tests, five archive checks
+    and Docker identity. All 56 lifecycle tests passed with the stronger
+    boundary fixture. Ruffer counted 177 findings before and 175 after,
+    none new. Local image inventories and container IDs matched.
