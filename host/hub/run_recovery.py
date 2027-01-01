@@ -6,6 +6,7 @@ unrelated process names establish neither ownership nor a reason to block.
 """
 
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -83,7 +84,7 @@ def reconcile(
     inventory_before = (captured_inputs / 'container-ids').read_text()
     inventory_after = (captured_inputs / 'container-ids-after').read_text()
 
-    if set(inventory_before.splitlines()) != set(inventory_after.splitlines()):
+    if not (Counter(inventory_before.splitlines()) == Counter(inventory_after.splitlines())):
         raise RuntimeError('Cannot reconcile a wrapper: the engine container inventory changed during inspection; retry when its owners settle')
 
     require_no_input_borrowers(

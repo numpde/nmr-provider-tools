@@ -49,6 +49,16 @@ class RunRecoveryTests(unittest.TestCase):
             recovery_run=self.recovery,
         )
 
+    def reconcile(self, interrupted_run: Path) -> Path:
+        """Reconcile the selected wrapper using the fixture's engine observations."""
+
+        return run_recovery.reconcile(
+            recovery_run=self.recovery,
+            checkout_root=self.checkout,
+            engine_endpoint=self.endpoint,
+            run_name=interrupted_run.name,
+        )
+
     def test_recovery_unblocks_retirement_without_claiming_a_prune_or_package_check(self) -> None:
         """A lost client cannot certify cached artifacts or a completed prune."""
         self.abandon()
@@ -239,22 +249,12 @@ class RunRecoveryTests(unittest.TestCase):
         work.write_record(evidence / 'containers.jsonl', {'Id': probe_id, 'Labels': owner, 'Mounts': []})
 
         with self.assertRaisesRegex(RuntimeError, 'still labels'):
-            run_recovery.reconcile(
-                recovery_run=self.recovery,
-                checkout_root=self.checkout,
-                engine_endpoint=self.endpoint,
-                run_name=pending.name,
-            )
+            self.reconcile(pending)
 
         for receipt in ('container-ids', 'container-ids-after', 'containers.jsonl'):
             (evidence / receipt).write_text('')
 
-        closed = run_recovery.reconcile(
-            recovery_run=self.recovery,
-            checkout_root=self.checkout,
-            engine_endpoint=self.endpoint,
-            run_name=pending.name,
-        )
+        closed = self.reconcile(pending)
 
         outcome = work.read_record(closed / 'deployment.json')
 
@@ -275,12 +275,7 @@ class RunRecoveryTests(unittest.TestCase):
         for receipt_name in ('container-ids', 'container-ids-after', 'containers.jsonl'):
             (self.recovery / 'inputs' / receipt_name).write_text('')
 
-        closed = run_recovery.reconcile(
-            recovery_run=self.recovery,
-            checkout_root=self.checkout,
-            engine_endpoint=self.endpoint,
-            run_name=original.name,
-        )
+        closed = self.reconcile(original)
 
         outcome = work.read_record(closed / 'result.json')
 
@@ -463,18 +458,19 @@ class RunRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'incomplete ID'):
             run_recovery.require_no_input_borrowers(run_directory=self.original, inventory='truncated', observations='')
 
-        (self.recovery / 'inputs/container-ids').write_text('')
-        (self.recovery / 'inputs/container-ids-after').write_text('b' * 64 + '\n')
+        container_id = 'b' * 64
+        recovery_inputs = self.recovery / 'inputs'
 
-        with self.assertRaisesRegex(RuntimeError, 'changed during inspection'):
-            run_recovery.reconcile(
-                recovery_run=self.recovery,
-                checkout_root=self.checkout,
-                engine_endpoint=self.endpoint,
-                run_name=self.original.name,
-            )
+        (recovery_inputs / 'container-ids').write_text(container_id + '\n')
+        work.write_record(recovery_inputs / 'containers.jsonl', {'Id': container_id, 'Labels': {}, 'Mounts': []})
 
-        self.assertTrue(self.original.is_dir())
+        for final_inventory in ('a' * 64 + '\n', (container_id + '\n') * 2):
+            (recovery_inputs / 'container-ids-after').write_text(final_inventory)
+
+            with self.assertRaisesRegex(RuntimeError, 'changed during inspection'):
+                self.reconcile(self.original)
+
+            self.assertTrue(self.original.is_dir())
 
     def test_native_client_lease_survives_wrapper_death(self) -> None:
         """Only retirement of the inherited native owner permits recovery."""

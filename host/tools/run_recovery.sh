@@ -39,8 +39,7 @@ recovery_abandon_wrapper() {
 
         # Other checkouts can retire a worker between ps and inspect. Discard
         # that observation as a whole. Only a fresh complete pass can authorize recovery.
-        if [[ $(< "$recovery_evidence/container-ids") == "$(< "$recovery_evidence/container-ids-after")" ]]; then break; fi
-        if [[ $pass == retry ]]; then break; fi
+        if [[ $pass == retry || $(< "$recovery_evidence/container-ids") == "$(< "$recovery_evidence/container-ids-after")" ]]; then break; fi
         mkdir -m 700 -- "$recovery_evidence/unstable"
         mv -- "$recovery_evidence"/{container-ids,containers.jsonl,container-ids-after} "$recovery_evidence/unstable/"
         printf 'Container inventory changed while checking %q (inspect status %s). Rechecking once.\n' \
