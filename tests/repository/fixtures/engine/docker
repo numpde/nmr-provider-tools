@@ -1,0 +1,14 @@
+#!/bin/sh
+# Run the generated engine through Python because the checker's tmpfs is noexec.
+set -eu
+if [ "$1" != --config ] || [ ! -d "$2" ] || [ "$3" != --host ] || [ "$4" != unix:///fixture.sock ]; then
+    echo 'Expected private Docker configuration and --host unix:///fixture.sock' >&2
+    exit 2
+fi
+if [ "${DOCKER_HOST+x}${DOCKER_CONTEXT+x}${DOCKER_CONFIG+x}" ]; then
+    echo 'Docker inherited ambient endpoint or configuration settings' >&2
+    exit 2
+fi
+export PROOF_CLIENT_DIR="${2%/config}"
+shift 4
+exec python3 -I -S -B "$PROOF_ENGINE" "$@"

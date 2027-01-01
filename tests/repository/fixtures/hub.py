@@ -15,6 +15,18 @@ from hub.work import directory_lease
 from tests.repository.test_acquisition_bundle import AcquisitionBundleTests
 
 
+def fixture_docker(engine_script: Path) -> dict[str, str]:
+    """Exercise the issued client against a private engine with conflicting ambient settings."""
+
+    return {
+        'PATH': str(Path(__file__).with_name('engine')) + os.pathsep + os.environ['PATH'],
+        'PROOF_ENGINE': str(engine_script),
+        'DOCKER_HOST': 'unix:///ambient.sock',
+        'DOCKER_CONTEXT': 'ambient',
+        'DOCKER_CONFIG': '/ambient',
+    }
+
+
 def observe_report_lease(caller_environment: dict[str, str]) -> Path:
     """Observe a fresh checkout lock attempt before the owner can exit."""
     observer_directory = Path(caller_environment['XDG_DATA_HOME']) / 'report-observer'

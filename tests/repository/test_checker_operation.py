@@ -31,7 +31,7 @@ from hub.work import (  # ruffer: ignore[ruff-E402] -- Container admission.
 )
 
 from tests.repository.fixtures.image_cache import prepare_installation  # ruffer: ignore[ruff-E402] -- Container admission.
-from tests.repository.fixtures.hub import issued_hub  # ruffer: ignore[ruff-E402] -- Container admission.
+from tests.repository.fixtures.hub import fixture_docker, issued_hub  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
 
@@ -863,22 +863,6 @@ services: *build-targets
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_text(contents)
 
-        client_source = (bundle / "tools/docker_context.sh").read_text()
-
-        self.assertEqual(1, client_source.count("docker_client_prepare() {"))
-        client_source = client_source.replace("docker_client_prepare() {", "fixture_client_prepare() {", 1)
-
-        (bundle / "tools/docker_context.sh").write_text(
-            client_source
-            + r'''
-docker_client_prepare() {
-    fixture_client_prepare "$@" || return "$?"
-    engine=(env -u BUILDX_CONFIG "$PROOF_REAL_PYTHON" "$PROOF_ENGINE")
-    printf '%s\n' "$docker_client_directory" >> "$PROOF_DIR/private-paths"
-}
-'''
-        )
-
         (pool / "wheelhouse.pyz").write_bytes(b"selected tool fixture")
         (pool / "fixture.whl").write_bytes(b"selected wheel bytes")
         (pool / "unselected.whl").write_bytes(b"not in the verified selection")
@@ -994,10 +978,7 @@ if sys.argv[1:2] == ['--git']:
     raise SystemExit(0)
 p=pathlib.Path(os.environ['PROOF_DIR']); state=p/'containers';state.mkdir(exist_ok=True)
 a=sys.argv[1:]
-while a and a[0] in ('--config','--host'):
-    if a[0]=='--config':
-        with (p/'private-paths').open('a') as output: output.write(str(pathlib.Path(a[1]).parent)+'\n')
-    a=a[2:]
+with (p/'private-paths').open('a') as output: output.write(os.environ['PROOF_CLIENT_DIR']+'\n')
 # Metadata commands inherit a per-file write limit. Keep each observed call in
 # its own bounded record instead of growing a shared fixture log past that limit.
 calls=p/'calls';calls.mkdir(exist_ok=True)
@@ -1128,10 +1109,9 @@ else: raise SystemExit('unsupported fake engine call '+repr(a))
         environment = (
             self.environment
             | hub_environment
+            | fixture_docker(self.engine)
             | {
                 "PROOF_POOL": str(pool),
-                "PROOF_REAL_PYTHON": sys.executable,
-                "PROOF_ENGINE": str(self.engine),
                 "PROOF_PROJECT": str(project),
                 "PROOF_COMMITTED_SOURCE": json.dumps(committed_sources),
             }

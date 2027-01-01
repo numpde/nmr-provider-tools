@@ -18,7 +18,7 @@ from tools.container_guard import require_container
 require_container()
 
 from hub import image_build, image_identity, image_retirement, work  # ruffer: ignore[ruff-E402] -- Container admission.
-from tests.repository.fixtures.hub import issued_hub, observe_report_lease  # ruffer: ignore[ruff-E402] -- Container admission.
+from tests.repository.fixtures.hub import fixture_docker, issued_hub, observe_report_lease  # ruffer: ignore[ruff-E402] -- Container admission.
 from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -- Container admission.
 
 
@@ -575,7 +575,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             checkout_root = fixture_root / 'project'
             engine_endpoint = 'unix:///fixture.sock'
             hub_environment = self._seed_checkout(checkout_root, engine_endpoint)
-            tools_directory = self._prepare_owner_tools(fixture_root)
+            tools_directory = pathlib.Path(hub_environment['HUB_RELEASE_ROOT']) / 'tools'
             checkout_descriptor = os.open(checkout_root, os.O_RDONLY | os.O_DIRECTORY)
 
             try:
@@ -630,32 +630,6 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             work.publish_images(checkout_root, build_run, receipt, image_tags, digest_names=['provider@' + image_id])
 
         return hub_environment
-
-    def _prepare_owner_tools(self, fixture_root: pathlib.Path) -> pathlib.Path:
-        """Copy exact owners and replace only the Docker client process seam."""
-        owner_root = fixture_root / 'host'
-        tools_directory = owner_root / 'tools'
-
-        for owner in ('tools', 'hub'):
-            shutil.copytree(ROOT / 'host' / owner, owner_root / owner)
-
-        client_path = tools_directory / 'docker_context.sh'
-        client_source = client_path.read_text()
-
-        self.assertEqual(1, client_source.count('docker_client_prepare() {'))
-        client_source = client_source.replace('docker_client_prepare() {', 'fixture_client_prepare() {', 1)
-
-        client_source += (
-            '\n'
-            'docker_client_prepare() {\n'
-            '    fixture_client_prepare "$@" || return "$?"\n'
-            '    engine=(env -u BUILDX_CONFIG "$PROOF_REAL_PYTHON" "$PROOF_ENGINE")\n'
-            '}\n'
-        )
-
-        client_path.write_text(client_source)
-
-        return tools_directory
 
     def _write_fake_engine(self, fixture_root: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
         """Write a stable CLI fixture that models only retirement's Docker calls."""
@@ -827,7 +801,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             (expected_exit_status, expected_outcome, old_remains, expected_removed_ids, inspections, inventories) = expected_results[scenario_name]
 
             hub_environment = self._seed_checkout(checkout_root, recorded_engine or engine_endpoint)
-            tools_directory = self._prepare_owner_tools(fixture_root)
+            tools_directory = pathlib.Path(hub_environment['HUB_RELEASE_ROOT']) / 'tools'
             (engine_script, state_path) = self._write_fake_engine(fixture_root)
             call_path = fixture_root / 'calls.jsonl'
 
@@ -839,9 +813,8 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             process_environment = (
                 os.environ
                 | hub_environment
+                | fixture_docker(engine_script)
                 | {
-                    'PROOF_REAL_PYTHON': sys.executable,
-                    'PROOF_ENGINE': str(engine_script),
                     'RETIREMENT_CALLS': str(call_path),
                     'RETIREMENT_STATE': str(state_path),
                     'RETIREMENT_MODE': scenario_name,
@@ -890,6 +863,7 @@ exec bash "$@"
                 for retained_path in retained_paths.groups():
                     self.addCleanup(shutil.rmtree, retained_path, ignore_errors=True)
 
+            self.assertEqual(expected_exit_status, retirement_process.returncode, msg=retirement_process.stderr)
             self.assertEqual('0\n', report_lock.read_text(), retirement_process.stderr)
 
             if expected_exit_status == 0:
@@ -917,7 +891,6 @@ exec bash "$@"
 
             self.assertEqual(expected_removed_ids, removed_ids)
             self.assertEqual([old_id] * inspections, inspected_ids)
-            self.assertEqual(expected_exit_status, retirement_process.returncode, msg=retirement_process.stderr)
             engine_state = json.loads(state_path.read_text())
 
             self.assertIn(current_id, engine_state['images'])
