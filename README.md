@@ -266,6 +266,12 @@ independent. An ignored host release pin can then change without invalidating
 the image. Run `make build PROFILE=<profile>` once if the previous record
 used a different inventory.
 
+For `x-build-inputs`, image selection compares the producer tree contents,
+modes, link targets and build arguments with the recorded build inputs.
+Only relative links resolving inside the borrowed directory are supported.
+Keep completed outputs unchanged while a build uses them. Rebuild once
+if the previous build borrowed directories without recording their hashes.
+
 Each checkout and profile retains a private tag for each distinct build
 image alongside its declared Compose tags. Bake never needs to move the last
 private tag off an older image. Cache hits can reuse a redundant tag once

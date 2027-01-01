@@ -3362,3 +3362,156 @@ Host maintenance copies, January 1
     All 176 affected tests, five archive checks and Docker identity passed.
     Ruffer counted 817 findings before and 815 after. Both local Docker
     inventories matched. No release or provider pin changed.
+
+Recovery, image selection and acquisition checks, January 1
+
+    34e0dc16 and 30a8e216. A set hid repeated container IDs after
+    inspection. Reordering is harmless. A duplicate or a second change
+    keeps the run open. Closing a wrapper classifies and saves one read
+    of its partial result, up to 1 MiB. A hard link exposed the evidence
+    to later writes. An interrupted close now accepts identical bytes on
+    retry and refuses a changed or missing original. This does not repair
+    older hard links or establish durability across power loss.
+
+    19d64f4a. A completed owner or a request for A could close B. Reuse
+    the requests under the lock by exact directory, check the selected
+    target and refuse a terminal result on either side. Three request
+    reads replaced five in a three-run fixture. A stopped container with
+    a read-only mount blocked manual and automatic recovery. After its
+    removal one retry closed two matching runs, left a different profile
+    and engine alone, and published an earlier complete result. The
+    original status and effect of each abandoned run remain unknown.
+
+    Automatic retry first scans history. A synthetic 128 MiB partial
+    result exhausted a process limited to 96 MiB. Applying the same
+    1 MiB limit there blocked a valid 1.2 MB completion between writing
+    the result and renaming its directory. Scanning matching requests
+    alone skipped publication and allowed retries with broken history
+    or a missing dependency. Kept the full scan. An unusually large
+    operator-owned record can still exhaust memory.
+
+    8b4b8def. A fourth create returning the worker's ID used to pass.
+    Now it stops before another start or removal. The admitted list
+    determines the receipt number. The caller still owns teardown order.
+
+    7b4e73e4. A same-length edit to a producer output escaped detection
+    when both paths pointed to the same live directory. The verified
+    source inventory now records a digest per borrowed context. Selection
+    checks current contents once across candidates. Equal outputs from
+    different runs still qualify. Only earlier builds with borrowed
+    directories need fresh producer evidence.
+
+    In a mixed source and image fixture, history scans fell from three
+    to one and request writes from three to two. Capture registers all
+    dependencies before hashing outside the lock. Selection holds the
+    lock. Producers must leave completed outputs alone while Docker
+    reads them. An external writer can still race the build.
+
+    The extra capture pass over two retained SECS trees took about
+    seven seconds warm. The larger tree held 53,214 files and 11 relative
+    links. Streaming used about 23 MiB peak RSS against 69 MiB for a
+    dictionary. A faster walk duplicated the regular file admission rules.
+    Link spelling matters even when ./tool and tool resolve to the same
+    file. SDK and settings trees still reject links.
+
+    265f98d4. The source relay timed out because the checkout lacked the
+    private module supplied during wheel assembly. Stage the checkout
+    with the canonical type checks. An injected import error reached the
+    worker log and left the packaged owner usable. Sharing the origin
+    removed as much code as merging both launchers without another mode.
+
+    a7e54b1d. The separate tar reader admitted files the installer would
+    refuse. Use the retained installer, check the issuer inventory and
+    version, then compare the used tree with the admitted manifest and
+    file modes. This couples the test to installer internals. Installation
+    would publish the tree and consume the staged archive. Fourteen invalid
+    inputs failed before staging, including an archive and record both
+    renamed to another version. Fourteen post-use cases covered mutations,
+    aliases, modes, output shape and loss of the external record.
+
+    824d4af7. The network check accepted another valid base image ID,
+    an extra line after the port and JSON 1 for true. All three now fail.
+    Removing a duplicate retirement check left the controller enforcing
+    exact receipts. Absent, repeated, linked, NUL-containing and changed
+    receipts failed with both host versions.
+
+    8b8a2404. Empty archive selections used to record provenance and
+    fail at the next move. Refuse them at capture and name the source.
+    The retirement read needs only the marker and one extra byte. Two
+    valid and eleven invalid snapshot cases included a 256 MiB marker.
+    The NMRNet++ caller through the move preserved a synthetic partial
+    and diagnosed the empty source. No weights were downloaded.
+
+    6bc874ab. Removal now looks up the original CID receipt directly.
+    Confirmed absence clears the value and keeps the ID reserved.
+    If the shell exits during removal, its EXIT trap sees the pending
+    effect and cannot repeat the removal. A test initially missed reuse
+    because the fake engine never relisted the container. Recording each
+    create exposed that fault. Separately, disabling the pending effect
+    caused two removal attempts.
+
+    TERM during removal or the absence lookup used to return 2 instead
+    of 143 in a direct caller if absence was unconfirmed. With the real
+    native supervisor and a fake engine, TERM before and after the effect
+    and during lookup returned 143 in both direct and acquisition scopes.
+    Each client exited after one removal attempt. Only the direct caller
+    with confirmed absence released its inputs. A separate Docker check
+    verified all nine log records and IDs across early and ordered removal.
+
+Container-tools acquisition ownership, January 1
+
+    fa13137. Matching stdout and CID files could still give the worker
+    the running proxy's ID. Ordinary and cancelled creates now reject
+    that pair. Only the original proxy grant permits its removal. An
+    assertion in the old test left a child holding the output pipe.
+    Asking the launcher to join its clients first preserved both injected
+    assertions and left no delayed client. A forced kill after timeout
+    cannot guarantee that a detached child has exited.
+
+    4c79d8e. Signalling only the linux-idmap caller used to return 143
+    after the unnotified download finished. Both dependency callers now
+    forward cancellation through one controller. One worker setup replaces
+    positional user rewrites. All four printed plans kept their grants.
+    Both downloads ran on loopback with a verified local cache. Bytes,
+    inodes, modes and timestamps matched.
+
+    c678729 and e5db13e. Bind the user map to one exact running probe
+    and read both maps from the same process directory. One valid reply
+    passed and nine malformed ones failed. Check duplicate IDs without
+    masking client failure. A repeated ID with status 143 used to return
+    2. A lost native anchor prevented both dispatches and kept evidence.
+
+    With a sleeping worker in place of each download, sending TERM to
+    the launcher alone returned 143 in 1.82 and 1.83 seconds. All six
+    observed probe, proxy and worker IDs were gone. Six controller cases
+    covered confirmed and uncertain retirement with success, failure and
+    cancellation. Uncertainty kept both private directories and prevented
+    a success report.
+
+    The repository suite passed 446 tests. Source, wheel and rebuilt
+    package checks each ran 261 tests with two skips. The restricted
+    checker cannot create a child user namespace. Both cases passed on
+    the host against checkout, wheel and unpacked source distribution.
+
+Cost and validation, January 1
+
+    At 6bc874ab, five packaging checks passed. Imported the archive
+    offline in a private checkout and compared all six changed runtime
+    files with the installed copies. All 758 repository tests passed,
+    as did 42 quality and eight convention checks, Docker image identity,
+    acquisition identity and both network checks. Image and container
+    inventories matched their starting state on both local engines.
+    No release, deployment or provider pin change.
+
+    Against 25eda942 and db5e053, runtime scripts grew by 10 lines,
+    network qualification shrank by 47 and repository tests grew by 76.
+    No new operator command, setting or service. The main cost is the
+    additional producer hash pass.
+
+    Ruffer on the 14 changed provider source and test files went from
+    1,574 findings to 1,543. The seven container-tools files went from
+    353 to 309. Of the high-priority findings, 885 concern naming and
+    four concern CLI dispatch or argument count. The dispatcher keeps
+    distinct command signatures explicit. Merging snapshot selectors
+    duplicated selection checks. Raw readlink preserves link spelling.
+    The fixtures retain their container guards and runtime annotations.
