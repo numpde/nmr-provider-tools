@@ -111,16 +111,22 @@ and pins.
 Lock and test
 -------------
 
-Pass the Docker context, network device name and absolute wheel cache
-on the make command line. Resolve once and commit the reviewed lock.
+Pass the Docker context, network device and absolute wheel pool path on
+the make command line. With a Hub built from this source, Python lock
+and acquisition fetch the pinned tool when missing.
 
-    make -j1 hub/setup images/acquire packages/tool packages/lock PROFILE=provider \
+For the 0.17.69 pin in hub/release.json only, insert packages/tool
+immediately after images/acquire on a cold pool.
+
+Resolve once and commit the reviewed lock.
+
+    make -j1 hub/setup images/acquire packages/lock PROFILE=provider \
         DOCKER_CONTEXT="$engine" NETWORK_INTERFACE="$device" WHEELHOUSE="$pool"
 
 On a clean clone run the following. In the original checkout start at
 packages/acquire. Build verifies locked inputs offline.
 
-    make -j1 hub/setup images/acquire packages/tool packages/acquire build test \
+    make -j1 hub/setup images/acquire packages/acquire build test \
         PROFILE=provider TEST_SUITE=provider DOCKER_CONTEXT="$engine" \
         NETWORK_INTERFACE="$device" WHEELHOUSE="$pool"
 

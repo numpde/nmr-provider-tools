@@ -2170,13 +2170,7 @@ def main(phase_arguments: list[str]) -> None:
                 worker_scratch=Path('/scratch'),
             )
         case ['tool-publish', operation_directory]:
-            captured_inputs = Path(operation_directory) / 'inputs'
-
-            public_release.publish_download(
-                read_record(captured_inputs / 'tool.json'),
-                artifact_pool=Path(read_record(captured_inputs / 'request.json')['wheelhouse']),
-                worker_scratch=captured_inputs / 'scratch',
-            )
+            complete_environment.publish_tool(Path(operation_directory) / 'inputs')
         case ['os-download']:
             debian.download(Path('/stage'), Path('/scratch'))
         case ['os-publish', operation_directory]:
@@ -2248,5 +2242,5 @@ def main(phase_arguments: list[str]) -> None:
 if __name__ == '__main__':
     try:
         main(sys.argv[1:])
-    except NoMatchingBuildError as missing_build:
-        raise SystemExit(str(missing_build)) from missing_build
+    except (NoMatchingBuildError, complete_environment.WheelhouseError) as operation_error:
+        raise SystemExit(str(operation_error)) from operation_error

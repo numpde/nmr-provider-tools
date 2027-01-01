@@ -216,8 +216,8 @@ def artifact_path(artifact_pool: pathlib.Path, artifact_name: str) -> pathlib.Pa
     return artifact_pool / artifact_name
 
 
-def cached_artifact(cached_path: pathlib.Path, *, artifact_url: str, expected_sha256: str) -> bool:
-    """Only absence permits acquisition. Reject invalid declarations and damaged bytes."""
+def validate_artifact(*, artifact_url: str, expected_sha256: str) -> None:
+    """Reject invalid declarations before requesting a network worker."""
 
     if not re.fullmatch("[0-9a-f]{64}", expected_sha256):
         raise ValueError("Cannot acquire artifact: sha256 must be 64 lowercase hexadecimal digits")
@@ -225,25 +225,26 @@ def cached_artifact(cached_path: pathlib.Path, *, artifact_url: str, expected_sh
     if urllib.parse.urlsplit(artifact_url).scheme != "https":
         raise ValueError("Cannot acquire artifact: URL must use HTTPS")
 
+
+def cached_artifact(cached_path: pathlib.Path, *, artifact_url: str, expected_sha256: str) -> bool:
+    """Only absence permits acquisition. Reject invalid declarations and damaged bytes."""
+
+    validate_artifact(artifact_url=artifact_url, expected_sha256=expected_sha256)
+
     try:
-        descriptor = os.open(cached_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with _transfer_file(cached_path, os.O_RDONLY) as cached_file:
+            copy_verified(cached_file, artifact_name=cached_path.name, expected_sha256=expected_sha256)
     except FileNotFoundError:
         return False
 
-    with os.fdopen(descriptor, "rb") as cached_file:
-        if not stat.S_ISREG(os.fstat(cached_file.fileno()).st_mode):
-            raise ValueError(f"Cannot verify artifact: {cached_path.name=} is not a regular file")
-
-        cached_sha256 = _copy_artifact(cached_file)
-
-    _check_digest(artifact_name=cached_path.name, observed_sha256=cached_sha256, expected_sha256=expected_sha256)
     logging.info("Verified cached %s", cached_path.name)
 
     return True
 
 
-def _check_digest(*, artifact_name: str, observed_sha256: str, expected_sha256: str) -> None:
-    """Reject bad bytes even when another caller publishes a valid file meanwhile."""
+def copy_verified(artifact_stream: BinaryIO, verified_copy: BinaryIO | None = None, *, artifact_name: str, expected_sha256: str) -> None:
+    """Verify the same bounded stream that supplies the optional copy."""
+    observed_sha256 = _copy_artifact(artifact_stream, verified_copy)
 
     if not (observed_sha256 == expected_sha256):
         raise ValueError(f"{artifact_name=} has a different SHA-256. {observed_sha256=} should match {expected_sha256=}")
@@ -270,12 +271,10 @@ def download_missing(tool_release: dict[str, str], *, artifact_pool: pathlib.Pat
         return
 
     with open_https(artifact_url, timeout=120) as response, (worker_scratch / cached_path.name).open("xb") as download:
-        downloaded_sha256 = _copy_artifact(response, download)
-
-    _check_digest(artifact_name=cached_path.name, observed_sha256=downloaded_sha256, expected_sha256=expected_sha256)
+        copy_verified(response, download, artifact_name=cached_path.name, expected_sha256=expected_sha256)
 
 
-def publish_download(tool_release: dict[str, str], *, artifact_pool: pathlib.Path, worker_scratch: pathlib.Path) -> None:
+def publish_download(tool_release: dict[str, str], *, artifact_pool: pathlib.Path, worker_scratch: pathlib.Path) -> pathlib.Path:
     """Publish a verified copy of regular scratch bytes after worker retirement."""
     cached_path = artifact_path(artifact_pool, tool_release["name"])
     downloaded_path = worker_scratch / cached_path.name
@@ -288,6 +287,8 @@ def publish_download(tool_release: dict[str, str], *, artifact_pool: pathlib.Pat
     )
 
     downloaded_path.unlink(missing_ok=True)
+
+    return cached_path
 
 
 def _publish(
@@ -307,10 +308,9 @@ def _publish(
 
         try:
             with open_source() as artifact_stream:
-                staged_sha256 = _copy_artifact(artifact_stream, staging_file)
+                copy_verified(artifact_stream, staging_file, artifact_name=cached_path.name, expected_sha256=expected_sha256)
 
             staging_file.close()
-            _check_digest(artifact_name=cached_path.name, observed_sha256=staged_sha256, expected_sha256=expected_sha256)
             temporary.chmod(0o644)
 
             try:

@@ -8,6 +8,7 @@ import re
 import reprlib
 import tempfile
 import tomllib
+import traceback
 from pathlib import Path, PurePosixPath
 from typing import Any, NotRequired, TypedDict
 
@@ -327,27 +328,84 @@ def _capture_package_workers(
 
             return
 
+    try:
+        environment_inputs['tool_sha256'] = _prepare_tool(
+            repository_root=repository_root,
+            captured_inputs=captured_inputs,
+            wheel_pool=wheel_pool,
+            package_action=package_action,
+        )
+    except (OSError, ValueError, KeyError, TypeError) as tool_error:
+        (operation_run / 'logs/tool.log').write_text(traceback.format_exc())
+
+        tool_diagnostic = (
+            'Cannot prepare Wheelhouse. Inspect logs/tool.log and set damaged bytes aside. '
+            'To fill a missing cache entry before an offline run, use make packages/acquire with the same PROFILE and WHEELHOUSE.'
+        )
+
+        raise WheelhouseError(tool_diagnostic) from tool_error
+
+
+class WheelhouseError(ValueError):
+    """The operation record holds the private tool failure."""
+
+
+def _prepare_tool(*, repository_root: Path, captured_inputs: Path, wheel_pool: Path, package_action: str) -> str:
+    """Only a missing executable may request a download."""
     tool_release = json.loads(read_regular_file(repository_root / 'builds/wheelhouse-release.json')[0])
     tool_path = public_release.artifact_path(wheel_pool, tool_release['name'])
 
     write_record(captured_inputs / 'tool.json', tool_release)
 
-    if package_action == 'tool':
-        if not public_release.cached_artifact(tool_path, artifact_url=tool_release['url'], expected_sha256=tool_release['sha256']):
-            (captured_inputs / 'scratch').mkdir(mode=0o700)
-            write_record(captured_inputs / 'tool-missing.json', [tool_path.name])
+    expected_sha256 = tool_release['sha256']
+    can_acquire = (package_action in ('tool', 'lock', 'stage', 'prepare', 'acquire'))
 
-        return
+    if can_acquire:
+        public_release.validate_artifact(artifact_url=tool_release['url'], expected_sha256=expected_sha256)
 
-    tool_sha256 = artifacts.copy_input(
-        input_path=tool_path,
-        captured_path=captured_inputs / 'wheelhouse.pyz'
+    try:
+        _capture_tool(
+            tool_path=tool_path,
+            expected_sha256=expected_sha256,
+            worker_inputs=None if package_action == 'tool' else captured_inputs,
+        )
+    except FileNotFoundError as missing_input:
+        if not (can_acquire and (missing_input.filename == tool_path.name)):
+            raise
+
+        (captured_inputs / 'tool-scratch').mkdir(mode=0o700)
+        write_record(captured_inputs / 'tool-missing.json', [tool_path.name])
+
+    return expected_sha256
+
+
+def _capture_tool(*, tool_path: Path, expected_sha256: str, worker_inputs: Path | None) -> None:
+    """Bind the executable used by workers to this operation's pin."""
+
+    with open_regular_file(tool_path) as cached_tool:
+        if worker_inputs is None:
+            public_release.copy_verified(cached_tool, artifact_name=tool_path.name, expected_sha256=expected_sha256)
+
+            return
+
+        with (worker_inputs / 'wheelhouse.pyz').open('xb') as executable:
+            public_release.copy_verified(cached_tool, executable, artifact_name=tool_path.name, expected_sha256=expected_sha256)
+            os.fchmod(executable.fileno(), 0o644)
+
+
+def publish_tool(captured_inputs: Path) -> None:
+    """Capture the verified pool winner after the acquisition worker retires."""
+    tool_release = read_record(captured_inputs / 'tool.json')
+    package_request = read_record(captured_inputs / 'request.json')
+
+    tool_path = public_release.publish_download(
+        tool_release,
+        artifact_pool=Path(package_request['wheelhouse']),
+        worker_scratch=captured_inputs / 'tool-scratch',
     )
 
-    if not (tool_sha256 == tool_release['sha256']):
-        raise ValueError(f'Cannot use Wheelhouse {tool_path.name}: captured bytes differ from its release SHA-256')
-
-    environment_inputs['tool_sha256'] = tool_sha256
+    if package_request['operation'] != 'tool':
+        _capture_tool(tool_path=tool_path, expected_sha256=tool_release['sha256'], worker_inputs=captured_inputs)
 
 
 def lock_matches_inputs(

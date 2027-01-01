@@ -58,16 +58,7 @@ package_capture() {
             > "$package_stage/compose.json" 2> "$package_run/logs/declaration.log"
         break
     done
-    local -a capture=(capture "$package_root" "$package_run" "$package_pool" "$package_action" "$@")
-    if [[ $package_action == tool ]]; then
-        package_project "${capture[@]}" 2> "$package_run/logs/tool.log" || {
-            local status=$?
-            operation_diagnostic+=$'Cannot prepare Wheelhouse. See logs/tool.log. If cached bytes differ from inputs/tool.json, keep the suspect file aside and retry make packages/tool.\n'
-            return "$status"
-        }
-    else
-        package_project "${capture[@]}"
-    fi
+    package_project capture "$package_root" "$package_run" "$package_pool" "$package_action" "$@"
     if [[ $package_action == apply || -e $package_stage/no-python-environment ]]; then return; fi
     read -r package_base < "$package_stage/base.txt"
     operation_inspect_build_input "$package_stage/base-observed" "$package_base" \
@@ -90,8 +81,10 @@ package_worker() {
     local pool_grant="type=bind,src=$package_pool,dst=/pool"
     if [[ $writable_pool == false ]]; then pool_grant+=,readonly; fi
     grants+=(--mount "$pool_grant")
-    if [[ -d $package_stage/scratch ]]; then
-        grants+=(--mount "type=bind,src=$package_stage/scratch,dst=/scratch" --env UV_CACHE_DIR=/scratch)
+    local scratch=$package_stage/scratch
+    if [[ $label == tool ]]; then scratch=$package_stage/tool-scratch; fi
+    if [[ -d $scratch ]]; then
+        grants+=(--mount "type=bind,src=$scratch,dst=/scratch" --env UV_CACHE_DIR=/scratch)
     fi
     if [[ $mode == online ]]; then
         if [[ $package_route == none ]]; then
@@ -174,7 +167,7 @@ package_acquire_missing() {
         python3 -I -S -B "$package_tools/../hub/image_build.py" "$kind-publish" "$package_run" \
         2>> "$package_run/logs/$label.log" || {
         status=$?
-        operation_diagnostic+="Cannot publish $label to WHEELHOUSE. See logs/$label.log for the cause."$'\n'
+        operation_diagnostic+="Cache publication for $label returned status $status. Inspect logs/$label.log and retry to verify WHEELHOUSE."$'\n'
         return "$status"
     }
     # Recheck the complete Debian selection only after a repair.
@@ -240,8 +233,9 @@ package_main() {
         exit 2
     fi
     package_begin "$package_action" "$checkout_root" "$engine_endpoint" "$wheel_pool" "${selection_arguments[@]}"
+    package_acquire_missing tool
     case $package_action in
-        tool|acquire-debian) package_acquire_missing "$package_action" ;;
+        acquire-debian) package_acquire_missing "$package_action" ;;
         apply)
             if [[ $stage_supplied == false ]]; then
                 local -a compatible_stages=()

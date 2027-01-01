@@ -287,7 +287,7 @@ exec bash -c 'pwd -P'
         """A corrupt cache must stop before any worker receives write access."""
         self.base_reference = 'sha256:' + 'c' * 64
 
-        (_, run_make) = self.package_commands()
+        (owner_root, run_make) = self.package_commands()
         wheel_pool = Path(self.enterContext(tempfile.TemporaryDirectory()))
         cached_tool = wheel_pool / 'wheelhouse.pyz'
         tool_arguments = ('packages/tool', f'WHEELHOUSE={wheel_pool}')
@@ -307,18 +307,45 @@ exec bash -c 'pwd -P'
 
         self.assertIn('inputs/tool-missing.json', missing_tool.stderr)
         self.assertEqual([cached_tool.name], work.read_record(failed_run / 'inputs/tool-missing.json'))
-        cached_tool.write_bytes(b'pinned')
+
+        with (self.checkout_root / 'pyproject.toml').open('a') as project_file:
+            project_file.write('[tool.wheelhouse.sources.fixture]\n' 'sha256="' + 'a' * 64 + '"\n')
+
+        (owner_root / 'tools/acquire.sh').write_text(r"""
+set -eu
+inputs=${5%/logs/*}/inputs
+if [[ ${!#} == tool-download ]]; then
+    printf pinned > "$inputs/tool-scratch/wheelhouse.pyz"
+else
+    cmp "$inputs/wheelhouse.pyz" <(printf pinned)
+fi
+printf 'retired\n' > "$5"
+""")
+
+        prepare_arguments = ('packages/prepare', f'WHEELHOUSE={wheel_pool}', 'NETWORK_INTERFACE=system')
+        cold_prepare = run_make(*prepare_arguments)
+
+        self.assertEqual(0, cold_prepare.returncode, cold_prepare.stderr)
+        self.assertEqual(b'pinned', cached_tool.read_bytes())
+        self.assertTrue(list((self.checkout_root / 'tmp').glob('*_prepare/logs/prepare-0.retired')))
         verified_tool = run_make(*tool_arguments)
 
         self.assertEqual(0, verified_tool.returncode, verified_tool.stderr)
         cached_tool.write_bytes(b'unexpected')
-        corrupt_tool = run_make(*tool_arguments)
 
-        self.assertNotEqual(0, corrupt_tool.returncode)
-        self.assertIn('logs/tool.log', corrupt_tool.stderr)
-        self.assertNotIn('Traceback', corrupt_tool.stderr)
-        self.assertEqual(b'unexpected', cached_tool.read_bytes())
-        self.assertFalse(list((self.checkout_root / 'tmp').glob('*_tool.in-progress')))
+        for (failed_action, make_arguments) in (('tool', tool_arguments), ('prepare', prepare_arguments)):
+            with self.subTest(action=failed_action):
+                corrupt_tool = run_make(*make_arguments)
+
+                self.assertNotEqual(0, corrupt_tool.returncode)
+                self.assertIn('logs/tool.log', corrupt_tool.stderr)
+                self.assertNotIn('Traceback', corrupt_tool.stderr)
+                self.assertEqual(b'unexpected', cached_tool.read_bytes())
+                operation_root = self.checkout_root / 'tmp'
+                tool_failures = operation_root.glob(f'*_{failed_action}.failed/logs/tool.log')
+
+                self.assertFalse(list(operation_root.glob(f'*_{failed_action}.in-progress')))
+                self.assertTrue(any(('different SHA-256' in failure_log.read_text()) for failure_log in tool_failures))
 
     def test_debian_acquisition_keeps_the_lock_failure_in_its_operation_log(self) -> None:
         """A rejected snapshot identifies the private cause without printing lock contents."""

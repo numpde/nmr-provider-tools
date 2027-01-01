@@ -186,9 +186,13 @@ This verifies the publisher's `SHA256SUMS` against the downloaded standalone
 Tool before generating `builds/wheelhouse-release.json`. It needs no image
 profile, wheel cache or Docker engine.
 
-With the host tools from this checkout, `make packages/tool` checks the
-committed digest in `WHEELHOUSE` before starting any containers. Only a
-missing file needs a network worker. The worker writes to private scratch.
+With host tools built from this source, Python `packages/lock`,
+`packages/stage`, `packages/prepare` and `packages/acquire` obtain the pinned
+Wheelhouse executable when missing. On Hub 0.17.69, run `make packages/tool`
+first. You can still use that command to fill the cache separately.
+Offline checks and builds never download the tool.
+
+Only a missing file permits a download. The worker writes to private scratch.
 After it exits, the host verifies the bytes and publishes without overwriting
 another writer's file. The pool must support hard links within one directory.
 If the digest differs, inspect `logs/tool.log` in the operation record and
