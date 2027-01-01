@@ -31,20 +31,12 @@ operation_engine_enabled=true
 engine=(fixture-engine)
 docker_client_directory=$operation_directory/client
 mkdir "$docker_client_directory"
-if [[ $RETIREMENT_FAULT == pending ]]; then create_pending=true; fi
 ordered_container_retirement=true
 worker=$(printf 'a%.0s' {1..64})
 relay=$(printf 'b%.0s' {1..64})
 gateway=$(printf 'c%.0s' {1..64})
 unknown=$(printf 'd%.0s' {1..64})
 operation_retire_order=("$worker" "$relay" "$gateway")
-operation_created_containers=("$worker" "$relay" "$gateway")
-container_sequence=3
-for index in "${!operation_created_containers[@]}"; do
-  identifier=${operation_created_containers[$index]}
-  operation_removal_state[$identifier]=pending
-  printf '%s\n' "$identifier" > "$operation_directory/container-$((index + 1)).cid"
-done
 operation_teardown() {
   case "$1" in
     ps)
@@ -70,7 +62,11 @@ operation_teardown() {
 operation_read() { shift 2; operation_teardown "$@"; }
 operation_metadata() {
   local receipt=$1; shift
-  if [[ $1 == inspect ]]; then
+  if [[ $1 == create ]]; then
+    inference_dispatch_attempted=true
+    printf '%s\n' "${!#}" > "$receipt"
+    cp -- "$receipt" "$5"  # --cidfile
+  elif [[ $1 == inspect ]]; then
     printf '%s\n' "${operation_label#*=}" > "$receipt"
     if [[ $RETIREMENT_FAULT == conflicting-owner ]]; then printf 'another-owner\n' >> "$receipt"; fi
   else
@@ -83,7 +79,10 @@ operation_call() {
   operation_teardown "$@"
 }
 docker_client_cleanup() { :; }
+for id in "$gateway" "$worker" "$relay"; do operation_create "$id"; done
 touch "$operation_directory/$worker" "$operation_directory/$relay" "$operation_directory/$gateway"
+if [[ $RETIREMENT_FAULT == pending ]]; then create_pending=true; fi
+if [[ $RETIREMENT_FAULT == repeated-id ]]; then operation_create "$worker"; fi
 if [[ $RETIREMENT_FAULT == unordered-incomplete ]]; then ordered_container_retirement=false; fi
 if [[ $RETIREMENT_FAULT == external-cleanup ]]; then
   ordered_container_retirement=false
@@ -176,7 +175,7 @@ operation_exit "$PRIMARY"
     def test_ambiguous_container_inventory_preserves_everything(self) -> None:
         """Validate the entire inventory before issuing the first removal."""
 
-        for retirement_fault in ("unexpected", "pending", "reappeared", "incomplete", "unordered-incomplete"):
+        for retirement_fault in ("unexpected", "pending", "repeated-id", "reappeared", "incomplete", "unordered-incomplete"):
             with self.subTest(retirement_fault=retirement_fault):
                 (retirement_run, removal_attempts) = self.exercise(retirement_fault)
 

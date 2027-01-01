@@ -46,7 +46,6 @@ _operation_initialize() {
     inference_cancellation_status=0
     create_pending=false
     retain_operation=false
-    container_sequence=0
     operation_container=
     operation_diagnostic=
     operation_success=
@@ -297,6 +296,11 @@ operation_admit_pending_container() {
         cmp -s "$operation_pending_receipt" /dev/null ||
             operation_container_receipt "$identifier" "$operation_pending_receipt" || return 2
     fi
+    if [[ -v operation_removal_state[$identifier] ]]; then
+        printf -v operation_diagnostic '%sDocker repeated container ID %s for another create. Inspect %q before retrying.\n' \
+            "$operation_diagnostic" "$identifier" "$operation_pending_cid"
+        return 2
+    fi
     operation_container=$identifier
     operation_created_containers+=("$identifier")
     operation_removal_state[$identifier]=pending
@@ -358,20 +362,15 @@ operation_create() {
         return 2
     fi
     if "$operation_effect_pending"; then return 2; fi
-    local creation_receipt cid create_status=0
-    local previous_create_pending=$create_pending
+    local create_status=0 sequence=$((${#operation_created_containers[@]} + 1))
     operation_container=
-    container_sequence=$((container_sequence + 1))
-    creation_receipt=$operation_directory/create-$container_sequence
-    cid=$operation_directory/container-$container_sequence.cid
-    operation_pending_receipt=$creation_receipt
-    operation_pending_cid=$cid
+    operation_pending_receipt=$operation_directory/create-$sequence
+    operation_pending_cid=$operation_directory/container-$sequence.cid
     create_pending=true
-    operation_metadata "$creation_receipt" create --label "$operation_label" --cidfile "$cid" \
+    operation_metadata "$operation_pending_receipt" create --label "$operation_label" --cidfile "$operation_pending_cid" \
         --log-driver json-file --log-opt "max-size=$operation_engine_log_rotation_bytes" --log-opt max-file=1 "$@" || create_status=$?
     if "$inference_retirement_confirmed" && ! "$inference_dispatch_attempted"; then
-        create_pending=$previous_create_pending
-        container_sequence=$((container_sequence - 1))
+        create_pending=false
         return "$create_status"
     fi
     if [[ $create_status != 0 ]]; then
@@ -382,9 +381,9 @@ operation_create() {
     # container. Only cancellation permits absent or empty stdout recovery.
     if "$inference_retirement_confirmed" && operation_admit_pending_container false; then :; else
         retain_operation=true
-        operation_diagnostic+=$'Cannot confirm container creation. Expected the same container ID in Docker stdout and its private CID file. Inspect the retained operation before retrying.\n'
+        operation_diagnostic+=$'Cannot confirm container creation. Docker stdout and its private CID file must identify the same new container.\n'
         printf -v operation_diagnostic '%sPrivate engine stderr path: %q.\n' \
-            "$operation_diagnostic" "$creation_receipt.stderr"
+            "$operation_diagnostic" "$operation_pending_receipt.stderr"
         if [[ $create_status == 0 ]]; then create_status=2; fi
     fi
     return "$create_status"
@@ -881,7 +880,7 @@ operation_finish() {
     fi
     if ! "$inference_retirement_confirmed"; then
         failed=true
-    elif [[ $container_sequence == 0 ]]; then
+    elif [[ ${#operation_created_containers[@]} == 0 ]] && ! "$create_pending"; then
         # Only operation_create grants this label. Nested acquisitions own
         # their containers and must prove retirement through the receipts above.
         if "$operation_engine_enabled" && [[ -z $docker_client_directory && $status == 0 ]]; then status=2; fi
