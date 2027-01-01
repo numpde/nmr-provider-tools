@@ -28,7 +28,7 @@ mkdir -p "$2"
 operation_begin --host "$2"
 printf '%s\n' "$operation_directory" > "$2/private-path"
 operation_engine_enabled=true
-engine=(fixture-engine)
+engine=(operation_teardown)
 docker_client_directory=$operation_directory/client
 mkdir "$docker_client_directory"
 ordered_container_retirement=true
@@ -48,12 +48,15 @@ operation_teardown() {
         done
       else
         id=${*: -1}; id=${id#id=}
+        if [[ $RETIREMENT_FAULT == cancelled-lookup ]]; then inference_cancellation_status=143; return 143; fi
         if [[ $RETIREMENT_FAULT == lookup-failed && $id == "$relay" ]]; then return 23; fi
         [[ ! -e "$operation_directory/$id" ]] || printf '%s\n' "$id"
       fi ;;
     rm)
       id=${*: -1}
       printf '%s\n' "${id:0:1}" >> "$CALLS"
+      if [[ $RETIREMENT_FAULT == shell-exit ]]; then exit 143; fi
+      if [[ $RETIREMENT_FAULT == failed-client ]]; then return 23; fi
       [[ "$id" != "$relay" || $RETIREMENT_FAULT != relay-failure ]] || return 1
       if [[ $id == "$relay" && $RETIREMENT_FAULT == false-success ]]; then return 0; fi
       rm -f "$operation_directory/$id" ;;
@@ -66,6 +69,7 @@ operation_metadata() {
     inference_dispatch_attempted=true
     printf '%s\n' "${!#}" > "$receipt"
     cp -- "$receipt" "$5"  # --cidfile
+    touch "$operation_directory/${!#}"
   elif [[ $1 == inspect ]]; then
     printf '%s\n' "${operation_label#*=}" > "$receipt"
     if [[ $RETIREMENT_FAULT == conflicting-owner ]]; then printf 'another-owner\n' >> "$receipt"; fi
@@ -73,23 +77,26 @@ operation_metadata() {
     operation_teardown "$@" > "$receipt"
   fi
 }
-operation_call() {
+inference_native() {
+  inference_diagnostic= inference_dispatch_attempted=true
   shift 3
-  shift
-  operation_teardown "$@"
+  "$@"
 }
 docker_client_cleanup() { :; }
 for id in "$gateway" "$worker" "$relay"; do operation_create "$id"; done
-touch "$operation_directory/$worker" "$operation_directory/$relay" "$operation_directory/$gateway"
-if [[ $RETIREMENT_FAULT == pending ]]; then create_pending=true; fi
-if [[ $RETIREMENT_FAULT == repeated-id ]]; then operation_create "$worker"; fi
-if [[ $RETIREMENT_FAULT == unordered-incomplete ]]; then ordered_container_retirement=false; fi
-if [[ $RETIREMENT_FAULT == external-cleanup ]]; then
-  ordered_container_retirement=false
-  rm "$operation_directory/$worker" "$operation_directory/$relay" "$operation_directory/$gateway"
-fi
-if [[ $RETIREMENT_FAULT == reappeared ]]; then operation_removal_state[$relay]=removed; fi
-if [[ $RETIREMENT_FAULT == unexpected ]]; then touch "$operation_directory/$unknown"; fi
+case $RETIREMENT_FAULT in
+  pending) create_pending=true ;;
+  prior-effect) operation_call --effect 'unconfirmed change' 30 stdio true; operation_remove "$worker" ;;
+  shell-exit|failed-client|cancelled-lookup) operation_remove "$worker" ;;
+  repeated-id) operation_create "$worker" ;;
+  reappeared) operation_remove "$worker"; touch "$operation_directory/$worker" ;;
+  reused) operation_remove "$worker"; operation_create "$worker" ;;
+  unordered-incomplete) ordered_container_retirement=false ;;
+  external-cleanup)
+    ordered_container_retirement=false
+    rm "$operation_directory/$worker" "$operation_directory/$relay" "$operation_directory/$gateway" ;;
+  unexpected) touch "$operation_directory/$unknown" ;;
+esac
 operation_exit "$PRIMARY"
 '''
 
@@ -172,15 +179,27 @@ operation_exit "$PRIMARY"
         self.assertIn("containers.stderr", retirement_run.stderr)
         self.assertNotIn("private-cause", retirement_run.stderr)
 
-    def test_ambiguous_container_inventory_preserves_everything(self) -> None:
-        """Validate the entire inventory before issuing the first removal."""
+    def test_unsettled_effects_and_ambiguous_inventories_block_further_removal(self) -> None:
+        """After an uncertain removal or a repeated ID, stop before another removal."""
 
-        for retirement_fault in ("unexpected", "pending", "repeated-id", "reappeared", "incomplete", "unordered-incomplete"):
+        for (retirement_fault, expected_operation_status, expected_removals) in (
+            ("unexpected", 2, []),
+            ("pending", 2, []),
+            ("prior-effect", 2, []),
+            ("repeated-id", 2, []),
+            ("incomplete", 2, []),
+            ("unordered-incomplete", 2, []),
+            ("shell-exit", 143, ["a"]),
+            ("failed-client", 23, ["a"]),
+            ("cancelled-lookup", 143, ["a"]),
+            ("reappeared", 2, ["a"]),
+            ("reused", 2, ["a"]),
+        ):
             with self.subTest(retirement_fault=retirement_fault):
                 (retirement_run, removal_attempts) = self.exercise(retirement_fault)
 
-                self.assertEqual(2, retirement_run.returncode, msg=retirement_run.stderr)
-                self.assertEqual([], removal_attempts)
+                self.assertEqual(expected_operation_status, retirement_run.returncode, msg=retirement_run.stderr)
+                self.assertEqual(expected_removals, removal_attempts)
 
     def test_primary_failure_is_not_replaced_by_cleanup_failure(self) -> None:
         (retirement_run, removal_attempts) = self.exercise("relay-failure", primary=23)

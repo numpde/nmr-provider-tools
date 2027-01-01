@@ -968,7 +968,7 @@ return 2
 operation_pending_cid=$1
 operation_pending_receipt=$2
 operation_created_containers=()
-declare -A operation_removal_state=()
+declare -A operation_cid_receipts=()
 create_pending=true
 status=0
 operation_admit_pending_container "$3" || status=$?

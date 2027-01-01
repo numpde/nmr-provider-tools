@@ -70,7 +70,9 @@ _operation_initialize() {
     operation_compose_state=idle
     operation_compose_project=
     operation_compose_command=()
-    declare -gA operation_removal_state=()
+    # Each admitted ID keeps its original receipt until confirmed removal.
+    # An empty entry still excludes a repeated create with the same ID.
+    declare -gA operation_cid_receipts=()
     operation_record_run=
     operation_auto_retire_images=false
     operation_auto_retire_endpoint=
@@ -225,7 +227,6 @@ operation_can_dispatch() {
 
 operation_call() {
     local status=0 native_owner=inference_native acquisition_receipt= external_effect=false
-    local previous_effect_pending=$operation_effect_pending
     if [[ ${1-} == --controller ]]; then native_owner=controller_native; shift; fi
     if [[ ${1-} == --effect ]]; then external_effect=true; shift; fi
     if [[ ${1-} == --acquisition-receipt ]]; then acquisition_receipt=$2; shift 2; fi
@@ -245,7 +246,7 @@ operation_call() {
         # No command received release: discard only this unlaunched borrow.
         # This does not manufacture a scope receipt or clear an earlier effect.
         if [[ -n $acquisition_receipt ]]; then unset 'operation_acquisition_receipts[-1]'; fi
-        if "$external_effect"; then operation_effect_pending=$previous_effect_pending; fi
+        if "$external_effect"; then operation_effect_pending=false; fi
     elif [[ -n $acquisition_receipt ]] && ! operation_acquisition_retired "$acquisition_receipt"; then
         retain_operation=true
         printf -v operation_diagnostic '%sCannot confirm acquisition retirement from %q; retained inputs require inspection.\n' "$operation_diagnostic" "$acquisition_receipt"
@@ -296,14 +297,14 @@ operation_admit_pending_container() {
         cmp -s "$operation_pending_receipt" /dev/null ||
             operation_container_receipt "$identifier" "$operation_pending_receipt" || return 2
     fi
-    if [[ -v operation_removal_state[$identifier] ]]; then
+    if [[ -v operation_cid_receipts[$identifier] ]]; then
         printf -v operation_diagnostic '%sDocker repeated container ID %s for another create. Inspect %q before retrying.\n' \
             "$operation_diagnostic" "$identifier" "$operation_pending_cid"
         return 2
     fi
     operation_container=$identifier
     operation_created_containers+=("$identifier")
-    operation_removal_state[$identifier]=pending
+    operation_cid_receipts[$identifier]=$operation_pending_cid
     create_pending=false
 }
 
@@ -516,22 +517,12 @@ operation_confirm_absence() {
 }
 
 operation_remove() {
-    local identifier=$1 status=0 capture_status=0 created_index cid_receipt=
-    docker_full_container_id "$identifier" || return 2
-    case ${operation_removal_state[$identifier]-} in
-        removed) return 0 ;;
-        pending) ;;
-        *) return 2 ;;
-    esac
-    # Admitted creations are appended once, in their CID sequence order. Keep
-    # removal bound to the original private receipt, even after worker success.
-    for created_index in "${!operation_created_containers[@]}"; do
-        if [[ ${operation_created_containers[$created_index]} == "$identifier" ]]; then
-            cid_receipt=$operation_directory/container-$((created_index + 1)).cid
-            break
-        fi
-    done
-    if [[ -z $cid_receipt ]] || ! operation_container_receipt "$identifier" "$cid_receipt"; then
+    local identifier=$1 status=0 capture_status=0 cid_receipt
+    docker_full_container_id "$identifier" && [[ -v operation_cid_receipts[$identifier] ]] || return 2
+    cid_receipt=${operation_cid_receipts[$identifier]}
+    [[ -n $cid_receipt ]] || return 0
+    if "$operation_effect_pending"; then return 2; fi
+    if ! operation_container_receipt "$identifier" "$cid_receipt"; then
         printf -v operation_diagnostic '%sCannot remove container %s: its identity no longer matches the original private CID receipt at %q.\n' \
             "$operation_diagnostic" "$identifier" "$cid_receipt"
         retain_operation=true
@@ -551,11 +542,14 @@ operation_remove() {
         operation_diagnostic+=$'Operation log collection did not complete; retained output may be partial.\n'
     fi
     "$inference_retirement_confirmed" && ! "$retain_operation" || { retain_operation=true; return 2; }
-    operation_removal_state[$identifier]=uncertain
-    operation_call 'container removal' 30 discard "${engine[@]}" rm --force --volumes "$identifier" || status=$?
-    "$inference_retirement_confirmed" || { retain_operation=true; return 2; }
-    operation_confirm_absence "$identifier" "after removal returned status $status" || return "$?"
-    operation_removal_state[$identifier]=removed
+    operation_call --effect 'container removal' 30 discard "${engine[@]}" rm --force --volumes "$identifier" || status=$?
+    if ! "$inference_retirement_confirmed" || ! operation_confirm_absence "$identifier" "after removal returned status $status"; then
+        if [[ $status != 0 ]]; then return "$status"; fi
+        if [[ $inference_cancellation_status != 0 ]]; then return "$inference_cancellation_status"; fi
+        return 2
+    fi
+    operation_cid_receipts[$identifier]=
+    operation_effect_pending=false
     if [[ $status != 0 ]]; then
         printf -v operation_diagnostic '%sRemoval of container %s returned status %s; absence confirmed.\n' "$operation_diagnostic" "$identifier" "$status"
     fi
@@ -811,11 +805,11 @@ operation_pending_containers() {
     fi
     for identifier in "${listed[@]}"; do
         docker_full_container_id "$identifier" || return 2
-        [[ ${operation_removal_state[$identifier]-} == pending && -z ${present[$identifier]-} ]] || return 2
+        [[ -n ${operation_cid_receipts[$identifier]-} && -z ${present[$identifier]-} ]] || return 2
         present[$identifier]=true
     done
-    for identifier in "${!operation_removal_state[@]}"; do
-        [[ ${operation_removal_state[$identifier]} == removed || -n ${present[$identifier]-} ]] && continue
+    for identifier in "${!operation_cid_receipts[@]}"; do
+        [[ -z ${operation_cid_receipts[$identifier]} || -n ${present[$identifier]-} ]] && continue
         # A missing borrower blocks ordered teardown. Delivery can release
         # attachments earlier, but a label listing alone cannot prove absence.
         if "$ordered_container_retirement"; then return 2; fi
@@ -828,7 +822,8 @@ operation_pending_containers() {
     for identifier in "${operation_retire_order[@]}"; do
         [[ -n $identifier ]] || continue
         docker_full_container_id "$identifier" || return 2
-        [[ ${operation_removal_state[$identifier]-} != removed ]] || continue
+        [[ -v operation_cid_receipts[$identifier] ]] || return 2
+        [[ -n ${operation_cid_receipts[$identifier]} ]] || continue
         [[ -n ${present[$identifier]-} ]] || return 2
         unset 'present[$identifier]'
         pending_containers+=("$identifier")
@@ -867,9 +862,6 @@ operation_finish() {
         done
     fi
     if "$operation_effect_pending"; then retain_operation=true; fi
-    for identifier in "${!operation_removal_state[@]}"; do
-        if [[ ${operation_removal_state[$identifier]} == uncertain ]]; then retain_operation=true; fi
-    done
     for acquisition_receipt in "${operation_acquisition_receipts[@]}"; do
         if ! operation_acquisition_retired "$acquisition_receipt"; then retain_operation=true; fi
     done
@@ -897,7 +889,7 @@ operation_finish() {
             removal_status=0
             operation_remove "$identifier" > /dev/null || removal_status=$?
             if [[ $removal_status != 0 ]]; then
-                if [[ ${operation_removal_state[$identifier]-} != removed ]]; then failed=true; break; fi
+                if [[ -n ${operation_cid_receipts[$identifier]} ]]; then failed=true; break; fi
                 if [[ $status == 0 ]]; then status=$removal_status; fi
             fi
         done
