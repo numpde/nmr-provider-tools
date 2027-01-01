@@ -72,6 +72,34 @@ class CheckerOperationTests(unittest.TestCase):
 
                 self.assertEqual(prior_pin, read_record(request_path)['hub'])
 
+    def test_engine_maintenance_rejects_changed_tools_before_recording_the_pin(self) -> None:
+        """A tool can change after the command acquires its release lease."""
+        hub_environment = issued_hub(self, self.directory)
+        shared_tool = pathlib.Path(hub_environment['HUB_RELEASE_ROOT']) / 'tools/container_operation.sh'
+
+        shared_tool.write_bytes(bytes(shared_tool.stat().st_size))
+
+        for (operation_name, profile_name, output_name) in (
+            ('cache-gc', 'engine', 'result.json'),
+            ('retire', 'images', 'retirement.json'),
+        ):
+            with self.subTest(operation=operation_name), patch.dict(os.environ, hub_environment):
+                operation_run = allocate_run(
+                    self.directory,
+                    operation_name,
+                    {'profile': profile_name, 'engine': 'unix:///fixture.sock', 'dependencies': []},
+                    output_name,
+                )
+
+                request_path = operation_run / 'inputs/request.json'
+                original_request = request_path.read_bytes()
+
+                with self.assertRaises(ValueError) as tool_mismatch:
+                    image_build.capture_hub(repository_root=self.directory, operation_run=operation_run)
+
+                self.assertIn(shared_tool.name, str(tool_mismatch.exception))
+                self.assertEqual(original_request, request_path.read_bytes())
+
     def test_cache_gc_cannot_write_a_pin_through_redirected_inputs(self) -> None:
         """Validate where the request lives even when no worker files will be written."""
         hub_environment = issued_hub(self, self.directory)
