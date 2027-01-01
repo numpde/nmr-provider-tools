@@ -3257,3 +3257,28 @@ Removal dispatch and receipts, January 1
     checks and Docker identity. Both local inventories matched afterwards.
     Final fixture passed all 94 affected tests. Ruffer counted 552 before
     and 551 after, checking the extensionless script as an identical .sh.
+
+Image selection, January 1
+
+    Reproduced a race with a second process publishing between lookups.
+    One deployment request got two IDs for the same reference. 5fd331dc
+    fixes the history at the first named lookup. The next selection saw
+    the update. A malformed latest ID left the prior output intact.
+
+    With 3,332 synthetic runs, package staging, weights download, deployment
+    and build contexts read history once each, down from 2, 3, 4 and 3.
+    Literal IDs took no scans. Keeping all runs doubled peak traced memory
+    in a simulated weights verification (5.56 to 10.99 MiB). Keeping only
+    the engine's successful acquisition batches used 5.57 MiB.
+
+    The panel flagged missing regression coverage. The new test caught
+    rescanning, eager lookup, failed imports and imports on another engine.
+    Scores out of ten across reviews were 9/9/8.5 for history safety,
+    8/9 for worker preservation, 8/8/9 for simplicity and 6/8/8 for
+    evidence. Reviews used local fixtures before the full suite finished.
+
+    All 128 checkpoint outputs matched with build lookup fixed. Both
+    process lease tests passed. The private install matched all four host
+    files and passed 753 repository tests, five archive checks and Docker
+    identity. Ruffer counted 554 findings before and 546 after across six
+    paths, none new. Both Docker inventories matched. No release or rollout.
