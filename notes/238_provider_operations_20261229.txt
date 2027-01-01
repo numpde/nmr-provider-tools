@@ -3349,3 +3349,16 @@ Host maintenance copies, January 1
     Rejected indexing admitted requests by path. Across 3,309 synthetic
     runs the median CPU saving was 19 ms with substantial overlap, while
     peak traced memory rose from 5.75 to 7.53 MB.
+
+    Follow-up review of 9e3c4c4c. Removing verification in a private
+    checkout failed both new cases in 4a381383. Changing a leased tool
+    without changing its size must identify the file and leave the
+    request byte-for-byte unchanged.
+
+    A stray file at inputs/hub with a matching pin bypassed verification.
+    d518817c rejects unexpected maintenance inputs and limits reuse to
+    worker directories with a matching pin. The installed CLI passed
+    30 checks covering retries, pin conflicts, links and leftover entries.
+    All 176 affected tests, five archive checks and Docker identity passed.
+    Ruffer counted 817 findings before and 815 after. Both local Docker
+    inventories matched. No release or provider pin changed.
