@@ -5,9 +5,8 @@
 # Commands stay here so cancellation and cleanup use the existing shell owner.
 retirement_tools=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
-retirement_inspect() {
-    operation_read 'inspect exact image' "${engine[@]}" image inspect --format \
-        '{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},"RepoDigests":{{json .RepoDigests}}}' "$@"
+retirement_phase() {
+    operation_call "$1" 30 stdio python3 -I -S -B "$retirement_tools/../hub/image_retirement.py" "$2" "$retirement_run" "${@:3}"
 }
 
 retirement_inventory() {
@@ -20,8 +19,7 @@ retirement_inventory() {
 retirement_confirm_absence() {
     local absent_id
     retirement_inventory 'observe engine images' absence-image-ids || return "$?"
-    operation_call 'confirm image or reference absence' 30 stdio python3 -I -S -B \
-        "$retirement_tools/../hub/image_retirement.py" absent "$retirement_run" "$@" \
+    retirement_phase 'confirm image or reference absence' absent "$@" \
         > "$retirement_run/inputs/vanished-image-ids" || return "$?"
     while IFS= read -r absent_id; do
         vanished_images[$absent_id]=1
@@ -42,7 +40,9 @@ retirement_confirm_removal() {
 
 retirement_inspect_or_absent() {
     local identifier=$1 inspection_path=$2 inspection_status=0
-    retirement_inspect "$identifier" > "$inspection_path" 2>> "$retirement_run/logs/image-commands.log" || inspection_status=$?
+    operation_read 'inspect exact image' "${engine[@]}" image inspect --format \
+        '{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},"RepoDigests":{{json .RepoDigests}}}' "$identifier" \
+        > "$inspection_path" 2>> "$retirement_run/logs/image-commands.log" || inspection_status=$?
     if [[ $inspection_status == 0 ]]; then return; fi
     printf 'Image inspection for %s exited with status %s.\n' "$identifier" "$inspection_status" >> "$retirement_run/logs/image-commands.log"
     if [[ $inference_cancellation_status != 0 ]]; then return "$inspection_status"; fi
@@ -58,7 +58,7 @@ retirement_inspect_or_absent() {
 }
 
 retirement_release_candidates() {
-    local identifier reference target_index removal_status removal_cancellation
+    local identifier reference target_index removal_error removal_cancellation
     # Absence cancels the remaining plan for an ID, even if a later
     # inventory finds the same content under the same name again.
     local -A vanished_images=()
@@ -71,8 +71,7 @@ retirement_release_candidates() {
             cat -- "$retirement_run/inputs/current-image.jsonl" >> "$retirement_run/inputs/images.jsonl"
         fi
     done
-    operation_call 'select obsolete image IDs' 30 stdio python3 -I -S -B \
-        "$retirement_tools/../hub/image_retirement.py" select "$retirement_run" "$retirement_run/inputs/images.jsonl" \
+    retirement_phase 'select obsolete image IDs' select "$retirement_run/inputs/images.jsonl" \
         > "$retirement_run/inputs/candidates"
     mapfile -d '' -t candidates < "$retirement_run/inputs/candidates"
     for ((target_index=0; target_index<${#candidates[@]}; target_index+=2)); do
@@ -86,32 +85,25 @@ retirement_release_candidates() {
         [[ ! -s $retirement_run/inputs/borrowers ]] || continue
         retirement_inspect_or_absent "$identifier" "$retirement_run/inputs/current-image.jsonl"
         [[ ! -v vanished_images[$identifier] ]] || continue
-        operation_call 'recheck image eligibility' 30 stdio python3 -I -S -B \
-            "$retirement_tools/../hub/image_retirement.py" eligible "$retirement_run" "$retirement_run/inputs/current-image.jsonl" \
+        retirement_phase 'recheck image eligibility' eligible "$retirement_run/inputs/current-image.jsonl" \
             "$identifier" "$reference" > "$retirement_run/inputs/eligible"
         [[ $(< "$retirement_run/inputs/eligible") == release ]] || continue
-        removal_status=0
+        removal_error=
         operation_call --effect 'release owned image reference' 30 stdio "${engine[@]}" image rm --no-prune "$reference" \
-            >> "$retirement_run/logs/image-commands.log" 2>&1 || removal_status=$?
+            >> "$retirement_run/logs/image-commands.log" 2>&1 || removal_error=$?
         removal_cancellation=$inference_cancellation_status
-        if [[ $removal_status != 0 ]]; then
-            # Cleanup owns absence, while the log retains the failed command.
-            if "$inference_retirement_confirmed" && ! "$retain_operation" \
-                && retirement_confirm_removal "$identifier" "$reference" \
-                && operation_call 'record removed image' 30 stdio python3 -I -S -B \
-                    "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$reference"; then
-                operation_effect_pending=false
-                printf 'Confirmed reference %s no longer bound to %s after image removal exited with status %s; the command did not report success.\n' \
-                    "$reference" "$identifier" "$removal_status" >> "$retirement_run/logs/image-commands.log"
-                if [[ $removal_cancellation != 0 ]]; then exit "$removal_cancellation"; fi
-                continue
-            fi
-            exit "$removal_status"
-        fi
-        retirement_confirm_removal "$identifier" "$reference"
+        # A failed launch cannot take credit for another owner's removal.
+        "$operation_effect_pending" && ! "$retain_operation" || exit "${removal_error:-2}"
+        retirement_confirm_removal "$identifier" "$reference" || exit "${removal_error:-$?}"
+        # A lost acknowledgement needs a durable receipt before we settle it.
+        if [[ -z $removal_error ]]; then operation_effect_pending=false; fi
+        retirement_phase 'record removed image' removed "$reference" || exit "${removal_error:-$?}"
         operation_effect_pending=false
-        operation_call 'record removed image' 30 stdio python3 -I -S -B \
-            "$retirement_tools/../hub/image_retirement.py" removed "$retirement_run" "$reference"
+        if [[ -n $removal_error ]]; then
+            printf 'Confirmed reference %s no longer bound to %s after image removal exited with status %s; the command did not report success.\n' \
+                "$reference" "$identifier" "$removal_error" >> "$retirement_run/logs/image-commands.log"
+            if [[ $removal_cancellation != 0 ]]; then exit "$removal_cancellation"; fi
+        fi
     done
     # A failed lookup or a skipped action may outlive its absence proof.
     # A later confirmed removal already supplied a fresh listing.
@@ -137,8 +129,7 @@ image_retirement_run() {
         return "$begin_status"
     fi
     retirement_root=$operation_project_root retirement_run=$operation_record_run
-    operation_call 'admit settled image owners' 30 stdio python3 -I -S -B \
-        "$retirement_tools/../hub/image_retirement.py" guard "$retirement_run" "$retirement_root" "$endpoint"
+    retirement_phase 'admit settled image owners' guard "$retirement_root" "$endpoint"
     if [[ ! -e $retirement_run/inputs/claims.json ]]; then
         operation_success='Image retirement completed. This checkout owns no images on the selected engine.'
         exit 0
@@ -148,15 +139,13 @@ image_retirement_run() {
         -f "$retirement_root/compose/images.yaml" config --no-path-resolution --format json \
         > "$retirement_run/inputs/declaration.json"
     retirement_inventory 'inventory engine images' image-ids
-    operation_call 'select owned engine images' 30 stdio python3 -I -S -B \
-        "$retirement_tools/../hub/image_retirement.py" inventory "$retirement_run" \
+    retirement_phase 'select owned engine images' inventory \
         > "$retirement_run/inputs/owned-image-ids"
     mapfile -t identifiers < "$retirement_run/inputs/owned-image-ids"
     if ((${#identifiers[@]})); then
         retirement_release_candidates "${identifiers[@]}"
     fi
-    operation_call 'mark fully absent build outputs retired' 30 stdio python3 -I -S -B \
-        "$retirement_tools/../hub/image_retirement.py" mark-retired "$retirement_run" \
+    retirement_phase 'mark fully absent build outputs retired' mark-retired \
         "$retirement_root" "$endpoint" "$latest_inventory" \
         > "$retirement_run/inputs/retired-build-runs"
     operation_success='Image retirement completed; current selections, aliases and container borrowers remain protected.'

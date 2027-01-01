@@ -533,6 +533,10 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             with self.subTest(disappearance_phase=disappearance_phase):
                 self._assert_retirement_scenario(disappearance_phase)
 
+    def test_external_removal_cannot_hide_a_failure_to_start_rm(self) -> None:
+        """A missing ID is not a receipt for a command that never started."""
+        self._assert_retirement_scenario('unstarted')
+
     def test_present_image_keeps_the_effect_unresolved(self) -> None:
         """A failed rm with a still-present ID retains the unfinished operation."""
         self._assert_retirement_scenario('fail-present')
@@ -731,6 +735,9 @@ class ImageRetirementOwnerTests(unittest.TestCase):
                             else []
                         ),
                     }))
+                    if mode == 'unstarted' and state['old_inspections'] == 2:
+                        state['images'].remove(image_id)
+                        state_path.write_text(json.dumps(state))
                     if mode == 'conflicting-recheck' and state['old_inspections'] == 2:
                         print(json.dumps({'Id': image_id, 'RepoTags': [tags[image_id]],
                                           'RepoDigests': ['foreign/retained@' + image_id]}))
@@ -797,6 +804,7 @@ class ImageRetirementOwnerTests(unittest.TestCase):
             expected_results = {
                 'other-engine': (0, 'success', True, [], 0, 0),
                 'normal': (0, 'success', False, [old_id], 2, 2),
+                'unstarted': (17, 'failure', False, [], 2, 1),
                 'lost-ack': (0, 'success', False, [old_id], 2, 2),
                 'already-absent': (0, 'success', False, [], 0, 1),
                 'initial-inspect': (0, 'success', False, [], 1, 3),
@@ -856,7 +864,11 @@ git() {
     [[ $# == 5 && $1 == -C && $2 == "$RETIREMENT_PROJECT" && $3 == rev-parse && $4 == --verify && $5 == HEAD ]]
     printf 'a%.0s' {1..40}; printf '\\n'
 }
-export -f git
+mktemp() {
+    if [[ $RETIREMENT_MODE == unstarted && ${external_effect-false} == true ]]; then return 17; fi
+    command mktemp "$@"
+}
+export -f git mktemp
 export RETIREMENT_PARENT=$BASHPID
 exec bash "$@"
 ''',
