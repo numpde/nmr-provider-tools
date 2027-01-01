@@ -3308,3 +3308,44 @@ Run cleanup, January 1
     and Docker identity. All 56 lifecycle tests passed with the stronger
     boundary fixture. Ruffer counted 177 findings before and 175 after,
     none new. Local image inventories and container IDs matched.
+
+Host maintenance copies, January 1
+
+    In seven days, eight local checkouts recorded 431 image retirements
+    and 278 engine cache collections. The 109 failed records still held
+    307,666,720 bytes of tool copies. All 18 latest checkout, operation
+    and engine combinations had succeeded. No old records were pruned.
+
+    Tested a candidate against 07d6a39d. These two operations verified
+    the leased installation and recorded its pin without copying files
+    for a worker. Delivery retirement and unfamiliar requests still copied.
+    In ten alternating trials per version with a simulated engine, median
+    elapsed time fell from 736 to 714 ms for cache collection and 707 to
+    662 ms for retirement with no image claims. An offline engine gave
+    exit 32, one call, the same cause and a pin in both cases. The control
+    also kept 155 files totalling 2,866,734 bytes.
+
+    The first trials lost pin continuity or allowed redirected writes.
+    The revised candidate refused a second release, redirected inputs
+    and dangling tool links. Six pin, manifest and payload faults stopped
+    before dispatch. A live lease prevented removal. After removal, another
+    release reconciled an interrupted cache run with its outcome unknown.
+    An unfinished retirement still blocked removal. Offline restoration
+    required the original archive.
+
+    Open tradeoff. The README promises private copies for failed and
+    unfinished operations. The candidate keeps the logs and pin but
+    cannot reconstruct the source if both installation and archive are
+    gone. Copying on failure alone misses an interrupted process.
+
+    Panel scores out of ten across four rounds were 7/7/8/8 for
+    simplicity, 8/8/7/8 for value, 8/8/9.5/9.7 for safety and
+    8/7/9/9.3 for regression proof. Reviewers flagged the exact operation
+    list and reduced failure evidence. Reviews preceded suite completion.
+    The final private build passed 755 repository tests, five archive
+    checks and Docker identity. Ruffer counted 817 findings before and
+    after, none new. Local image inventories and container IDs matched.
+
+    Rejected indexing admitted requests by path. Across 3,309 synthetic
+    runs the median CPU saving was 19 ms with substantial overlap, while
+    peak traced memory rose from 5.75 to 7.53 MB.
