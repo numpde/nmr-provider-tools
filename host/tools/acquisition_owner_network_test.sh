@@ -42,51 +42,51 @@ fi
 IFS= read -r -d '' artifacts < <(realpath -ze -- "$ARTIFACTS_INPUT") || exit 2
 [[ $artifacts != / && ! $artifacts =~ [[:cntrl:],] && -d $artifacts && $(stat -c %u -- "$artifacts") == "$(id -u)" ]] || exit 2
 bundle=$operation_directory/acquisition-source
-python3 -I -B - "$artifacts" "$bundle" <<'VERIFY'
-import hashlib, json, os
-from pathlib import Path, PurePosixPath
-import sys, tarfile
-artifacts, destination = map(Path, sys.argv[1:])
+hub=$operation_record_run/inputs/hub
+# Use the installer retained for this test. Never import code from the candidate to admit itself.
+manifest_hash=$(python3 -I -S -B - "$artifacts" "$bundle" "$hub" <<'VERIFY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[3])
+from acquisition_tool import source_update
+from provider_core.policy_defaults import policy_default
+
+artifacts, destination = map(Path, sys.argv[1:3])
 records = list(artifacts.glob("provider_core-*-release.json"))
 if len(records) != 1:
-    raise SystemExit("Require one issuer release record in ARTIFACTS.")
-record = json.loads(records[0].read_text())
+    raise SystemExit(f"Expected one issuer record in {artifacts}, found {len(records)}.")
+limit = policy_default("acquisition", "maximum_release_asset_bytes")
+issuer = records[0]
+record_bytes, _ = source_update._regular_bytes(issuer, maximum_bytes=limit)
+record = json.loads(record_bytes)
+version = issuer.name.removeprefix("provider_core-").removesuffix("-release.json")
+archive_name = f"acquisition-owner-{version}.tar.gz"
 names = [name for name in record["files"] if name.startswith("acquisition-owner-") and name.endswith(".tar.gz")]
-if len(names) != 1:
-    raise SystemExit("Issuer record must select one acquisition source archive.")
-archive_path = artifacts / names[0]
-if archive_path.is_symlink() or not archive_path.is_file():
-    raise SystemExit("Acquisition source archive must be a regular release file.")
-if hashlib.sha256(archive_path.read_bytes()).hexdigest() != record["files"][names[0]]:
-    raise SystemExit("Acquisition source archive differs from its issuer hash.")
+if names != [archive_name]:
+    raise SystemExit(f"Expected only {archive_name} in {issuer}, found {names}.")
+archive, _ = source_update._regular_bytes(artifacts / archive_name, maximum_bytes=limit)
 inventory = record["acquisition_source_files"]
-contents = {}
-with tarfile.open(archive_path, "r:gz") as archive:
-    for member in archive.getmembers():
-        path = PurePosixPath(member.name)
-        if (not member.isfile() or path.is_absolute() or ".." in path.parts
-                or not path.parts or path.as_posix() != member.name or member.name in contents):
-            raise SystemExit("Acquisition source archive has unsupported or duplicate members.")
-        with archive.extractfile(member) as source:
-            data = source.read()
-        actual = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "mode": member.mode}
-        if actual != inventory.get(member.name):
-            raise SystemExit("Acquisition source member differs from its issuer inventory.")
-        contents[member.name] = data
-if set(contents) != set(inventory):
-    raise SystemExit("Acquisition source inventory is incomplete.")
-# Materialize only after the complete normalized inventory is admitted.
-destination.mkdir(mode=0o700)
-for name, data in contents.items():
-    target = destination / name
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("xb") as output:
-        output.write(data)
-    os.chmod(target, inventory[name]["mode"])
+metadata = inventory.pop("acquisition-manifest.json")
+manifest_hash = metadata.pop("sha256")
+if not source_update.is_checksum(manifest_hash):
+    raise SystemExit(f"Invalid manifest SHA-256 in {issuer}.")
+payload, manifest = source_update._admit_archive(
+    archive_bytes=archive, expected_archive_sha256=record["files"][archive_name], expected_manifest_sha256=manifest_hash,
+)
+if manifest["release_version"] != version:
+    raise SystemExit(f"{issuer.name} selects {version}, but the authenticated archive declares {manifest['release_version']}.")
+manifest_bytes = payload.pop("acquisition-manifest.json")
+if inventory != manifest["payload_files"] or metadata != {"size": len(manifest_bytes), "mode": 0o644}:
+    raise SystemExit(f"The source inventory in {issuer} differs from {archive_name}.")
+destination.mkdir()
+members = ((name, data, inventory[name]["mode"]) for name, data in payload.items())
+source_update._write_payload(destination, manifest_bytes, members)
+destination.chmod(0o700)
+print(manifest_hash)
 VERIFY
+)
 
 start_origin
-records=("$artifacts"/provider_core-*-release.json)
 for iteration in 1 2; do
     owner_receipt=$operation_directory/acquisition-retired-$iteration
     operation_call --controller --acquisition-receipt "$owner_receipt" \
@@ -95,20 +95,19 @@ for iteration in 1 2; do
         "$bundle" "$NMR_SELECTED_DOCKER_ENDPOINT" "$base_image" "$fixture" "$origin_port" "$owner_receipt" \
         > "$operation_directory/worker-result"
     cmp -s "$owner_receipt" <(printf 'retired\n')
-    python3 -I -B - "$operation_directory/worker-result" "${records[0]}" "$bundle" <<'RESULT'
-import hashlib, json, pathlib, stat, sys
+    python3 -I -S -B - "$operation_directory/worker-result" "$manifest_hash" "$bundle" "$hub" <<'RESULT'
+import json, pathlib, stat, sys
+sys.path.insert(0, sys.argv[4])
+from acquisition_tool.source_update import verify
 result = json.loads(pathlib.Path(sys.argv[1]).read_text())
 if (set(result) != {"netns", "http", "connect"} or type(result["netns"]) is not int
         or result["http"] is not True or result["connect"] is not True):
     raise SystemExit("Shared owner worker did not prove both proxy paths with JSON-only stdout.")
-expected = json.loads(pathlib.Path(sys.argv[2]).read_text())["acquisition_source_files"]
 bundle = pathlib.Path(sys.argv[3])
-actual = {path.relative_to(bundle).as_posix(): {
-    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-    "size": path.stat().st_size, "mode": stat.S_IMODE(path.stat().st_mode),
-} for path in bundle.rglob("*") if path.is_file()}
-if actual != expected:
-    raise SystemExit("Acquisition changed its verified bootstrap; repeated use is unsafe.")
+manifest = verify(bundle, expected_manifest_sha256=sys.argv[2])
+for name, entry in (manifest["payload_files"] | {"acquisition-manifest.json": {"mode": 0o644}}).items():
+    if stat.S_IMODE((bundle / name).stat().st_mode) != entry["mode"]:
+        raise SystemExit(f"Acquisition changed permissions on {name}.")
 RESULT
 done
 printf -v operation_success 'Repeated shared acquisition owner network test passed with unchanged bootstrap.\n'
