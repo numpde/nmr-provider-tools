@@ -51,32 +51,47 @@ from acquisition_tool.context import (
     source_git,
 )
 
-from acquisition_tool.source_update import capture_source, read_pin
+from acquisition_tool.source_update import capture_source, read_pin, verify
 
 
 def capture_hub(*, repository_root: Path, operation_run: Path) -> None:
-    """Retain the executing dependency once; nested phases reuse that identity."""
+    """Record the verified release and capture the files needed by workers."""
     selected_release_pin = read_pin(repository_root / 'hub/release.json')
     executing_release_pin = json.loads(os.environ['HUB_RELEASE_PIN'])
 
     if selected_release_pin != executing_release_pin:
         raise ValueError(f'Cannot capture shared tools for {repository_root}: its pin differs from the running command; rerun through make.')
 
-    request_path = operation_run / 'inputs/request.json'
+    captured_inputs = (operation_run / 'inputs').absolute()
+    captured_hub_directory = captured_inputs / 'hub'
+
+    if not ((captured_inputs.resolve(strict=True) == captured_inputs) and (not captured_hub_directory.is_symlink())):
+        invalid_inputs = f'Cannot record shared tools at {captured_hub_directory}: use a canonical path without symlinks.'
+
+        raise ValueError(invalid_inputs)
+
+    request_path = captured_inputs / 'request.json'
     run_request = read_record(request_path)
-    captured_hub_directory = operation_run / 'inputs/hub'
+    has_copy = captured_hub_directory.exists()
 
-    if captured_hub_directory.exists():
-        if run_request['hub'] != selected_release_pin:
-            raise ValueError(f'Cannot reuse shared tools in {operation_run}: the captured dependency has another pin.')
+    if (has_copy or ('hub' in run_request)) and (run_request.get('hub') != selected_release_pin):
+        raise ValueError(f'Cannot reuse shared tools in {operation_run}: the captured dependency has another pin.')
 
+    if has_copy:
         return
 
-    capture_source(
-        source_dir=Path(os.environ['HUB_RELEASE_ROOT']),
-        destination=captured_hub_directory,
-        expected_manifest_sha256=selected_release_pin['manifest_sha256'],
-    )
+    release_root = Path(os.environ['HUB_RELEASE_ROOT'])
+    manifest_sha256 = selected_release_pin['manifest_sha256']
+
+    match run_request:
+        # These operations run the leased host tools without granting their files to Docker.
+        case (
+            {'operation': 'retire', 'profile': 'images', 'output': 'retirement.json'} |
+            {'operation': 'cache-gc', 'profile': 'engine', 'output': 'result.json'}
+        ):
+            verify(release_root, expected_manifest_sha256=manifest_sha256)
+        case _:
+            capture_source(source_dir=release_root, destination=captured_hub_directory, expected_manifest_sha256=manifest_sha256)
 
     run_request['hub'] = selected_release_pin
 

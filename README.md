@@ -231,12 +231,16 @@ dependency borrows them. Builds with incomplete selection evidence keep their
 captures. Build selection facts remain, including the snapshot metadata needed
 by SDK commands for prepared environments.
 
-Successful deployments, inspections, package operations, image acquisition,
-image retirement and engine cache maintenance release their private copy of
-the host bundle once borrowers finish. Package runs also release their private
-Wheelhouse executable. The request keeps the release pin alongside the
-operation's observations and logs. Failed or unfinished operations keep their
-copies for diagnosis and recovery.
+Successful deployments, inspections, package operations and image acquisitions
+release their private copy of the host bundle once borrowers finish. Package
+runs also release their private Wheelhouse executable. Failed or unfinished
+runs of these operations keep their copies for diagnosis and recovery.
+
+Image retirement and engine cache collection verify the leased host tools
+and record the release pin before contacting the engine. The run keeps
+the recorded pin and logs even after failure or interruption. It makes no
+private source copy. To inspect the exact tools later, keep the pinned
+installation or its release archive.
 
 Scheduled BuildKit collection logs a skip in the user journal when the
 selected engine socket is absent. A successful timer run alone does not

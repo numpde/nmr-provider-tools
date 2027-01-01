@@ -3333,10 +3333,10 @@ Host maintenance copies, January 1
     An unfinished retirement still blocked removal. Offline restoration
     required the original archive.
 
-    Open tradeoff. The README promises private copies for failed and
-    unfinished operations. The candidate keeps the logs and pin but
-    cannot reconstruct the source if both installation and archive are
-    gone. Copying on failure alone misses an interrupted process.
+    Accepted for image retirement and engine cache collection only.
+    Failed and unfinished runs keep the logs and verified pin. Inspecting
+    the exact source later requires the installation or release archive.
+    Copying on failure alone misses an interrupted process.
 
     Panel scores out of ten across four rounds were 7/7/8/8 for
     simplicity, 8/8/7/8 for value, 8/8/9.5/9.7 for safety and

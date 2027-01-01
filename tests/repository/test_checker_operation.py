@@ -36,6 +36,71 @@ from tests.repository.quality.sources import ROOT  # ruffer: ignore[ruff-E402] -
 
 
 class CheckerOperationTests(unittest.TestCase):
+    def test_host_maintenance_preserves_the_release_pin_without_copying_worker_inputs(self) -> None:
+        """Engine maintenance and delivery retirement retain the same identity with different inputs."""
+        hub_environment = issued_hub(self, self.directory)
+        release_pin = json.loads(hub_environment['HUB_RELEASE_PIN'])
+
+        with patch.dict(os.environ, hub_environment):
+            for (operation_name, profile_name, output_name, needs_copy) in (
+                ('cache-gc', 'engine', 'result.json', False),
+                ('retire', 'images', 'retirement.json', False),
+                ('retire', 'delivery', 'result.json', True),
+            ):
+                operation_run = allocate_run(
+                    self.directory,
+                    operation_name,
+                    {'profile': profile_name, 'engine': 'unix:///fixture.sock', 'dependencies': []},
+                    output_name,
+                )
+
+                request_path = operation_run / 'inputs/request.json'
+
+                image_build.capture_hub(repository_root=self.directory, operation_run=operation_run)
+
+                run_request = read_record(request_path)
+
+                self.assertEqual(release_pin, run_request['hub'])
+                self.assertEqual(needs_copy, (operation_run / 'inputs/hub').exists())
+
+                prior_pin = release_pin | {'archive_sha256': '0' * 64}
+
+                write_record(request_path, run_request | {'hub': prior_pin})
+
+                with self.assertRaisesRegex(ValueError, 'another pin'):
+                    image_build.capture_hub(repository_root=self.directory, operation_run=operation_run)
+
+                self.assertEqual(prior_pin, read_record(request_path)['hub'])
+
+    def test_cache_gc_cannot_write_a_pin_through_redirected_inputs(self) -> None:
+        """Validate where the request lives even when no worker files will be written."""
+        hub_environment = issued_hub(self, self.directory)
+
+        operation_run = allocate_run(
+            self.directory,
+            'cache-gc',
+            {'profile': 'engine', 'engine': 'unix:///fixture.sock', 'dependencies': []},
+            'result.json',
+        )
+
+        captured_inputs = operation_run / 'inputs'
+        hub_link = captured_inputs / 'hub'
+        redirected_inputs = self.directory / 'outside'
+
+        hub_link.symlink_to(redirected_inputs)
+
+        with patch.dict(os.environ, hub_environment), self.assertRaisesRegex(ValueError, 'canonical'):
+            image_build.capture_hub(repository_root=self.directory, operation_run=operation_run)
+
+        hub_link.unlink()
+        captured_inputs.rename(redirected_inputs)
+        captured_inputs.symlink_to(redirected_inputs)
+
+        with patch.dict(os.environ, hub_environment), self.assertRaisesRegex(ValueError, 'canonical'):
+            image_build.capture_hub(repository_root=self.directory, operation_run=operation_run)
+
+        self.assertNotIn('hub', read_record(redirected_inputs / 'request.json'))
+
     def test_test_environment_build_requires_exclusive_checkout(self) -> None:
         """A package-only test is a writer even when invoked directly by a consumer."""
         release = pathlib.Path(issued_hub(self, self.directory)['HUB_RELEASE_ROOT'])
