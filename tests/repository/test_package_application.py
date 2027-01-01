@@ -305,7 +305,8 @@ exec bash -c 'pwd -P'
         self.assertIn('NETWORK_INTERFACE', missing_tool.stderr)
         failed_run = next((self.checkout_root / 'tmp').glob('*_tool.failed'))
 
-        self.assertEqual([cached_tool.name], work.read_record(failed_run / 'inputs/missing.json'))
+        self.assertIn('inputs/tool-missing.json', missing_tool.stderr)
+        self.assertEqual([cached_tool.name], work.read_record(failed_run / 'inputs/tool-missing.json'))
         cached_tool.write_bytes(b'pinned')
         verified_tool = run_make(*tool_arguments)
 

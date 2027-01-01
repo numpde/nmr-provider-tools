@@ -275,7 +275,7 @@ def cached(stage: Path, *, acquire: bool = False, capture: bool = False) -> None
             archives[filename] = item['sha256']
 
         if missing:
-            write_record(stage / 'missing.json', missing)
+            write_record(stage / 'os-packages-missing.json', missing)
 
     if capture:
         write_record(stage / 'os-archives.json', archives)
@@ -285,7 +285,7 @@ def download(stage: Path, scratch: Path) -> None:
     """Stream only missing objects into worker scratch. No APT indexes or pool writes."""
     lock = read_record(stage / 'os-packages.lock')
 
-    for name in read_record(stage / 'missing.json'):
+    for name in read_record(stage / 'os-packages-missing.json'):
         item = lock['archives'][name]
         url = archive_url(lock, item)
         destination = scratch / (item['sha256'] + '.deb')
@@ -320,7 +320,7 @@ def publish(stage: Path) -> None:
     pool.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix='.publish-', dir=pool) as temporary:
-        for name in read_record(stage / 'missing.json'):
+        for name in read_record(stage / 'os-packages-missing.json'):
             item = lock['archives'][name]
             filename = item['sha256'] + '.deb'
             staged = Path(temporary) / filename

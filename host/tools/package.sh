@@ -95,7 +95,10 @@ package_worker() {
     fi
     if [[ $mode == online ]]; then
         if [[ $package_route == none ]]; then
-            operation_diagnostic+=$'No network route selected. See inputs/missing.json for missing artifacts and retry with NETWORK_INTERFACE=<device>.\n'
+            operation_diagnostic+="No network route selected for $label. Retry with NETWORK_INTERFACE=<device>."$'\n'
+            if [[ -f $package_stage/$label-missing.json ]]; then
+                operation_diagnostic+="Missing artifacts are listed in inputs/$label-missing.json."$'\n'
+            fi
             return 2
         fi
         operation_call --controller --acquisition-receipt "$package_run/logs/$label.retired" 'package acquisition' untimed stdio \
@@ -163,7 +166,7 @@ package_acquire_missing() {
         [[ -e $package_stage/os-pool.txt ]] || return 0
         package_verify_archives os-missing || return "$?"
     fi
-    [[ -e $package_stage/missing.json ]] || return 0
+    [[ -e $package_stage/$label-missing.json ]] || return 0
     package_worker online "$package_base" false "$label" -B /stage/hub/hub/image_build.py "$kind-download" || return "$?"
     # Only the host can publish, after the routed worker retires.
     operation_call --controller 'package cache publication' untimed stdio \

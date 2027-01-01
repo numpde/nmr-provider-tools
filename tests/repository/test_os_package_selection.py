@@ -70,7 +70,7 @@ class OsPackageSelectionTests(unittest.TestCase):
         """Run the cache, transfer and publication steps."""
         debian.cached(stage, acquire=True)
 
-        if (stage / 'missing.json').is_file():
+        if (stage / 'os-packages-missing.json').is_file():
             with patch.object(debian, 'open_https', self.open_archive):
                 debian.download(stage, stage / 'scratch')
 
@@ -90,7 +90,10 @@ class OsPackageSelectionTests(unittest.TestCase):
 
         (self.pool / 'unrelated.deb').write_bytes(b'ignore')
         self.requests.clear()
-        self.acquire(self.stage('warm'))
+        warm_stage = self.stage('warm')
+
+        write_record(warm_stage / 'tool-missing.json', ['wheelhouse.pyz'])
+        self.acquire(warm_stage)
         self.assertEqual([], self.requests)
         capture = self.stage('build')
 
