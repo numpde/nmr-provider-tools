@@ -3240,3 +3240,20 @@ Image retirement, January 1
     repository tests and five archive checks passed. Docker identity
     checks released 11 aliases. Both local engines ended with the same
     container IDs and image inventories. No release or provider update.
+
+Removal dispatch and receipts, January 1
+
+    b19bad6b preserves launch failure 17 when another owner removes the
+    image first. Previously returned success. Only a pending effect can
+    need reconciliation. Keep absence and receipt writes separate because
+    an inspection can observe disappearance before any removal attempt.
+    8362ffd2 replaces two client rewrites with one fake Docker executable.
+    Net reduction of 20 lines including tests. Normal Docker calls unchanged.
+    Sorting only image owners saved 3 ms on sparse synthetic histories
+    but raised peak traced memory 64% with 3,309 owners. Kept the original.
+
+    Review out of ten, safety 8, simplicity 8 then 9, test fidelity 8.
+    Private host passed 752 tests with the first shared fixture, five archive
+    checks and Docker identity. Both local inventories matched afterwards.
+    Final fixture passed all 94 affected tests. Ruffer counted 552 before
+    and 551 after, checking the extensionless script as an identical .sh.
