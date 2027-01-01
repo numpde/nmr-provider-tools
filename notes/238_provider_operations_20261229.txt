@@ -3515,3 +3515,58 @@ Cost and validation, January 1
     distinct command signatures explicit. Merging snapshot selectors
     duplicated selection checks. Raw readlink preserves link spelling.
     The fixtures retain their container guards and runtime annotations.
+
+Delivery image preparation, January 1
+
+    At 28e452b7, one recipe replaced four scripts. The check and build
+    share the issued-wheel check. The check validates the pool before
+    selecting Docker and borrows the checkout. The build selects Docker
+    first and holds an exclusive lease through publication.
+
+    Panel order is ownership, operating cost, failure safety and proof.
+    Each needed 9.5 independently. An extra operator step or weaker
+    safety, offline operation, recovery or diagnostics ruled out a change.
+
+    First pass 9/9/9/9. The offline check loaded build helpers and gave
+    a Docker error before reporting a missing pool. Restored the original
+    order, limited imports and exercised the update handoff. At 28e452b7
+    the panel gave 10/10/10/10. SIGTERM during admission left a completed
+    dependency check and an empty release log. The reviewer corrected
+    the initial reading of that empty file. Both versions recorded failure
+    with status 143 and kept worker logs.
+
+    Dropping directory creation scored 8/7/9/6. Ownership revised to 9
+    after checking that an empty pool already lacked the pinned tool.
+    That change still made the caller create the directory during recovery.
+    Discarded it. At 99044667, preparation validates caller and interface
+    before creating the directory. test_checker_provisioning.py caught
+    the unwanted directory on 28e452b7 and passed on 99044667.
+
+    The final panel initially gave 9/9/9/9. Ownership rose to 10 on
+    inspecting the installed helpers selected by hub/release.json.
+    Safety and proof rose to 10 after checking recovery and the built
+    image. A missing tool failed before acquisition. Restoring the
+    pinned tool and wheels locally allowed loopback preparation to
+    complete. No cold external download or production deployment.
+
+    The update trial substituted a deploy script that checked for a
+    successful image and retired acquisition before accepting 'up'.
+    A wrong SDK hash stopped before Bake and deployment. The installed
+    image passed 14 deployment tests and the private route test including
+    signed HTTPS, UID isolation, route loss and socket recovery.
+    Automatic restart was disabled in the disposable route fixture.
+
+    The 105 delivery, provisioning, host and quality tests passed.
+    Ruffer found nothing in the changed Makefile and shell script.
+    The provisioning file retained its 32 findings. None was new.
+    The import order keeps the container guard ahead of project imports.
+    The subprocess uses a fixed Make argument list. Naming, annotations,
+    docstrings and formatting outside this change remain as before.
+
+    Cost stayed at 9. On matched histories the serial preparations
+    were effectively tied. All made 96 Docker CLI calls. Publisher and
+    preparation refusal traces showed two and three fewer execs, but
+    the operator still follows the same steps. This missed the 9.5
+    target. Since e774ee9a, delivery shell code fell from 66 to 51
+    lines. The regression test added three lines. No release or pin
+    change.
