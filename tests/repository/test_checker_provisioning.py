@@ -78,6 +78,7 @@ class CheckerProvisioningTests(unittest.TestCase):
             (publisher_check, None, None, "Supply WHEELHOUSE="),
             (publisher_check, "", None, "WHEELHOUSE cannot be empty"),
             (publisher_check, "1", None, f"WHEELHOUSE={self.root}/1: the shared pool directory is missing"),
+            ("delivery/deployment/update", "1", "missing-interface", "is not an available network interface"),
         )
 
         for (make_target, wheelhouse, network_interface, refusal_message) in refusals:
@@ -86,6 +87,8 @@ class CheckerProvisioningTests(unittest.TestCase):
 
                 self.assertNotEqual(0, make_invocation.returncode)
                 self.assertIn(refusal_message, make_invocation.stderr)
+
+        self.assertFalse((self.root / "1").exists())
 
     def test_owned_checker_provides_make_without_ruff(self):
         lock = json.loads((ROOT / "requirements/checker.os-packages.lock").read_bytes())

@@ -29,15 +29,15 @@ fi
 
 select_docker_context
 select_wheelhouse
-if [[ $1 == prepare ]]; then mkdir -p -- "$wheelhouse_directory"; fi
-require_wheelhouse_pool
 uid=$(id -u) gid=$(id -g)
 [[ $uid != 0 && $gid != 0 && ! $root =~ [[:cntrl:],] ]] || {
     printf '%s\n' 'Run delivery assembly as a nonzero caller with a mountable checkout path.' >&2; exit 2;
 }
 if [[ $1 == prepare ]]; then
     package_route=$(choose_network_interface "${NETWORK_INTERFACE_INPUT-}" "${NETWORK_INTERFACE_INPUT_ORIGIN-}")
+    mkdir -p -- "$wheelhouse_directory"
 fi
+require_wheelhouse_pool
 source "$HUB_RELEASE_ROOT/tools/image_build.sh"
 package_begin build "$root" "$NMR_SELECTED_DOCKER_ENDPOINT" "$wheelhouse_directory" --profile delivery
 if [[ $1 == prepare ]]; then
