@@ -56,7 +56,8 @@ from acquisition_tool.source_update import capture_source, read_pin, verify
 
 def capture_hub(*, repository_root: Path, operation_run: Path) -> None:
     """Record the verified release and capture the files needed by workers."""
-    selected_release_pin = read_pin(repository_root / 'hub/release.json')
+    pin_path = repository_root / 'hub/release.json'
+    selected_release_pin = read_pin(pin_path)
     executing_release_pin = json.loads(os.environ['HUB_RELEASE_PIN'])
 
     if selected_release_pin != executing_release_pin:
@@ -72,24 +73,28 @@ def capture_hub(*, repository_root: Path, operation_run: Path) -> None:
 
     request_path = captured_inputs / 'request.json'
     run_request = read_record(request_path)
-    has_copy = captured_hub_directory.exists()
-
-    if (has_copy or ('hub' in run_request)) and (run_request.get('hub') != selected_release_pin):
-        raise ValueError(f'Cannot reuse shared tools in {operation_run}: the captured dependency has another pin.')
-
-    if has_copy:
-        return
 
     release_root = Path(os.environ['HUB_RELEASE_ROOT'])
     manifest_sha256 = selected_release_pin['manifest_sha256']
 
     match run_request:
+        case {'hub': recorded_pin} if recorded_pin != selected_release_pin:
+            pin_conflict = f'Cannot reuse shared tools. The release pin in {request_path} must match {pin_path}.'
+
+            raise ValueError(pin_conflict)
         # These operations run the leased host tools without granting their files to Docker.
         case (
             {'operation': 'retire', 'profile': 'images', 'output': 'retirement.json'} |
             {'operation': 'cache-gc', 'profile': 'engine', 'output': 'result.json'}
         ):
+            if captured_hub_directory.exists():
+                unexpected_copy = f'Cannot verify host tools for engine maintenance. Unexpected entry at {captured_hub_directory}.'
+
+                raise ValueError(unexpected_copy)
+
             verify(release_root, expected_manifest_sha256=manifest_sha256)
+        case {'hub': _} if captured_hub_directory.is_dir():
+            return
         case _:
             capture_source(source_dir=release_root, destination=captured_hub_directory, expected_manifest_sha256=manifest_sha256)
 

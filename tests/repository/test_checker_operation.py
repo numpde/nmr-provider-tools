@@ -61,15 +61,30 @@ class CheckerOperationTests(unittest.TestCase):
                 run_request = read_record(request_path)
 
                 self.assertEqual(release_pin, run_request['hub'])
-                self.assertEqual(needs_copy, (operation_run / 'inputs/hub').exists())
+                tool_copy = operation_run / 'inputs/hub'
+
+                self.assertEqual(needs_copy, tool_copy.exists())
+
+                if needs_copy:
+                    image_build.capture_hub(repository_root=self.directory, operation_run=operation_run)
+                else:
+                    tool_copy.touch()
+
+                    with self.assertRaises(ValueError) as unexpected_copy:
+                        image_build.capture_hub(repository_root=self.directory, operation_run=operation_run)
+
+                    self.assertIn(str(tool_copy), str(unexpected_copy.exception))
+                    tool_copy.unlink()
 
                 prior_pin = release_pin | {'archive_sha256': '0' * 64}
 
                 write_record(request_path, run_request | {'hub': prior_pin})
 
-                with self.assertRaisesRegex(ValueError, 'another pin'):
+                with self.assertRaises(ValueError) as pin_conflict:
                     image_build.capture_hub(repository_root=self.directory, operation_run=operation_run)
 
+                self.assertIn(str(request_path), str(pin_conflict.exception))
+                self.assertIn(str(self.directory / 'hub/release.json'), str(pin_conflict.exception))
                 self.assertEqual(prior_pin, read_record(request_path)['hub'])
 
     def test_engine_maintenance_rejects_changed_tools_before_recording_the_pin(self) -> None:
