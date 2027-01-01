@@ -1,11 +1,18 @@
 """Captured file and argument-list primitives shared by host projections."""
 
+from __future__ import annotations
+
 import hashlib
+import json
 import os
 import stat
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from acquisition_tool.context import open_regular_file
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def digest(input_file: Path) -> str:
@@ -40,9 +47,28 @@ def write_arguments(argv_path: Path, command_arguments: list[str]) -> None:
 
 
 def tree_inputs(directory: Path) -> dict[str, dict[str, str | int]]:
-    """Inventory every context node without following links or hiding walk errors."""
-    inventory = {}
-    pending_directories = [directory]
+    """Inventory strict SDK and settings trees without accepting links."""
+
+    return dict(_tree_entries(directory, allow_internal_links=False))
+
+
+def producer_digests(borrowed_paths: dict[str, str]) -> dict[str, str]:
+    """Stream borrowed contexts in stable order independently of producer run names."""
+    fingerprints = {}
+
+    for (context_name, context_path) in borrowed_paths.items():
+        fingerprint = hashlib.sha256()
+
+        for tree_entry in _tree_entries(Path(context_path), allow_internal_links=True):
+            fingerprint.update(json.dumps(tree_entry, sort_keys=True, separators=(',', ':')).encode())
+
+        fingerprints[context_name] = fingerprint.hexdigest()
+
+    return fingerprints
+
+
+def _tree_entries(context_root: Path, *, allow_internal_links: bool) -> Iterator[tuple[str, dict[str, str | int]]]:
+    pending_directories = [context_root]
 
     while pending_directories:
         parent = pending_directories.pop()
@@ -51,27 +77,34 @@ def tree_inputs(directory: Path) -> dict[str, dict[str, str | int]]:
         if not stat.S_ISDIR(parent_metadata.st_mode):
             raise ValueError(f'Cannot compare captured tree {parent=}: it must be a real directory')
 
-        inventory[parent.relative_to(directory).as_posix()] = {
-            'kind': 'directory',
-            'mode': stat.S_IMODE(parent_metadata.st_mode),
-        }
+        yield (parent.relative_to(context_root).as_posix(), {'kind': 'directory', 'mode': stat.S_IMODE(parent_metadata.st_mode)})
 
         with os.scandir(parent) as entries:
-            for entry in entries:
+            for entry in sorted(entries, key=lambda directory_entry: directory_entry.name):
                 path = Path(entry.path)
 
                 if entry.is_symlink():
-                    raise ValueError(f'Cannot compare captured tree {path=}: links are not captured inputs')
+                    if not allow_internal_links:
+                        raise ValueError(f'Cannot compare captured tree {path=}: links are not captured inputs')
+
+                    # Path.readlink() would normalize distinct spellings such as ./tool and tool.
+                    link_target = os.readlink(path)
+
+                    if not (not Path(link_target).is_absolute() and path.resolve(strict=True).is_relative_to(context_root)):
+                        invalid_link = f'Cannot borrow {path}. Use a relative link inside {context_root} instead of {link_target!r}.'
+
+                        raise ValueError(invalid_link)
+
+                    yield (path.relative_to(context_root).as_posix(), {'kind': 'link', 'target': link_target})
+
+                    continue
 
                 if entry.is_dir(follow_symlinks=False):
                     pending_directories.append(path)
                     continue
 
                 with open_regular_file(path) as stream:
-                    inventory[path.relative_to(directory).as_posix()] = {
-                        'kind': 'file',
-                        'sha256': hashlib.file_digest(stream, 'sha256').hexdigest(),
-                        'mode': stat.S_IMODE(os.fstat(stream.fileno()).st_mode),
-                    }
+                    file_mode = stat.S_IMODE(os.fstat(stream.fileno()).st_mode)
+                    file_digest = hashlib.file_digest(stream, 'sha256').hexdigest()
 
-    return inventory
+                yield (path.relative_to(context_root).as_posix(), {'kind': 'file', 'sha256': file_digest, 'mode': file_mode})

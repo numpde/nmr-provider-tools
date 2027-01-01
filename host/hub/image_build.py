@@ -505,6 +505,48 @@ def capture_declaration(*, repository_root: Path, run_directory: Path, package_a
     )
 
 
+def _producer_contexts(
+    *,
+    producer_inputs: dict[str, Any],
+    bake_target: dict[str, Any],
+    retained_runs: dict[str, RetainedRun],
+    engine_endpoint: str,
+) -> tuple[dict[str, str], list[str]]:
+    """Bind build arguments and select all producer paths from the same history."""
+    borrowed_paths = {}
+    producer_names = []
+
+    for (context_name, producer_input) in producer_inputs.items():
+        operation_name = producer_input['operation']
+        profile_name = producer_input['profile']
+        producer_run = latest_success(retained_runs, operation_name=operation_name, engine_endpoint=engine_endpoint, profile_name=profile_name)
+
+        if producer_run is None:
+            raise NoMatchingBuildError(f'Cannot borrow {context_name}. No successful {operation_name=} for {profile_name=} on {engine_endpoint=}.')
+
+        if context_name in bake_target['contexts']:
+            raise ValueError(f'Cannot borrow build context {context_name}: it is also declared as a static context')
+
+        requested_path = PurePosixPath(producer_input['path'])
+
+        if not (not requested_path.is_absolute() and ('..' not in requested_path.parts)):
+            raise ValueError(f'Cannot borrow build context {context_name}: path must stay within its producing run')
+
+        borrowed_directory = (producer_run.run_directory / requested_path).resolve(strict=True)
+
+        if not (borrowed_directory.is_dir() and borrowed_directory.is_relative_to(producer_run.run_directory)):
+            raise ValueError(f'Cannot borrow build context {context_name}: selected output is not a directory inside its run')
+
+        borrowed_paths[context_name] = str(borrowed_directory)
+
+        producer_names.append(producer_run.run_directory.name)
+
+        for (argument_name, fact_name) in producer_input.get('args', {}).items():
+            bake_target.setdefault('args', {})[argument_name] = str(producer_run.output_facts[fact_name])
+
+    return (borrowed_paths, producer_names)
+
+
 def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name: str) -> None:
     """Replace mutable source roots with the selected committed capture."""
     captured_inputs = run_directory / 'inputs'
@@ -521,50 +563,35 @@ def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name
     )
 
     declared_service = read_record(captured_inputs / 'compose.json')['x-build-targets'][profile_name]
-    borrowed_contexts = []
+    producer_inputs = declared_service.get('x-build-inputs', {})
+    source_inventory = read_record(captured_inputs / 'sources.json')
+    borrowed_paths = {}
+    retained_runs = None
 
-    for (context_name, producer_input) in declared_service.get('x-build-inputs', {}).items():
-        with selected_output(
-            repository_root,
-            producer_input['operation'],
-            build_request['engine'],
-            producer_input['profile']
-        ) as (producer_record, producer_facts):
-            requested_path = PurePosixPath(producer_input['path'])
+    if producer_inputs:
+        with run_lock(repository_root) as run_parent:
+            (retained_runs, _) = run_snapshot(run_parent)
 
-            if not (not requested_path.is_absolute() and ('..' not in requested_path.parts)):
-                raise ValueError(f'Cannot borrow build context {context_name}: path must stay within its producing run')
-
-            borrowed_directory = (producer_record.parent / requested_path).resolve(strict=True)
-
-            if not (borrowed_directory.is_dir() and borrowed_directory.is_relative_to(producer_record.parent)):
-                raise ValueError(f'Cannot borrow build context {context_name}: selected output is not a directory inside its run')
-
-            if context_name in captured_target['contexts']:
-                raise ValueError(f'Cannot borrow build context {context_name}: it is also declared as a static context')
-
-            captured_target['contexts'][context_name] = str(borrowed_directory)
-
-            borrowed_contexts.append(str(borrowed_directory))
-
-            for (argument_name, fact_name) in producer_input.get('args', {}).items():
-                captured_target.setdefault('args', {})[argument_name] = str(producer_facts[fact_name])
-
-            # Borrowed directories remain required until the consumer expires;
-            # copied wheel/source payloads do not need such a dependency.
-            current_request = read_record(captured_inputs / 'request.json')
-
-            current_request['dependencies'] = list(
-                dict.fromkeys([*current_request['dependencies'], producer_record.parent.name])
+            (borrowed_paths, producer_names) = _producer_contexts(
+                producer_inputs=producer_inputs,
+                bake_target=captured_target,
+                retained_runs=retained_runs,
+                engine_endpoint=build_request['engine'],
             )
+
+            current_request = retained_runs[run_directory.name].request_facts
+            current_request['dependencies'] = list(dict.fromkeys([*current_request['dependencies'], *producer_names]))
 
             write_record(captured_inputs / 'request.json', current_request)
 
-    artifacts.write_arguments(captured_inputs / 'borrowed-contexts.argv', borrowed_contexts)
+        # The recorded dependencies now protect these paths without the history lock.
+        captured_target['contexts'].update(borrowed_paths)
 
-    _resolve_image_contexts(captured_target, image_identity.image_resolver(repository_root, build_request['engine']))
+        source_inventory['producers'] = artifacts.producer_digests(borrowed_paths)
 
-    source_inventory = json.loads((captured_inputs / 'sources.json').read_text())
+    artifacts.write_arguments(captured_inputs / 'borrowed-contexts.argv', list(borrowed_paths.values()))
+    _resolve_image_contexts(captured_target, image_identity.image_resolver(repository_root, build_request['engine'], retained_runs=retained_runs))
+
     source_inventory['contexts'] = context_inventory
 
     write_record(captured_inputs / 'sources.json', source_inventory)
@@ -1265,48 +1292,6 @@ def _package_mismatch(
     return None
 
 
-def _replay_producer_inputs(
-    producer_inputs: dict[str, Any],
-    *,
-    retained_runs: dict[str, RetainedRun],
-    engine_endpoint: str,
-    prior_captured: dict[str, Any],
-    replayed_target: dict[str, Any],
-) -> bool:
-    """Compare borrowed bytes, then replay consumed facts against the prior context paths."""
-    for (context_name, producer_input) in producer_inputs.items():
-        selected_producer_run = latest_success(
-            retained_runs,
-            operation_name=producer_input['operation'],
-            engine_endpoint=engine_endpoint,
-            profile_name=producer_input['profile'],
-        )
-
-        if selected_producer_run is None:
-            return False
-
-        producer_path = PurePosixPath(producer_input['path'])
-
-        if producer_path.is_absolute() or ('..' in producer_path.parts):
-            raise ValueError(f'Cannot select borrowed build context {context_name}: its path escapes the producing run')
-
-        current_borrowed = selected_producer_run.run_directory / producer_path
-        prior_borrowed = Path(prior_captured['contexts'][context_name])
-
-        if not (current_borrowed.is_dir() and prior_borrowed.is_dir()):
-            raise ValueError(f'Cannot select borrowed build context {context_name}: its retained producer directory is absent')
-
-        if artifacts.tree_inputs(current_borrowed) != artifacts.tree_inputs(prior_borrowed):
-            return False
-
-        replayed_target['contexts'][context_name] = str(prior_borrowed)
-
-        for (build_argument, output_field) in producer_input.get('args', {}).items():
-            replayed_target.setdefault('args', {})[build_argument] = str(selected_producer_run.output_facts[output_field])
-
-    return True
-
-
 def current_build_image(
     repository_root: Path,
     profile_name: str,
@@ -1396,6 +1381,15 @@ class _BuildSelection:
         _resolve_image_contexts(self.target, resolve_image)
         current_base = resolve_image(self.package['base']) if self.package is not None else None
 
+        (borrowed_paths, _) = _producer_contexts(
+            producer_inputs=self.producer_inputs,
+            bake_target=self.target,
+            retained_runs=retained_runs,
+            engine_endpoint=engine_endpoint,
+        )
+
+        producer_hashes = artifacts.producer_digests(borrowed_paths)
+
         build_candidates = sorted(
             (
                 retained_run
@@ -1413,7 +1407,7 @@ class _BuildSelection:
         rejected_inputs = set()
 
         for candidate in build_candidates:
-            mismatch = self._mismatch(candidate, retained_runs, protected_runs, current_base)
+            mismatch = self._mismatch(candidate, producer_hashes, protected_runs, current_base)
 
             if mismatch is not None:
                 rejected_inputs.add(mismatch)
@@ -1448,7 +1442,7 @@ class _BuildSelection:
     def _mismatch(
         self,
         candidate: RetainedRun,
-        retained_runs: dict[str, RetainedRun],
+        producer_hashes: dict[str, str],
         protected_runs: set[str],
         current_base: str | None,
     ) -> str | None:
@@ -1501,6 +1495,9 @@ class _BuildSelection:
         if prior_sources['contexts'] != self.inventory:
             return 'source contexts'
 
+        if prior_sources.get('producers', {}) != producer_hashes:
+            return 'producer outputs'
+
         recorded_inputs = build_directory.with_name(build_directory.name + '.in-progress') / 'inputs'
 
         package_recorded = (package_inputs is not None)
@@ -1528,14 +1525,8 @@ class _BuildSelection:
             recorded_inputs,
         )
 
-        if not _replay_producer_inputs(
-            self.producer_inputs,
-            retained_runs=retained_runs,
-            engine_endpoint=self.engine_endpoint,
-            prior_captured=prior_captured,
-            replayed_target=replayed_target,
-        ):
-            return 'producer outputs'
+        # Equal inputs may have moved to another producer run. Compare the plan in its original namespace.
+        replayed_target['contexts'].update({context_name: prior_captured['contexts'][context_name] for context_name in self.producer_inputs})
 
         replayed_targets = _environment_targets(
             recorded_inputs,

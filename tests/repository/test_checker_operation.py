@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 from unittest.mock import patch
 
 from tools.container_guard import require_container
@@ -1451,7 +1452,7 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
             self.assertEqual(current_bytes, current_file.read_bytes())
             self.assertEqual('e' * 40 + '\n', head.read_text())
 
-    def current_image_fixture(self, *, sdk_context=None, root_ignore=None):
+    def current_image_fixture(self, *, sdk_context=None, root_ignore=None, prepare_inputs: Callable[[pathlib.Path, str], dict] | None = None):
         (project, release_root, bake_target) = self.context_capture_fixture()
 
         if root_ignore is not None:
@@ -1479,6 +1480,9 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
                 'os-packages': {'lock': '../os-packages.lock', 'packages': ['libexample']},
             },
         }
+
+        if prepare_inputs is not None:
+            service['x-build-inputs'] = prepare_inputs(project, engine)
 
         write_record(build_run / 'inputs/compose.json', {'x-build-targets': {'worker': service}})
         write_record(build_run / 'inputs/target.json', {'target': {'worker': bake_target}})
@@ -2080,104 +2084,82 @@ exec bash "$bundle/tools/image_build.sh" "$project" unix:///fixture.sock provide
         self.assertNotIn('First failed checks', str(refusal.exception))
 
     def test_current_image_compares_borrowed_bytes_and_consumed_facts_without_run_names(self):
-        (project, engine, expected, build_run, selection) = self.current_image_fixture()
+        """Borrowed inputs must match the bytes and arguments captured at build time."""
 
-        def producer(payload, identity):
-            run = allocate_run(
-                project,
-                'prepare',
-                {
-                    'profile': 'artifact',
-                    'engine': engine,
-                    'revision': 'a' * 40,
-                    'dependencies': [],
-                },
-                'prepared.json',
-            )
-
+        def producer(checkout_root: pathlib.Path, engine_endpoint: str, payload='GENERATED = 1\n', identity='same'):
+            producer_scope = {'operation': 'prepare', 'profile': 'artifact'}
+            producer_request = producer_scope | {'engine': engine_endpoint, 'revision': 'a' * 40, 'dependencies': []}
+            run = allocate_run(checkout_root, producer_scope['operation'], producer_request, 'prepared.json')
             directory = run / 'outputs/source'
+            tool_directory = run / 'outputs/tools'
 
             directory.mkdir(parents=True)
             (directory / 'generated.py').write_text(payload)
+            tool_directory.mkdir()
+            (tool_directory / 'script').touch()
+            (tool_directory / 'command').symlink_to('script')
+            complete_run(checkout_root, run, {'identity': identity}, 'success')
 
-            return complete_run(project, run, {'identity': identity}, 'success') / 'outputs/source'
-
-        original = producer('GENERATED = 1\n', 'same')
-
-        declaration = {
-            'artifact': {
-                'operation': 'prepare',
-                'profile': 'artifact',
-                'path': 'outputs/source',
-                'args': {'ARTIFACT_ID': 'identity'},
+            return {
+                'artifact': producer_scope | {'path': 'outputs/source', 'args': {'ARTIFACT_ID': 'identity'}},
+                'tools': producer_scope | {'path': 'outputs/tools'},
             }
-        }
 
-        compose_path = build_run / 'inputs/compose.json'
-        composition = read_record(compose_path)
-        composition['x-build-targets']['worker']['x-build-inputs'] = declaration
-
-        compose_path.write_text(json.dumps(composition))
-        bake_path = build_run / 'inputs/bake.json'
-        bake = read_record(bake_path)
-        bake['target']['worker']['contexts']['artifact'] = str(original)
-        bake['target']['worker'].setdefault('args', {})['ARTIFACT_ID'] = 'same'
-
-        bake_path.write_text(json.dumps(bake))
-
-        # The build owns the borrowed producer whose output path its Bake record captures.
-        build_request_path = build_run / 'inputs/request.json'
-
-        build_request = read_record(build_request_path)
-        build_request['dependencies'] = [original.parent.parent.name]
-        build_request['bake_sha256'] = artifacts.digest(bake_path)
-
-        write_record(build_request_path, build_request)
+        (project, engine, expected, build_run, selection) = self.current_image_fixture(prepare_inputs=producer)
+        build_inputs = build_run / 'inputs'
+        build_contexts = read_record(build_inputs / 'bake.json')['target']['worker']['contexts']
+        original = pathlib.Path(build_contexts['artifact'])
+        tool_link = pathlib.Path(build_contexts['tools']) / 'command'
 
         def selected():
-            run = selection()
-            path = run / 'inputs/images.json'
-            current = read_record(path)
-            current['x-build-targets']['worker']['x-build-inputs'] = declaration
+            return image_build.current_build_image(project, 'worker', engine, selection_run=selection())
 
-            path.write_text(json.dumps(current))
+        self.assertEqual([original.parent.parent.name], read_record(build_inputs / 'request.json')['dependencies'])
+        self.assertEqual(expected, selected())
+        tool_link.unlink()
+        tool_link.symlink_to('../source/generated.py')
 
-            return image_build.current_build_image(project, 'worker', engine, selection_run=run)
+        with self.assertRaisesRegex(ValueError, 'relative link'):
+            selected()
 
-        producer('GENERATED = 1\n', 'same')
+        tool_link.unlink()
+        tool_link.symlink_to('./script')
+
+        with self.assertRaisesRegex(image_build.NoMatchingBuildError, 'producer outputs'):
+            selected()
+
+        tool_link.unlink()
+        tool_link.symlink_to('script')
+        (original / 'generated.py').write_text('GENERATED = 2\n')
+
+        with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
+            selected()
+
+        (original / 'generated.py').write_text('GENERATED = 1\n')
+        producer(project, engine)
         self.assertEqual(expected, selected())
 
         clean_runs(project)
 
         self.assertFalse((build_run / 'inputs/source-capture').exists())
 
-        for retained_input in (
-            'request.json',
-            'compose.json',
-            'sources.json',
-            'target.json',
-            'bake.json',
-            'package.json',
-            'os-packages.lock',
-            'image.id',
-        ):
-            selector_record = build_run / 'inputs' / retained_input
+        retained_files = {input_path.name for input_path in build_inputs.iterdir() if input_path.is_file()}
 
-            self.assertTrue(
-                selector_record.is_file(),
-                msg=f'{selector_record=} must remain available for image selection'
-            )
+        self.assertLessEqual(
+            {'request.json', 'compose.json', 'sources.json', 'target.json', 'bake.json', 'package.json', 'os-packages.lock', 'image.id'},
+            retained_files,
+        )
 
         self.assertTrue(original.is_dir())
         self.assertEqual('GENERATED = 1\n', (original / 'generated.py').read_text())
         self.assertEqual(expected, selected())
 
-        producer('GENERATED = 2\n', 'same')
+        producer(project, engine, payload='GENERATED = 2\n')
 
         with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
             selected()
 
-        producer('GENERATED = 1\n', 'different')
+        producer(project, engine, identity='different')
 
         with self.assertRaisesRegex(ValueError, 'no successful retained image matches'):
             selected()
