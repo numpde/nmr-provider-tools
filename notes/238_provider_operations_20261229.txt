@@ -3570,3 +3570,65 @@ Delivery image preparation, January 1
     target. Since e774ee9a, delivery shell code fell from 66 to 51
     lines. The regression test added three lines. No release or pin
     change.
+
+Cold Python enrollment, January 1
+
+    At 0d56127d, Wheelhouse and Debian name their own missing inputs.
+    A combined-operation fixture reproduced dispatch to the wrong worker
+    with one missing.json. The old production flow used separate operations.
+
+    At 9e67e8df, Python lock, stage, prepare and acquire can fetch a missing
+    Wheelhouse inside the operation. Only the pinned executable is eligible.
+    Check and build stay offline. All seven local providers still pin Hub
+    0.17.69 and need packages/tool on a cold pool. Their Wheelhouse 0.3.3
+    declarations match the one used here. No release or provider pin change.
+
+    Compared the installed 0.17.69 Hub with a private archive built from
+    the revised source. On the checker profile, seeded only the pip wheel.
+    With the old Hub, direct acquisition failed on the missing executable.
+    Running packages/tool then packages/acquire took two leases, two
+    declaration and Hub captures and two operation records. The revision
+    used one of each. Both ran the same three routed workers for the tool,
+    Debian make and wheel acquisition. Acquisition and offline check JSON
+    matched byte for byte. The Python-only backend profile also filled a
+    completely empty pool and checked offline with the revised source.
+
+    A Make prerequisite would keep the second operation. Running the
+    downloaded executable in its downloader would bypass host verification
+    after retirement. Kept the isolated worker, private scratch and host
+    publication. Shared runtime code grew by 46 lines at 9e67e8df. The
+    prototype opened warm tools twice. Capture now verifies the same
+    bounded stream it writes to the operation.
+
+    The installed trial exercised cold prepare, stage and lock. Stage
+    returned a retained lock path. Lock recorded the application result.
+    Both use the lock record name. Missing route and cold offline check
+    and build stopped before download. Debian-only acquisition skipped
+    Wheelhouse. Blocking the Debian cache after tool publication left
+    the tool reusable on retry. Corrupt, linked, FIFO and oversized tools
+    failed in place. Two publisher-entry tests followed worker retirement.
+    Truncating scratch to 256 bytes left the pool untouched and preserved
+    the failed input and both digests. TERM stopped the operation with
+    status 143. The pool already held verified bytes before the retry,
+    which reused them without a tool worker. Replaced the false failure
+    message with status and retry guidance. Both retries succeeded.
+
+    Local container checks on the final tree passed 157 tests across
+    acquisition source update, OS selection, package application, package
+    artifacts and quality. Five private archive checks passed. The earlier
+    candidate also passed 67 checker operation tests. The Make regression
+    substitutes the downloader. Separate installed trials used the real
+    acquisition script and pinned downloads. Ruffer found no new rule
+    violations relative to 0d56127d. The existing image dispatcher still
+    exceeds the statement limit, down from 139 to 138. Local container
+    and image inventories matched the baseline after the trials.
+
+    Panel order as above. Initial 9/7/9/8. The proof reviewer revised
+    to 9 after distinguishing the real archive runs from the Make double.
+    Revised 9/8/9/9 after fixing the enrollment examples and publication
+    diagnostic. Fresh review 8/8/9/8. Below 9.5. Reviewers retained
+    concerns about the Python to shell handoff, the cold worker and the
+    scope of integration coverage. Python alone decides eligibility.
+    The shell already owns routing and retirement. A second capability
+    registry would duplicate that decision. The direct comparison found
+    no additional network worker. Coverage is local and excludes rollout.
