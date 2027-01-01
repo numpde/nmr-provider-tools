@@ -30,9 +30,7 @@ relay_id=$operation_container
 operation_metadata "$operation_directory/relay-start" start "$relay_id"
 docker_inspect_container_network_running "$operation_directory/relay-mode" "$relay_id"
 cmp -s "$operation_directory/relay-mode" <(printf 'none true\n')
-wait_ready "$relay_ready/relay"
-relay_port=$(<"$relay_ready/relay")
-[[ $relay_port =~ ^[0-9]+$ ]] && ((relay_port > 0 && relay_port <= 65535))
+wait_ready "$relay_ready/relay" relay_port
 operation_metadata "$operation_directory/relay-netns" exec "$relay_id" python3 -I -B -c 'import os; print(os.stat("/proc/self/ns/net").st_ino)'
 
 create_test_container --network "container:$relay_id" \
@@ -42,11 +40,12 @@ worker=$operation_container
 docker_inspect_container_network "$operation_directory/worker-mode" "$worker"
 cmp -s "$operation_directory/worker-mode" <(printf 'container:%s\n' "$relay_id")
 operation_call 'isolated acquisition network test' 30 stdio "${engine[@]}" start --attach "$worker" >"$operation_directory/worker-result"
-python3 -I -B - "$operation_directory/relay-netns" "$operation_directory/worker-result" <<'PY'
+python3 -I -S -B - "$operation_directory/relay-netns" "$operation_directory/worker-result" <<'PY'
 import json, pathlib, sys
 relay = int(pathlib.Path(sys.argv[1]).read_text())
 result = json.loads(pathlib.Path(sys.argv[2]).read_text())
-if result != {"netns": relay, "http": True, "connect": True}:
+if (set(result) != {"netns", "http", "connect"} or type(result["netns"]) is not int
+        or result["netns"] != relay or result["http"] is not True or result["connect"] is not True):
     raise SystemExit("Worker did not prove the relay namespace and both proxy paths.")
 PY
 printf -v operation_success 'Isolated acquisition network test passed on the selected engine.\n'

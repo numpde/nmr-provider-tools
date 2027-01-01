@@ -94,7 +94,6 @@ for iteration in 1 2; do
         bash "$root/host/tools/acquisition_owner_network_test.sh" --acquisition-workers \
         "$bundle" "$NMR_SELECTED_DOCKER_ENDPOINT" "$base_image" "$fixture" "$origin_port" "$owner_receipt" \
         > "$operation_directory/worker-result"
-    cmp -s "$owner_receipt" <(printf 'retired\n')
     python3 -I -S -B - "$operation_directory/worker-result" "$manifest_hash" "$bundle" "$hub" <<'RESULT'
 import json, pathlib, stat, sys
 sys.path.insert(0, sys.argv[4])

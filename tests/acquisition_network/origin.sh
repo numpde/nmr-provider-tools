@@ -26,7 +26,14 @@ create_test_container() {
 wait_ready() {
     local file=$1 count
     for count in {1..100}; do
-        [[ -s "$file" && ! -L "$file" ]] && return 0
+        if [[ -f $file && ! -L $file && -s $file ]]; then
+            if [[ $# == 1 ]]; then return 0; fi
+            local -n port=$2
+            IFS= read -r port < "$file" && [[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] \
+                && cmp -s "$file" - <<< "$port" && return 0
+            printf 'Expected one decimal port from 1 to 65535 in %s.\n' "${file##*/}" >&2
+            return 2
+        fi
         sleep 0.05
     done
     printf 'Timed out waiting for %s. Check logs/worker-*/stderr.log in the test record for startup errors.\n' "${file##*/}" >&2
@@ -35,9 +42,9 @@ wait_ready() {
 
 start_origin() {
     docker_inspect_image_id_and_platform "$operation_directory/base" "$base_image"
-    read -r resolved_image platform extra < "$operation_directory/base"
-    docker_full_image_id "$resolved_image" && [[ $platform == linux/amd64 && -z $extra ]] || {
-        printf '%s\n' 'The pinned Python base has invalid selected-engine metadata.' >&2; exit 2;
+    cmp -s "$operation_directory/base" - <<< "$base_image linux/amd64" || {
+        printf 'Expected the selected engine to confirm %s on linux/amd64.\n' "$base_image" >&2
+        return 2
     }
     operation_host_identity "$operation_record_run/inputs/hub" "$base_image" /usr/local/bin/python3 "$(id -u)" "$(id -g)"
     mkdir -m 700 "$operation_directory/route"
@@ -53,7 +60,5 @@ start_origin() {
         --mount "type=bind,src=$fixture,dst=/fixture/probe.py,readonly" \
         --entrypoint python3 "$base_image" -I -B /fixture/probe.py origin /route/origin.ready
     operation_metadata "$operation_directory/origin-start" start "$operation_container"
-    wait_ready "$route/origin.ready"
-    origin_port=$(<"$route/origin.ready")
-    [[ $origin_port =~ ^[0-9]+$ ]] && ((origin_port > 0 && origin_port <= 65535))
+    wait_ready "$route/origin.ready" origin_port
 }
