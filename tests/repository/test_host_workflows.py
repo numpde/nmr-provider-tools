@@ -1430,7 +1430,6 @@ class RunLifecycleTests(unittest.TestCase):
 
                     record_path.unlink()
                     cli_arguments = ['profiles']
-                    expected_message = 'operator-owned regular file'
                 else:
                     record_path = unfinished_run / 'inputs/image.id'
 
@@ -1443,13 +1442,11 @@ class RunLifecycleTests(unittest.TestCase):
                         'provider:local',
                     ]
 
-                    expected_message = 'bounded operator-owned IID receipt'
-
                 os.mkfifo(record_path, 0o600)
                 cli_result = self.run_cli(cli_script, cli_environment, *cli_arguments, require_success=False)
 
                 self.assertNotEqual(cli_result.returncode, 0)
-                self.assertIn(expected_message, cli_result.stderr)
+                self.assertIn('operator-owned regular file', cli_result.stderr)
                 self.assertIn(str(record_path), cli_result.stderr)
 
     def test_snapshot_recovers_a_success_after_terminal_rename_failure(self) -> None:

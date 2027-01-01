@@ -104,7 +104,7 @@ def write_record(record_path: Path, record_value: object) -> None:
             raise
 
 
-def read_record_bytes(record_path: Path) -> bytes:
+def read_record_bytes(record_path: Path, *, maximum_bytes: int | None = None) -> bytes:
     """Keep provenance checks on the same file descriptor as the read."""
 
     record_descriptor = os.open(record_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -115,7 +115,20 @@ def read_record_bytes(record_path: Path) -> bytes:
         if not (stat.S_ISREG(record_metadata.st_mode) and (record_metadata.st_uid == os.getuid())):
             raise ValueError(f'Cannot read run record {record_path=}: it must be an operator-owned regular file')
 
-        return record_stream.read()
+        if maximum_bytes is None:
+            return record_stream.read()
+
+        file_size = record_metadata.st_size
+
+        if not (file_size <= maximum_bytes):
+            raise ValueError(f'Cannot read {record_path}. {file_size=} exceeds {maximum_bytes=}.')
+
+        record_bytes = record_stream.read(maximum_bytes + 1)
+
+        if not (len(record_bytes) <= maximum_bytes):
+            raise ValueError(f'Cannot read {record_path}. The file grew beyond {maximum_bytes=} during the read.')
+
+        return record_bytes
 
 
 def read_record(record_path: Path) -> Any:  # ruffer: ignore[ruff-ANN401] -- Producers own JSON schemas.
@@ -168,15 +181,12 @@ def _read_run_request(*, run_parent: Path, run_directory: Path) -> dict[str, Any
     return request_facts
 
 
-def _completed_result(
-    run_directory: Path,
-    output_name: str,
-) -> tuple[dict[str, Any], str, datetime] | None:
+def _completed_result(output_bytes: bytes) -> tuple[dict[str, Any], str, datetime] | None:
     """Recognize only a fully written outer completion record."""
 
     try:
-        output_facts = read_record(run_directory / output_name)
-    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+        output_facts = json.loads(output_bytes.decode())
+    except (json.JSONDecodeError, UnicodeDecodeError):
         return None
 
     if type(output_facts) is not dict:
@@ -242,7 +252,10 @@ def _snapshot_run(
     output_name = request_facts['output']
 
     if run_name.endswith('.in-progress'):
-        completion_record = _completed_result(run_directory, output_name)
+        try:
+            completion_record = _completed_result(read_record_bytes(run_directory / output_name))
+        except FileNotFoundError:
+            completion_record = None
 
         if completion_record is None:
             return RetainedRun(run_directory, request_facts, None, None)
@@ -385,48 +398,35 @@ def complete_run(
 def _preserve_abandoned_output(run_directory: Path, output_name: str) -> str | None:
     """Keep an exact partial output before replacing it with wrapper facts."""
     output_path = run_directory / output_name
-
-    try:
-        output_descriptor = os.open(output_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return None
-
-    with os.fdopen(output_descriptor, 'rb') as output_stream:
-        output_metadata = os.fstat(output_stream.fileno())
-
-        if not (
-            stat.S_ISREG(output_metadata.st_mode) and
-            (output_metadata.st_uid == os.getuid()) and
-            (output_metadata.st_size <= MAXIMUM_RECOVERY_OUTPUT_BYTES)
-        ):
-            raise ValueError(f'Cannot reconcile {run_directory}: its partial output must be an operator-owned regular file of at most 1 MiB')
-
-        original_bytes = output_stream.read(MAXIMUM_RECOVERY_OUTPUT_BYTES + 1)
-
-    if not (len(original_bytes) <= MAXIMUM_RECOVERY_OUTPUT_BYTES):
-        raise ValueError(f'Cannot reconcile {run_directory}: its partial output exceeded 1 MiB while being read')
-
-    if _completed_result(run_directory, output_name) is not None:
-        raise ValueError(f'Cannot abandon {run_directory}: it already has a terminal result; let ordinary run selection finish its publication')
-
     preserved_path = run_directory / 'inputs/abandoned-output.json'
 
     try:
-        os.link(output_path, preserved_path, follow_symlinks=False)
-    except FileExistsError as archive_conflict:
-        preserved_descriptor = os.open(preserved_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        preserved_bytes = read_record_bytes(preserved_path, maximum_bytes=MAXIMUM_RECOVERY_OUTPUT_BYTES)
+    except FileNotFoundError:
+        preserved_bytes = None
 
-        with os.fdopen(preserved_descriptor, 'rb') as preserved_stream:
-            preserved_metadata = os.fstat(preserved_stream.fileno())
+    try:
+        original_bytes = read_record_bytes(output_path, maximum_bytes=MAXIMUM_RECOVERY_OUTPUT_BYTES)
+    except FileNotFoundError as missing_output:
+        if preserved_bytes is None:
+            return None
 
-            if not (
-                stat.S_ISREG(preserved_metadata.st_mode) and
-                (preserved_metadata.st_uid == os.getuid()) and
-                (preserved_stream.read(MAXIMUM_RECOVERY_OUTPUT_BYTES + 1) == original_bytes)
-            ):
-                raise ValueError(
-                    f'Cannot reconcile {run_directory}: the existing preserved output differs from its original bytes'
-                ) from archive_conflict
+        missing_original = f'Cannot compare {preserved_path} with the missing original at {output_path}.'
+
+        raise ValueError(missing_original) from missing_output
+
+    if not (_completed_result(original_bytes) is None):
+        raise ValueError(f'Cannot abandon {run_directory}: it already has a terminal result; let ordinary run selection finish its publication')
+
+    if preserved_bytes is None:
+        # The original may change between interrupted publication and retry.
+        with tempfile.NamedTemporaryFile(dir=preserved_path.parent) as staged_output:
+            staged_output.write(original_bytes)
+            staged_output.flush()
+            os.fsync(staged_output.fileno())
+            os.link(staged_output.name, preserved_path, follow_symlinks=False)
+    elif not (preserved_bytes == original_bytes):
+        raise ValueError(f'Cannot reconcile {run_directory}. The preserved output at {preserved_path} differs from {output_path}.')
 
     return 'inputs/abandoned-output.json'
 
@@ -546,19 +546,7 @@ def abandon_run(
 
 def read_image_id(receipt_path: Path) -> str:
     """Admit one exact builder IID for publication and image-retirement protection."""
-    receipt_descriptor = os.open(receipt_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-
-    with os.fdopen(receipt_descriptor, 'rb') as receipt_stream:
-        receipt_metadata = os.fstat(receipt_stream.fileno())
-
-        if not (
-            stat.S_ISREG(receipt_metadata.st_mode) and
-            (receipt_metadata.st_uid == os.getuid()) and
-            (receipt_metadata.st_size <= MAXIMUM_IID_RECEIPT_BYTES)
-        ):
-            raise ValueError(f'Cannot read image ID: {receipt_path=} must be a bounded operator-owned IID receipt')
-
-        image_id_bytes = receipt_stream.read(MAXIMUM_IID_RECEIPT_BYTES + 1)
+    image_id_bytes = read_record_bytes(receipt_path, maximum_bytes=MAXIMUM_IID_RECEIPT_BYTES)
 
     if not (re.fullmatch(rb'sha256:[0-9a-f]{64}\n?', image_id_bytes) is not None):
         raise ValueError(f'Cannot read image ID: {receipt_path=} must contain one image ID with at most one terminating newline')

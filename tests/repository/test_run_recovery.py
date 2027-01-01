@@ -289,13 +289,30 @@ class RunRecoveryTests(unittest.TestCase):
         """A failed publication can retry after its exact raw output was preserved."""
         original_bytes = b'{"partly-written":'
 
-        (self.original / 'images.json').write_bytes(original_bytes)
+        original_output = self.original / 'images.json'
+        preserved_output = self.original / 'inputs/abandoned-output.json'
+
+        original_output.write_bytes(original_bytes)
 
         with patch('hub.work.write_record', side_effect=OSError('publication fault')):
             with self.assertRaisesRegex(OSError, 'publication fault'):
                 self.abandon()
 
-        self.assertEqual(original_bytes, (self.original / 'images.json').read_bytes())
+        self.assertEqual(original_bytes, original_output.read_bytes())
+        original_output.write_bytes(b'changed')
+
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            self.abandon()
+
+        self.assertEqual(b'changed', original_output.read_bytes())
+        self.assertEqual(original_bytes, preserved_output.read_bytes())
+        original_output.unlink()
+
+        with self.assertRaisesRegex(ValueError, 'missing original'):
+            self.abandon()
+
+        original_output.write_bytes(original_bytes)
+
         published = self.abandon()
 
         self.assertEqual(original_bytes, (published / 'inputs/abandoned-output.json').read_bytes())
@@ -357,9 +374,8 @@ class RunRecoveryTests(unittest.TestCase):
         self.assertFalse((self.original / 'images.json').exists())
 
     def test_unsafe_partial_output_is_never_replaced(self) -> None:
-        """A symlink, FIFO, oversized output or conflicting archive stops recovery."""
+        """A symlink, FIFO or oversized output stops recovery."""
         output = self.original / 'images.json'
-        preserved = self.original / 'inputs/abandoned-output.json'
         outside = self.checkout / 'outside'
 
         outside.write_text('private source')
@@ -378,17 +394,8 @@ class RunRecoveryTests(unittest.TestCase):
         output.unlink()
         output.write_bytes(b' ' * 1048577)
 
-        with self.assertRaisesRegex(ValueError, 'at most 1 MiB'):
+        with self.assertRaisesRegex(ValueError, '1048577.*1048576'):
             self.abandon()
-
-        output.write_bytes(b'partial')
-        preserved.write_bytes(b'other occurrence')
-
-        with self.assertRaisesRegex(ValueError, 'differs'):
-            self.abandon()
-
-        self.assertEqual(b'partial', output.read_bytes())
-        self.assertEqual(b'other occurrence', preserved.read_bytes())
 
     def test_input_borrowers_include_parent_mounts_children_aliases_and_labels(self) -> None:
         """Any container mount exposing the old inputs keeps their wrapper open."""
