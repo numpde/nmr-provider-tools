@@ -1,12 +1,19 @@
 """Immutable external image identities and retained acquisition lookup."""
 
+from __future__ import annotations
+
 import hashlib
 import os
 import re
-from pathlib import Path
+from typing import TYPE_CHECKING
 
-from hub.work import RetainedRun, run_lock, run_snapshot
+from hub.work import run_lock, run_snapshot
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from hub.work import RetainedRun
 
 # Reserved for producer-owned retention references, separate from Compose names.
 # repo-check: allow-module-constant
@@ -47,45 +54,50 @@ def immutable_image(image_reference: str) -> str:
     return image_reference
 
 
-def acquired_image(repository_root: Path, engine_endpoint: str, image_reference: str) -> str:
-    """Select the latest completed batch that imported this immutable source.
+def image_resolver(
+    repository_root: Path,
+    engine_endpoint: str,
+    *,
+    retained_runs: dict[str, RetainedRun] | None = None,
+) -> Callable[[str], str]:
+    """Resolve one selection against one engine history. Literal IDs need no history."""
 
-    The run owner admits records and keeps them stable during selection. An
-    unrelated later batch does not change the identity of this requested source.
-    """
-    immutable_image(image_reference)
+    acquired_batches = None
 
-    if image_reference.startswith('sha256:'):
-        return image_reference
+    def resolve(image_reference: str) -> str:
+        nonlocal acquired_batches
+        immutable_image(image_reference)
 
-    with run_lock(repository_root) as retained_parent:
-        (retained_runs, _protected) = run_snapshot(retained_parent)
+        if image_reference.startswith('sha256:'):
+            return image_reference
 
-        return retained_image(retained_runs, engine_endpoint, image_reference)
+        if acquired_batches is None:
+            selection_runs = retained_runs
 
+            if selection_runs is None:
+                with run_lock(repository_root) as retained_parent:
+                    (selection_runs, _protected) = run_snapshot(retained_parent)
 
-def retained_image(retained_runs: dict[str, RetainedRun], engine_endpoint: str, image_reference: str) -> str:
-    """Resolve bases and named contexts against the same locked history as their build."""
-    immutable_image(image_reference)
+            acquired_batches = [
+                (retained_run.completion_order, retained_run.output_facts['images'])
+                for retained_run in selection_runs.values()
+                if
+                (retained_run.request_facts['operation'] == 'image-acquire') and
+                (retained_run.request_facts['engine'] == engine_endpoint) and
+                (retained_run.output_facts is not None) and
+                (retained_run.output_facts['outcome'] == 'success')
+            ]
 
-    if image_reference.startswith('sha256:'):
-        return image_reference
+        acquisitions = [
+            (*completion_order, selected_image['id'])
+            for (completion_order, imported_images) in acquired_batches
+            for selected_image in imported_images
+            if selected_image['reference'] == image_reference
+        ]
 
-    acquisitions = [
-        (*retained_run.completion_order, selected_image['id'])
-        for retained_run in retained_runs.values()
-        if
-        (retained_run.request_facts['operation'] == 'image-acquire') and
-        (retained_run.request_facts['engine'] == engine_endpoint) and
-        (retained_run.output_facts is not None) and
-        (retained_run.output_facts['outcome'] == 'success')
-        for selected_image in retained_run.output_facts['images']
-        if selected_image['reference'] == image_reference
-    ]
+        if not acquisitions:
+            raise FileNotFoundError(f'Cannot select {image_reference}: this checkout has no completed acquisition into {engine_endpoint}. Run make images/acquire for the selected engine before retrying.')
 
-    if not acquisitions:
-        raise FileNotFoundError(
-            f'Cannot select {image_reference}: this checkout has no completed acquisition into {engine_endpoint}. Run make images/acquire for the selected engine before retrying.'
-        )
+        return image_id(max(acquisitions)[2])
 
-    return image_id(max(acquisitions)[2])
+    return resolve

@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from tools.container_guard import require_container
 
@@ -17,6 +16,8 @@ from hub.deployment import (
 )  # ruffer: ignore[ruff-E402] -- Container admission precedes test imports.
 
 from hub.work import (
+    allocate_run,
+    complete_run,
     read_record,
     write_record,
 )  # ruffer: ignore[ruff-E402] -- Container admission precedes test imports.
@@ -163,21 +164,49 @@ class DeploymentImageBindingTests(unittest.TestCase):
 
         self.assertFalse(self.output.exists())
 
+    def _publish_acquisition(self, imported_images: list[dict[str, str]], *, engine_endpoint: str = 'fixture-engine', acquisition_outcome: str = 'success') -> None:
+        acquisition = allocate_run(
+            self.root,
+            'image-acquire',
+            {'engine': engine_endpoint, 'profile': 'declared-images', 'dependencies': []},
+            'images.json',
+        )
+
+        complete_run(self.root, acquisition, {'images': imported_images}, acquisition_outcome)
+
+    def test_only_a_new_selection_sees_a_later_success_on_its_engine(self) -> None:
+        """Publishing between two names cannot change the second binding mid-selection."""
+        sidecar = 'registry.example/sidecar@sha256:' + 'd' * 64
+        proxy_reference = 'registry.example/proxy@sha256:' + 'e' * 64
+        initial_images = [{'reference': image_reference, 'id': self.provider['id']} for image_reference in (sidecar, proxy_reference)]
+        resolve = image_identity.image_resolver(self.root, 'fixture-engine')
+
+        self.assertEqual(self.geometry['id'], resolve(self.geometry['id']))
+        self._publish_acquisition(initial_images)
+        self.assertEqual(self.provider['id'], resolve(sidecar))
+
+        self._publish_acquisition([{'reference': proxy_reference, 'id': self.geometry['id']}])
+        self._publish_acquisition(initial_images, acquisition_outcome='failure')
+        self._publish_acquisition(initial_images, engine_endpoint='other-engine')
+
+        self.assertEqual(self.provider['id'], resolve(proxy_reference))
+        next_selection = image_identity.image_resolver(self.root, 'fixture-engine')
+
+        self.assertEqual(self.geometry['id'], next_selection(proxy_reference))
+
     def test_repository_digest_uses_acquired_config_identity_and_keeps_its_original_key(self):
-        external_reference = 'registry.example/sidecar@sha256:' + 'd' * 64
-        self.rendered['services']['sidecar'] = {'image': external_reference}
-        self.references = [external_reference]
+        sidecar = 'registry.example/sidecar@sha256:' + 'd' * 64
+        self.references = [sidecar]
+
+        self.rendered['services']['sidecar'] = {'image': sidecar}
 
         write_record(self.inputs / 'rendered.json', self.rendered)
         write_record(self.inputs / 'request.json', {'engine': 'fixture-engine'})
-
-        with patch.object(image_identity, 'acquired_image', return_value=self.provider['id']) as acquired:
-            self.request()
-
-        acquired.assert_called_once_with(self.root, 'fixture-engine', external_reference)
+        self._publish_acquisition([{'reference': sidecar, 'id': self.provider['id']}])
+        self.request()
         self.bind([self.provider])
 
-        self.assertEqual({external_reference: self.provider}, read_record(self.output))
+        self.assertEqual({sidecar: self.provider}, read_record(self.output))
 
         self.assertEqual(
             {'sidecar': self.provider},

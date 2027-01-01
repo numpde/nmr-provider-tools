@@ -138,60 +138,50 @@ def prepare(operation_run: Path, checkpoint_action: str) -> None:
     image_declarations = read_record(captured_inputs / 'images.json')
     volume_source = _checkpoint_volume_source(composition)
     checkpoint_volume = composition['volumes'][volume_source]['name']
-    operation_request = read_record(captured_inputs / 'request.json')
     repository_root = operation_run.parent.parent
-    engine_endpoint = operation_request['engine']
-
-    # Resolve declarations to the images actually imported or built in this store.
-    python_base = image_identity.acquired_image(
-        repository_root,
-        engine_endpoint,
-        image_declarations['x-build-targets']['provider']['x-package']['base'],
-    )
+    engine_endpoint = read_record(captured_inputs / 'request.json')['engine']
+    resolve_image = image_identity.image_resolver(repository_root, engine_endpoint)
+    python_base = resolve_image(image_declarations['x-build-targets']['provider']['x-package']['base'])
 
     (captured_inputs / 'base.txt').write_text(python_base + '\n')
     (captured_inputs / 'volume.txt').write_text(checkpoint_volume + '\n')
 
+    checkpoint_facts = read_record(operation_run / 'weights.json') | {'operation': checkpoint_action, 'volume': checkpoint_volume}
+
     if checkpoint_action == 'watch':
-        write_record(
-            operation_run / 'weights.json',
-            read_record(operation_run / 'weights.json')
-            | {
-                'operation': checkpoint_action,
-                'volume': checkpoint_volume,
-                'image': python_base,
-            },
-        )
+        write_record(operation_run / 'weights.json', checkpoint_facts | {'image': python_base})
 
         return
 
     volume_declaration = {volume_source: {'external': True, 'name': checkpoint_volume}}
-    checkpoint_service = dict(composition['services'][checkpoint_action])
-    volume_target = _checkpoint_volume_target(checkpoint_service, volume_source)
+
+    def worker_service(checkpoint_role: str) -> dict[str, Any]:
+        declared_service = composition['services'][checkpoint_role]
+
+        leased_service = _with_volume_lease(
+            declared_service,
+            volume_target=_checkpoint_volume_target(declared_service, volume_source),
+            checkpoint_action=checkpoint_action,
+        )
+
+        leased_service.pop('network_mode', None)
+
+        if checkpoint_action == 'download':
+            leased_service['image'] = resolve_image(declared_service['image'])
+        else:
+            leased_service['image'] = current_build_image(
+                repository_root,
+                'weights-sanitize',
+                engine_endpoint,
+                selection_run=operation_run,
+            )
+
+        return leased_service
+
+    checkpoint_service = worker_service(checkpoint_action)
 
     checkpoint_service.pop('build', None)
     checkpoint_service.pop('depends_on', None)
-    checkpoint_service.pop('network_mode', None)
-
-    if checkpoint_action == 'download':
-        checkpoint_service['image'] = image_identity.acquired_image(
-            repository_root,
-            engine_endpoint,
-            checkpoint_service['image']
-        )
-    else:
-        checkpoint_service['image'] = current_build_image(
-            repository_root,
-            'weights-sanitize',
-            engine_endpoint,
-            selection_run=operation_run
-        )
-
-    checkpoint_service = _with_volume_lease(
-        checkpoint_service,
-        volume_target=volume_target,
-        checkpoint_action=checkpoint_action,
-    )
 
     worker_role = 'worker-online' if checkpoint_action == 'download' else 'worker-offline'
     worker_declaration = {'services': {worker_role: checkpoint_service}, 'volumes': volume_declaration}
@@ -199,37 +189,14 @@ def prepare(operation_run: Path, checkpoint_action: str) -> None:
     write_record(captured_inputs / 'worker.json', worker_declaration)
 
     if checkpoint_action == 'download':
-        initialization_service = dict(composition['services']['volume-init'])
-        initialization_volume_target = _checkpoint_volume_target(initialization_service, volume_source)
-
-        initialization_service.pop('network_mode', None)
-
-        initialization_service['image'] = image_identity.acquired_image(
-            repository_root,
-            engine_endpoint,
-            initialization_service['image']
-        )
-
-        initialization_service = _with_volume_lease(
-            initialization_service,
-            volume_target=initialization_volume_target,
-            checkpoint_action='download',
-        )
-
         write_record(
             captured_inputs / 'initialize.json',
-            {'services': {'worker-offline': initialization_service}, 'volumes': volume_declaration},
+            {'services': {'worker-offline': worker_service('volume-init')}, 'volumes': volume_declaration},
         )
 
-    write_record(
-        operation_run / 'weights.json',
-        read_record(operation_run / 'weights.json')
-        | {
-            'operation': checkpoint_action,
-            'volume': checkpoint_volume,
-            'configuration_sha256': hashlib.sha256((captured_inputs / 'worker.json').read_bytes()).hexdigest(),
-        },
-    )
+    checkpoint_facts['configuration_sha256'] = hashlib.sha256((captured_inputs / 'worker.json').read_bytes()).hexdigest()
+
+    write_record(operation_run / 'weights.json', checkpoint_facts)
 
 
 def main() -> None:

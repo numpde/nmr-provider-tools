@@ -14,7 +14,6 @@ import shlex
 import sys
 from collections.abc import Callable
 from copy import deepcopy
-from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -543,7 +542,7 @@ def capture_contexts(*, repository_root: Path, run_directory: Path, profile_name
 
     artifacts.write_arguments(captured_inputs / 'borrowed-contexts.argv', borrowed_contexts)
 
-    _resolve_image_contexts(captured_target, partial(image_identity.acquired_image, repository_root, build_request['engine']))
+    _resolve_image_contexts(captured_target, image_identity.image_resolver(repository_root, build_request['engine']))
 
     source_inventory = json.loads((captured_inputs / 'sources.json').read_text())
     source_inventory['contexts'] = context_inventory
@@ -996,9 +995,9 @@ def select_test_image(*, repository_root: Path, operation_run: Path, profile_nam
             + '\n'
         )
     else:
-        (captured_inputs / 'test-image.id').write_text(
-            image_identity.acquired_image(repository_root, engine_endpoint, selected_service['image']) + '\n'
-        )
+        resolve_image = image_identity.image_resolver(repository_root, engine_endpoint)
+
+        (captured_inputs / 'test-image.id').write_text(resolve_image(selected_service['image']) + '\n')
 
 
 def _published_image_id(
@@ -1372,7 +1371,7 @@ class _BuildSelection:
         """Choose the latest matching build while its evidence is locked."""
         profile_name = self.profile_name
         engine_endpoint = self.engine_endpoint
-        resolve_image = partial(image_identity.retained_image, retained_runs, self.engine_endpoint)
+        resolve_image = image_identity.image_resolver(self.repository_root, engine_endpoint, retained_runs=retained_runs)
 
         _resolve_image_contexts(self.target, resolve_image)
         current_base = resolve_image(self.package['base']) if self.package is not None else None
@@ -1709,6 +1708,7 @@ def _deployment_inspection_images(operation_run: Path, output: Path, references:
     admitted = {service['reference']: service['image'] for service in selected_services.values()}
     rendered = read_record(operation_run / 'inputs/rendered.json')
     graph_images = {service['image'] for service in rendered['services'].values()}
+    resolve_image = None
     selected_images = []
 
     for reference in references:
@@ -1716,19 +1716,16 @@ def _deployment_inspection_images(operation_run: Path, output: Path, references:
             selected_images.append(admitted[reference])
         elif reference in admitted.values():
             selected_images.append(reference)
-        elif reference in graph_images:
-            if reference.startswith('sha256:'):
-                selected_images.append(image_identity.image_id(reference))
-            else:
-                selected_images.append(
-                    image_identity.acquired_image(
-                        operation_run.parent.parent,
-                        read_record(operation_run / 'inputs/request.json')['engine'],
-                        reference,
-                    )
-                )
-        else:
+        elif not (reference in graph_images):
             raise ValueError(f'Cannot inspect deployment image {reference!r}: it is outside this run\'s selected service graph')
+        elif reference.startswith('sha256:'):
+            selected_images.append(image_identity.image_id(reference))
+        else:
+            if resolve_image is None:
+                engine_endpoint = read_record(operation_run / 'inputs/request.json')['engine']
+                resolve_image = image_identity.image_resolver(operation_run.parent.parent, engine_endpoint)
+
+            selected_images.append(resolve_image(reference))
 
     artifacts.write_arguments(output, selected_images)
 
@@ -1902,11 +1899,9 @@ def test_identity(operation_run: Path, suite_name: str) -> None:
         probe_image = (captured_inputs / 'test-image.id').read_text().strip()
         probe_interpreter = '/usr/local/bin/python'
     else:
-        probe_image = image_identity.acquired_image(
-            operation_run.parent.parent,
-            read_record(captured_inputs / 'request.json')['engine'],
-            identity_declaration['image'],
-        )
+        engine_endpoint = read_record(captured_inputs / 'request.json')['engine']
+        resolve_image = image_identity.image_resolver(operation_run.parent.parent, engine_endpoint)
+        probe_image = resolve_image(identity_declaration['image'])
 
         probe_interpreter = identity_declaration['interpreter']
 
@@ -2047,7 +2042,7 @@ def main(phase_arguments: list[str]) -> None:
                 sep='\n',
             )
         case ['acquired-image', repository_directory, engine_endpoint, image_reference]:
-            print(image_identity.acquired_image(Path(repository_directory), engine_endpoint, image_reference))
+            print(image_identity.image_resolver(Path(repository_directory), engine_endpoint)(image_reference))
         case ['selected-image', repository_directory, profile_name, engine_endpoint]:
             print(selected_build_image(Path(repository_directory), profile_name, engine_endpoint))
         case ['image-profile', operation_directory, profile_name]:

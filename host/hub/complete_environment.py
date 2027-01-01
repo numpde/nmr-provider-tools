@@ -287,8 +287,8 @@ def _capture_package_workers(
 ) -> None:
     """Materialize execution inputs only for actions that actually run workers."""
     captured_inputs = operation_run / 'inputs'
-    owning_root = operation_run.parent.parent
-    selected_base = image_identity.acquired_image(owning_root, engine_endpoint, environment_inputs['base'])
+    resolve_image = image_identity.image_resolver(operation_run.parent.parent, engine_endpoint)
+    selected_base = resolve_image(environment_inputs['base'])
 
     (captured_inputs / 'base.txt').write_text(selected_base + '\n')
     environment_inputs['base-id'] = selected_base
@@ -297,11 +297,7 @@ def _capture_package_workers(
         return
 
     if (package_action in ('stage', 'lock')) and ('resolver' in environment_inputs):
-        environment_inputs['resolver-id'] = image_identity.acquired_image(
-            owning_root,
-            engine_endpoint,
-            environment_inputs['resolver']
-        )
+        environment_inputs['resolver-id'] = resolve_image(environment_inputs['resolver'])
 
     # The test owner also captures with check before materializing an image.
     if package_action == 'acquire-debian' and 'os-packages' not in environment_inputs:

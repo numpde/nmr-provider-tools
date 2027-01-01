@@ -10,7 +10,6 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import patch
 
 from tools.container_guard import require_container
 
@@ -22,7 +21,6 @@ require_container()
 from hub import (
     artifacts,
     complete_environment,
-    image_identity,
     work,
 )  # ruffer: ignore[ruff-E402] -- Container admission.
 
@@ -376,31 +374,31 @@ exec bash -c 'pwd -P'
             'result.json',
         )
 
+        base_id = 'sha256:' + 'c' * 64
+
         self.declare(
             operation_run,
             'alias',
             self.declaration
             | {
+                'base': base_id,
                 'resolver': 'ghcr.io/astral-sh/uv:fixture@sha256:' + 'b' * 64,
                 'os-packages': {'lock': '../os.lock', 'packages': ['libexample']},
             },
         )
 
-        with patch.object(
-            image_identity,
-            'acquired_image',
-            autospec=True,
-            return_value='sha256:' + 'c' * 64
-        ) as acquired:
-            complete_environment.capture_package(
-                repository_root=self.checkout_root,
-                operation_run=operation_run,
-                wheel_pool=pool,
-                package_action='check',
-                selection_arguments=['--profile', 'alias'],
-            )
+        complete_environment.capture_package(
+            repository_root=self.checkout_root,
+            operation_run=operation_run,
+            wheel_pool=pool,
+            package_action='check',
+            selection_arguments=['--profile', 'alias'],
+        )
 
-        self.assertEqual([self.base_reference], [invocation.args[2] for invocation in acquired.call_args_list])
+        package_inputs = work.read_record(operation_run / 'inputs/package.json')
+
+        self.assertEqual(base_id, package_inputs['base-id'])
+        self.assertNotIn('resolver-id', package_inputs)
         self.assertEqual(b'libfixture=1.0\n', (operation_run / 'inputs/os-packages.lock').read_bytes())
 
     def test_standalone_recipe_requires_a_pool_before_recording_worker_inputs(self) -> None:
