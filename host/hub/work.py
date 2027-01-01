@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import warnings
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn
@@ -209,14 +209,14 @@ def _completed_result(output_bytes: bytes) -> tuple[dict[str, Any], str, datetim
     return (output_facts, completion_outcome, completed_at)
 
 
-def _terminal_directory(*, run_parent: Path, run_directory: Path, completion_outcome: str) -> Path:
+def _terminal_directory(run_directory: Path, completion_outcome: str) -> Path:
     """Admit a terminal path without replacing an existing directory."""
     terminal_name = run_directory.name.removesuffix('.in-progress')
 
     if completion_outcome == 'failure':
         terminal_name += '.failed'
 
-    terminal_directory = run_parent / terminal_name
+    terminal_directory = run_directory.with_name(terminal_name)
 
     terminal_name_available = not (terminal_directory.exists() or terminal_directory.is_symlink())
 
@@ -226,8 +226,8 @@ def _terminal_directory(*, run_parent: Path, run_directory: Path, completion_out
     return terminal_directory
 
 
-def _admit_snapshot_requests(run_parent: Path) -> tuple[dict[str, dict[str, Any]], set[str]]:
-    requests_by_name = {}
+def _admit_snapshot_requests(run_parent: Path) -> tuple[dict[Path, dict[str, Any]], set[str]]:
+    requests_by_directory = {}
     referenced_run_names = set()
 
     for run_directory in sorted(run_parent.iterdir()):
@@ -235,20 +235,19 @@ def _admit_snapshot_requests(run_parent: Path) -> tuple[dict[str, dict[str, Any]
             continue  # Older layouts are outside this owner's deletion authority.
 
         request_facts = _read_run_request(run_parent=run_parent, run_directory=run_directory)
-        requests_by_name[run_directory.name] = request_facts
+        requests_by_directory[run_directory] = request_facts
 
         referenced_run_names.update(request_facts['dependencies'])
 
-    return (requests_by_name, referenced_run_names)
+    return (requests_by_directory, referenced_run_names)
 
 
 def _snapshot_run(
-    run_parent: Path,
-    run_name: str,
+    run_directory: Path,
     request_facts: dict[str, Any],
     referenced_run_names: set[str],
 ) -> RetainedRun:
-    run_directory = run_parent / run_name
+    run_name = run_directory.name
     output_name = request_facts['output']
 
     if run_name.endswith('.in-progress'):
@@ -265,11 +264,7 @@ def _snapshot_run(
         if run_name in referenced_run_names:
             return RetainedRun(run_directory, request_facts, output_facts, completed_at)
 
-        terminal_directory = _terminal_directory(
-            run_parent=run_parent,
-            run_directory=run_directory,
-            completion_outcome=completion_outcome,
-        )
+        terminal_directory = _terminal_directory(run_directory, completion_outcome)
 
         run_directory.rename(terminal_directory)
 
@@ -366,11 +361,7 @@ def complete_run(
         request_facts = _read_run_request(run_parent=run_parent, run_directory=run_directory)
         output_name = request_facts['output']
 
-        terminal_directory = _terminal_directory(
-            run_parent=run_parent,
-            run_directory=run_directory,
-            completion_outcome=completion_outcome,
-        )
+        terminal_directory = _terminal_directory(run_directory, completion_outcome)
 
         if output_facts is None:
             if request_facts['operation'] == 'build':  # ruffer: ignore[expected-condition-guard] -- IID owner.
@@ -395,6 +386,18 @@ def complete_run(
     return terminal_directory
 
 
+def _recovery_output(output_path: Path) -> bytes:
+    """Refuse a terminal result even before its directory rename."""
+    output_bytes = read_record_bytes(output_path, maximum_bytes=MAXIMUM_RECOVERY_OUTPUT_BYTES)
+
+    if not (_completed_result(output_bytes) is None):
+        terminal_result = f'Cannot reconcile {output_path.parent}. It already has a terminal result at {output_path.name}. Let ordinary run selection finish publication.'
+
+        raise ValueError(terminal_result)
+
+    return output_bytes
+
+
 def _preserve_abandoned_output(run_directory: Path, output_name: str) -> str | None:
     """Keep an exact partial output before replacing it with wrapper facts."""
     output_path = run_directory / output_name
@@ -406,7 +409,7 @@ def _preserve_abandoned_output(run_directory: Path, output_name: str) -> str | N
         preserved_bytes = None
 
     try:
-        original_bytes = read_record_bytes(output_path, maximum_bytes=MAXIMUM_RECOVERY_OUTPUT_BYTES)
+        original_bytes = _recovery_output(output_path)
     except FileNotFoundError as missing_output:
         if preserved_bytes is None:
             return None
@@ -414,9 +417,6 @@ def _preserve_abandoned_output(run_directory: Path, output_name: str) -> str | N
         missing_original = f'Cannot compare {preserved_path} with the missing original at {output_path}.'
 
         raise ValueError(missing_original) from missing_output
-
-    if not (_completed_result(original_bytes) is None):
-        raise ValueError(f'Cannot abandon {run_directory}: it already has a terminal result; let ordinary run selection finish its publication')
 
     if preserved_bytes is None:
         # The original may change between interrupted publication and retry.
@@ -453,7 +453,7 @@ def pending_retries(operation_run: Path) -> list[str]:
         (runs, _) = run_snapshot(run_parent)
         retry = runs.get(operation_run.name)
 
-        if (retry is None) or (retry.output_facts is not None) or not operation_run.name.endswith('.in-progress'):
+        if not ((retry is not None) and (retry.run_directory == operation_run) and (retry.output_facts is None)):
             raise ValueError(f'Cannot retry from {operation_run}: expected an unfinished run in this checkout')
 
         return sorted(
@@ -461,7 +461,6 @@ def pending_retries(operation_run: Path) -> list[str]:
             for (name, candidate) in runs.items()
             if (
                 (candidate.run_directory != operation_run) and
-                name.endswith('.in-progress') and
                 (candidate.output_facts is None) and
                 _same_retry(candidate.run_directory, original=candidate.request_facts, retry=retry.request_facts)
             )
@@ -482,9 +481,25 @@ def abandon_run(
     """
 
     with run_lock(checkout_root) as run_parent:
-        (_requests_by_name, referenced_run_names) = _admit_snapshot_requests(run_parent)
-        request_facts = _read_run_request(run_parent=run_parent, run_directory=run_directory)
-        recovery_request = _read_run_request(run_parent=run_parent, run_directory=recovery_run)
+        (requests_by_directory, referenced_run_names) = _admit_snapshot_requests(run_parent)
+
+        try:
+            request_facts = requests_by_directory[run_directory]
+            recovery_request = requests_by_directory[recovery_run]
+        except KeyError as missing_run:
+            missing_request = f'Cannot reconcile {run_directory} from {recovery_run}. Select two runs in {run_parent}.'
+
+            raise ValueError(missing_request) from missing_run
+
+        manual_recovery = (recovery_request['operation'] == 'reconcile')
+
+        if manual_recovery:
+            selected_name = recovery_request['profile']
+
+            if not (selected_name == run_directory.name):
+                wrong_target = f'Cannot reconcile {run_directory.name}. The recovery request names {selected_name!r}.'
+
+                raise ValueError(wrong_target)
 
         # Only qualification takes the exclusive deployment lease and can
         # leave startup probes behind. Other inspections are outside this scope.
@@ -502,10 +517,7 @@ def abandon_run(
             (run_directory != recovery_run) and
             (qualification or package_check or (request_facts['operation'] in ('build', 'test', 'deployment', 'cache-gc'))) and
             (request_facts['engine'] == engine_endpoint) and
-            (
-                (recovery_request['operation'] == 'reconcile') or
-                _same_retry(run_directory, original=request_facts, retry=recovery_request)
-            ) and
+            (manual_recovery or _same_retry(run_directory, original=request_facts, retry=recovery_request)) and
             (recovery_request['engine'] == engine_endpoint) and
             recovery_run.name.endswith('.in-progress')
         ):
@@ -520,11 +532,10 @@ def abandon_run(
         if not (request_facts['dependencies'] == []):
             raise RuntimeError(f'Cannot reconcile {run_directory}: it still borrows another retained run; preserve its dependency protection')
 
-        terminal_directory = _terminal_directory(
-            run_parent=run_parent,
-            run_directory=run_directory,
-            completion_outcome='failure',
-        )
+        terminal_directory = _terminal_directory(run_directory, 'failure')
+
+        with suppress(FileNotFoundError):
+            _recovery_output(recovery_run / recovery_request['output'])
 
         preserved_output = _preserve_abandoned_output(run_directory, request_facts['output'])
 
@@ -600,16 +611,10 @@ def run_snapshot(run_parent: Path) -> tuple[dict[str, RetainedRun], set[str]]:
     runs_by_name: dict[str, RetainedRun] = {}
     latest_success_by_scope: dict[tuple[Any, Any, Any], tuple[datetime, str]] = {}
     retained_run_names: set[str] = set()
-    (requests_by_name, referenced_run_names) = _admit_snapshot_requests(run_parent)
+    (requests_by_directory, referenced_run_names) = _admit_snapshot_requests(run_parent)
 
-    for (run_name, request_facts) in requests_by_name.items():
-        retained_run = _snapshot_run(
-            run_parent,
-            run_name,
-            request_facts,
-            referenced_run_names,
-        )
-
+    for (run_directory, request_facts) in requests_by_directory.items():
+        retained_run = _snapshot_run(run_directory, request_facts, referenced_run_names)
         retained_run_name = retained_run.run_directory.name
         runs_by_name[retained_run_name] = retained_run
 

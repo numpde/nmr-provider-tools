@@ -26,19 +26,25 @@ class RunRecoveryTests(unittest.TestCase):
     """Preserve original uncertainty, raw evidence and live ownership."""
 
     def setUp(self) -> None:
-        fixture = self.enterContext(tempfile.TemporaryDirectory())
-        self.checkout = Path(fixture)
         self.endpoint = 'unix:///selected.sock'
-        self.original = self.allocate('build', 'images.json')
-        self.recovery = self.allocate('reconcile', 'reconciliation.json')
 
-    def allocate(self, operation: str, output: str, *, profile: str = 'fixture') -> Path:
+        self.interrupt(operation_name='build', output_name='images.json')
+
+    def interrupt(self, *, operation_name: str, output_name: str, profile_name: str = 'fixture') -> None:
+        """Pair the interrupted operation with the exact recovery request made by the shell."""
+
+        self.checkout = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.original = self.allocate(operation_name=operation_name, output_name=output_name, profile_name=profile_name)
+        self.recovery = self.allocate(operation_name='reconcile', output_name='reconciliation.json', profile_name=self.original.name)
+
+    def allocate(self, *, operation_name: str, output_name: str, profile_name: str = 'fixture') -> Path:
         """Allocate a real operation on the selected test engine."""
+
         return work.allocate_run(
             self.checkout,
-            operation,
-            {'engine': self.endpoint, 'profile': profile, 'dependencies': []},
-            output,
+            operation_name,
+            {'engine': self.endpoint, 'profile': profile_name, 'dependencies': []},
+            output_name,
         )
 
     def abandon(self) -> Path:
@@ -49,23 +55,21 @@ class RunRecoveryTests(unittest.TestCase):
             recovery_run=self.recovery,
         )
 
-    def reconcile(self, interrupted_run: Path) -> Path:
+    def reconcile(self) -> Path:
         """Reconcile the selected wrapper using the fixture's engine observations."""
 
         return run_recovery.reconcile(
             recovery_run=self.recovery,
             checkout_root=self.checkout,
             engine_endpoint=self.endpoint,
-            run_name=interrupted_run.name,
+            run_name=self.original.name,
         )
 
     def test_recovery_unblocks_retirement_without_claiming_a_prune_or_package_check(self) -> None:
         """A lost client cannot certify cached artifacts or a completed prune."""
-        self.abandon()
-
         for interrupted_operation in ('cache-gc', 'check'):
             with self.subTest(operation=interrupted_operation):
-                self.original = self.allocate(interrupted_operation, 'result.json')
+                self.interrupt(operation_name=interrupted_operation, output_name='result.json')
 
                 with self.assertRaisesRegex(RuntimeError, 'unfinished'):
                     work.require_settled_engine_runs(self.checkout, self.endpoint, retirement_run=self.recovery)
@@ -76,7 +80,7 @@ class RunRecoveryTests(unittest.TestCase):
                 self.assertEqual([], work.successful_requests(self.checkout))
                 work.require_settled_engine_runs(self.checkout, self.endpoint, retirement_run=self.recovery)
 
-        self.original = self.allocate('acquire', 'result.json')
+        self.interrupt(operation_name='acquire', output_name='result.json')
 
         with self.assertRaisesRegex(ValueError, 'Cannot reconcile'):
             self.abandon()
@@ -106,32 +110,22 @@ class RunRecoveryTests(unittest.TestCase):
 
     def test_deployment_recovery_requires_same_up_profile_and_engine(self) -> None:
         """Only the matching native retry may recover an earlier deployment."""
-        original = self.allocate('deployment', 'deployment.json')
-        retry = self.allocate('deployment', 'deployment.json')
+        original = self.allocate(operation_name='deployment', output_name='deployment.json', profile_name='fixture/up')
 
-        for run in (original, retry):
-            request = work.read_record(run / 'inputs/request.json')
-
-            work.write_record(run / 'inputs/request.json', request | {'profile': 'fixture/up'})
-
-        for profile in ('other/up', 'fixture/down'):
-            request = work.read_record(retry / 'inputs/request.json')
-
-            work.write_record(retry / 'inputs/request.json', request | {'profile': profile})
+        for different_profile in ('other/up', 'fixture/down'):
+            retry = self.allocate(operation_name='deployment', output_name='deployment.json', profile_name=different_profile)
 
             with self.assertRaisesRegex(ValueError, 'exact engine'):
                 work.abandon_run(self.checkout, original, engine_endpoint=self.endpoint, recovery_run=retry)
 
-        request = work.read_record(retry / 'inputs/request.json')
-
-        work.write_record(retry / 'inputs/request.json', request | {'profile': 'fixture/up'})
+        retry = self.allocate(operation_name='deployment', output_name='deployment.json', profile_name='fixture/up')
         closed = work.abandon_run(self.checkout, original, engine_endpoint=self.endpoint, recovery_run=retry)
 
         self.assertEqual('unknown', work.read_record(closed / 'deployment.json')['original_effect_outcome'])
 
     def test_build_retry_needs_admission_and_exact_scope(self) -> None:
         """A candidate ID alone never establishes ownership or a settled load."""
-        retry = self.allocate('build', 'images.json')
+        retry = self.allocate(operation_name='build', output_name='images.json')
         image_id = 'sha256:' + 'a' * 64
         (self.original / 'inputs/candidate.id').write_text(image_id + '\n')
         request_path = self.original / 'inputs/request.json'
@@ -158,11 +152,31 @@ class RunRecoveryTests(unittest.TestCase):
 
     def test_retry_requires_an_active_recovery_owner(self) -> None:
         """A stale retry path cannot authorize borrower probes."""
+        impostor = self.checkout / 'elsewhere' / self.original.name
+
+        with self.assertRaisesRegex(ValueError, 'expected an unfinished run'):
+            work.pending_retries(impostor)
+
         closed = self.abandon()
 
         for stale in (self.original, closed):
             with self.assertRaisesRegex(ValueError, 'expected an unfinished run'):
                 work.pending_retries(stale)
+
+    def test_manual_recovery_requires_its_named_target_and_an_unfinished_owner(self) -> None:
+        """Neither a different target nor a completed recovery can close this run."""
+        unselected_run = self.allocate(operation_name='test', output_name='tests.json')
+
+        with self.assertRaisesRegex(ValueError, self.original.name):
+            work.abandon_run(self.checkout, unselected_run, engine_endpoint=self.endpoint, recovery_run=self.recovery)
+
+        work.write_record(self.recovery / 'reconciliation.json', {'outcome': 'failure', 'completed_at': datetime.now(UTC).isoformat()})
+
+        with self.assertRaisesRegex(ValueError, 'terminal result'):
+            self.abandon()
+
+        self.assertTrue(self.original.is_dir())
+        self.assertTrue(unselected_run.is_dir())
 
     def test_recovery_cli_preserves_unknown_result_while_unrelated_client_runs(self) -> None:
         """A partial domain result survives without becoming admitted image output."""
@@ -238,10 +252,10 @@ class RunRecoveryTests(unittest.TestCase):
 
     def test_recover_qualification_only_after_the_last_probe_retires(self) -> None:
         """A credential-only probe can own the run without mounting its inputs."""
-        pending = self.allocate('inspection', 'deployment.json', profile='local/qualify')
+        self.interrupt(operation_name='inspection', output_name='deployment.json', profile_name='local/qualify')
         evidence = self.recovery / 'inputs'
         probe_id = 'e' * 64
-        owner = {'org.nmr-provider-tools.operation': f'temporary.{pending.name}'}
+        owner = {'org.nmr-provider-tools.operation': f'temporary.{self.original.name}'}
 
         for receipt in ('container-ids', 'container-ids-after'):
             (evidence / receipt).write_text(probe_id + '\n')
@@ -249,33 +263,33 @@ class RunRecoveryTests(unittest.TestCase):
         work.write_record(evidence / 'containers.jsonl', {'Id': probe_id, 'Labels': owner, 'Mounts': []})
 
         with self.assertRaisesRegex(RuntimeError, 'still labels'):
-            self.reconcile(pending)
+            self.reconcile()
 
         for receipt in ('container-ids', 'container-ids-after', 'containers.jsonl'):
             (evidence / receipt).write_text('')
 
-        closed = self.reconcile(pending)
+        closed = self.reconcile()
 
         outcome = work.read_record(closed / 'deployment.json')
 
         self.assertEqual('unknown', outcome['original_effect_outcome'])
         self.assertIsNone(outcome['original_exit_status'])
         self.assertNotIn('admitted', outcome)
-        self.original = self.allocate('inspection', 'deployment.json', profile='local/status')
+        self.interrupt(operation_name='inspection', output_name='deployment.json', profile_name='local/status')
 
         with self.assertRaisesRegex(ValueError, 'Cannot reconcile'):
             self.abandon()
 
     def test_test_wrapper_recovery_preserves_uncertainty_and_input_capture(self) -> None:
         """A dead test wrapper can retire without inventing a test result."""
-        original = self.allocate('test', 'result.json')
+        self.interrupt(operation_name='test', output_name='result.json')
 
-        (original / 'inputs/suite.py').write_text('retained failed test input')
+        (self.original / 'inputs/suite.py').write_text('retained failed test input')
 
         for receipt_name in ('container-ids', 'container-ids-after', 'containers.jsonl'):
             (self.recovery / 'inputs' / receipt_name).write_text('')
 
-        closed = self.reconcile(original)
+        closed = self.reconcile()
 
         outcome = work.read_record(closed / 'result.json')
 
@@ -319,7 +333,7 @@ class RunRecoveryTests(unittest.TestCase):
 
     def test_dependencies_known_result_engine_mismatch_and_collision_refuse_abandonment(self) -> None:
         """Recovery cannot overwrite a real result or drop another owner's dependency."""
-        consumer = self.allocate('test', 'tests.json')
+        consumer = self.allocate(operation_name='test', output_name='tests.json')
         request = work.read_record(consumer / 'inputs/request.json')
 
         work.write_record(consumer / 'inputs/request.json', request | {'dependencies': [self.original.name]})
@@ -375,27 +389,32 @@ class RunRecoveryTests(unittest.TestCase):
 
     def test_unsafe_partial_output_is_never_replaced(self) -> None:
         """A symlink, FIFO or oversized output stops recovery."""
-        output = self.original / 'images.json'
+        partial_output = self.original / 'images.json'
         outside = self.checkout / 'outside'
 
         outside.write_text('private source')
-        output.symlink_to(outside)
+        partial_output.symlink_to(outside)
 
         with self.assertRaises(OSError):
             self.abandon()
 
         self.assertEqual('private source', outside.read_text())
-        output.unlink()
-        os.mkfifo(output)
+        partial_output.unlink()
+        os.mkfifo(partial_output)
 
         with self.assertRaisesRegex(ValueError, 'regular file'):
             self.abandon()
 
-        output.unlink()
-        output.write_bytes(b' ' * 1048577)
+        partial_output.unlink()
 
-        with self.assertRaisesRegex(ValueError, '1048577.*1048576'):
-            self.abandon()
+        for oversized_output in (self.recovery / 'reconciliation.json', partial_output):
+            oversized_output.write_bytes(b' ' * 1048577)
+
+            with self.assertRaisesRegex(ValueError, '1048577.*1048576'):
+                self.abandon()
+
+            self.assertTrue(self.original.is_dir())
+            oversized_output.unlink()
 
     def test_input_borrowers_include_parent_mounts_children_aliases_and_labels(self) -> None:
         """Any container mount exposing the old inputs keeps their wrapper open."""
@@ -475,7 +494,7 @@ class RunRecoveryTests(unittest.TestCase):
             (recovery_inputs / 'container-ids-after').write_text(final_inventory)
 
             with self.assertRaisesRegex(RuntimeError, 'changed during inspection'):
-                self.reconcile(self.original)
+                self.reconcile()
 
             self.assertTrue(self.original.is_dir())
 
