@@ -313,6 +313,51 @@ class RunLifecycleTests(unittest.TestCase):
 
                 self.assertFalse(captured_payload.exists())
 
+    def test_resume_requires_retirement_and_retained_files(self) -> None:
+        """A resumable run supplies actual files before the consumer moves its copy."""
+        archive_request = {'profile': 'archive.zip', 'engine': 'unix:///fixture.sock', 'dependencies': []}
+        interrupted = work.allocate_run(self.root, 'archive-download', archive_request, 'result.json')
+        self.now += timedelta(seconds=1)
+        resume_run = work.allocate_run(self.root, 'archive-download', archive_request, 'result.json')
+        downloads = interrupted / 'outputs/download'
+        receipt = interrupted / 'logs/acquisition.retired'
+
+        downloads.mkdir(parents=True)
+
+        resume = [
+            'snapshot-run',
+            str(self.root),
+            str(resume_run),
+            interrupted.name,
+            'archive-download',
+            archive_request['profile'],
+            archive_request['engine'],
+            'logs/acquisition.retired',
+            'outputs/download',
+            'partial',
+            '--all-files',
+        ]
+
+        receipt.write_bytes(b'retired\n' + b'extra')
+
+        with self.assertRaisesRegex(ValueError, 'retirement'):
+            image_build.main(resume)
+
+        receipt.write_bytes(b'retired\n')
+
+        with self.assertRaisesRegex(ValueError, 'no files'):
+            image_build.main(resume)
+
+        (downloads / 'archive.zip.part').write_bytes(b'partial')
+
+        with self.assertRaisesRegex(ValueError, 'no files'):
+            image_build.main(resume[:-1])
+
+        self.assertFalse((resume_run / 'inputs/partial.source.json').exists())
+        image_build.main(resume)
+
+        self.assertEqual(b'partial', (resume_run / 'inputs/partial/archive.zip.part').read_bytes())
+
     def test_environment_compaction_preserves_the_sdk_snapshot_contract(self) -> None:
         """Prepared environments release payloads while their real snapshot port still works."""
         build_run = self._captured_build(environment_only=True)

@@ -46,6 +46,7 @@ from acquisition_tool.context import (
     materialize_git,
     materialize_gitlink,
     materialize_checkout,
+    open_regular_file,
     read_regular_file,
     resolve_context_path,
     source_git,
@@ -155,26 +156,28 @@ def _copy_output_members(
     member_names: list[str],
 ) -> None:
     """Retain admitted regular output members and their source identity."""
-    relative_paths = [source_subdirectory, destination_subdirectory, *member_names]
 
-    if not all(
-        (not PurePosixPath(relative_path).is_absolute() and ('..' not in PurePosixPath(relative_path).parts))
-        for relative_path in relative_paths
-    ):
-        raise ValueError('Cannot snapshot output: use paths relative to the selected run and consumer inputs')
+    for relative_path in map(PurePosixPath, (source_subdirectory, destination_subdirectory, *member_names)):
+        if not (not relative_path.is_absolute() and ('..' not in relative_path.parts)):
+            invalid_path = f'Cannot snapshot {relative_path}. Select paths relative to the retained run and consumer inputs.'
 
-    copied_members = {}
+            raise ValueError(invalid_path)
+
+    source_directory = selected_run / source_subdirectory
+    capture_directory = operation_run / 'inputs' / destination_subdirectory
 
     if member_names == ['--all-files']:
-        # Acquisition may have stopped between any two declared files. Enumerate
-        # this flat directory under the same selection lock as the actual copy.
-        member_names = sorted(output_member.name for output_member in (selected_run / source_subdirectory).iterdir())
+        member_names = sorted(output_member.name for output_member in source_directory.iterdir())
 
-    for member_name in member_names:
-        copied_members[member_name] = artifacts.copy_input(
-            input_path=selected_run / source_subdirectory / member_name,
-            captured_path=operation_run / 'inputs' / destination_subdirectory / member_name,
-        )
+    if not member_names:
+        empty_selection = f'Cannot snapshot {source_directory}. The selection contains no files. Specify file names or select a run with retained output.'
+
+        raise ValueError(empty_selection)
+
+    copied_members = {
+        member_name: artifacts.copy_input(input_path=source_directory / member_name, captured_path=capture_directory / member_name)
+        for member_name in member_names
+    }
 
     write_record(
         operation_run / 'inputs' / (destination_subdirectory + '.source.json'),
@@ -226,7 +229,13 @@ def snapshot_named_output(
 
     with run_lock(repository_root) as retained_parent:
         (retained_entries, _protected) = run_snapshot(retained_parent)
-        (source_directory, source_request, source_facts, _completed) = retained_entries[selected_name]
+
+        try:
+            (source_directory, source_request, source_facts, _completed) = retained_entries[selected_name]
+        except KeyError as missing_run:
+            unknown_run = f'Cannot resume {selected_name!r}. Select a retained run in {retained_parent}.'
+
+            raise ValueError(unknown_run) from missing_run
 
         if (source_request['operation'], source_request['profile'], source_request['engine']) != (
             source_operation,
@@ -243,8 +252,11 @@ def snapshot_named_output(
             ):
                 raise ValueError(f'Cannot resume {selected_name}: supply the original owner retirement receipt')
 
-            if read_regular_file(source_directory / retirement_receipt)[0] != b'retired\n':
-                raise ValueError(f'Cannot resume {selected_name}: its original owner has not confirmed retirement')
+            retirement_marker = b'retired\n'
+
+            with open_regular_file(source_directory / receipt_path) as receipt:
+                if not (receipt.read(len(retirement_marker) + 1) == retirement_marker):
+                    raise ValueError(f'Cannot resume {selected_name}: its original owner has not confirmed retirement')
 
         _copy_output_members(
             selected_run=source_directory,
