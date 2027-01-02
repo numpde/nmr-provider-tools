@@ -1412,11 +1412,47 @@ export -f mktemp
                     self.assertFalse((update_record / 'inputs/selector.json').exists())
                     self.assertEqual(143, update_result['exit_status'])
 
+    def import_with_released_bootstrap(self) -> Path:
+        """Upgrade the checkout's existing caller without changing either selected pin."""
+        repository = Path(__file__).resolve().parents[2]
+        shutil.copytree(repository / 'hub/bootstrap', self.checkout / 'hub/bootstrap')
+        tool = self.checkout / 'builds/wheelhouse-release.json'
+        tool.parent.mkdir()
+        shutil.copyfile(repository / 'builds/wheelhouse-release.json', tool)
+        selector = self.checkout / 'hub/release.json'
+        original = (selector.read_bytes(), tool.read_bytes())
+
+        release = self.data_home / 'hub/releases' / self.release_pin['archive_sha256']
+
+        def make(*goals: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ['make', '--no-print-directory', *goals],
+                cwd=self.checkout,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+
+        truncated = self.root / 'truncated.tar.gz'
+        truncated.write_bytes(self.archive.read_bytes()[:-1])
+        refused = make('hub/import', f'ARCHIVE={truncated}')
+        self.assertNotEqual(0, refused.returncode, msg=refused.stdout)
+        self.assertFalse(release.exists())
+        self.assertEqual(original, (selector.read_bytes(), tool.read_bytes()))
+
+        for arguments in (('hub/import', f'ARCHIVE={self.archive}'), ('hub/bootstrap/update',), ('hub/verify',)):
+            result = make(*arguments)
+            self.assertEqual(0, result.returncode, msg=result.stderr)
+            self.assertEqual(original, (selector.read_bytes(), tool.read_bytes()))
+
+        refreshed = self.owner.verify(self.checkout / 'hub/bootstrap')
+        self.assertEqual(self.release_pin['version'], refreshed['release_version'])
+
+        return release
+
     def test_generated_make_frontdoor_keeps_cold_help_and_verified_borrowing(self) -> None:
         """One cold fragment owns help and leases ordinary recipes before evaluation."""
-        self.install(self.checkout)
-        self.owner.refresh_bootstrap(self.checkout)
-
         (
             self.checkout / 'Makefile'
         ).write_text('''override REPOSITORY_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
@@ -1440,7 +1476,7 @@ multiline:
 \tprintf '%s\\n' second-line
 ''')
 
-        release = self.data_home / 'hub/releases' / self.release_pin['archive_sha256']
+        release = self.import_with_released_bootstrap()
 
         (self.checkout / 'oneshell.mk').write_text('.ONESHELL:\n')
 

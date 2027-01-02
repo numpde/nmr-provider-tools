@@ -96,7 +96,7 @@ arguments=(--init --pull=never --network=none --read-only
 arguments+=(unittest)
 if [[ $suite == release ]]; then
     arguments+=(tests.repository.test_publish tests.repository.test_package_artifacts tests.repository.test_acquisition_bundle tests.repository.test_acquisition_source_update tests.repository.test_host_workflows
-                tests.repository.test_delivery_release
+                tests.repository.test_hub_installation tests.repository.test_delivery_release
                 tests.repository.test_provider_core_acquire tests.repository.test_provider_core_refresh -v)
 elif [[ $suite == installer ]]; then
     arguments+=(tests.repository.test_installer_image tests.repository.test_os_package_selection tests.repository.test_checker_provisioning -v)
